@@ -1,0 +1,28 @@
+{
+  "name": "poe2-lumina",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "tsc --noEmit",
+    "test": "tsx --test tests/items.test.ts",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "setup": "tauri build --bundles nsis"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2",
+    "@fontsource/cinzel": "^5",
+    "@fontsource-variable/figtree": "^5",
+    "lucide": "npm:lucide-static@^0.468.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^20",
+    "tsx": "^4",
+    "typescript": "^5",
+    "vite": "^6"
+  }
+}

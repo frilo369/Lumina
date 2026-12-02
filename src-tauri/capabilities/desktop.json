@@ -1,0 +1,12 @@
+{
+  "identifier": "desktop",
+  "description": "Lumina desktop and inspection panel",
+  "windows": [
+    "main",
+    "overlay"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open"
+  ]
+}

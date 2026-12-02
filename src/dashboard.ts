@@ -1,0 +1,95 @@
+import { guides } from './guide'
+import { desktop } from './native'
+import { guideRow } from './reference-views'
+import { state, view } from './state'
+import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText } from './ui'
+
+export const pages = [
+  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'items', label: 'Item Workbench', icon: 'sword' },
+  { id: 'guides', label: 'Field Guide', icon: 'map' },
+  { id: 'builds', label: 'Build Planner', icon: 'build' },
+  { id: 'exchange', label: 'Exchange', icon: 'market' },
+  { id: 'journal', label: 'Session Journal', icon: 'journal' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
+] as const
+export type Page = typeof pages[number]['id']
+
+export function frame(page: Page, content: string) {
+  const status = !desktop ? 'Browser preview' : view.logWatching ? 'Log connected' : 'Ready to inspect'
+  const navButton = (link: typeof pages[number]) =>
+    '<button class="nav-button' + (page === link.id ? ' active' : '') + '" data-nav="' + link.id + '"' + (page === link.id ? ' aria-current="page"' : '') + ' title="' + e(link.label) + '">' + icon(link.icon) + '<span>' + link.label + '</span></button>'
+  return '<div class="shell"><aside class="sidebar"><a class="brand" href="#home" data-nav="home" aria-label="Lumina overview">' + logo +
+    '<span>LUMINA<small>PATH OF EXILE II</small></span></a><nav class="side-nav" aria-label="Workspace">' + pages.slice(0, -1).map(navButton).join('') +
+    '</nav><div class="side-bottom">' + navButton(pages[6]) + '<div class="sidebar-footer"><span class="status-dot ' + (view.logWatching ? 'online' : '') + '"></span><span>' + status + '</span><small>v0.1.0</small></div></div></aside>' +
+    '<section class="surface"><header class="topbar"><div><span>Lumina</span>' + icon('chevron', 13) + '<strong>' + e(pages.find(link => link.id === page)?.label) +
+    '</strong></div><button class="quick-search" data-action="search" aria-label="Search references">' + icon('search', 16) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
+    content + '</main><footer class="shell-footer">Lumina is an independent companion and is not affiliated with Grinding Gear Games.</footer></section></div>' +
+    '<dialog id="search-dialog" aria-label="Search Lumina"></dialog><dialog id="preview-dialog" aria-label="Item Inspector preview"></dialog>'
+}
+
+function featureCard(glyph: string, name: string, detail: string, target: Page) {
+  return '<button class="feature-card" data-nav="' + target + '"><span class="tile-icon">' + icon(glyph, 21) + '</span><strong>' +
+    e(name) + '</strong><p>' + e(detail) + '</p>' + icon('arrow', 17) + '</button>'
+}
+
+function activity(glyph: string, label: string, heading: string, detail: string, target: Page) {
+  return '<button class="activity-card" data-nav="' + target + '"><span class="tile-icon">' + icon(glyph, 18) + '</span><span>' + eyebrow(label) +
+    '<strong>' + e(heading) + '</strong><small>' + e(detail) + '</small></span>' + icon('chevron', 14) + '</button>'
+}
+
+export function home() {
+  const previous = safeItem(state.inspected)
+  const goal = state.build?.goals.find(entry => !entry.done)
+  const pinned = guides.filter(guide => state.pinned.includes(guide.id))
+  return '<section class="hero"><div class="hero-body">' + eyebrow('Path of Exile 2 companion') +
+    '<h1>Lumina</h1><p>Inspect drops, plan your next upgrade,<br class="desktop-break"> and keep the field guide close while you play.</p><div class="actions">' +
+    '<button class="button primary" data-nav="items">' + icon('sword', 17) + 'Open Workbench</button>' + action('Preview overlay', 'preview', 'monitor') +
+    '</div></div><div class="hero-shortcut">' + icon('crosshair', 18) + '<span>In-game inspector</span><kbd>' + e(state.shortcut || 'Off') + '</kbd></div></section>' +
+    '<div class="section-header"><h2>Tools at a glance</h2></div><div class="feature-grid">' +
+    featureCard('sword', 'Item Workbench', 'Compare equipment and prepare a trade search.', 'items') +
+    featureCard('compass', 'Field Guide', 'Boss notes and permanent campaign rewards.', 'guides') +
+    featureCard('build', 'Build Planner', 'Keep gear, gem and passive goals in view.', 'builds') +
+    featureCard('market', 'Currency Exchange', 'Compare completed-hour exchange activity.', 'exchange') +
+    '</div><div class="section-header"><h2>Pick up where you left off</h2></div><div class="activity-grid">' +
+    activity('sword', 'Last inspected', previous?.name ?? 'Inspect your first item', previous ? previous.base + ' · ' + previous.rarity : 'Paste a drop or load the example.', 'items') +
+    activity('build', 'Next build checkpoint', goal?.label ?? 'Add a build checkpoint', goal ? (goal.level ? 'Level ' + goal.level : goal.category) : 'Import a .build file or enter a goal.', 'builds') +
+    activity('journal', 'Session journal', state.session?.name ?? 'Start a play session', state.session ? state.session.entries.length + ' recorded events' : 'Record maps, deaths and observations.', 'journal') +
+    '</div>' + (pinned.length ? '<div class="section-header"><h2>Pinned references</h2></div><div class="panel">' + pinned.map(guideRow).join('') + '</div>' : '')
+}
+
+export function journal() {
+  const session = state.session
+  const timeline = view.archiveIndex >= 0 ? state.journalArchive[view.archiveIndex] ?? session : session
+  const entries = session?.entries ?? []
+  const total = entries.filter(entry => entry.kind === 'map').length
+  const deaths = entries.filter(entry => entry.kind === 'death').length
+  return title('Session Journal', 'Track map attempts, deaths and observations while you play.', session && !session.finishedAt ? action('End session', 'end-session', 'clock') : '') +
+    (session ? '<div class="metric-grid">' + activity('clock', session.finishedAt ? 'Last session' : 'Active session', session.name, timeText(session.startedAt) +
+      (session.finishedAt ? ' – ' + timeText(session.finishedAt) : ''), 'journal') +
+      activity('map', 'Map attempts', String(total), 'Manually recorded', 'journal') + activity('shield', 'Deaths', String(deaths), 'Manually recorded or observed', 'journal') + '</div>' : '') +
+    '<section class="panel mt">' + (session && !session.finishedAt ? panelTitle('plus', 'Record an event') + '<form id="journal-form"><label class="field" for="journal-note">Note</label>' +
+      '<input id="journal-note" name="note" maxlength="240" placeholder="Stronger sustain after changing flasks"><div class="actions controls"><button type="submit" class="button primary">' + icon('plus') +
+      'Add note</button>' + action('Map attempt', 'map-event', 'map') + action('Death', 'death-event', 'shield') + '</div></form>' :
+      panelTitle('clock', 'Start a session') + '<form id="session-form"><label class="field" for="session-name">Session name</label><input id="session-name" name="name" maxlength="80" placeholder="Evening maps"><div class="actions controls"><button class="button primary" type="submit">' + icon('pulse') + 'Start session</button></div></form>' +
+      (session ? '<p class="fine">Lumina keeps up to ten previous sessions on this PC.</p>' : '')) + '</section>' +
+    (timeline ? '<section class="panel mt">' + panelTitle('journal', 'Timeline', action('Export CSV', 'export-journal', 'import')) +
+      (state.journalArchive.length ? '<label class="field" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +
+        state.journalArchive.map((past, index) => '<option value="' + index + '"' + (view.archiveIndex === index ? ' selected' : '') + '>' + e(past.name) + ' · ' +
+          e(new Date(past.startedAt).toLocaleString()) + '</option>').join('') + '</select>' : '') +
+      (timeline.entries.length ? '<div class="stat-list timeline">' + [...timeline.entries].reverse().slice(0, 75).map(entry => '<div><span>' + e(entry.text) + '</span><small>' + e(timeText(entry.at)) + '</small></div>').join('') +
+      '</div>' : empty('journal', 'No events yet', 'Add a note or connect Client.txt in Settings to record supported game events.')) + '</section>' : '')
+}
+
+export function settings() {
+  return title('Settings', 'Choose how Lumina fits into your game.') +
+    '<section class="panel">' + panelTitle('crosshair', 'Inspector shortcut') + '<p class="muted">Hover an item, use the game’s Ctrl+C, then press this shortcut. Lumina reads the clipboard once when Path of Exile 2 is in front.</p>' +
+    '<form id="shortcut-form"><label class="field" for="shortcut">Keyboard shortcut</label><input name="shortcut" id="shortcut" maxlength="35" value="' + e(state.shortcut) + '" placeholder="Ctrl+Shift+D">' +
+    '<p class="fine">Leave the field blank to disable the global shortcut.</p>' +
+    (view.bindingError ? '<p class="error" role="alert">' + e(view.bindingError) + '</p>' : '') +
+    '<div class="actions controls"><button class="button primary" type="submit">' + icon('check') + 'Save shortcut</button>' + action('Preview overlay', 'preview', 'monitor') + '</div></form></section>' +
+    '<section class="panel mt">' + panelTitle('journal', 'Game log') + '<p class="muted">Select Path of Exile 2’s Client.txt to see supported zone, level and death events. Lumina keeps relevant events on this PC and skips existing log history when connecting.</p>' +
+    '<p class="callout">' + e(state.logPath ? (view.logWatching ? 'Watching · ' : 'Saved · ') + state.logPath : 'No client log selected') + '</p>' +
+    '<div class="actions controls">' + action('Select Client.txt', 'select-log', 'import', true) + (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
+    '<section class="panel mt">' + panelTitle('monitor', 'Desktop behavior') + '<p class="muted">Lumina stays in the Windows notification area after you close this window. Right-click the tray icon to quit. Use windowed or borderless mode for the in-game panel.</p></section>'
+}

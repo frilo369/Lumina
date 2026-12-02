@@ -1,0 +1,430 @@
+import '@fontsource-variable/figtree'
+import '@fontsource/cinzel/500.css'
+import '@fontsource/cinzel/600.css'
+import './styles.css'
+import { parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria } from './items'
+import { parseBuild } from './builds'
+import { guides, guideMatches } from './guide'
+import { desktop, chooseFile, listenNative, native, type GameEvent } from './native'
+import { state, saveState, view, type JournalEntry } from './state'
+import { e, icon, safeItem } from './ui'
+import { frame, home, journal, pages, settings, type Page } from './dashboard'
+import { workbench } from './workbench'
+import { overlayBody, type OverlayTab } from './overlay'
+import { fieldGuide, guideList, guideRow, builds } from './reference-views'
+import { choosePair, conversionResult, exchange } from './exchange-view'
+import { guardrailStats, type Guardrails } from './upgrade'
+
+const root = document.querySelector<HTMLDivElement>('#app')!
+const overlay = new URLSearchParams(location.search).get('view') === 'overlay'
+let page: Page = 'home'
+let overlayText: string | null = null
+let overlayTab: OverlayTab = 'item'
+let overlayZone: string | null = null
+let toastTimer: number | undefined
+
+function persist() {
+  try {
+    saveState()
+  } catch {
+    notify('Windows could not save Lumina’s local data.')
+  }
+}
+
+function notify(message: string, success = false) {
+  const toast = document.getElementById('toast')
+  if (!toast) return
+  toast.textContent = message
+  toast.className = success ? 'toast successful' : 'toast'
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => toast.className = 'toast hidden', 4500)
+}
+
+function render(resetScroll = false) {
+  if (overlay) {
+    root.innerHTML = overlayBody(overlayText, overlayTab, overlayZone)
+    return
+  }
+  const previous = document.querySelector('main')?.scrollTop ?? 0
+  const output = { home, items: workbench, guides: fieldGuide, builds, exchange, journal, settings }[page]()
+  root.innerHTML = frame(page, output)
+  document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
+}
+
+function nav(next: Page) {
+  const changed = next !== page
+  page = next
+  if (page === 'guides' && !view.guide && view.zone) view.guide = guides.find(guide => guide.zone.toLowerCase() === view.zone.toLowerCase())
+  render(changed)
+}
+
+function searchResults(query: string) {
+  const q = query.trim().toLowerCase()
+  const results = pages.filter(link => q && link.label.toLowerCase().includes(q)).map(link => '<button class="result-row" data-nav="' + link.id + '">' +
+    icon(link.icon) + '<span>' + e(link.label) + '</span>' + icon('arrow')).join('') +
+    guides.filter(guide => guideMatches(guide, q)).slice(0, 8).map(guideRow).join('')
+  return results || '<p class="muted padded">No matching references.</p>'
+}
+
+function openSearch() {
+  const dialog = document.querySelector<HTMLDialogElement>('#search-dialog')!
+  if (dialog.open) return
+  dialog.innerHTML = '<div class="dialog-head"><div class="search-field">' + icon('search') +
+    '<input id="global-search" type="search" placeholder="Search Lumina" aria-label="Search Lumina"></div>' +
+    '<button class="icon-button" aria-label="Close search" data-action="close-search">' + icon('close') + '</button></div><div class="dialog-results" id="search-results">' + searchResults('') + '</div>'
+  dialog.showModal()
+  dialog.querySelector('input')?.focus()
+}
+
+function addEvent(kind: JournalEntry['kind'], text: string, at = Date.now(), fromLog = false) {
+  if (!state.session || state.session.finishedAt || at < state.session.startedAt) return
+  state.session.entries.push({ kind, text, at })
+  if (state.session.entries.length > 1000) state.session.entries.shift()
+  persist()
+  if (page === 'journal' && (!fromLog || canRefresh())) render()
+}
+
+function canRefresh() {
+  return !root.querySelector('dialog[open]') && !document.activeElement?.matches('input, textarea, select')
+}
+
+function acceptBuild(text: string) {
+  const build = parseBuild(text)
+  if (state.build && !window.confirm('Replace the current build and checkpoints?')) return
+  state.build = build
+  view.buildFilter = ''
+  persist()
+  render()
+  notify('Imported ' + build.name + '.', true)
+}
+
+function inspect(asBaseline = false) {
+  try {
+    const raw = asBaseline ? view.baselineDraft : view.itemDraft
+    const item = parseItem(raw)
+    if (asBaseline) state.baseline = raw
+    else state.inspected = raw
+    view.itemError = ''
+    persist()
+    render()
+    notify(asBaseline ? 'Baseline set to ' + item.name + '.' : 'Inspected ' + item.name + '.', true)
+  } catch (error) {
+    view.itemError = error instanceof Error ? error.message : String(error)
+    render()
+  }
+}
+
+function exportJournal() {
+  const session = view.archiveIndex >= 0 ? state.journalArchive[view.archiveIndex] : state.session
+  if (!session) return
+  const literal = (value: string) => '"' + (/^\s*[=+@-]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"'
+  const rows = session.entries.map(entry => [new Date(entry.at).toISOString(), entry.kind, entry.text].map(literal).join(','))
+  const blob = new Blob([['Time (UTC),Type,Event', ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'lumina-session-' + new Date(session.startedAt).toISOString().slice(0, 10) + '.csv'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+}
+
+async function refreshMarket() {
+  if (view.marketBusy) return
+  if (!desktop) throw new Error('The GGG exchange connection is available in the Windows app.')
+  view.marketBusy = true
+  view.marketError = ''
+  render()
+  try {
+    view.market = await native.market()
+    const names = [...new Set(view.market.markets.map(row => row.league))]
+    if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
+    choosePair()
+  } catch (error) {
+    view.marketError = String(error)
+  } finally {
+    view.marketBusy = false
+    if (page === 'exchange') render()
+  }
+}
+
+async function dispatch(id: string) {
+  const [name, target] = id.split(':')
+  switch (name) {
+    case 'search': return openSearch()
+    case 'close-search': return document.querySelector<HTMLDialogElement>('#search-dialog')?.close()
+    case 'inspect': return inspect()
+    case 'baseline': return inspect(true)
+    case 'sample':
+      view.itemDraft = SAMPLE_ITEM
+      view.baselineDraft = SAMPLE_CURRENT
+      view.itemError = ''
+      if (!state.inspected && !state.baseline) {
+        state.inspected = SAMPLE_ITEM
+        state.baseline = SAMPLE_CURRENT
+        persist()
+      }
+      return render()
+    case 'baseline-item':
+      if (!state.inspected) throw new Error('Inspect an item first.')
+      view.baselineDraft = state.inspected
+      return inspect(true)
+    case 'clear-baseline':
+      state.baseline = view.baselineDraft = ''
+      persist()
+      return render()
+    case 'criteria': {
+      const item = safeItem(state.inspected)
+      if (item) {
+        await navigator.clipboard.writeText(tradeCriteria(item))
+        notify('Trade criteria copied.', true)
+      }
+      return
+    }
+    case 'trade': return native.reference('https://www.pathofexile.com/trade2')
+    case 'exchange-source': return native.reference('https://www.pathofexile.com/developer/docs/reference#currencyexchange')
+    case 'preview': {
+      const text = safeItem(state.inspected)?.raw ?? SAMPLE_ITEM
+      if (desktop) return native.preview(text)
+      overlayText = text
+      overlayTab = 'item'
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
+      dialog.innerHTML = overlayBody(text, overlayTab, view.zone)
+      return dialog.showModal()
+    }
+    case 'overlay-tab':
+      if (target === 'item' || target === 'field' || target === 'build') {
+        overlayTab = target
+        if (overlay) render()
+        else {
+          const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+          if (dialog?.open) dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone)
+        }
+      }
+      return
+    case 'overlay-page':
+      if (target === 'guides' || target === 'builds') return desktop ? native.openPanel(target) : nav(target)
+      return
+    case 'close-overlay':
+      return desktop ? native.dismiss() : document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
+    case 'overlay-workbench':
+      if (!overlayText) return
+      if (desktop) return native.workbench(overlayText)
+      state.inspected = view.itemDraft = overlayText
+      persist()
+      return nav('items')
+    case 'group':
+      view.guideGroup = target
+      return render()
+    case 'guide-check':
+    case 'pin': {
+      const key = name === 'pin' ? 'pinned' : 'checked'
+      state[key] = state[key].includes(target) ? state[key].filter(entry => entry !== target) : [...state[key], target]
+      persist()
+      return render()
+    }
+    case 'wiki': {
+      const entry = guides.find(guide => guide.id === target)
+      if (entry) return native.reference('https://www.poe2wiki.net/wiki/' + encodeURIComponent(entry.wiki))
+      return
+    }
+    case 'risk':
+      view.riskChecked = true
+      return render()
+    case 'import-build': {
+      if (!desktop) throw new Error('Use the desktop app to open files, or paste Build Planner JSON here.')
+      const path = await chooseFile('build')
+      if (typeof path === 'string') acceptBuild(await native.build(path))
+      return
+    }
+    case 'import-json': return acceptBuild(document.querySelector<HTMLTextAreaElement>('#build-json')?.value ?? '')
+    case 'goal-kind':
+      view.buildFilter = target
+      return render()
+    case 'goal':
+    case 'delete-goal': {
+      const goal = state.build?.goals.find(entry => entry.id === target)
+      if (!goal || !state.build) return
+      if (name === 'delete-goal' && goal.category === 'Custom') state.build.goals = state.build.goals.filter(entry => entry.id !== target)
+      else goal.done = !goal.done
+      persist()
+      return render()
+    }
+    case 'market': return refreshMarket()
+    case 'swap':
+      ;[view.spend, view.receive] = [view.receive, view.spend]
+      return render()
+    case 'end-session':
+      if (state.session) {
+        state.session.finishedAt = Date.now()
+        persist()
+        render()
+      }
+      return
+    case 'map-event': return addEvent('map', view.zone ? 'Map attempt · ' + view.zone : 'Map attempt')
+    case 'death-event': return addEvent('death', 'Death recorded manually')
+    case 'export-journal': return exportJournal()
+    case 'select-log': {
+      if (!desktop) throw new Error('Log watching is available in the Windows app.')
+      const path = await chooseFile('log')
+      if (typeof path !== 'string') return
+      await native.watchLog(path)
+      view.logWatching = true
+      state.logPath = path
+      view.zone = ''
+      persist()
+      return render()
+    }
+    case 'disconnect-log':
+      if (desktop) await native.watchLog(null)
+      view.logWatching = false
+      state.logPath = view.zone = ''
+      persist()
+      return render()
+  }
+}
+
+root.addEventListener('click', event => {
+  const button = (event.target as Element).closest<HTMLElement>('[data-nav], [data-action], [data-guide]')
+  if (!button) return
+  event.preventDefault()
+  if (button.dataset.nav) return nav(button.dataset.nav as Page)
+  if (button.dataset.guide) {
+    view.guide = guides.find(entry => entry.id === button.dataset.guide)
+    return nav('guides')
+  }
+  if (button.dataset.action) void dispatch(button.dataset.action).catch(error => notify(error instanceof Error ? error.message : String(error)))
+})
+
+root.addEventListener('input', event => {
+  const input = event.target as HTMLInputElement
+  switch (input.id) {
+    case 'item-input': view.itemDraft = input.value; break
+    case 'baseline-input': view.baselineDraft = input.value; break
+    case 'risk-input': view.riskDraft = input.value; view.riskChecked = false; break
+    case 'guide-search':
+      view.guideQuery = input.value
+      document.querySelector('#guide-list')!.innerHTML = guideList()
+      break
+    case 'global-search':
+      document.querySelector('#search-results')!.innerHTML = searchResults(input.value)
+      break
+    case 'quantity':
+      view.quantity = input.value
+      document.querySelector('#market-estimate')!.innerHTML = conversionResult()
+      break
+  }
+})
+
+root.addEventListener('change', event => {
+  const input = event.target as HTMLSelectElement
+  if (input.id === 'league') { view.league = input.value; choosePair(); render() }
+  if (input.id === 'spend') { view.spend = input.value; render() }
+  if (input.id === 'receive') { view.receive = input.value; render() }
+  if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }
+})
+
+root.addEventListener('submit', event => {
+  event.preventDefault()
+  const form = event.target as HTMLFormElement
+  const data = new FormData(form)
+  if (form.id === 'guardrail-form') {
+    const next: Guardrails = {}
+    for (const key of guardrailStats) {
+      const current = String(data.get(key + '-current') ?? '')
+      const minimum = String(data.get(key + '-minimum') ?? '')
+      if (current) next[key] = { current: Number(current), minimum: minimum ? Number(minimum) : key.endsWith('Resistance') ? 75 : 0 }
+    }
+    state.guardrails = next
+    persist()
+    render()
+    notify('Build thresholds saved.', true)
+  }
+  if (form.id === 'goal-form') {
+    const label = String(data.get('label') ?? '').trim()
+    if (!label) return
+    const level = Number(data.get('level'))
+    state.build ??= { name: 'My build', goals: [] }
+    if (state.build.goals.length >= 1500) return notify('This build already has 1,500 checkpoints.')
+    state.build.goals.push({ id: crypto.randomUUID(), category: 'Custom', label, level: level || undefined, done: false })
+    state.build.goals.sort((a, b) => (a.level ?? 101) - (b.level ?? 101))
+    view.buildFilter = ''
+    persist()
+    render()
+  }
+  if (form.id === 'session-form') {
+    const name = String(data.get('name') ?? '').trim() || 'Mapping session'
+    if (state.session && !state.session.finishedAt) return
+    if (state.session) {
+      state.journalArchive = [state.session, ...state.journalArchive].slice(0, 10)
+      while (JSON.stringify(state.journalArchive).length > 400_000) state.journalArchive.pop()
+    }
+    view.archiveIndex = -1
+    state.session = { name, startedAt: Date.now(), entries: [] }
+    persist()
+    render()
+  }
+  if (form.id === 'journal-form') {
+    const text = String(data.get('note') ?? '').trim()
+    if (text) addEvent('note', text)
+  }
+  if (form.id === 'shortcut-form') {
+    const next = String(data.get('shortcut') ?? '').trim()
+    if (!desktop) return notify('Configure the system shortcut in the Windows app.')
+    void native.setCaptureShortcut(next).then(() => {
+      state.shortcut = next
+      view.bindingError = ''
+      persist()
+      render()
+      notify('Shortcut saved.', true)
+    }).catch(error => {
+      view.bindingError = String(error)
+      render()
+    })
+  }
+})
+
+window.addEventListener('keydown', event => {
+  if (!overlay && event.ctrlKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    if (!root.querySelector('dialog[open]')) openSearch()
+  }
+})
+
+const toast = document.createElement('div')
+toast.id = 'toast'
+toast.className = 'toast hidden'
+toast.setAttribute('role', 'status')
+document.body.append(toast)
+if (overlay) document.body.classList.add('overlay-mode')
+
+render()
+if (overlay) {
+  void listenNative<{ text: string | null }>('inspection', event => { overlayText = event.text; overlayTab = 'item'; render() })
+  void listenNative<string | null>('overlay-zone', value => { overlayZone = value; if (overlayTab === 'field') render() })
+} else if (desktop) {
+  void listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel))
+  void listenNative<string>('workbench-item', text => {
+    if (!safeItem(text)) return
+    state.inspected = view.itemDraft = text
+    persist()
+    nav('items')
+  })
+  void listenNative<GameEvent>('game-event', event => {
+    if (!view.logWatching) return
+    if (event.kind === 'zone') {
+      view.zone = event.name
+      addEvent('zone', 'Entered ' + event.name, event.at, true)
+      if (page === 'guides' && canRefresh()) render()
+    } else if (event.kind === 'level') addEvent('level', 'Level ' + event.level, event.at, true)
+    else addEvent('death', 'Death observed in Client.txt', event.at, true)
+  })
+  void native.setCaptureShortcut(state.shortcut).catch(error => {
+    view.bindingError = String(error)
+    notify('The inspector shortcut is unavailable. Choose another in Settings.')
+    if (page === 'settings') render()
+  })
+  if (state.logPath) void native.watchLog(state.logPath).then(() => {
+    view.logWatching = true
+    if (canRefresh()) render()
+  }).catch(() => notify('Lumina could not reopen the saved client log.'))
+}
