@@ -3,8 +3,12 @@
 Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the explicit capture key, opt-in Client.txt and public GGG currency data. Vite and TypeScript provide the local dashboard and compact overlay.
 
 - `pnpm install`, `pnpm check`, `pnpm test`, `pnpm tauri dev`, `pnpm setup`.
+- `pwsh -File scripts/check.ps1` runs local TypeScript and Rust checks without building an installer.
 - `cargo test --manifest-path src-tauri/Cargo.toml` and `cargo fmt --manifest-path src-tauri/Cargo.toml --check`.
 - `python scripts/prepare-art.py <source image>` rebuilds the WebP and Windows icon with Pillow. Assets are committed.
 - Use only player-provided inputs, disclosed log reads, and supported data integrations. Keep game input manual and game internals untouched. Preserve observed vs inferred data throughout the UI.
+- The inspector is created on first use. Keep its windows non-activating, clipboard reads one per manual shortcut, and log reads event-driven. No overlay data should be needed at startup.
 - Keep the app responsive offline. Keep any currency estimate league-specific, timestamped and clearly historical. First release targets Windows keyboard/mouse and English item copy.
 - Update version in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json before handing over a new installer. Publishing requires explicit approval.
+
+0.1.1 audit verified per-user install, 0.1.0 upgrade, normal quit, uninstall, and the loaded official exchange feed plus disk cache. Confirm windowed/borderless focus and game frame times on a live client before claiming gameplay coverage. Target-specific dependency audits may report non-Windows crates present in Cargo.lock.

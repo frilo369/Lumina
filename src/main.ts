@@ -5,14 +5,15 @@ import './styles.css'
 import { parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria } from './items'
 import { parseBuild } from './builds'
 import { guides, guideMatches } from './guide'
-import { desktop, chooseFile, listenNative, native, type GameEvent } from './native'
-import { state, saveState, view, type JournalEntry } from './state'
+import { desktop, chooseFile, listenNative, native, type GameBatch } from './native'
+import { readState, state, saveState, view, type AppState, type JournalEntry } from './state'
 import { e, icon, safeItem } from './ui'
 import { frame, home, journal, pages, settings, type Page } from './dashboard'
 import { workbench } from './workbench'
 import { overlayBody, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds } from './reference-views'
 import { choosePair, conversionResult, exchange } from './exchange-view'
+import type { MarketHistory } from './market'
 import { guardrailStats, type Guardrails } from './upgrade'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
@@ -21,6 +22,12 @@ let page: Page = 'home'
 let overlayText: string | null = null
 let overlayTab: OverlayTab = 'item'
 let overlayZone: string | null = null
+let inspectionId: number | undefined
+let overlaySaved: AppState | undefined
+let cacheChecked = false
+let currentSaveShortcut = false
+let watchId: number | null = null
+let pendingLog: GameBatch[] | undefined
 let toastTimer: number | undefined
 
 function persist() {
@@ -42,13 +49,25 @@ function notify(message: string, success = false) {
 
 function render(resetScroll = false) {
   if (overlay) {
-    root.innerHTML = overlayBody(overlayText, overlayTab, overlayZone)
+    root.innerHTML = overlayBody(overlayText, overlayTab, overlayZone, overlaySaved)
     return
   }
   const previous = document.querySelector('main')?.scrollTop ?? 0
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   const output = { home, items: workbench, guides: fieldGuide, builds, exchange, journal, settings }[page]()
   root.innerHTML = frame(page, output)
   document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
+  if (resetScroll) {
+    const heading = root.querySelector<HTMLElement>('main h1')
+    heading?.setAttribute('tabindex', '-1')
+    heading?.focus({ preventScroll: true })
+  } else if (focused && !focused.isConnected && !focused.closest('dialog')) {
+    const dataKey = focused.dataset.action !== undefined ? 'data-action' : focused.dataset.guide !== undefined ? 'data-guide' : 'data-nav'
+    const value = focused.getAttribute(dataKey)
+    const replacement = focused.id ? document.getElementById(focused.id) : value ?
+      root.querySelector<HTMLElement>('[' + dataKey + '="' + CSS.escape(value) + '"]') : undefined
+    replacement?.focus({ preventScroll: true })
+  }
 }
 
 function nav(next: Page) {
@@ -56,6 +75,14 @@ function nav(next: Page) {
   page = next
   if (page === 'guides' && !view.guide && view.zone) view.guide = guides.find(guide => guide.zone.toLowerCase() === view.zone.toLowerCase())
   render(changed)
+  if (next === 'exchange' && desktop && !cacheChecked) {
+    cacheChecked = true
+    void native.cachedMarket().then(cache => {
+      if (!cache || view.market || view.marketBusy) return
+      installMarket(cache)
+      if (page === 'exchange') updateExchange()
+    }).catch(() => undefined)
+  }
 }
 
 function searchResults(query: string) {
@@ -76,12 +103,18 @@ function openSearch() {
   dialog.querySelector('input')?.focus()
 }
 
-function addEvent(kind: JournalEntry['kind'], text: string, at = Date.now(), fromLog = false) {
-  if (!state.session || state.session.finishedAt || at < state.session.startedAt) return
-  state.session.entries.push({ kind, text, at })
-  if (state.session.entries.length > 1000) state.session.entries.shift()
+function recordEvents(entries: JournalEntry[], fromLog = false) {
+  const session = state.session
+  if (!session || session.finishedAt) return
+  const current = entries.filter(entry => entry.at >= session.startedAt)
+  if (!current.length) return
+  session.entries = [...session.entries, ...current].slice(-1000)
   persist()
   if (page === 'journal' && (!fromLog || canRefresh())) render()
+}
+
+function addEvent(kind: JournalEntry['kind'], text: string) {
+  recordEvents([{ kind, text, at: Date.now() }])
 }
 
 function canRefresh() {
@@ -102,12 +135,15 @@ function inspect(asBaseline = false) {
   try {
     const raw = asBaseline ? view.baselineDraft : view.itemDraft
     const item = parseItem(raw)
-    if (asBaseline) state.baseline = raw
-    else state.inspected = raw
+    const resetThresholds = asBaseline && state.baseline !== raw && Object.keys(state.guardrails).length > 0
+    if (asBaseline) {
+      state.baseline = raw
+      if (resetThresholds) state.guardrails = {}
+    } else state.inspected = raw
     view.itemError = ''
     persist()
     render()
-    notify(asBaseline ? 'Baseline set to ' + item.name + '.' : 'Inspected ' + item.name + '.', true)
+    notify(asBaseline ? 'Baseline set to ' + item.name + '.' + (resetThresholds ? ' Set new build thresholds for this baseline.' : '') : 'Inspected ' + item.name + '.', true)
   } catch (error) {
     view.itemError = error instanceof Error ? error.message : String(error)
     render()
@@ -128,28 +164,44 @@ function exportJournal() {
   window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
+function installMarket(data: MarketHistory) {
+  view.market = data
+  const names = [...new Set(data.markets.map(row => row.league))]
+  if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
+  choosePair()
+}
+
+function updateExchange() {
+  const main = root.querySelector('main')
+  if (page !== 'exchange' || !main) return
+  const focused = document.activeElement
+  main.innerHTML = exchange()
+  if (focused && main !== focused && !focused.isConnected) {
+    if (focused.id) document.getElementById(focused.id)?.focus({ preventScroll: true })
+    else main.querySelector<HTMLElement>('[data-action="market"]')?.focus({ preventScroll: true })
+  }
+}
+
 async function refreshMarket() {
   if (view.marketBusy) return
   if (!desktop) throw new Error('The GGG exchange connection is available in the Windows app.')
   view.marketBusy = true
   view.marketError = ''
-  render()
+  updateExchange()
   try {
-    view.market = await native.market()
-    const names = [...new Set(view.market.markets.map(row => row.league))]
-    if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
-    choosePair()
+    installMarket(await native.market())
   } catch (error) {
     view.marketError = String(error)
   } finally {
     view.marketBusy = false
-    if (page === 'exchange') render()
+    updateExchange()
   }
 }
 
 async function dispatch(id: string) {
   const [name, target] = id.split(':')
   switch (name) {
+    case 'quit': return desktop ? native.quit() : undefined
     case 'search': return openSearch()
     case 'close-search': return document.querySelector<HTMLDialogElement>('#search-dialog')?.close()
     case 'inspect': return inspect()
@@ -170,6 +222,7 @@ async function dispatch(id: string) {
       return inspect(true)
     case 'clear-baseline':
       state.baseline = view.baselineDraft = ''
+      state.guardrails = {}
       persist()
       return render()
     case 'criteria': {
@@ -267,17 +320,14 @@ async function dispatch(id: string) {
       if (!desktop) throw new Error('Log watching is available in the Windows app.')
       const path = await chooseFile('log')
       if (typeof path !== 'string') return
-      await native.watchLog(path)
-      view.logWatching = true
+      await switchLog(path)
       state.logPath = path
-      view.zone = ''
       persist()
       return render()
     }
     case 'disconnect-log':
-      if (desktop) await native.watchLog(null)
-      view.logWatching = false
-      state.logPath = view.zone = ''
+      if (desktop) await switchLog(null)
+      state.logPath = ''
       persist()
       return render()
   }
@@ -370,16 +420,18 @@ root.addEventListener('submit', event => {
   if (form.id === 'shortcut-form') {
     const next = String(data.get('shortcut') ?? '').trim()
     if (!desktop) return notify('Configure the system shortcut in the Windows app.')
+    if (currentSaveShortcut) return
+    currentSaveShortcut = true
     void native.setCaptureShortcut(next).then(() => {
       state.shortcut = next
       view.bindingError = ''
       persist()
-      render()
+      if (page === 'settings') render()
       notify('Shortcut saved.', true)
     }).catch(error => {
       view.bindingError = String(error)
-      render()
-    })
+      if (page === 'settings') render()
+    }).finally(() => { currentSaveShortcut = false })
   }
 })
 
@@ -397,34 +449,92 @@ toast.setAttribute('role', 'status')
 document.body.append(toast)
 if (overlay) document.body.classList.add('overlay-mode')
 
-render()
-if (overlay) {
-  void listenNative<{ text: string | null }>('inspection', event => { overlayText = event.text; overlayTab = 'item'; render() })
-  void listenNative<string | null>('overlay-zone', value => { overlayZone = value; if (overlayTab === 'field') render() })
+if (!overlay || !desktop) render()
+if (overlay && desktop) {
+  let pullSerial = 0
+  const pull = async () => {
+    const serial = ++pullSerial
+    const capture = await native.readInspection()
+    if (serial !== pullSerial) return
+    inspectionId = capture?.id
+    overlayText = capture?.text ?? null
+    overlayZone = capture?.zone ?? null
+    overlayTab = 'item'
+    if (!capture) {
+      overlaySaved = undefined
+      root.replaceChildren()
+      return
+    }
+    overlaySaved = readState()
+    render()
+    await native.showInspection(capture.id)
+  }
+  const safePull = () => { void pull().catch(error => notify(String(error))) }
+  void Promise.all([
+    listenNative<void>('inspection-changed', safePull),
+    listenNative<string | null>('overlay-zone', zone => {
+      overlayZone = zone
+      if (inspectionId !== undefined && overlayTab === 'field') render()
+    }),
+  ]).then(safePull).catch(error => notify(String(error)))
 } else if (desktop) {
-  void listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel))
-  void listenNative<string>('workbench-item', text => {
-    if (!safeItem(text)) return
-    state.inspected = view.itemDraft = text
-    persist()
-    nav('items')
-  })
-  void listenNative<GameEvent>('game-event', event => {
-    if (!view.logWatching) return
+  void Promise.all([
+    listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel)),
+    listenNative<string>('workbench-item', text => {
+      if (!safeItem(text)) return
+      state.inspected = view.itemDraft = text
+      persist()
+      nav('items')
+    }),
+    listenNative<string>('inspection-error', message => notify(message)),
+    listenNative<GameBatch>('game-events', batch => {
+      if (pendingLog) {
+        pendingLog.push(batch)
+        if (pendingLog.length > 32) pendingLog.shift()
+      } else acceptLog(batch)
+    }),
+  ]).then(async () => {
+    void native.setCaptureShortcut(state.shortcut).catch(error => {
+      view.bindingError = String(error)
+      if (page === 'settings' && canRefresh()) render()
+      notify('The inspector shortcut is unavailable. Choose another in Settings.')
+    })
+    if (state.logPath) {
+      try {
+        await switchLog(state.logPath)
+        if (canRefresh()) render()
+      } catch {
+        notify('Lumina could not reopen the saved client log.')
+      }
+    }
+  }).catch(error => notify('Lumina could not connect to Windows. ' + String(error)))
+}
+
+async function switchLog(path: string | null) {
+  if (pendingLog) throw new Error('Wait for the current log change to finish.')
+  pendingLog = []
+  try {
+    watchId = await native.watchLog(path)
+    view.logWatching = watchId !== null
+    view.zone = ''
+  } finally {
+    const batches = pendingLog
+    pendingLog = undefined
+    for (const batch of batches) acceptLog(batch)
+  }
+}
+
+function acceptLog(batch: GameBatch) {
+  if (batch.id !== watchId) return
+  if (batch.reset) view.zone = ''
+  const entries: JournalEntry[] = batch.events.map(event => {
     if (event.kind === 'zone') {
       view.zone = event.name
-      addEvent('zone', 'Entered ' + event.name, event.at, true)
-      if (page === 'guides' && canRefresh()) render()
-    } else if (event.kind === 'level') addEvent('level', 'Level ' + event.level, event.at, true)
-    else addEvent('death', 'Death observed in Client.txt', event.at, true)
+      return { kind: 'zone', text: 'Entered ' + event.name, at: event.at }
+    }
+    if (event.kind === 'level') return { kind: 'level', text: 'Level ' + event.level, at: event.at }
+    return { kind: 'death', text: 'Death observed in Client.txt', at: event.at }
   })
-  void native.setCaptureShortcut(state.shortcut).catch(error => {
-    view.bindingError = String(error)
-    notify('The inspector shortcut is unavailable. Choose another in Settings.')
-    if (page === 'settings') render()
-  })
-  if (state.logPath) void native.watchLog(state.logPath).then(() => {
-    view.logWatching = true
-    if (canRefresh()) render()
-  }).catch(() => notify('Lumina could not reopen the saved client log.'))
+  recordEvents(entries, true)
+  if (page === 'guides' && canRefresh() && (batch.reset || entries.some(entry => entry.kind === 'zone'))) render()
 }

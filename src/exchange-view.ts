@@ -32,7 +32,8 @@ export function exchange() {
     e(new Date(row.hour * 1000).getUTCHours().toString().padStart(2, '0') + ':00') + '</small><b>' + e(amount(row.rate)) + '</b></div>').join('') + '</div>' : ''
   const options = (selected: string) => optionsFor(league).map(id => '<option value="' + e(id) + '"' + (id === selected ? ' selected' : '') + '>' + e(currencyNames[id]) + '</option>').join('')
   return title('Currency Exchange', 'Historical exchange activity from Grinding Gear Games.', action(marketBusy ? 'Loading snapshots…' : 'Refresh rates', 'market', 'refresh', true)) +
-    (marketError ? '<p class="callout error" role="alert">' + e(marketError) + '</p>' : '') +
+    (marketError || market?.warning ? '<p class="callout error" role="alert">' + e(marketError || market?.warning) + '</p>' : '') +
+    (market?.saved ? '<p class="callout">Saved snapshots · Last fetched ' + e(dateHour(market.observed_at)) + '</p>' : '') +
     (market ? '<div class="two-cols equal"><section class="panel">' + panelTitle('market', 'Converter') +
       '<label class="field" for="league">League</label><select id="league">' +
       leagues.map(name => '<option' + (name === league ? ' selected' : '') + '>' + e(name) + '</option>').join('') + '</select>' +

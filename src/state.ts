@@ -1,7 +1,7 @@
 import type { Build } from './builds'
 import type { Guide } from './guide'
 import type { MarketHistory } from './market'
-import type { Guardrails } from './upgrade'
+import { guardrailStats, type Guardrails } from './upgrade'
 
 export interface JournalEntry {
   at: number
@@ -29,17 +29,81 @@ export interface AppState {
 const storageKey = 'lumina.v1'
 const initial: AppState = { inspected: '', baseline: '', checked: [], pinned: [], shortcut: 'Ctrl+Shift+D', logPath: '', guardrails: {}, journalArchive: [] }
 
-export function readState(): AppState {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
-    if (saved && typeof saved === 'object') return { ...initial, ...saved }
-  } catch {
-    // A damaged local snapshot starts with clean defaults.
-  }
-  return { ...initial }
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-export const state = readState()
+function boundedText(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' && value.length <= max ? value : undefined
+}
+
+function timestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
+}
+
+function savedSession(value: unknown): Session | undefined {
+  const source = object(value)
+  const name = boundedText(source.name, 80)
+  if (!name || !timestamp(source.startedAt) || !Array.isArray(source.entries)) return undefined
+  const entries = source.entries.slice(-1000).flatMap<JournalEntry>(entry => {
+    const row = object(entry)
+    const text = boundedText(row.text, 280)
+    const kind = row.kind
+    return text && timestamp(row.at) && (kind === 'zone' || kind === 'level' || kind === 'death' || kind === 'map' || kind === 'note')
+      ? [{ at: row.at, kind, text }] : []
+  })
+  return { name, startedAt: source.startedAt, finishedAt: timestamp(source.finishedAt) ? source.finishedAt : undefined, entries }
+}
+
+function savedBuild(value: unknown): Build | undefined {
+  const source = object(value)
+  const name = boundedText(source.name, 80)
+  if (!name || !Array.isArray(source.goals)) return undefined
+  const ids = new Set<string>()
+  const goals = source.goals.slice(0, 1500).flatMap<Build['goals'][number]>(entry => {
+    const row = object(entry)
+    const id = boundedText(row.id, 100)
+    const label = boundedText(row.label, 240)
+    const category = row.category
+    if (!id || ids.has(id) || !label || (category !== 'Passive' && category !== 'Gem' && category !== 'Gear' && category !== 'Custom')) return []
+    ids.add(id)
+    const level = typeof row.level === 'number' && Number.isInteger(row.level) && row.level >= 0 && row.level <= 100 ? row.level : undefined
+    return [{ id, category, label, level, done: row.done === true, detail: boundedText(row.detail, 480) }]
+  })
+  return { name, goals, author: boundedText(source.author, 80), ascendancy: boundedText(source.ascendancy, 60) }
+}
+
+export function decodeState(raw: string | null): AppState {
+  let saved: Record<string, unknown> = {}
+  if (raw && raw.length <= 2 * 1024 * 1024) {
+    try { saved = object(JSON.parse(raw)) } catch { /* Use clean defaults. */ }
+  }
+  const list = (value: unknown) => Array.isArray(value) ? value.slice(0, 200).filter((item): item is string => typeof item === 'string' && item.length < 100) : []
+  const guardrails: Guardrails = {}
+  const baseline = boundedText(saved.baseline, 65536) ?? initial.baseline
+  for (const key of guardrailStats) {
+    const { current, minimum } = object(object(saved.guardrails)[key])
+    if (baseline && typeof current === 'number' && typeof minimum === 'number' &&
+      Number.isInteger(current) && Number.isInteger(minimum) && current >= -1000 && minimum >= -1000 && current <= 5000 && minimum <= 5000) {
+      guardrails[key] = { current, minimum }
+    }
+  }
+  return {
+    baseline, inspected: boundedText(saved.inspected, 65536) ?? initial.inspected,
+    shortcut: boundedText(saved.shortcut, 35) ?? initial.shortcut,
+    logPath: boundedText(saved.logPath, 32768) ?? initial.logPath,
+    checked: list(saved.checked), pinned: list(saved.pinned), guardrails,
+    build: savedBuild(saved.build), session: savedSession(saved.session),
+    journalArchive: Array.isArray(saved.journalArchive) ? saved.journalArchive.slice(0, 10).flatMap(entry => savedSession(entry) ?? []) : [],
+  }
+}
+
+export function readState(): AppState {
+  try { return decodeState(localStorage.getItem(storageKey)) } catch { return decodeState(null) }
+}
+
+export const state = typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'overlay'
+  ? decodeState(null) : readState()
 
 export function saveState() {
   localStorage.setItem(storageKey, JSON.stringify(state))

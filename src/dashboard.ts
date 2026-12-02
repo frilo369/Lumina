@@ -1,3 +1,4 @@
+import { version } from '../package.json'
 import { guides } from './guide'
 import { desktop } from './native'
 import { guideRow } from './reference-views'
@@ -21,7 +22,7 @@ export function frame(page: Page, content: string) {
     '<button class="nav-button' + (page === link.id ? ' active' : '') + '" data-nav="' + link.id + '"' + (page === link.id ? ' aria-current="page"' : '') + ' title="' + e(link.label) + '">' + icon(link.icon) + '<span>' + link.label + '</span></button>'
   return '<div class="shell"><aside class="sidebar"><a class="brand" href="#home" data-nav="home" aria-label="Lumina overview">' + logo +
     '<span>LUMINA<small>PATH OF EXILE II</small></span></a><nav class="side-nav" aria-label="Workspace">' + pages.slice(0, -1).map(navButton).join('') +
-    '</nav><div class="side-bottom">' + navButton(pages[6]) + '<div class="sidebar-footer"><span class="status-dot ' + (view.logWatching ? 'online' : '') + '"></span><span>' + status + '</span><small>v0.1.0</small></div></div></aside>' +
+    '</nav><div class="side-bottom">' + navButton(pages[6]) + '<div class="sidebar-footer"><span class="status-dot ' + (view.logWatching ? 'online' : '') + '"></span><span>' + status + '</span><small>v' + e(version) + '</small></div></div></aside>' +
     '<section class="surface"><header class="topbar"><div><span>Lumina</span>' + icon('chevron', 13) + '<strong>' + e(pages.find(link => link.id === page)?.label) +
     '</strong></div><button class="quick-search" data-action="search" aria-label="Search references">' + icon('search', 16) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
     content + '</main><footer class="shell-footer">Lumina is an independent companion and is not affiliated with Grinding Gear Games.</footer></section></div>' +
@@ -91,5 +92,5 @@ export function settings() {
     '<section class="panel mt">' + panelTitle('journal', 'Game log') + '<p class="muted">Select Path of Exile 2’s Client.txt to see supported zone, level and death events. Lumina keeps relevant events on this PC and skips existing log history when connecting.</p>' +
     '<p class="callout">' + e(state.logPath ? (view.logWatching ? 'Watching · ' : 'Saved · ') + state.logPath : 'No client log selected') + '</p>' +
     '<div class="actions controls">' + action('Select Client.txt', 'select-log', 'import', true) + (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
-    '<section class="panel mt">' + panelTitle('monitor', 'Desktop behavior') + '<p class="muted">Lumina stays in the Windows notification area after you close this window. Right-click the tray icon to quit. Use windowed or borderless mode for the in-game panel.</p></section>'
+    '<section class="panel mt">' + panelTitle('monitor', 'Desktop behavior') + '<p class="muted">Lumina stays in the Windows notification area after you close this window. Use windowed or borderless mode for the in-game panel.</p>' + (desktop ? '<div class="actions controls">' + action('Quit Lumina', 'quit', 'close') + '</div>' : '') + '</section>'
 }

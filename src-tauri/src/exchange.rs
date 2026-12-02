@@ -1,33 +1,54 @@
+use reqwest::{
+    header::{HeaderMap, RETRY_AFTER},
+    Client, StatusCode,
+};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    collections::{BTreeMap, HashMap},
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{async_runtime::Mutex, State};
+use tauri::{
+    async_runtime::{spawn_blocking, Mutex},
+    Manager, WebviewWindow,
+};
 
 const HOUR: u64 = 3600;
 const HISTORY_HOURS: u32 = 6;
+const MAX_CACHE_HOURS: usize = 12;
+const MAX_CACHE_BYTES: u64 = 1024 * 1024;
+const MAX_DIGEST_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SAFE_VOLUME: u64 = (1 << 53) - 1;
+const CURRENCIES: [&str; 7] = [
+    "CurrencyRerollRare",
+    "CurrencyModValues",
+    "CurrencyAddModToRare",
+    "CurrencyUpgradeToRare",
+    "CurrencyCorrupt",
+    "CurrencyUpgradeToMagic",
+    "CurrencyAddModToMagic",
+];
 
 #[derive(Default)]
-pub struct MarketState {
-    cache: Mutex<HashMap<u64, Digest>>,
-    recent: Mutex<Option<(u64, ExchangeHistory)>>,
+pub struct MarketState(Mutex<MarketSession>);
+
+#[derive(Default)]
+struct MarketSession {
+    cache: Option<Cache>,
+    blocked: Option<(Instant, String)>,
+    end_of_stream: Option<(u64, u64)>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
+struct Cache {
+    hours: BTreeMap<u64, Vec<Market>>,
+    fetched_at: u64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 struct Market {
-    league: String,
-    market_pair: Vec<String>,
-    volume_traded: HashMap<String, u64>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Digest {
-    markets: Vec<Market>,
-}
-
-#[derive(Clone, Serialize)]
-pub struct HourlyMarket {
     hour: u64,
     league: String,
     from: String,
@@ -36,127 +57,451 @@ pub struct HourlyMarket {
     to_volume: u64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Deserialize)]
+struct RawDigest {
+    next_change_id: u64,
+    markets: Vec<RawMarket>,
+}
+
+#[derive(Deserialize)]
+struct RawMarket {
+    league: String,
+    market_pair: Vec<String>,
+    volume_traded: HashMap<String, u64>,
+}
+
+#[derive(Serialize)]
 pub struct ExchangeHistory {
-    markets: Vec<HourlyMarket>,
+    markets: Vec<Market>,
     missing_hours: u32,
     observed_at: u64,
+    saved: bool,
+    warning: Option<String>,
 }
 
-fn short_id(id: &str) -> &str {
-    id.rsplit('/').next().unwrap_or(id)
+fn known(id: &str) -> Option<&str> {
+    let currency = id.strip_prefix("Metadata/Items/Currency/")?;
+    CURRENCIES.contains(&currency).then_some(currency)
 }
 
-#[tauri::command]
-pub async fn exchange_history(state: State<'_, MarketState>) -> Result<ExchangeHistory, String> {
+impl RawMarket {
+    fn supported(self, hour: u64) -> Option<Market> {
+        let [from, to] = self.market_pair.as_slice() else {
+            return None;
+        };
+        let (from_id, to_id) = (known(from)?, known(to)?);
+        let (from_volume, to_volume) =
+            (*self.volume_traded.get(from)?, *self.volume_traded.get(to)?);
+        if from_id == to_id
+            || self.league.trim().is_empty()
+            || self.league.len() > 100
+            || !(1..=MAX_SAFE_VOLUME).contains(&from_volume)
+            || !(1..=MAX_SAFE_VOLUME).contains(&to_volume)
+        {
+            return None;
+        }
+        Some(Market {
+            hour,
+            league: self.league,
+            from: from_id.into(),
+            to: to_id.into(),
+            from_volume,
+            to_volume,
+        })
+    }
+}
+
+impl Cache {
+    fn load(path: &Path) -> Self {
+        let Ok(file) = File::open(path) else {
+            return Self::default();
+        };
+        let Ok(cache) = serde_json::from_reader::<_, Self>(file.take(MAX_CACHE_BYTES + 1)) else {
+            return Self::default();
+        };
+        if cache.hours.len() > MAX_CACHE_HOURS
+            || cache.hours.iter().any(|(hour, rows)| {
+                hour % HOUR != 0
+                    || rows.iter().any(|row| {
+                        row.hour != *hour
+                            || row.from == row.to
+                            || !CURRENCIES.contains(&row.from.as_str())
+                            || !CURRENCIES.contains(&row.to.as_str())
+                            || !(1..=MAX_SAFE_VOLUME).contains(&row.from_volume)
+                            || !(1..=MAX_SAFE_VOLUME).contains(&row.to_volume)
+                    })
+            })
+        {
+            return Self::default();
+        }
+        cache
+    }
+
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        let Some(parent) = path.parent() else {
+            return Ok(());
+        };
+        let payload = serde_json::to_vec(self)?;
+        if payload.len() as u64 > MAX_CACHE_BYTES {
+            return Err(std::io::Error::other(
+                "Exchange cache exceeds its size limit",
+            ));
+        }
+        fs::create_dir_all(parent)?;
+        let temporary = path.with_extension("tmp");
+        let mut file = File::create(&temporary)?;
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(temporary, path)
+    }
+
+    fn insert(&mut self, hour: u64, rows: Vec<Market>, now: u64) {
+        self.hours.insert(hour, rows);
+        self.fetched_at = now;
+        while self.hours.len() > MAX_CACHE_HOURS {
+            self.hours.pop_first();
+        }
+    }
+
+    fn history(
+        &self,
+        boundary: u64,
+        saved: bool,
+        warning: Option<String>,
+    ) -> Option<ExchangeHistory> {
+        let start = boundary.saturating_sub(HOUR * u64::from(HISTORY_HOURS));
+        let current = self.hours.range(start..boundary);
+        let count = current.clone().count();
+        let mut markets: Vec<_> = current.flat_map(|(_, rows)| rows.iter().cloned()).collect();
+        let saved = if markets.is_empty() {
+            markets.extend(
+                self.hours
+                    .range(..boundary)
+                    .rev()
+                    .take(HISTORY_HOURS as usize)
+                    .flat_map(|(_, rows)| rows.iter().cloned()),
+            );
+            true
+        } else {
+            saved
+        };
+        (!markets.is_empty()).then_some(ExchangeHistory {
+            markets,
+            missing_hours: HISTORY_HOURS - count as u32,
+            observed_at: self.fetched_at,
+            saved,
+            warning,
+        })
+    }
+}
+
+fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
+    let raw = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    raw.parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
+        .or_else(|| {
+            let deadline = httpdate::parse_http_date(raw).ok()?;
+            Some(deadline.duration_since(now).unwrap_or(Duration::ZERO))
+        })
+}
+
+fn rate_delay(headers: &HeaderMap) -> Option<Duration> {
+    let names = headers.get("x-rate-limit-rules")?.to_str().ok()?;
+    let mut duration = 0;
+    for name in names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        let Some(rules) = headers
+            .get(format!("x-rate-limit-{name}"))
+            .and_then(|value| value.to_str().ok())
+        else {
+            continue;
+        };
+        let Some(states) = headers
+            .get(format!("x-rate-limit-{name}-state"))
+            .and_then(|value| value.to_str().ok())
+        else {
+            continue;
+        };
+        for rule in rules.split(',').filter_map(rate_values) {
+            for state in states.split(',').filter_map(rate_values) {
+                if rule[1] == state[1] {
+                    duration = duration.max(state[2]);
+                    if state[0] >= rule[0] {
+                        duration = duration.max(rule[1]);
+                    }
+                }
+            }
+        }
+    }
+    (duration > 0).then(|| Duration::from_secs(duration))
+}
+
+fn rate_values(input: &str) -> Option<[u64; 3]> {
+    let mut parts = input.trim().split(':');
+    let values = [
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ];
+    parts.next().is_none().then_some(values)
+}
+
+fn block(session: &mut MarketSession, duration: Duration, message: &str) {
+    // Guard Instant arithmetic against malformed provider headers.
+    let until = Instant::now()
+        .checked_add(duration.max(Duration::from_secs(1)))
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(HOUR));
+    session.blocked = Some((until, message.into()));
+}
+
+async fn digest(mut response: reqwest::Response) -> Result<RawDigest, String> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_DIGEST_BYTES as u64)
+    {
+        return Err("GGG’s exchange snapshot exceeds Lumina’s size limit.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "The exchange snapshot download was interrupted.")?
+    {
+        if bytes.len() + chunk.len() > MAX_DIGEST_BYTES {
+            return Err("GGG’s exchange snapshot exceeds Lumina’s size limit.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    spawn_blocking(move || {
+        serde_json::from_slice(&bytes)
+            .map_err(|_| "GGG returned an invalid exchange snapshot.".into())
+    })
+    .await
+    .map_err(|_| "Exchange processing was interrupted.")?
+}
+
+async fn setup_cache(window: &WebviewWindow) -> Result<(PathBuf, u64), String> {
+    if window.label() != "main" {
+        return Err("Open Exchange from the dashboard.".into());
+    }
+    let path = window
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "The application data folder is unavailable.")?
+        .join("exchange-v1.json");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Windows clock is invalid.")?
         .as_secs();
-    let mut recent = state.recent.lock().await;
-    if let Some((at, result)) = recent.as_ref() {
-        if now.saturating_sub(*at) < 60 {
-            return Ok(result.clone());
-        }
-    }
-    let latest = now / HOUR * HOUR;
-    let client = reqwest::Client::builder()
-        .user_agent(concat!(
-            "Lumina/",
-            env!("CARGO_PKG_VERSION"),
-            " (contact: https://github.com/frilo369)"
-        ))
-        .timeout(Duration::from_secs(6))
-        .build()
-        .map_err(|_| "Could not initialize the exchange connection.")?;
-    let mut cache = state.cache.lock().await;
-    cache.retain(|hour, _| *hour >= latest.saturating_sub(24 * HOUR));
-    let mut markets = Vec::new();
-    let mut missing_hours = 0;
-    for offset in 1..=HISTORY_HOURS {
-        let hour = latest.saturating_sub(u64::from(offset) * HOUR);
-        let digest = if let Some(digest) = cache.get(&hour) {
-            digest
-        } else {
-            let response = match client
-                .get(format!(
-                    "https://web.poecdn.com/api/currency-exchange/poe2/{hour}"
-                ))
-                .send()
+    Ok((path, now))
+}
+
+async fn load_once(session: &mut MarketSession, path: &Path) {
+    if session.cache.is_none() {
+        let path = path.to_owned();
+        session.cache = Some(
+            spawn_blocking(move || Cache::load(&path))
                 .await
+                .unwrap_or_default(),
+        );
+    }
+}
+
+#[tauri::command]
+pub async fn cached_exchange(window: WebviewWindow) -> Result<Option<ExchangeHistory>, String> {
+    let (path, now) = setup_cache(&window).await?;
+    let state = window.state::<MarketState>();
+    let mut session = state.0.lock().await;
+    load_once(&mut session, &path).await;
+    Ok(session
+        .cache
+        .as_ref()
+        .and_then(|cache| cache.history(now / HOUR * HOUR, true, None)))
+}
+
+#[tauri::command]
+pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, String> {
+    let (path, now) = setup_cache(&window).await?;
+    let boundary = now / HOUR * HOUR;
+    let state = window.state::<MarketState>();
+    let mut session = state.0.lock().await;
+    load_once(&mut session, &path).await;
+    let pending = (1..=HISTORY_HOURS)
+        .map(|offset| boundary.saturating_sub(HOUR * u64::from(offset)))
+        .filter(|hour| *hour != 0 && !session.cache.as_ref().unwrap().hours.contains_key(hour))
+        .collect::<Vec<_>>();
+    let mut warning = session
+        .blocked
+        .as_ref()
+        .filter(|(until, _)| *until > Instant::now())
+        .map(|(_, message)| message.clone());
+    let mut changed = false;
+    if warning.is_none() && !pending.is_empty() {
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(3))
+            .user_agent(concat!(
+                "Lumina/",
+                env!("CARGO_PKG_VERSION"),
+                " (contact: https://github.com/frilo369)"
+            ))
+            .build()
+            .map_err(|_| "Could not initialize the exchange connection.")?;
+        let deadline = Instant::now() + Duration::from_secs(18);
+        for hour in pending {
+            if session
+                .end_of_stream
+                .is_some_and(|(seen_boundary, end)| seen_boundary == boundary && hour >= end)
             {
-                Ok(response) if response.status().is_success() => response,
-                _ => {
-                    missing_hours += 1;
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                warning = Some("Exchange refresh timed out. Remaining hours can be fetched on the next refresh.".into());
+                break;
+            }
+            let url = format!("https://web.poecdn.com/api/currency-exchange/poe2/{hour}");
+            let response = client
+                .get(url)
+                .timeout(remaining.min(Duration::from_secs(8)))
+                .send()
+                .await;
+            let response = match response {
+                Ok(value) => value,
+                Err(_) => {
+                    let message = "GGG’s exchange feed could not be reached. Retry in a minute.";
+                    warning = Some(message.into());
+                    block(&mut session, Duration::from_secs(60), message);
                     break;
                 }
             };
-            let Ok(digest) = response.json::<Digest>().await else {
-                missing_hours += 1;
-                continue;
-            };
-            if digest.markets.is_empty() {
-                missing_hours += 1;
-                continue;
+            let header_delay = rate_delay(response.headers());
+            let retry = retry_after(response.headers(), SystemTime::now());
+            if !response.status().is_success() {
+                let message = if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                    "GGG is limiting exchange requests. Lumina will wait before retrying."
+                } else {
+                    "GGG’s exchange feed is temporarily unavailable."
+                };
+                warning = Some(message.into());
+                block(
+                    &mut session,
+                    retry
+                        .into_iter()
+                        .chain(header_delay)
+                        .max()
+                        .unwrap_or(Duration::from_secs(60)),
+                    message,
+                );
+                break;
             }
-            cache.insert(hour, digest);
-            &cache[&hour]
-        };
-        markets.extend(digest.markets.iter().filter_map(|market| {
-            let [from, to] = market.market_pair.as_slice() else {
-                return None;
-            };
-            let (from, to) = (from.as_str(), to.as_str());
-            let (from_volume, to_volume) = (
-                *market.volume_traded.get(from)?,
-                *market.volume_traded.get(to)?,
+
+            match digest(response).await {
+                Ok(data) if data.next_change_id == hour && data.markets.is_empty() => {
+                    session.end_of_stream = Some((boundary, hour));
+                }
+                Ok(data) if data.next_change_id == hour + HOUR => {
+                    let mut rows: Vec<_> = data
+                        .markets
+                        .into_iter()
+                        .filter_map(|row| row.supported(hour))
+                        .collect();
+                    rows.sort_unstable_by(|left, right| {
+                        (&left.league, &left.from, &left.to).cmp(&(
+                            &right.league,
+                            &right.from,
+                            &right.to,
+                        ))
+                    });
+                    rows.dedup_by(|left, right| {
+                        left.league == right.league
+                            && left.from == right.from
+                            && left.to == right.to
+                    });
+                    session.cache.as_mut().unwrap().insert(hour, rows, now);
+                    changed = true;
+                }
+                result => {
+                    let message = result
+                        .err()
+                        .unwrap_or_else(|| "GGG returned an unexpected exchange hour.".into());
+                    block(&mut session, Duration::from_secs(60), &message);
+                    warning = Some(message);
+                    break;
+                }
+            }
+            if let Some(delay) = header_delay {
+                let message =
+                    "GGG’s exchange rate limit was reached. Lumina will wait before retrying.";
+                block(&mut session, delay, message);
+                warning = Some(message.into());
+                break;
+            }
+        }
+    }
+    let cache = session.cache.as_ref().unwrap();
+    if changed {
+        // Snapshot data is small after filtering. A failed write leaves the previous file intact.
+        if cache.write(&path).is_err() && warning.is_none() {
+            warning = Some(
+                "Exchange results are in memory. Windows could not save them for offline use."
+                    .into(),
             );
-            if from_volume == 0 || to_volume == 0 {
-                return None;
-            }
-            if ![from, to]
-                .iter()
-                .all(|id| id.starts_with("Metadata/Items/Currency/"))
-            {
-                return None;
-            }
-            if ![from, to].iter().any(|id| {
-                matches!(
-                    short_id(id),
-                    "CurrencyRerollRare"
-                        | "CurrencyModValues"
-                        | "CurrencyAddModToRare"
-                        | "CurrencyUpgradeToRare"
-                        | "CurrencyCorrupt"
-                        | "CurrencyUpgradeToMagic"
-                        | "CurrencyAddModToMagic"
-                )
-            }) {
-                return None;
-            }
-            Some(HourlyMarket {
-                hour,
-                league: market.league.clone(),
-                from: short_id(from).into(),
-                to: short_id(to).into(),
-                from_volume,
-                to_volume,
+        }
+    }
+    cache
+        .history(boundary, false, warning.clone())
+        .ok_or_else(|| {
+            warning.unwrap_or_else(|| {
+                "No completed exchange snapshots are available for these currencies.".into()
             })
-        }));
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn honors_retry_after_and_exhausted_ggg_windows() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "120".parse().unwrap());
+        assert_eq!(
+            retry_after(&headers, UNIX_EPOCH),
+            Some(Duration::from_secs(120))
+        );
+        headers.insert("x-rate-limit-rules", "ip, client".parse().unwrap());
+        headers.insert("x-rate-limit-ip", "6:15:45,10:60:90".parse().unwrap());
+        headers.insert("x-rate-limit-ip-state", "6:15:0,8:60:82".parse().unwrap());
+        assert_eq!(rate_delay(&headers), Some(Duration::from_secs(82)));
     }
-    if markets.is_empty() {
-        return Err("No completed exchange snapshots were available. Try again later.".into());
+
+    #[test]
+    fn shows_saved_older_data_without_marking_recent_hours_complete() {
+        let mut cache = Cache::default();
+        cache.insert(
+            HOUR,
+            vec![Market {
+                hour: HOUR,
+                league: "Standard".into(),
+                from: CURRENCIES[0].into(),
+                to: CURRENCIES[1].into(),
+                from_volume: 8,
+                to_volume: 1,
+            }],
+            2 * HOUR,
+        );
+        let history = cache
+            .history(20 * HOUR, false, Some("offline".into()))
+            .unwrap();
+        assert!(history.saved);
+        assert_eq!(history.missing_hours, 6);
+        assert_eq!(history.markets[0].hour, HOUR);
+        assert_eq!(history.warning.as_deref(), Some("offline"));
     }
-    let hours_available = markets
-        .iter()
-        .map(|market| market.hour)
-        .collect::<std::collections::HashSet<_>>()
-        .len();
-    let result = ExchangeHistory {
-        markets,
-        missing_hours: (HISTORY_HOURS - hours_available as u32).max(missing_hours),
-        observed_at: now,
-    };
-    *recent = Some((now, result.clone()));
-    Ok(result)
 }

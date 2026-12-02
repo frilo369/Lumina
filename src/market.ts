@@ -10,6 +10,8 @@ export interface MarketHistory {
   markets: MarketRow[]
   missing_hours: number
   observed_at: number
+  saved: boolean
+  warning: string | null
 }
 export const currencyNames: Record<string, string> = {
   CurrencyModValues: 'Divine Orb',
@@ -29,6 +31,6 @@ export function pairHistory(markets: MarketRow[], league: string, from: string, 
     if (!forward && !reverse) return []
     const spent = forward ? row.from_volume : row.to_volume
     const received = forward ? row.to_volume : row.from_volume
-    return spent > 0 && received > 0 ? [{ hour: row.hour, spent, received, rate: received / spent }] : []
+    return Number.isSafeInteger(spent) && Number.isSafeInteger(received) && spent > 0 && received > 0 ? [{ hour: row.hour, spent, received, rate: received / spent }] : []
   }).sort((a, b) => a.hour - b.hour)
 }

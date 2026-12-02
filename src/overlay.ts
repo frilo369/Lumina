@@ -11,8 +11,7 @@ const tabs = [
   { id: 'build', label: 'Build', glyph: 'build' },
 ] as const
 
-export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null) {
-  const saved = readState()
+export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState()) {
   const current = zone ? guides.find(guide => guide.zone.toLowerCase() === zone.toLowerCase()) : undefined
   const pinned = guides.filter(guide => saved.pinned.includes(guide.id) && guide !== current)
   const active = saved.build?.goals.filter(goal => !goal.done).slice(0, 4) ?? []
@@ -23,7 +22,7 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
     '<article class="panel peek"><h2>' + e(saved.build?.name) + '</h2>' + active.map(goal => '<div class="peek-row">' + icon('build', 15) +
       '<div><b>' + e(goal.label) + '</b><small>' + e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + '</small></div></div>').join('') + '</article>' :
     empty('build', saved.build ? 'All checkpoints complete' : 'No build checkpoints', 'Open Build Planner to add a checkpoint or import a build.')
-  const inspection = tab === 'item' ? itemInspection(text) : undefined
+  const inspection = tab === 'item' ? itemInspection(text, saved) : undefined
   const content = tab === 'field' ? field() : tab === 'build' ? build() : inspection?.body ?? ''
   const footer = tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
     tab === 'build' ? action('Open Build Planner', 'overlay-page:builds', 'arrow', true) :

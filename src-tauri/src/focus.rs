@@ -1,45 +1,47 @@
-use std::{
-    ptr::null_mut,
-    sync::{
-        atomic::{AtomicIsize, Ordering},
-        OnceLock,
-    },
-};
-use tauri::{AppHandle, Manager};
+use std::{ptr::null_mut, sync::Mutex};
+use tauri::AppHandle;
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::{
-        Accessibility::{SetWinEventHook, HWINEVENTHOOK},
-        WindowsAndMessaging::{
-            GetForegroundWindow, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
-        },
+        Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
+        WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT},
     },
 };
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
-static OWNER: AtomicIsize = AtomicIsize::new(0);
+static FOREGROUND: Mutex<Option<(isize, AppHandle)>> = Mutex::new(None);
 
-pub fn own_overlay(window: isize) {
-    OWNER.store(window, Ordering::Relaxed);
-}
-
-pub fn watch_foreground(app: &AppHandle) {
-    let _ = APP.set(app.clone());
-    // Out-of-context notifications arrive on the app's own event thread.
-    unsafe {
+pub fn start(app: &AppHandle) -> Result<(), &'static str> {
+    // Windows posts out-of-context events to this thread. No code runs in the game.
+    let hook = unsafe {
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
             null_mut(),
-            Some(on_foreground),
+            Some(changed),
             0,
             0,
             WINEVENT_OUTOFCONTEXT,
-        );
+        )
+    };
+    if hook.is_null() {
+        return Err("Windows foreground notifications are unavailable.");
+    }
+    *FOREGROUND
+        .lock()
+        .map_err(|_| "Windows foreground notifications are unavailable.")? =
+        Some((hook as isize, app.clone()));
+    Ok(())
+}
+
+pub fn stop() {
+    if let Some((hook, _)) = FOREGROUND.lock().ok().and_then(|mut state| state.take()) {
+        unsafe {
+            UnhookWinEvent(hook as HWINEVENTHOOK);
+        }
     }
 }
 
-unsafe extern "system" fn on_foreground(
+unsafe extern "system" fn changed(
     _hook: HWINEVENTHOOK,
     _event: u32,
     _window: HWND,
@@ -48,12 +50,11 @@ unsafe extern "system" fn on_foreground(
     _thread: u32,
     _time: u32,
 ) {
-    let owner = OWNER.load(Ordering::Relaxed);
-    if owner == 0 || GetForegroundWindow() as isize == owner {
-        return;
-    }
-    own_overlay(0);
-    if let Some(overlay) = APP.get().and_then(|app| app.get_webview_window("overlay")) {
-        let _ = overlay.hide();
+    let app = FOREGROUND
+        .lock()
+        .ok()
+        .and_then(|state| state.as_ref().map(|(_, app)| app.clone()));
+    if let Some(app) = app {
+        crate::overlay::foreground_changed(&app);
     }
 }

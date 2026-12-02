@@ -1,4 +1,4 @@
-import { itemDifference, type Item } from './items'
+import { comparisonProblem, type Item } from './items'
 
 export const guardrailStats = [
   'Fire Resistance', 'Cold Resistance', 'Lightning Resistance', 'Chaos Resistance',
@@ -8,14 +8,32 @@ export const guardrailStats = [
 export type GuardrailStat = typeof guardrailStats[number]
 export type Guardrails = Partial<Record<GuardrailStat, { current: number; minimum: number }>>
 
+interface UpgradeCheck {
+  key: GuardrailStat
+  unit: string
+  from: number
+  target: number
+  after?: number
+  gap?: number
+  equipGap?: number
+}
+
 export function checkUpgrade(candidate: Item, equipped: Item, guardrails: Guardrails) {
-  if (candidate.itemClass !== equipped.itemClass) return []
-  const diff = new Map(itemDifference(candidate, equipped).map(row => [row.key, row.delta]))
-  return guardrailStats.flatMap(key => {
+  if (comparisonProblem(candidate, equipped)) return []
+  return guardrailStats.flatMap<UpgradeCheck>(key => {
     const guardrail = guardrails[key]
     if (!guardrail) return []
-    const target = Math.max(guardrail.minimum, candidate.requirements[key] ?? -Infinity)
-    const after = guardrail.current + (diff.get(key) ?? 0)
-    return [{ key, from: guardrail.current, after, target, gap: Math.max(target - after, 0), unit: key.endsWith('Resistance') ? '%' : '' }]
+    const unit = key.endsWith('Resistance') ? '%' : ''
+    if (candidate.uncertainStats.has(key) || equipped.uncertainStats.has(key)) {
+      return [{ key, unit, from: guardrail.current, target: guardrail.minimum, after: undefined, gap: undefined, equipGap: undefined }]
+    }
+    const beforeEquip = guardrail.current - (equipped.stats[key] ?? 0)
+    const after = beforeEquip + (candidate.stats[key] ?? 0)
+    const required = candidate.requirements[key]
+    return [{
+      key, unit, from: guardrail.current, after, target: guardrail.minimum,
+      gap: Math.max(guardrail.minimum - after, 0),
+      equipGap: required === undefined ? 0 : Math.max(required - beforeEquip, 0),
+    }]
   })
 }

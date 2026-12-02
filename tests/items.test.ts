@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRENT } from '../src/items'
+import { comparisonProblem, itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRENT, tradeCriteria } from '../src/items'
 import { parseBuild } from '../src/builds'
 import { pairHistory } from '../src/market'
 import { checkUpgrade } from '../src/upgrade'
+import { decodeState } from '../src/state'
 
 test('item copy preserves requirements and sums all elemental modifiers', () => {
   const item = parseItem(SAMPLE_ITEM.replaceAll('\n', '\r\n'))
@@ -45,4 +46,73 @@ test('checks uncapped totals after a swap and reports a shortfall', () => {
   assert.equal(rows[0].gap, 7)
   assert.equal(rows[1].after, 26)
   assert.equal(rows[1].gap, 0)
+})
+
+
+test('parses copied inline requirements, advanced rolls and combined modifiers', () => {
+  const original = [
+    'Item Class: Gloves', 'Rarity: Rare', 'Ash Grasp', 'Suede Bracers', '--------',
+    'Armour: 42 (augmented)', 'Requires: Level 65, 60 (augmented) Str, 45 Dex', '--------',
+    '{ Suffix Modifier "Heatbound" (Tier: 2) }', '+14(12-15)% to Fire and Cold Resistances',
+    '+9 to Strength and Intelligence', '+7% to Cold Resistance (rune)', '-8% to Chaos Resistance',
+  ].join('\r\n')
+  const item = parseItem('\uFEFF' + original)
+  assert.deepEqual(item.requirements, { Level: 65, Strength: 60, Dexterity: 45 })
+  assert.equal(item.stats['Cold Resistance'], 21)
+  assert.equal(item.stats['Fire Resistance'], 14)
+  assert.equal(item.stats['Chaos Resistance'], -8)
+  assert.equal(item.stats.Intelligence, 9)
+  assert.equal(item.stats.Armour, 42)
+  assert.throws(() => parseItem(original + '\r\n--------\r\n' + original), /one item/)
+})
+
+test('omits unverified magic base names and refuses partial DPS for invalid ranges', () => {
+  const item = parseItem('Item Class: Crossbows\nRarity: Magic\nPrimal Siege Crossbow\n--------\nPhysical Damage: 20-40\nElemental Damage: Unknown\nAttacks per Second: 1.25')
+  assert.equal(item.base, undefined)
+  assert.equal(item.weaponDps, undefined)
+  assert.doesNotMatch(tradeCriteria(item), /Base:/)
+  const corrected = parseItem(item.raw.replace('Unknown', '1,000-1,400 Fire, 10-20 Cold'))
+  assert.equal(corrected.weaponDps, 1556.25)
+})
+
+test('withholds unconditional comparisons for unidentified items and for different slots', () => {
+  const boots = parseItem(SAMPLE_ITEM)
+  const gloves = parseItem(SAMPLE_CURRENT.replace('Item Class: Boots', 'Item Class: Gloves'))
+  const unknown = parseItem(SAMPLE_CURRENT + '\n--------\nUnidentified')
+  assert.match(comparisonProblem(boots, gloves) ?? '', /same item class/)
+  assert.match(comparisonProblem(boots, unknown) ?? '', /Identify/)
+  assert.deepEqual(itemDifference(boots, gloves), [])
+  assert.deepEqual(itemDifference(boots, unknown), [])
+})
+
+test('candidate attributes cannot satisfy its own equip requirement', () => {
+  const old = parseItem(SAMPLE_CURRENT.replace('+9 to Dexterity', '+20 to Strength'))
+  const candidate = parseItem(SAMPLE_ITEM.replace('Dex: 19', 'Str: 24').replace('+12 to Strength', '+45 to Strength'))
+  const [result] = checkUpgrade(candidate, old, { Strength: { current: 40, minimum: 50 } })
+  assert.equal(result.after, 65)
+  assert.equal(result.gap, 0)
+  assert.equal(result.equipGap, 4)
+})
+
+test('unknown or conditional modifiers suppress definitive threshold claims', () => {
+  const candidate = parseItem(SAMPLE_ITEM + '\n+12% to Cold Resistance while at Full Life')
+  assert.ok(candidate.uncertainStats.has('Cold Resistance'))
+  const [result] = checkUpgrade(candidate, parseItem(SAMPLE_CURRENT), { 'Cold Resistance': { current: 78, minimum: 75 } })
+  assert.equal(result.after, undefined)
+  assert.equal(result.gap, undefined)
+})
+
+test('repairs individual malformed saved fields without dropping compatible local data', () => {
+  const state = decodeState(JSON.stringify({
+    baseline: SAMPLE_CURRENT, inspected: 42, pinned: ['clearfell', false], shortcut: '',
+    journalArchive: null, guardrails: { Dexterity: { current: 16, minimum: 12 } },
+    session: { name: 'Practice', startedAt: 7, entries: [{ at: 8, text: 'Map', kind: 'map' }, { at: -1, kind: 'note', text: 'Broken' }] },
+  }))
+  assert.equal(state.inspected, '')
+  assert.equal(state.baseline, SAMPLE_CURRENT)
+  assert.deepEqual(state.pinned, ['clearfell'])
+  assert.equal(state.shortcut, '')
+  assert.equal(state.session?.entries.length, 1)
+  assert.deepEqual(state.guardrails.Dexterity, { current: 16, minimum: 12 })
+  assert.deepEqual(decodeState('{broken').pinned, [])
 })
