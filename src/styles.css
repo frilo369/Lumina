@@ -230,7 +230,10 @@ dialog::backdrop { background: #080706c7; }
 .overlay-tabs { display: flex; align-items: center; gap: 5px; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--edge); background: var(--surface); }
 .overlay-tabs button { display: inline-flex; align-items: center; gap: 5px; }
 .overlay-scroll { min-width: 0; padding: var(--space-3); overflow: auto; }
-.overlay-panel > footer { display: flex; justify-content: flex-end; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--bronze-subtle); background: var(--raised); }
+.overlay-panel > footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--bronze-subtle); background: var(--raised); }
+.overlay-price-note { margin: 0 0 var(--space-2); }
+.overlay-links { margin-top: var(--space-2); }
+[data-action="item-price"][aria-disabled="true"] { opacity: .65; cursor: wait; }
 .overlay-panel .item-title { padding: var(--space-3); }
 .overlay-comparison { margin-top: var(--space-2); }
 .peek { margin-bottom: var(--space-2); padding: var(--space-3); }

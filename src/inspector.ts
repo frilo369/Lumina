@@ -53,6 +53,10 @@ function act(name: string) {
     comparisonSlot = switchOverlayBaseline(root, inspection?.text ?? null, saved, target) ?? comparisonSlot
     return
   }
+  if (action === 'reference') {
+    const url = decodeURIComponent(target)
+    return desktop ? Promise.resolve(native.reference(url)).then(() => native.dismiss()) : native.reference(url)
+  }
   switch (name) {
     case 'overlay-tab:item': case 'overlay-tab:field': case 'overlay-tab:build':
       tab = target as OverlayTab

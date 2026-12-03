@@ -1,20 +1,26 @@
 import { guides, guidesForZone, type Guide } from './guide'
 import { activeCampaign, readState } from './state'
-import { icon, logo, eyebrow, action, empty, e, safeItem } from './ui'
+import { icon, logo, eyebrow, action, empty, e, safeItem, referenceAction } from './ui'
 import { itemInspection, overlayComparison } from './item-card'
-import { catalogLine, quoteLine } from './item-insight-lines'
+import { catalogLine, marketMessage, quoteLine } from './item-insight-lines'
 import { isBaselineSlot, type BaselineSlot } from './gear'
-import type { CatalogResult, ItemEstimate } from './intelligence'
+import type { ItemInsight } from './intelligence'
+import { ninjaReference, poe2dbItemReference } from './references'
 
 export type OverlayTab = 'item' | 'field' | 'build'
-export type OverlayInsight = { catalog?: CatalogResult; estimate?: ItemEstimate & { quantity: number } }
+export type OverlayInsight = ItemInsight
 
 export function overlayPrice(insight?: OverlayInsight) {
-  return insight?.estimate ? '<div class="overlay-comparison">' + quoteLine(insight.estimate) + '</div>' : ''
+  const market = insight?.market
+  if (market?.estimate) return '<div class="overlay-comparison">' + quoteLine(market.estimate) + '</div>'
+  return market?.category && ['uncached', 'no-match', 'missing-level', 'unavailable'].includes(market.status)
+    ? '<p class="fine overlay-price-note">' + e(marketMessage(market)) + '</p>' : ''
 }
 
 export function overlayCatalog(insight?: OverlayInsight) {
-  return catalogLine(insight?.catalog)
+  const market = insight?.market
+  const link = market?.category ? ninjaReference(market.league, market.category, market.estimate?.quote) : undefined
+  return catalogLine(insight?.catalog) + (link ? '<div class="actions overlay-links">' + referenceAction(link.label, link.url) + '</div>' : '')
 }
 
 export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string) {
@@ -54,7 +60,8 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
     '<div id="overlay-catalog">' + overlayCatalog(insight) + '</div>'
   const footer = tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
     tab === 'build' ? action('Open Build Planner', 'overlay-page:builds', 'arrow', true) :
-    inspection?.valid ? action('Open Workbench', 'overlay-workbench', 'arrow', true) : action('Dismiss', 'close-overlay', 'close')
+    inspection?.item ? referenceAction('PoE2DB', poe2dbItemReference(inspection.item, insight?.catalog)) +
+      action('Open Workbench', 'overlay-workbench', 'arrow', true) : action('Dismiss', 'close-overlay', 'close')
   return '<div class="overlay-panel"><header>' + logo + '<div class="overlay-brand"><strong>Lumina</strong><small>Inspector</small></div><button class="icon-button" aria-label="Close inspector" data-action="close-overlay">' +
     icon('close') + '</button></header><div class="overlay-tabs" role="group" aria-label="Overlay panels">' + tabs.map(link => '<button class="chip' + (tab === link.id ? ' active' : '') +
     '" data-action="overlay-tab:' + link.id + '" aria-pressed="' + (tab === link.id) + '">' + icon(link.glyph, 14) + e(link.label) + '</button>').join('') +

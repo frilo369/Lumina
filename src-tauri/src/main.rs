@@ -171,11 +171,15 @@ async fn read_build(window: WebviewWindow, path: String) -> Result<String, Strin
 fn open_reference(app: AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid reference link.")?;
+    let supported = match parsed.host_str() {
+        Some("www.pathofexile.com" | "pathofexile2.com" | "www.poe2wiki.net" | "poe2db.tw") => true,
+        Some("poe.ninja") => {
+            parsed.path() == "/poe2/economy" || parsed.path().starts_with("/poe2/economy/")
+        }
+        _ => false,
+    };
     if parsed.scheme() != "https"
-        || !matches!(
-            parsed.host_str(),
-            Some("www.pathofexile.com" | "pathofexile2.com" | "www.poe2wiki.net" | "poe2db.tw")
-        )
+        || !supported
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.port().is_some()

@@ -2,10 +2,11 @@ use reqwest::{header, Client, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex as SyncMutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
@@ -14,6 +15,7 @@ use tauri::{
 };
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_MEMO_FILE: u64 = 512 * 1024;
 const CATEGORIES: &[&str] = &[
     "Currency",
     "Fragments",
@@ -41,7 +43,16 @@ const CATEGORIES: &[&str] = &[
 ];
 
 #[derive(Default)]
-pub struct MarketProvider(Mutex<Session>);
+pub struct MarketProvider {
+    session: Mutex<Session>,
+    named: Arc<SyncMutex<VecDeque<MemoizedSnapshot>>>,
+}
+
+struct MemoizedSnapshot {
+    path: PathBuf,
+    file: (u64, SystemTime),
+    row: Arc<Saved>,
+}
 
 #[derive(Default)]
 struct Session {
@@ -74,6 +85,8 @@ pub struct Snapshot {
 pub struct Quote {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    details_id: Option<String>,
     base: Option<String>,
     corrupted: Option<bool>,
     variant: Option<String>,
@@ -105,6 +118,8 @@ struct RawCore {
 struct ItemName {
     id: String,
     name: String,
+    #[serde(rename = "detailsId")]
+    details_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -189,18 +204,23 @@ fn normalize(
         return Err("The economy response has an unsupported format.".into());
     }
     let stash = category.starts_with("Unique") || category == "PrecursorTablets";
-    let names = data
+    let items = data
         .core
         .items
         .iter()
         .chain(&data.items)
-        .map(|item| (item.id.as_str(), item.name.as_str()))
+        .map(|item| (item.id.as_str(), item))
         .collect::<HashMap<_, _>>();
     let primary = data.core.primary;
-    let primary_name = names
+    let primary_name = items
         .get(primary.as_str())
-        .copied()
-        .unwrap_or(&primary)
+        .map(|item| item.name.as_str())
+        .unwrap_or_else(|| match primary.as_str() {
+            "divine" => "Divine Orb",
+            "exalted" => "Exalted Orb",
+            "chaos" => "Chaos Orb",
+            _ => &primary,
+        })
         .to_owned();
     let mut quotes = Vec::new();
     let mut ids = HashSet::new();
@@ -216,7 +236,7 @@ fn normalize(
         };
         let name = raw
             .name
-            .or_else(|| names.get(id.as_str()).map(|name| (*name).to_owned()));
+            .or_else(|| items.get(id.as_str()).map(|item| item.name.clone()));
         let Some(name) = name.filter(|name| !name.trim().is_empty() && name.len() <= 200) else {
             continue;
         };
@@ -228,6 +248,16 @@ fn normalize(
         {
             continue;
         }
+        let details_id = raw
+            .details_id
+            .as_ref()
+            .or_else(|| {
+                items
+                    .get(id.as_str())
+                    .and_then(|item| item.details_id.as_ref())
+            })
+            .filter(|id| id.len() <= 160)
+            .cloned();
         let id = if stash {
             format!(
                 "{}:{}",
@@ -240,6 +270,7 @@ fn normalize(
         quotes.push(Quote {
             id,
             name,
+            details_id,
             base: raw.base_type,
             variant: raw.variant,
             corrupted: raw.corrupted,
@@ -253,9 +284,9 @@ fn normalize(
                 .map(|trend| trend.data.into_iter().take(60).collect())
                 .unwrap_or_default(),
             trend_pair: raw.max_volume_currency.map(|id| {
-                names
+                items
                     .get(id.as_str())
-                    .map(|name| (*name).to_owned())
+                    .map(|item| item.name.clone())
                     .unwrap_or(id)
             }),
         });
@@ -265,11 +296,12 @@ fn normalize(
     }
     if !stash {
         for (id, units) in data.core.rates.into_iter().chain([(primary.clone(), 1.0)]) {
-            if let Some(name) = names.get(id.as_str()) {
+            if let Some(item) = items.get(id.as_str()) {
                 if units.is_finite() && units > 0.0 && !quotes.iter().any(|q| q.id == id) {
                     quotes.push(Quote {
                         id,
-                        name: (*name).to_owned(),
+                        name: item.name.clone(),
+                        details_id: item.details_id.clone(),
                         base: None,
                         corrupted: None,
                         variant: None,
@@ -334,6 +366,40 @@ async fn load<T: DeserializeOwned + Send + 'static>(path: PathBuf) -> Option<T> 
     .flatten()
 }
 
+fn load_named(cache: &SyncMutex<VecDeque<MemoizedSnapshot>>, path: &Path) -> Option<Arc<Saved>> {
+    let file = fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    let len = metadata.len();
+    if len > MAX_BODY as u64 {
+        return None;
+    }
+    let stamp = metadata.modified().ok().map(|modified| (len, modified));
+    if let (Some(stamp), Ok(mut entries)) = (stamp, cache.lock()) {
+        if let Some(index) = entries
+            .iter()
+            .position(|row| row.path == path && row.file == stamp)
+        {
+            let entry = entries.remove(index)?;
+            let row = entry.row.clone();
+            entries.push_back(entry);
+            return Some(row);
+        }
+    }
+    let row = Arc::new(serde_json::from_reader(file.take(MAX_BODY as u64 + 1)).ok()?);
+    if let (Some(stamp), Ok(mut entries)) = (stamp.filter(|_| len <= MAX_MEMO_FILE), cache.lock()) {
+        entries.retain(|entry| entry.path != path);
+        if entries.len() >= 3 {
+            entries.pop_front();
+        }
+        entries.push_back(MemoizedSnapshot {
+            path: path.to_owned(),
+            file: stamp,
+            row: Arc::clone(&row),
+        });
+    }
+    Some(row)
+}
+
 async fn saved_snapshot(
     path: &Path,
     legacy: PathBuf,
@@ -351,12 +417,47 @@ async fn saved_snapshot(
         .then_some(row)
 }
 
-fn snapshot_fallback(old: Option<Saved>, warning: String) -> Result<Option<Snapshot>, String> {
+fn snapshot_fallback(
+    old: Option<Saved>,
+    warning: String,
+    name: Option<&str>,
+) -> Result<Option<Snapshot>, String> {
     old.map(|mut row| {
         row.snapshot.warning = Some(warning.clone());
-        Some(row.snapshot)
+        Some(row.snapshot.select(name))
     })
     .ok_or(warning)
+}
+
+impl Snapshot {
+    fn select(mut self, name: Option<&str>) -> Self {
+        if let Some(name) = name {
+            let name = name.trim().to_lowercase();
+            self.quotes
+                .retain(|quote| quote.name.trim().to_lowercase() == name);
+        }
+        self
+    }
+
+    fn named(&self, name: &str) -> Self {
+        let name = name.trim().to_lowercase();
+        Self {
+            league: self.league.clone(),
+            category: self.category.clone(),
+            primary: self.primary.clone(),
+            primary_name: self.primary_name.clone(),
+            observed_at: self.observed_at,
+            valid_until: self.valid_until,
+            quotes: self
+                .quotes
+                .iter()
+                .filter(|quote| quote.name.trim().to_lowercase() == name)
+                .cloned()
+                .collect(),
+            warning: self.warning.clone(),
+            needs_refresh: self.valid_until <= milliseconds(),
+        }
+    }
 }
 
 async fn save<T: Serialize + Send + 'static>(path: PathBuf, value: T) -> Result<(), String> {
@@ -557,7 +658,7 @@ pub async fn market_leagues(
     let mut session = if online == Some(false) {
         None
     } else {
-        Some(provider.0.lock().await)
+        Some(provider.session.lock().await)
     };
     let legacy_cache = load::<LeagueCache>(legacy.clone())
         .await
@@ -662,39 +763,42 @@ pub async fn market_snapshot(
     let folder = folder(&window)?;
     let legacy = file(&folder, &league, &category)?;
     let path = file(&origin_folder(&folder, &url), &league, &category)?;
-    if name
-        .as_ref()
-        .is_some_and(|name| name.is_empty() || name.len() > 800)
-        || (online && name.is_some())
-    {
-        return Err("Item quote lookups require a valid name and a saved snapshot.".into());
+    let name = name.as_deref();
+    if name.is_some_and(|name| name.trim().is_empty() || name.len() > 800) {
+        return Err("Item quote lookups require a valid name.".into());
     }
     if !online {
+        if let Some(name) = name {
+            let name = name.to_owned();
+            let cache = provider.named.clone();
+            return spawn_blocking(move || {
+                let row = load_named(&cache, &path).or_else(|| load_named(&cache, &legacy))?;
+                (row.origin == url.as_str()
+                    && row.snapshot.league == league
+                    && row.snapshot.category == category)
+                    .then(|| row.snapshot.named(&name))
+            })
+            .await
+            .map_err(|_| "The saved quote could not be read.".to_owned());
+        }
         return Ok(saved_snapshot(&path, legacy, &url, &league, &category)
             .await
             .map(|mut row| {
-                if let Some(name) = name {
-                    let name = name.trim().to_lowercase();
-                    row.snapshot
-                        .quotes
-                        .retain(|quote| quote.name.trim().to_lowercase() == name);
-                }
-                row.snapshot.needs_refresh =
-                    row.must_revalidate && row.snapshot.valid_until <= milliseconds();
+                row.snapshot.needs_refresh = row.snapshot.valid_until <= milliseconds();
                 row.snapshot
             }));
     }
     if window.label() != "main" {
-        return Err("Open Exchange to refresh economy data.".into());
+        return Err("Open Workbench or Exchange to refresh economy data.".into());
     }
-    let mut session = provider.0.lock().await;
+    let mut session = provider.session.lock().await;
     let old = saved_snapshot(&path, legacy.clone(), &url, &league, &category).await;
     let now = milliseconds();
     if let Some(value) = old
         .as_ref()
         .filter(|cached| cached.snapshot.valid_until > now && cached.snapshot.warning.is_none())
     {
-        return Ok(Some(value.snapshot.clone()));
+        return Ok(Some(value.snapshot.clone().select(name)));
     }
     let mut endpoint = url.join("v1/prices").expect("validated proxy");
     endpoint
@@ -706,7 +810,7 @@ pub async fn market_snapshot(
         .await
     {
         Ok(response) => response,
-        Err(warning) => return snapshot_fallback(old, warning),
+        Err(warning) => return snapshot_fallback(old, warning, name),
     };
     let policy = cache_policy(response.headers(), now);
     if !policy.retain {
@@ -749,7 +853,7 @@ pub async fn market_snapshot(
             )
         }) {
             Ok(snapshot) => snapshot,
-            Err(warning) => return snapshot_fallback(old, warning),
+            Err(warning) => return snapshot_fallback(old, warning, name),
         }
     };
     snapshot.warning =
@@ -769,7 +873,7 @@ pub async fn market_snapshot(
             snapshot.warning = Some(warning);
         }
     }
-    Ok(Some(snapshot))
+    Ok(Some(snapshot.select(name)))
 }
 
 #[cfg(test)]
@@ -828,5 +932,53 @@ mod tests {
         assert!(origin("https://poe.ninja").is_err());
         assert!(origin("http://192.168.1.2:4388").is_err());
         assert!(origin("http://127.0.0.1:4388").is_ok());
+    }
+
+    #[test]
+    fn keeps_provider_detail_slugs_without_changing_existing_quote_ids() {
+        let data = serde_json::from_str(r#"{"core":{"primary":"divine"},"items":[{"id":"divine","name":"Divine Orb","detailsId":"divine-orb"},{"id":"chaos","name":"Chaos Orb","detailsId":"chaos-orb"}],"lines":[{"id":"chaos","primaryValue":0.08}]}"#).unwrap();
+        let exchange = normalize(data, "League".into(), "Currency".into(), 100, 200).unwrap();
+        let divine = exchange
+            .quotes
+            .iter()
+            .find(|quote| quote.id == "divine")
+            .unwrap();
+        assert_eq!(divine.details_id.as_deref(), Some("divine-orb"));
+        assert_eq!(
+            exchange.named("CHAOS ORB").quotes[0].details_id.as_deref(),
+            Some("chaos-orb")
+        );
+        assert_eq!(exchange.quotes.len(), 2);
+
+        let data = serde_json::from_str(r#"{"core":{"primary":"divine"},"lines":[{"id":311,"name":"Headhunter","baseType":"Heavy Belt","detailsId":"headhunter-heavy-belt","corrupted":false,"primaryValue":22.91}]}"#).unwrap();
+        let stash = normalize(data, "League".into(), "UniqueAccessories".into(), 100, 200).unwrap();
+        assert_eq!(stash.primary_name, "Divine Orb");
+        assert_eq!(stash.quotes[0].id, "headhunter-heavy-belt:311");
+        assert_eq!(
+            stash.quotes[0].details_id.as_deref(),
+            Some("headhunter-heavy-belt")
+        );
+    }
+
+    #[test]
+    fn memoized_quotes_are_reused_and_reloaded_when_disk_data_changes() {
+        let path =
+            std::env::temp_dir().join(format!("lumina-economy-memo-{}.json", std::process::id()));
+        let cache = SyncMutex::new(VecDeque::new());
+        let mut row: Saved = serde_json::from_str(r#"{"origin":"http://localhost:4388/","etag":null,"snapshot":{"league":"Standard","category":"Currency","primary":"divine","primary_name":"Divine Orb","observed_at":10,"valid_until":20,"quotes":[{"id":"divine","name":"Divine Orb","price":1.0,"trend":[]}]}}"#).unwrap();
+        fs::write(&path, serde_json::to_vec(&row).unwrap()).unwrap();
+        let first = load_named(&cache, &path).unwrap();
+        assert!(Arc::ptr_eq(&first, &load_named(&cache, &path).unwrap()));
+        assert_eq!(first.snapshot.quotes[0].details_id, None);
+        row.snapshot.quotes[0].details_id = Some("divine-orb".into());
+        fs::write(&path, serde_json::to_vec(&row).unwrap()).unwrap();
+        let next = load_named(&cache, &path).unwrap();
+        assert!(!Arc::ptr_eq(&first, &next));
+        assert_eq!(
+            next.snapshot.quotes[0].details_id.as_deref(),
+            Some("divine-orb")
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(load_named(&cache, &path).is_none());
     }
 }

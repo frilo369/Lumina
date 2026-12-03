@@ -1,8 +1,9 @@
 import { guides, guideMatches, guidesForZone, type Guide } from './guide'
 import { mapRiskDetails } from './item-card'
 import { activeCampaign, state, view } from './state'
-import { icon, eyebrow, e, action, title, empty, panelTitle } from './ui'
+import { icon, eyebrow, e, action, title, empty, panelTitle, referenceAction } from './ui'
 import { buildIntelligence } from './intelligence-view'
+import { poe2dbIndexes } from './references'
 
 export function guideRow(guide: Guide) {
   return '<button class="result-row' + (view.guide?.id === guide.id ? ' selected' : '') + '" data-guide="' + guide.id + '"><span class="tile-icon">' +
@@ -58,7 +59,8 @@ function campaignPanel() {
 
 export function fieldGuide() {
   const current = guidesForZone(view.zone)
-  return title('Field Guide', 'Selected campaign and endgame references for Early Access 0.5.') + campaignPanel() +
+  return title('Field Guide', 'Selected campaign and endgame references for Early Access 0.5.',
+    referenceAction('PoE2DB gems', poe2dbIndexes.gems) + referenceAction('PoE2DB Atlas', poe2dbIndexes.atlas)) + campaignPanel() +
     '<div class="guide-layout"><section class="panel guide-index"><div class="search-field">' + icon('search') +
     '<input id="guide-search" type="search" placeholder="Find a boss, zone, or reward" aria-label="Find a reference" value="' + e(view.guideQuery) + '"></div>' +
     '<div class="chips" role="group" aria-label="Reference filters">' + ['All', 'Pinned', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Endgame', 'Rewards', 'Unclaimed'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '" aria-pressed="' + (view.guideGroup === group) + '">' + e(group) + '</button>').join('') +

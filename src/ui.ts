@@ -45,6 +45,9 @@ export const eyebrow = (value: string) => '<div class="eyebrow">' + e(value) + '
 export function action(label: string, id: string, glyph = '', primary = false) {
   return '<button type="button" class="button' + (primary ? ' primary' : '') + '" data-action="' + e(id) + '">' + (glyph ? icon(glyph, 16) : '') + e(label) + '</button>'
 }
+export function referenceAction(label: string, url: string) {
+  return action(label, 'reference:' + encodeURIComponent(url), 'external')
+}
 export function title(label: string, detail: string, controls = '') {
   return '<div class="page-heading"><div><h1>' + e(label) + '</h1><p>' + e(detail) + '</p></div>' +
     (controls ? '<div class="actions">' + controls + '</div>' : '') + '</div>'

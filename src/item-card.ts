@@ -25,11 +25,11 @@ export function mapRiskDetails(lines: string[]) {
 
 export function itemInspection(text: string | null, saved: AppState, slot?: BaselineSlot) {
   const item = text ? safeItem(text) : undefined
-  if (!item) return { valid: false, body: empty('crosshair', 'Copy an item first', 'Hover an item and press Ctrl+C in PoE2. Use the Lumina shortcut again.') }
+  if (!item) return { body: empty('crosshair', 'Copy an item first', 'Hover an item and press Ctrl+C in PoE2. Use the Lumina shortcut again.') }
   const risks = isMapItem(item) ? findMapRisks(item.modifiers) : undefined
   const warning = risks?.length ? '<div class="overlay-comparison map-risk-warning"><b>Map risks</b>' +
     risks.map(risk => '<small>' + e(risk.text) + '</small>').join('') + '</div>' : ''
-  return { valid: true, body: warning + itemCard(item, true) + '<div id="overlay-baseline">' + overlayComparison(item, saved, slot) + '</div>' }
+  return { item, body: warning + itemCard(item, true) + '<div id="overlay-baseline">' + overlayComparison(item, saved, slot) + '</div>' }
 }
 
 export function overlayComparison(item: Item, saved: AppState, slot?: BaselineSlot) {

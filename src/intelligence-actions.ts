@@ -1,24 +1,64 @@
 import { native } from './native'
-import { intel, isStale, itemQuantity, preferences, priceCategory, quoteFor, savePreferences, type EconomySnapshot, type PobImport, type PobScenario } from './intelligence'
+import { intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, savePreferences, type EconomySnapshot, type ItemMarket, type PobImport, type PobScenario } from './intelligence'
 import { safeItem, amount } from './ui'
-import { loadItem } from './item-insight'
+import { loadItem, readItemMarket } from './item-insight'
 
 let itemRequest = 0
+let priceRevision = 0
 
 let inspectedKey = ''
+function itemKey(raw: string) { return [raw, preferences.proxy, preferences.league].join('\0') }
+
 export async function enrichItem(raw: string, refresh: () => void) {
-  const key = [raw, preferences.proxy, preferences.league].join('\0')
+  const key = itemKey(raw)
   if (!raw || key === inspectedKey) return
   inspectedKey = key
   const token = ++itemRequest
-  const result = await loadItem(raw, preferences)
+  const previousPrice = priceRevision
+  const result = await loadItem(raw, { proxy: preferences.proxy, league: preferences.league })
   if (token === itemRequest) {
+    if (result && previousPrice !== priceRevision && intel.item?.raw === raw) result.market = intel.item.market
     intel.item = result
     refresh()
   }
 }
 
 export function invalidateItem() { inspectedKey = ''; itemRequest++; intel.item = undefined }
+
+export async function refreshItemPrice(raw: string, refresh: () => void) {
+  const item = safeItem(raw)
+  const lookup = item && priceLookup(item)
+  const proxy = preferences.proxy
+  if (!item || !lookup || !lookup.name || !proxy || intel.itemPriceBusy) return
+  const token = itemRequest
+  let league = preferences.league
+  const current = () => token === itemRequest && proxy === preferences.proxy && league === preferences.league
+  const apply = (market: ItemMarket) => {
+    if (!current()) return
+    const previous = intel.item?.raw === raw ? intel.item : undefined
+    priceRevision++
+    inspectedKey = itemKey(raw)
+    intel.item = { ...previous, raw, market }
+  }
+  intel.itemPriceBusy = true
+  refresh()
+  try {
+    if (!league) {
+      const leagues = await native.marketLeagues(proxy, true)
+      if (!current()) return
+      league = preferences.league = leagues[0]?.id ?? ''
+      intel.leagues = leagues
+      savePreferences()
+      inspectedKey = itemKey(raw)
+    }
+    apply(await readItemMarket(item, { proxy, league }, true))
+  } catch (error) {
+    apply({ status: 'unavailable', category: lookup.category, league, warning: String(error) })
+  } finally {
+    intel.itemPriceBusy = false
+    refresh()
+  }
+}
 
 let economyRequest = 0
 export async function loadEconomy(online: boolean, refresh: () => void, select?: string) {

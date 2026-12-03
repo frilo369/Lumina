@@ -13,8 +13,8 @@ import { fieldGuide, guideList, guideRow, builds } from './reference-views'
 import { choosePair, conversionResult, exchange } from './exchange-view'
 import type { MarketHistory } from './market'
 import { intel, isCategory, isStale, preferences, savePreferences, type CatalogEntry } from './intelligence'
-import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, runPob, simulateCharacter } from './intelligence-actions'
-import { catalogEntryDetails, economyConversion, itemIntelligence, poe2dbUrl } from './intelligence-view'
+import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, simulateCharacter } from './intelligence-actions'
+import { catalogEntryDetails, economyConversion, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
 
@@ -334,7 +334,7 @@ async function dispatch(id: string) {
       } catch (error) { update(String(error)) }
       return
     }
-    case 'poe2db': return native.reference(poe2dbUrl(decodeURIComponent(target)))
+    case 'reference': return native.reference(decodeURIComponent(target))
     case 'inspect': return inspect()
     case 'baseline': return inspect(true)
     case 'recent-item': {
@@ -495,6 +495,23 @@ async function dispatch(id: string) {
       return
     }
     case 'ninja-refresh': return loadEconomy(true, updateExchange)
+    case 'item-price': return refreshItemPrice(state.inspected, updateItemIntelligence)
+    case 'test-price-proxy': {
+      const proxy = preferences.proxy
+      if (!proxy || intel.proxyStatus === 'Checking connection…') return
+      const show = (message: string) => {
+        if (proxy !== preferences.proxy) return
+        intel.proxyStatus = message
+        const label = document.getElementById('proxy-status')
+        if (label) label.textContent = message
+      }
+      show('Checking connection…')
+      try {
+        const leagues = await native.marketLeagues(proxy, true)
+        show(leagues.length ? 'Proxy ready · ' + leagues.length + ' leagues · Active league ' + leagues[0].name : 'The proxy returned no available leagues.')
+      } catch (error) { show(String(error)) }
+      return
+    }
     case 'ninja-watch': {
       const loaded = intel.economy
       if (!loaded || !isCategory(loaded.category) || loaded.category !== preferences.category || loaded.league !== preferences.league) return
@@ -520,8 +537,8 @@ async function dispatch(id: string) {
       return loadEconomy(false, updateExchange, row.id)
     }
     case 'record-quote': {
-      const estimate = intel.item?.raw === state.inspected ? intel.item.estimate : undefined
-      if (!estimate || isStale(estimate.snapshot)) throw new Error('Refresh this estimate in Exchange before recording it.')
+      const estimate = intel.item?.raw === state.inspected ? intel.item.market.estimate : undefined
+      if (!estimate || isStale(estimate.snapshot)) throw new Error('Refresh this estimate before recording it.')
       if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
       const quantity = estimate.quantity
       const value = estimate.quote.price * quantity
@@ -775,6 +792,7 @@ root.addEventListener('submit', event => {
       intel.leagues = []
       intel.economy = undefined
       intel.economyError = ''
+      intel.proxyStatus = ''
       invalidateItem()
     }
     savePreferences()
@@ -898,7 +916,7 @@ window.addEventListener('keydown', event => {
   }
 })
 
-render()
+nav(page)
 if (desktop) {
   void Promise.all([
     listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel)),

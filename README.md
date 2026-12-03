@@ -28,7 +28,7 @@ Save each equipped ring or weapon you want to compare to a separate slot in **Eq
 
 Import a PoB2 share code or local XML file in **Build Planner**. A selected character can be compared with copied equipment in **Item Workbench**. Calculations use the bundled PoB2 engine and work offline.
 
-The original GGG exchange view is available by default. To add poe.ninja prices, connect a Lumina economy proxy in **Settings**. See the [data integration guide](docs/intelligence.md) for setup, version pins and coverage.
+The original GGG exchange view is available by default. The inspector and Workbench open PoE2DB references for copied items. To display poe.ninja estimates inside Lumina, save and test an economy proxy in **Settings**. **Check price** in Workbench refreshes the item’s category. The inspector shows saved prices and opens poe.ninja in your browser on request. See the [data integration guide](docs/intelligence.md) for setup and coverage.
 
 ## Development
 

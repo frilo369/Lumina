@@ -1,14 +1,15 @@
 import type { Item } from './items'
-import { categories, convert, intel, isStale, preferences, priceCategory, type CatalogEntry, type CatalogResult, type PobReport } from './intelligence'
-import { action, amount, e, empty, icon, panelTitle } from './ui'
+import { categories, convert, intel, isStale, preferences, priceLookup, type CatalogEntry, type CatalogResult, type PobReport } from './intelligence'
+import { action, amount, e, empty, icon, panelTitle, referenceAction } from './ui'
 import { desktop } from './native'
-import { quoteLine, snapshotTime } from './item-insight-lines'
-export function poe2dbUrl(name: string) { return 'https://poe2db.tw/us/' + encodeURIComponent(name.replaceAll(' ', '_')) }
+import { marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
+import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from './references'
 
 export function catalogEntryDetails(entry: CatalogEntry) {
   return '<section class="catalog-detail">' + panelTitle('journal', entry.name) +
     '<p class="muted">' + e(entry.category) + '</p><ul class="mod-list">' + entry.facts.map(row => '<li>' + e(row) + '</li>').join('') + '</ul>' +
-    '<div class="actions">' + (entry.kind === 'affix' ? '' : action('PoE2DB reference', 'poe2db:' + encodeURIComponent(entry.name), 'external')) + action('Back to results', 'catalog-back', 'arrow') + '</div></section>'
+    '<div class="actions">' + referenceAction(entry.kind === 'affix' ? 'PoE2DB modifiers' : 'PoE2DB reference', poe2dbCatalogReference(entry)) +
+    action('Back to results', 'catalog-back', 'arrow') + '</div></section>'
 }
 
 function affixRows(result: CatalogResult) {
@@ -90,23 +91,32 @@ export function itemIntelligence(item: Item) {
   const equipment = new Map(report?.equipment.map(row => [row.slot, row.name]))
   const slots = report?.slots.map(slot => '<option value="' + e(slot) + '"' + (intel.comparisonSlot === slot ? ' selected' : '') + '>' +
     e(slot + ' · ' + (equipment.get(slot) || 'Empty')) + '</option>').join('')
-  const estimate = current?.estimate
-  return '<div class="two-cols mt" id="item-intelligence"><section class="panel">' + panelTitle('journal', 'Game catalog') +
+  const market = current?.market
+  const estimate = market?.estimate
+  const lookup = priceLookup(item)
+  const link = ninjaReference(market?.league || preferences.league, lookup.category, estimate?.quote)
+  const checkPrice = Boolean(preferences.proxy && lookup.name)
+  return '<div class="two-cols mt" id="item-intelligence"><section class="panel">' + panelTitle('market', 'Market estimate') +
+    (estimate ? '<div class="overlay-comparison">' + quoteLine(estimate) + '</div>' :
+      '<p class="muted" role="status">' + e(market ? marketMessage(market) : 'Checking saved prices…') + '</p>') +
+    (market?.warning || estimate?.snapshot.warning ? '<p class="fine">' + e(market?.warning || estimate?.snapshot.warning) + '</p>' : '') +
+    '<div class="actions controls">' +
+    (checkPrice ? '<button class="button primary" type="button" data-action="item-price"' + (intel.itemPriceBusy ? ' aria-disabled="true"' : '') + '>' + icon('refresh', 16) +
+      (intel.itemPriceBusy ? 'Checking price…' : estimate ? 'Refresh price' : 'Check price') + '</button>' : '') +
+    (lookup.category ? referenceAction(link.label, link.url) : '') +
+    (market?.status === 'setup' ? '<button class="button" data-nav="settings">Open Settings</button>' : '') +
+    (estimate && !isStale(estimate.snapshot) ? action('Record loot estimate', 'record-quote', 'plus') : '') + '</div>' +
+    '<div class="mt">' + panelTitle('journal', 'Game catalog') +
     (result ? '<p class="muted">ExileData · PoE2 ' + e(result.patch) + '</p>' +
       (result.base ? '<h3 class="mt">' + e(result.base.name) + '</h3><ul class="mod-list">' +
         result.base.facts.map(row => '<li>' + e(row) + '</li>').join('') + '</ul>' : '<p class="fine">No confirmed base match in this patch.</p>') +
-      (item.base ? '<div class="actions">' + action('PoE2DB reference', 'poe2db:' + encodeURIComponent(item.base), 'external') + '</div>' : '') +
       (result.modifiers.length ? '<details class="mt"><summary>Modifier identification · ' + e(result.modifiers.length) + '</summary><ul class="intelligence-list">' +
         affixRows(result) + '</ul><p class="fine">Advanced copy provides affix names and tier labels. Unknown, hybrid, and variant matches can remain unresolved.</p></details>' : '') :
       '<p class="muted">' + e(current?.error ?? 'Looking up local item data…') + '</p>') +
     (result?.crafting ? '<details class="mt"><summary>Crafting candidates · ' + e(result.crafting.open_prefixes + ' open prefixes, ' + result.crafting.open_suffixes + ' open suffixes') +
       '</summary><p class="fine">Examples from the base pool at this item level. Other crafting methods can change eligibility.</p><ul class="mod-list">' +
       result.crafting.examples.map(line => '<li>' + e(line) + '</li>').join('') + '</ul></details>' : '') +
-    '<div class="mt">' + panelTitle('market', 'Market estimate') +
-    (estimate ? '<div class="overlay-comparison">' + quoteLine(estimate) + '</div>' +
-      (!isStale(estimate.snapshot) ? '<div class="actions controls">' + action('Record loot estimate', 'record-quote', 'plus') + '</div>' : '') :
-      '<p class="muted">' + (priceCategory(item) ? 'No exact quote in the saved snapshots for the selected league. Load its category in Exchange.' :
-        'This item is outside the supported pricing categories.') + '</p>') + '</div></section>' +
+    '<div class="actions controls">' + referenceAction('PoE2DB reference', poe2dbItemReference(item, result)) + '</div></div></section>' +
     '<section class="panel">' + panelTitle('pulse', 'Character comparison') +
     (selected ? '<p class="muted">' + e(selected.name) + ' · uses the imported PoB2 configuration</p>' +
       (report ? '<label class="field" for="pob-slot">Equipment slot</label><select id="pob-slot"' + (intel.characterBusy ? ' disabled' : '') +
@@ -206,28 +216,29 @@ export function economyPanel() {
   const loaded = snapshot?.category === preferences.category && snapshot.league === preferences.league ? snapshot : undefined
   const leagues = preferences.league && !intel.leagues.some(row => row.id === preferences.league)
     ? [{ id: preferences.league, name: preferences.league + ' · saved' }, ...intel.leagues] : intel.leagues
-  const rows = loaded?.quotes.filter(row => row.name.toLowerCase().includes(intel.priceQuery.toLowerCase())).slice(0, 75) ?? []
   const quote = loaded?.quotes.find(row => row.id === intel.selectedPrice)
+  const filter = intel.priceQuery.trim().toLowerCase()
+  const rows = loaded?.quotes.filter(row => row.name.toLowerCase().includes(filter)).slice(0, 75) ?? []
+  if (quote && !rows.includes(quote)) rows.unshift(quote)
   const watching = Boolean(quote && preferences.watch.some(row => row.id === quote.id && row.league === preferences.league && row.category === preferences.category))
-  const options = loaded?.quotes.map(row => '<option value="' + e(row.id) + '"' + (row.id === intel.conversionTo ? ' selected' : '') + '>' + e(row.name) + '</option>').join('')
+  const options = loaded?.category === 'Currency' ? loaded.quotes.map(row => '<option value="' + e(row.id) + '"' + (row.id === intel.conversionTo ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') : ''
+  const link = ninjaReference(preferences.league, preferences.category, quote)
   return '<section class="panel mt">' + panelTitle('market', 'poe.ninja estimates') +
     (preferences.proxy ? '<div class="campaign-controls"><div><label class="field" for="ninja-league">Economy league</label><select id="ninja-league"><option value="">Detect active league</option>' +
       leagues
         .map(row => '<option value="' + e(row.id) + '"' + (row.id === preferences.league ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') +
       '</select></div><div><label class="field" for="ninja-category">Category</label><select id="ninja-category">' +
       Object.entries(categories).map(([value, label]) => '<option value="' + e(value) + '"' + (value === preferences.category ? ' selected' : '') + '>' + e(label) + '</option>').join('') +
-      '</select></div></div><div class="actions controls">' + action(intel.economyBusy ? 'Loading…' : 'Load market estimates', 'ninja-refresh', 'refresh', true) +
+      '</select></div></div><div class="actions controls">' + action(intel.economyBusy ? 'Loading…' : 'Load market estimates', 'ninja-refresh', 'refresh', true) + referenceAction(link.label, link.url) +
       (intel.economyError ? '<p class="error" role="alert">' + e(intel.economyError) + '</p>' : '') + '</div>' :
-      '<p class="muted">Set the URL of your poe.ninja proxy in Settings to load estimates.</p><div class="actions controls"><button class="button" data-nav="settings">Open Settings</button></div>') +
-    (loaded ? '<p class="callout">' + e(loaded.league + ' · ' + snapshotTime(loaded.observed_at) + (isStale(loaded) ? ' · Stale data' : loaded.needs_refresh ? ' · Saved observation' : '') +
+      '<p class="muted">Set the URL of your poe.ninja proxy in Settings to load estimates.</p><div class="actions controls"><button class="button" data-nav="settings">Open Settings</button>' + referenceAction(link.label, link.url) + '</div>') +
+    (loaded ? '<p class="callout">' + e(loaded.league + ' · Checked ' + snapshotTime(loaded.observed_at) + (isStale(loaded) ? ' · Stale data' : loaded.needs_refresh ? ' · Saved observation' : '') +
       (loaded.warning ? ' · ' + loaded.warning : '')) + '</p><p class="fine">Market estimates can differ from an actual sale.</p>' +
       '<div class="two-cols mt"><div><label class="field" for="ninja-filter">Filter prices</label><input id="ninja-filter" type="search" value="' + e(intel.priceQuery) + '">' +
       '<label class="field" for="ninja-quote">Price estimate</label><select id="ninja-quote"><option value="">Choose an item</option>' + rows.map(row =>
         '<option value="' + e(row.id) + '"' + (intel.selectedPrice === row.id ? ' selected' : '') + '>' + e(row.name + (row.variant ? ' · ' + row.variant : '') +
         (row.corrupted ? ' · Corrupted' : '') + ' · ' + amount(row.price) + ' ' + loaded.primary_name) + '</option>').join('') + '</select>' +
-      (quote ? '<div class="overlay-comparison">' + quoteLine({ quote, snapshot: loaded }) +
-        (quote.volume != null ? '<small>Reported volume · ' + e(amount(quote.volume)) + ' ' + e(loaded.primary_name) + '</small>' : '') +
-        (quote.listings != null ? '<small>Reported listings · ' + e(quote.listings) + '</small>' : '') + '</div><div class="actions controls">' +
+      (quote ? '<div class="overlay-comparison">' + quoteLine({ quote, snapshot: loaded }) + '</div><div class="actions controls">' +
         action(watching ? 'Unwatch price' : 'Watch price', 'ninja-watch', 'pin') + '</div>' : '') + '</div>' +
       '<div>' + (quote?.trend.some(value => value !== null) ? '<h3>Recent trend</h3><p class="fine">Relative change' +
         (quote.trend_pair ? ' vs ' + e(quote.trend_pair) : '') + '</p><ol class="price-trend">' + quote.trend.map(value =>

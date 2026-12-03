@@ -15,13 +15,18 @@ export interface CatalogResult {
 export interface EconomyLeague { id: string; name: string }
 export interface Quote {
   id: string; name: string; base?: string | null; corrupted?: boolean | null; variant?: string | null;
-  price: number; volume?: number | null; listings?: number | null; trend: (number | null)[]; trend_pair?: string | null
+  details_id?: string | null; price: number; volume?: number | null; listings?: number | null; trend: (number | null)[]; trend_pair?: string | null
 }
 export interface EconomySnapshot {
   league: string; category: string; primary: string; primary_name: string;
   observed_at: number; valid_until: number; quotes: Quote[]; warning?: string; needs_refresh?: boolean
 }
 export interface ItemEstimate { quote: Quote; snapshot: EconomySnapshot }
+export type ItemMarket = {
+  status: 'unsupported' | 'missing-level' | 'setup' | 'choose-league' | 'uncached' | 'no-match' | 'unavailable' | 'estimated'
+  category?: Category; league?: string; estimate?: ItemEstimate & { quantity: number }; warning?: string
+}
+export interface ItemInsight { raw: string; catalog?: CatalogResult; market: ItemMarket; error?: string }
 export interface SavedCharacter { id: string; name: string }
 export interface PobGear { slot: string; name: string; base: string; rarity: string; corrupted: boolean }
 export interface PobGem { group: number; index: number; name: string; level: number; quality: number; enabled: boolean }
@@ -86,9 +91,11 @@ export const preferences = typeof location !== 'undefined' && new URLSearchParam
 export function savePreferences() { localStorage.setItem(key, JSON.stringify(preferences)) }
 
 export const intel = {
-  item: undefined as { raw: string; catalog?: CatalogResult; estimate?: ItemEstimate & { quantity: number }; error?: string } | undefined,
+  item: undefined as ItemInsight | undefined,
+  itemPriceBusy: false,
   catalogInfo: undefined as { patch: string; generated: string; records: number } | undefined,
   catalogStatus: '',
+  proxyStatus: '',
   economy: undefined as EconomySnapshot | undefined,
   leagues: [] as EconomyLeague[],
   economyBusy: false,
@@ -124,22 +131,47 @@ const aliases = new Map<string, Category>([
   ...['One Hand Axes', 'Two Hand Axes', 'Bows', 'Crossbows', 'One Hand Maces', 'Two Hand Maces', 'Sceptres', 'Wands',
     'Staves', 'Quarterstaves', 'Spears', 'Daggers', 'Flails', 'Talismans', 'Claws', 'One Hand Swords', 'Two Hand Swords'].map(value => [value, 'UniqueWeapons'] as const),
   ...['Life Flasks', 'Mana Flasks', 'Utility Flasks', 'Flasks'].map(value => [value, 'UniqueFlasks'] as const),
-  ['Charms', 'UniqueCharms'], ['Jewels', 'UniqueJewels'], ['Relics', 'UniqueSanctumRelics'], ['Tablets', 'UniqueTablets'],
+  ['Charms', 'UniqueCharms'], ['Jewels', 'UniqueJewels'], ['Relics', 'UniqueSanctumRelics'], ['Tablets', 'UniqueTablets'], ['Tablet', 'UniqueTablets'],
+])
+
+const currencyClasses = new Map<string, Category>([
+  ['map fragments', 'Fragments'], ['pinnacle keys', 'Fragments'], ['trial coins', 'Fragments'], ['breachstones', 'Fragments'],
+  ['essences', 'Essences'], ['essence', 'Essences'], ['omens', 'Ritual'], ['omen', 'Ritual'], ['runes', 'Runes'],
+  ['soul cores', 'SoulCores'], ['catalysts', 'Breach'], ['idols', 'Idols'],
 ])
 
 export function priceCategory(item: Pick<Item, 'rarity' | 'name' | 'itemClass' | 'flags'>): Category | undefined {
   if (item.flags.includes('Unidentified')) return undefined
   if (item.rarity === 'Unique') return aliases.get(item.itemClass)
-  if (item.rarity !== 'Currency' && item.rarity !== 'Normal') return undefined
-  if (/^Uncut (Skill|Support|Spirit) Gem/i.test(item.name)) return 'UncutGems'
-  if (/^Essences?$/.test(item.itemClass) || /\bEssence\b/.test(item.name)) return 'Essences'
-  if (/^Omens?$/.test(item.itemClass) || /^Omen of\b/.test(item.name)) return 'Ritual'
+  if (!['Currency', 'Normal', 'Gem'].includes(item.rarity)) return undefined
+  const group = item.itemClass.toLowerCase()
+  if (/^Uncut (?:Skill|Support|Spirit) Gem\b/i.test(item.name)) return 'UncutGems'
+  if (item.rarity === 'Gem') return /^(?:lineage |lineage support |support )gems?$/.test(group) ? 'LineageSupportGems' : undefined
+  if (item.rarity === 'Normal' && /^(?:precursor )?tablets?$/.test(group) && /\bPrecursor Tablet$/i.test(item.name)) return 'PrecursorTablets'
+  const known = currencyClasses.get(group)
+  if (known) return known
+  if (/\bEssence of\b/i.test(item.name)) return 'Essences'
+  if (/^Omen of\b/i.test(item.name)) return 'Ritual'
+  if (/^Soul Core of\b/i.test(item.name)) return 'SoulCores'
+  if (/\bCatalyst$/i.test(item.name)) return 'Breach'
+  if (/\bRune$/i.test(item.name)) return 'Runes'
   if (item.rarity === 'Currency') return 'Currency'
   return undefined
 }
 
+export function priceLookup(item: Item): { category?: Category; name?: string } {
+  const category = priceCategory(item)
+  if (!category) return {}
+  if (category !== 'UncutGems') return { category, name: item.name }
+  const match = /^(Uncut (?:Skill|Support|Spirit) Gem)(?: \(Level (\d{1,2})\))?$/i.exec(item.name)
+  const copiedLevel = /^(\d{1,2})(?:\s|$)/.exec(item.properties.Level ?? '')?.[1]
+  if (!match || (match[2] && copiedLevel && Number(match[2]) !== Number(copiedLevel))) return { category }
+  const level = Number(match[2] ?? copiedLevel)
+  return level >= 1 && level <= 40 ? { category, name: `${match[1]} (Level ${level})` } : { category }
+}
+
 export function quoteFor(item: Pick<Item, 'name' | 'base' | 'rarity' | 'flags'>, snapshot: EconomySnapshot): ItemEstimate | undefined {
-  if (!['Unique', 'Currency', 'Normal'].includes(item.rarity) || item.flags.includes('Unidentified')) return
+  if (!['Unique', 'Currency', 'Normal', 'Gem'].includes(item.rarity) || item.flags.includes('Unidentified')) return
   if (item.rarity === 'Unique' && !item.base) return
   const key = (value: string | undefined | null) => value?.trim().toLowerCase()
   const exact = snapshot.quotes.filter(quote => key(quote.name) === key(item.name) &&

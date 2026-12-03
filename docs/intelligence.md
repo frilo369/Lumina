@@ -13,7 +13,7 @@ The catalog is built from the ExileData PoE2 0.5.5.10 archive and was matched ag
 
 The bundled database has one patch and one schema. Search works offline. Exact modifier identification requires compatible text and ranges, and some hybrid, special, legacy or unannotated modifiers are unresolved. Tier numbers come from the copied advanced header. Roll percentages describe the selected affix’s printed range. Base weights are raw data, and the crafting section shows candidate examples from the standard pool. Jewel slot exceptions and incomplete or ambiguous affix sets are excluded.
 
-PoE2DB provides contextual reference links. Lumina does no scraping or bulk republishing from PoE2DB. [PoE2DB](https://poe2db.tw/us/)
+PoE2DB provides contextual reference links. The inspector and Workbench link an identified unique to its named page and other copied items to their base when available. Catalog affixes and passive nodes link to the corresponding indexes. The Field Guide links to the gem and Atlas references. Lumina opens these pages in the browser on request. [PoE2DB](https://poe2db.tw/us/)
 
 Use `pnpm catalog` to ensure the pinned resource exists, or `python scripts/build-catalog.py --archive C:/path/to/pinned.zip` with a local copy. To update, review the new patch manifest and change `scripts/catalog-source.json`. The builder verifies the archive size and SHA-256, constructs a complete database, checks SQLite integrity and atomically replaces the earlier file. A failed build leaves the earlier catalog usable. Catalog updates ship in new installers. Lumina does not mix two patch datasets at runtime.
 
@@ -28,9 +28,9 @@ $env:LUMINA_PROXY_CONTACT = 'https://github.com/frilo369'
 node services/economy-proxy.mjs
 ```
 
-Set `http://127.0.0.1:4388` in **Settings → Data sources**. Open **Exchange**, choose a category and select **Load market estimates**. The initial league is the first league reported by poe.ninja. For distribution, run the same service behind an HTTPS endpoint and use that origin in Settings. This repository does not contain a deployed proxy.
+Set `http://127.0.0.1:4388` in **Settings → Data sources** and select **Test saved proxy**. Choose **Check price** after inspecting an item in Workbench, or select **Load market estimates** in Exchange to browse a category. The initial league is the first league reported by poe.ninja. For distribution, run the same service behind an HTTPS endpoint and use that origin in Settings. This repository does not contain a deployed proxy.
 
-Rare equipment and unresolved unique variants have no estimated price in Workbench. Trends report the provider’s relative series, and the displayed volume and listing counts describe the available aggregate snapshots. A session captures only the loot estimates and expenses entered by the player. Build cost estimates include only priced gear found in fresh saved snapshots. These figures are estimates and recorded subtotals.
+Rare equipment and unresolved unique variants have no estimated price in Workbench. Uncut gems require an exact level match. The proxy receives a league and category for a price check. Lumina matches the copied item locally. **Checked** is when Lumina or its proxy observed the provider response. Listing counts and volume describe the provider’s aggregates. The inspector uses saved quotes only and reuses up to three small parsed snapshots while their files stay current. For leagues or categories without verified detail routes, the browser link opens the poe.ninja economy home. A session captures the loot estimates and expenses entered by the player. Build cost estimates include only priced gear found in fresh saved snapshots.
 
 ## Path of Building 2
 

@@ -143,6 +143,7 @@ export function settings() {
       '<div class="actions controls">' + action('Check live patch', 'catalog-live', 'refresh') +
       '<span class="muted" id="catalog-live-result" role="status">' + e(intel.catalogStatus) + '</span></div>' +
       '<form id="proxy-form"><label class="field" for="ninja-proxy">poe.ninja proxy URL</label><input id="ninja-proxy" name="proxy" type="url" maxlength="253" placeholder="https://your-economy-proxy.example" value="' + e(preferences.proxy) + '">' +
-      '<p class="fine">Use the Lumina economy proxy. For local setup, use http://127.0.0.1:4388.</p><div class="actions controls"><button type="submit" class="button">' + icon('check', 16) + 'Save proxy</button></div></form></section>' : '') +
+      '<p class="fine">Use the Lumina economy proxy. For local setup, use http://127.0.0.1:4388.</p><div class="actions controls"><button type="submit" class="button">' + icon('check', 16) + 'Save proxy</button>' +
+      (preferences.proxy ? action('Test saved proxy', 'test-price-proxy', 'refresh') : '') + '</div><p class="fine" id="proxy-status" role="status">' + e(intel.proxyStatus) + '</p></form></section>' : '') +
     '<section class="panel mt">' + panelTitle('monitor', 'Desktop behavior') + '<p class="muted">Lumina stays in the Windows notification area after you close this window. Use windowed or borderless mode for the in-game panel.</p>' + (desktop ? '<div class="actions controls">' + action('Quit Lumina', 'quit', 'close') + '</div>' : '') + '</section>'
 }
