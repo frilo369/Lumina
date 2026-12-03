@@ -11,13 +11,13 @@ import { activeCampaign, addCampaign, readState, state, saveState, view, type Ap
 import { e, icon, safeItem } from './ui'
 import { frame, home, journal, pages, settings, type Page } from './dashboard'
 import { workbench } from './workbench'
-import { overlayBody, type OverlayTab } from './overlay'
+import { overlayBody, overlayCatalog, overlayPrice, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds } from './reference-views'
 import { choosePair, conversionResult, exchange } from './exchange-view'
 import type { MarketHistory } from './market'
 import { intel, isCategory, isStale, preferences, savePreferences, type CatalogEntry } from './intelligence'
 import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, overlayItem, priceBuild, readCharacter, runPob, simulateCharacter } from './intelligence-actions'
-import { catalogEntryDetails, economyConversion, poe2dbUrl } from './intelligence-view'
+import { catalogEntryDetails, economyConversion, itemIntelligence, poe2dbUrl } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
@@ -82,12 +82,13 @@ function nav(next: Page) {
   page = next
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed)
-  if (desktop && next === 'items') void enrichItem(state.inspected, () => { if (page === 'items') render() })
+  if (desktop && next === 'items') void enrichItem(state.inspected, updateItemIntelligence)
   if (desktop && changed && next === 'exchange' && preferences.proxy) void loadEconomy(false, updateExchange)
   if (desktop && next === 'settings' && !intel.catalogInfo) {
     void native.catalogInfo().then(info => {
       intel.catalogInfo = info
-      if (page === 'settings' && canRefresh()) render()
+      const label = document.getElementById('catalog-source-label')
+      if (label) label.textContent = 'Local ExileData catalog · PoE2 ' + info.patch + ' · ' + info.records.toLocaleString() + ' records'
     }).catch(() => undefined)
   }
   if (next === 'exchange' && desktop && !cacheChecked) {
@@ -100,12 +101,28 @@ function nav(next: Page) {
   }
 }
 
+function updateItemIntelligence() {
+  const current = page === 'items' ? document.getElementById('item-intelligence') : null
+  if (!current) return
+  const item = safeItem(state.inspected)
+  if (!item) return
+  const focused = document.activeElement
+  const id = focused instanceof HTMLElement && current.contains(focused) ? focused.id : ''
+  const action = focused instanceof HTMLElement && current.contains(focused) ? focused.dataset.action : undefined
+  const open = Array.from(current.querySelectorAll('details[open] > summary'), summary => summary.textContent)
+  current.outerHTML = itemIntelligence(item)
+  const panel = document.getElementById('item-intelligence')
+  panel?.querySelectorAll('details').forEach(details => { if (open.includes(details.firstElementChild?.textContent ?? '')) details.open = true })
+  if (id) document.getElementById(id)?.focus({ preventScroll: true })
+  else if (action) panel?.querySelector<HTMLElement>('[data-action="' + CSS.escape(action) + '"]')?.focus({ preventScroll: true })
+}
+
 function searchResults(query: string) {
   const q = query.trim().toLowerCase()
   const results = pages.filter(link => q && link.label.toLowerCase().includes(q)).map(link => '<button class="result-row" data-nav="' + link.id + '">' +
     icon(link.icon) + '<span>' + e(link.label) + '</span>' + icon('arrow')).join('') +
     guides.filter(guide => guideMatches(guide, q)).slice(0, 8).map(guideRow).join('')
-  return results || '<p class="muted padded">No matching references.</p>'
+  return results
 }
 
 function searchCatalog(input: HTMLInputElement) {
@@ -114,19 +131,25 @@ function searchCatalog(input: HTMLInputElement) {
   window.clearTimeout(lookupTimer)
   catalogRows = []
   const query = input.value
-  results.innerHTML = searchResults(query)
-  if (!desktop || query.trim().length < 2) return
+  const local = searchResults(query)
+  const canSearch = desktop && query.trim().length >= 2
+  results.innerHTML = local || '<p class="muted padded" data-search-status>' + (canSearch ? 'Searching local catalog…' : 'No matching references.') + '</p>'
+  if (!canSearch) return
   lookupTimer = window.setTimeout(() => {
     void native.catalogSearch(query.slice(0, 140)).then(rows => {
       if (!input.isConnected || !input.closest('dialog')?.open || input.value !== query) return
       catalogRows = rows
       if (rows.length) {
+        results.querySelector('[data-search-status]')?.remove()
         results.insertAdjacentHTML('beforeend', '<p class="eyebrow padded">Local game catalog</p>' + rows.map((row, index) =>
           '<button class="result-row" data-action="catalog:' + index + '">' + icon('journal', 17) +
           '<span>' + e(row.name) + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
-      }
+      } else if (!local) results.innerHTML = '<p class="muted padded">No matching references.</p>'
     }).catch(() => {
-      if (input.isConnected && input.value === query) results.insertAdjacentHTML('beforeend', '<p class="muted padded">The local catalog is unavailable.</p>')
+      if (input.isConnected && input.value === query && input.closest('dialog')?.open) {
+        results.querySelector('[data-search-status]')?.remove()
+        results.insertAdjacentHTML('beforeend', '<p class="muted padded">The local catalog is unavailable.</p>')
+      }
     })
   }, 125)
 }
@@ -194,7 +217,7 @@ function inspect(asBaseline = false) {
     else view.itemError = ''
     persist()
     render()
-    if (!asBaseline && desktop) void enrichItem(raw, () => { if (page === 'items') render() })
+    if (!asBaseline && desktop) void enrichItem(raw, updateItemIntelligence)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (asBaseline) view.baselineError = message
@@ -305,7 +328,7 @@ async function dispatch(id: string) {
         persist()
       }
       render()
-      if (desktop) void enrichItem(state.inspected, () => { if (page === 'items') render() })
+      if (desktop) void enrichItem(state.inspected, updateItemIntelligence)
       return
     case 'baseline-item':
       if (!state.inspected) throw new Error('Inspect an item first.')
@@ -395,11 +418,17 @@ async function dispatch(id: string) {
       }
       return
     }
-    case 'pob-load': return runPob(readCharacter, render)
+    case 'pob-load': {
+      const resume = page
+      return runPob(readCharacter, () => { if (page === resume) render() })
+    }
     case 'pob-compare': {
       const slot = document.querySelector<HTMLSelectElement>('#pob-slot')?.value ?? ''
       const raw = state.inspected
-      return runPob(() => compareCharacter(raw, slot), () => { if (page === 'items') render() })
+      if (intel.characterBusy) return
+      intel.comparisonSlot = slot
+      intel.compare = undefined
+      return runPob(() => compareCharacter(raw, slot), updateItemIntelligence)
     }
     case 'pob-cost': {
       const note = document.querySelector('#pob-cost-result')
@@ -505,6 +534,8 @@ root.addEventListener('input', event => {
   const input = event.target as HTMLInputElement
   switch (input.id) {
     case 'item-input': view.itemDraft = input.value; break
+    case 'pob-name': intel.importName = input.value; break
+    case 'pob-text': intel.importText = input.value; break
     case 'baseline-input': view.baselineDraft = input.value; break
     case 'risk-input': view.riskDraft = input.value; view.riskChecked = false; break
     case 'guide-search':
@@ -552,12 +583,29 @@ root.addEventListener('change', event => {
   if (input.id === 'receive') { view.receive = input.value; render() }
   if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }
   if (input.id === 'pob-character') {
+    if (intel.characterBusy) return
     preferences.character = input.value
     intel.compare = undefined
+    intel.comparisonSlot = ''
     intel.scenario = undefined
+    intel.scenarioDrafts = {}
     intel.characterError = ''
     savePreferences()
     void runPob(readCharacter, () => { if (page === 'builds') render() })
+  }
+  if (input.id === 'pob-slot') {
+    intel.comparisonSlot = input.value
+    intel.characterError = ''
+    updateItemIntelligence()
+  }
+  if (input.id === 'scenario-gem') {
+    const gem = intel.report?.data.gems.find(gem => gem.group + ':' + gem.index === input.value)
+    if (gem) {
+      const level = document.querySelector<HTMLInputElement>('#scenario-level')
+      const quality = document.querySelector<HTMLInputElement>('#scenario-quality')
+      if (level) level.value = String(gem.level)
+      if (quality) quality.value = String(gem.quality)
+    }
   }
   if (input.id === 'ninja-league' || input.id === 'ninja-category') {
     if (input.id === 'ninja-league') preferences.league = input.value
@@ -580,10 +628,24 @@ root.addEventListener('submit', event => {
   if (form.id === 'pob-form') {
     const code = String(data.get('code') ?? '')
     const name = String(data.get('name') ?? '')
-    void runPob(() => importCharacter(code, name), () => { if (page === 'builds') render() })
+    intel.importName = name
+    intel.importText = code
+    void runPob(async () => {
+      await importCharacter(code, name)
+      if (intel.importText === code) intel.importText = ''
+      if (intel.importName === name) intel.importName = ''
+    }, () => { if (page === 'builds') render() })
   }
   if (form.classList.contains('pob-scenario')) {
-    void runPob(() => simulateCharacter(data), () => { if (page === 'builds') render() })
+    void runPob(() => simulateCharacter(data), () => {
+      if (page !== 'builds') return
+      if (!intel.characterBusy) render()
+      else {
+        document.querySelectorAll<HTMLButtonElement>('#pob-form button, .pob-scenario button').forEach(button => { button.disabled = true })
+        const character = document.querySelector<HTMLSelectElement>('#pob-character')
+        if (character) character.disabled = true
+      }
+    })
   }
   if (form.id === 'expense-form') {
     const snapshot = intel.economy
@@ -598,20 +660,23 @@ root.addEventListener('submit', event => {
     form.reset()
   }
   if (form.id === 'proxy-form') {
-    const next = String(data.get('proxy') ?? '').trim()
+    let next = String(data.get('proxy') ?? '').trim()
     if (next) {
       try {
         const url = new URL(next)
         if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) ||
           url.pathname !== '/' || url.search || url.hash || url.username || url.password || ['poe.ninja', 'www.poe.ninja'].includes(url.hostname)) throw new Error()
+        next = url.origin
       } catch { return notify('Enter your HTTPS proxy origin or a local loopback URL.') }
     }
-    preferences.proxy = next
-    preferences.league = ''
-    intel.leagues = []
-    intel.economy = undefined
-    intel.economyError = ''
-    invalidateItem()
+    if (next !== preferences.proxy.replace(/\/$/, '')) {
+      preferences.proxy = next
+      preferences.league = ''
+      intel.leagues = []
+      intel.economy = undefined
+      intel.economyError = ''
+      invalidateItem()
+    }
     savePreferences()
     render()
     notify('Economy proxy saved.', true)
@@ -723,15 +788,15 @@ if (overlay && desktop) {
     overlaySaved = readState()
     render()
     await native.showInspection(capture.id)
-    if (capture.text) {
+    if (serial === pullSerial && capture.text) {
       const insight = await overlayItem(capture.text)
       if (serial === pullSerial && insight) {
         overlayIntel = insight
         if (overlayTab === 'item') {
-          const scroll = root.querySelector('.overlay-scroll')?.scrollTop ?? 0
-          render()
-          const body = root.querySelector('.overlay-scroll')
-          if (body) body.scrollTop = scroll
+          const price = document.getElementById('overlay-price')
+          const catalog = document.getElementById('overlay-catalog')
+          if (price) price.innerHTML = overlayPrice(insight)
+          if (catalog) catalog.innerHTML = overlayCatalog(insight)
         }
       }
     }

@@ -26,7 +26,8 @@ export function quoteLine(estimate: ItemEstimate & { quantity?: number }) {
   const showStack = count > 1 && Number.isFinite(total)
   return '<b>≈ ' + e(amount(showStack ? total : quote.price)) + ' ' + e(snapshot.primary_name) + '</b>' +
     (showStack ? '<small>' + e(count + ' items · ' + amount(quote.price) + ' ' + snapshot.primary_name + ' each') + '</small>' : '') + '<small>' +
-    e(snapshot.league) + ' · poe.ninja estimate · ' + e(snapshotTime(snapshot.observed_at)) + (isStale(snapshot) ? ' · Stale' : '') + '</small>'
+    e(snapshot.league) + ' · poe.ninja estimate · ' + e(snapshotTime(snapshot.observed_at)) +
+    (isStale(snapshot) ? ' · Stale' : snapshot.needs_refresh ? ' · Saved observation' : '') + '</small>'
 }
 
 function affixRows(result: CatalogResult) {
@@ -57,9 +58,10 @@ const statLabels: Record<string, string> = {
 
 function statRows(report: PobReport, comparison = false) {
   const target = comparison ? report.replacement ?? {} : report.stats
-  return '<div class="stat-list">' + Object.entries(statLabels).flatMap(([key, name]) => {
+  const original = report.comparison_base ?? report.stats
+  const rows = Object.entries(statLabels).flatMap(([key, name]) => {
     const after = target[key]
-    const before = report.stats[key]
+    const before = original[key]
     if (!Number.isFinite(after) || comparison && (!Number.isFinite(before) || after === before)) return []
     const delta = after - before
     const lowerBetter = key.startsWith('Req')
@@ -67,21 +69,28 @@ function statRows(report: PobReport, comparison = false) {
     return ['<div><span>' + e(name) + '</span>' + (comparison ? '<small>' + e(amount(before) + unit + ' → ' + amount(after) + unit) + '</small>' : '') +
       '<b' + (comparison ? ' class="' + ((delta > 0) !== lowerBetter ? 'positive' : 'negative') + '"' : '') + '>' +
       e((comparison && delta > 0 ? '+' : '') + amount(comparison ? delta : after) + unit) + '</b></div>']
-  }).join('') + '</div>'
+  }).join('')
+  return rows ? '<div class="stat-list">' + rows + '</div>' :
+    '<p class="fine">' + (comparison ? 'No changes in comparable statistics.' : 'No supported statistics returned.') + '</p>'
 }
 
 function comparisonReason(report: PobReport, item: Item) {
   if (report.unsupported?.length) return 'Partial comparison. PoB2 could not calculate every candidate modifier.'
   const after = report.replacement ?? {}
+  const before = report.comparison_base ?? report.stats
   const requirements: [string, string][] = [['Str', 'Strength'], ['Dex', 'Dexterity'], ['Int', 'Intelligence']]
+  const shortfalls = report.pre_equip_shortfalls
+  const beforeEquipping = shortfalls && (['Str', 'Dex', 'Int'] as const).flatMap((key, index) =>
+    shortfalls[key] ? [shortfalls[key] + ' ' + requirements[index][1]] : [])
+  if (beforeEquipping?.length) return 'Equipment requirement shortfall before equipping · ' + beforeEquipping.join(', ') + '.'
   const gaps = requirements.flatMap(([key, label]) =>
     Number.isFinite(after[key]) && Number.isFinite(after['Req' + key]) && after[key] < after['Req' + key] ? [label] : [])
   if (report.level && (item.requirements.Level ?? 0) > report.level) gaps.unshift('character level')
   if (gaps.length) return 'Review equipment requirements · ' + gaps.join(', ') + '.'
-  const losses = ['Fire', 'Cold', 'Lightning', 'Chaos'].filter(element => after[element + 'Resist'] < report.stats[element + 'Resist'])
-  const dps = ['FullDPS', 'CombinedDPS', 'TotalDPS'].find(key => Number.isFinite(after[key]) && Number.isFinite(report.stats[key]) && Math.max(after[key], report.stats[key]) > 0)
-  const damage = dps ? after[dps] - report.stats[dps] : 0
-  const defence = Number.isFinite(after.TotalEHP) && Number.isFinite(report.stats.TotalEHP) ? after.TotalEHP - report.stats.TotalEHP : 0
+  const losses = ['Fire', 'Cold', 'Lightning', 'Chaos'].filter(element => after[element + 'Resist'] < before[element + 'Resist'])
+  const dps = ['FullDPS', 'CombinedDPS', 'TotalDPS'].find(key => Number.isFinite(after[key]) && Number.isFinite(before[key]) && Math.max(after[key], before[key]) > 0)
+  const damage = dps ? after[dps] - before[dps] : 0
+  const defence = Number.isFinite(after.TotalEHP) && Number.isFinite(before.TotalEHP) ? after.TotalEHP - before.TotalEHP : 0
   if (losses.length) return 'Review the trade-off · loses ' + losses.join(', ') + ' resistance.'
   if (damage * defence < 0) return 'Trade-off between damage and effective hit pool.'
   if (damage > 0 || defence > 0) return 'Potential upgrade for this configuration · ' + [damage > 0 ? 'more damage' : '', defence > 0 ? 'more effective hit pool' : ''].filter(Boolean).join(' and ') + '.'
@@ -94,12 +103,14 @@ export function itemIntelligence(item: Item) {
   const current = intel.item?.raw === item.raw ? intel.item : undefined
   const result = current?.catalog
   const selected = preferences.characters.find(row => row.id === preferences.character)
-  const compared = intel.compare?.raw === item.raw && intel.compare.id === preferences.character ? intel.compare : undefined
+  const compared = intel.compare?.raw === item.raw && intel.compare.id === preferences.character &&
+    intel.compare.slot === intel.comparisonSlot ? intel.compare : undefined
   const report = intel.report?.id === preferences.character ? intel.report?.data : undefined
-  const slots = report?.equipment.map(row => '<option value="' + e(row.slot) + '"' + (compared?.slot === row.slot ? ' selected' : '') + '>' +
-    e(row.slot + ' · ' + row.name) + '</option>').join('')
+  const equipment = new Map(report?.equipment.map(row => [row.slot, row.name]))
+  const slots = report?.slots.map(slot => '<option value="' + e(slot) + '"' + (intel.comparisonSlot === slot ? ' selected' : '') + '>' +
+    e(slot + ' · ' + (equipment.get(slot) || 'Empty')) + '</option>').join('')
   const estimate = current?.estimate
-  return '<div class="two-cols mt"><section class="panel">' + panelTitle('journal', 'Game catalog') +
+  return '<div class="two-cols mt" id="item-intelligence"><section class="panel">' + panelTitle('journal', 'Game catalog') +
     (result ? '<p class="muted">ExileData · PoE2 ' + e(result.patch) + '</p>' +
       (result.base ? '<h3 class="mt">' + e(result.base.name) + '</h3><ul class="mod-list">' +
         result.base.facts.map(row => '<li>' + e(row) + '</li>').join('') + '</ul>' : '<p class="fine">No confirmed base match in this patch.</p>') +
@@ -117,7 +128,8 @@ export function itemIntelligence(item: Item) {
         'This item is outside the supported pricing categories.') + '</p>') + '</div></section>' +
     '<section class="panel">' + panelTitle('pulse', 'Character comparison') +
     (selected ? '<p class="muted">' + e(selected.name) + ' · uses the imported PoB2 configuration</p>' +
-      (slots ? '<label class="field" for="pob-slot">Equipment slot</label><select id="pob-slot">' + slots + '</select>' +
+      (report ? '<label class="field" for="pob-slot">Equipment slot</label><select id="pob-slot"' + (intel.characterBusy ? ' disabled' : '') +
+        '><option value="">Choose a slot</option>' + slots + '</select>' +
         '<div class="actions controls">' + action(intel.characterBusy ? 'Calculating…' : 'Compare with selected build', 'pob-compare', 'pulse', true) + '</div>' :
         action(intel.characterBusy ? 'Calculating…' : 'Load selected build', 'pob-load', 'build')) +
       (intel.characterError ? '<p class="error" role="alert">' + e(intel.characterError) + '</p>' : '') +
@@ -153,18 +165,23 @@ function scenarios(report: PobReport) {
   const disabled = intel.characterBusy ? ' disabled' : ''
   const button = (label: string) => '<button class="button" type="submit"' + disabled + '>' + icon('pulse', 16) + e(label) + '</button>'
   const charges = [['power', 'Power', 'usePowerCharges'], ['frenzy', 'Frenzy', 'useFrenzyCharges'], ['endurance', 'Endurance', 'useEnduranceCharges']]
-  return '<details class="mt"' + (result || intel.characterBusy ? ' open' : '') + '><summary>What-if comparison</summary>' +
+  const drafts = intel.scenarioDrafts
+  const config = drafts.config?.kind === 'config' ? drafts.config : undefined
+  const gemDraft = drafts.gem?.kind === 'gem' ? drafts.gem : undefined
+  const passive = drafts.passive?.kind === 'passive' ? drafts.passive : undefined
+  return '<details class="mt"' + (result || config || gemDraft || passive ? ' open' : '') + '><summary>What-if comparison</summary>' +
     '<form class="pob-scenario mt"><input type="hidden" name="kind" value="config"><label class="field" for="scenario-enemy">Enemy</label><select id="scenario-enemy" name="enemy">' +
-    ['None', 'Boss', 'Pinnacle', 'Uber'].map(enemy => '<option' + (report.config.enemyIsBoss === enemy ? ' selected' : '') + '>' + enemy + '</option>').join('') + '</select>' +
+    ['None', 'Boss', 'Pinnacle', 'Uber'].map(enemy => '<option' + ((config?.enemy ?? report.config.enemyIsBoss) === enemy ? ' selected' : '') + '>' + enemy + '</option>').join('') + '</select>' +
     '<div class="actions controls">' + charges.map(([id, label, key]) => '<label class="toggle-field"><input type="checkbox" name="' + id + '"' +
-      (report.config[key] === true ? ' checked' : '') + '>' + label + ' charges</label>').join('') + button('Compare assumptions') + '</div></form>' +
+      ((config ? config[id as 'power' | 'frenzy' | 'endurance'] : report.config[key] === true) ? ' checked' : '') + '>' + label + ' charges</label>').join('') + button('Compare assumptions') + '</div></form>' +
     (report.gems.length ? '<form class="pob-scenario mt"><input type="hidden" name="kind" value="gem"><label class="field" for="scenario-gem">Gem</label><select id="scenario-gem" name="gem">' +
-      report.gems.map(gem => '<option value="' + e(gem.group + ':' + gem.index) + '">' + e(gem.name + ' · group ' + gem.group + ' · level ' + gem.level) + '</option>').join('') + '</select>' +
-      '<div class="campaign-controls"><div><label class="field" for="scenario-level">New level</label><input id="scenario-level" name="level" type="number" min="1" max="40" required></div>' +
-      '<div><label class="field" for="scenario-quality">New quality</label><input id="scenario-quality" name="quality" type="number" min="0" max="40" value="0" required></div></div>' +
+      report.gems.map(gem => '<option value="' + e(gem.group + ':' + gem.index) + '"' +
+        (gemDraft?.group === gem.group && gemDraft.index === gem.index ? ' selected' : '') + '>' + e(gem.name + ' · group ' + gem.group + ' · level ' + gem.level) + '</option>').join('') + '</select>' +
+      '<div class="campaign-controls"><div><label class="field" for="scenario-level">New level</label><input id="scenario-level" name="level" type="number" min="1" max="40" value="' + e(gemDraft?.level ?? report.gems[0].level) + '" required></div>' +
+      '<div><label class="field" for="scenario-quality">New quality</label><input id="scenario-quality" name="quality" type="number" min="0" max="100" value="' + e(gemDraft?.quality ?? report.gems[0].quality) + '" required></div></div>' +
       '<div class="actions controls">' + button('Compare gem') + '</div></form>' : '') +
-    '<form class="pob-scenario mt"><input type="hidden" name="kind" value="passive"><div class="campaign-controls"><div><label class="field" for="scenario-node">PoB2 passive node ID</label><input id="scenario-node" name="node" type="number" min="1" max="4294967295" required></div>' +
-    '<div><label class="field" for="scenario-operation">Tree change</label><select id="scenario-operation" name="operation"><option value="allocate">Allocate connected path</option><option value="remove">Remove path and dependent nodes</option></select></div></div>' +
+    '<form class="pob-scenario mt"><input type="hidden" name="kind" value="passive"><div class="campaign-controls"><div><label class="field" for="scenario-node">PoB2 passive node ID</label><input id="scenario-node" name="node" type="number" min="1" max="4294967295" value="' + e(passive?.node) + '" required></div>' +
+    '<div><label class="field" for="scenario-operation">Tree change</label><select id="scenario-operation" name="operation"><option value="allocate">Allocate connected path</option><option value="remove"' + (passive?.allocate === false ? ' selected' : '') + '>Remove path and dependent nodes</option></select></div></div>' +
     '<div class="actions controls">' + button('Compare passive change') + '</div></form>' +
     (result ? '<div class="mt"><h3>Change from original configuration</h3>' + statRows(result, true) + '</div>' : '') + '</details>'
 }
@@ -173,13 +190,14 @@ export function buildIntelligence() {
   if (!desktop) return ''
   const report = intel.report?.id === preferences.character ? intel.report?.data : undefined
   return '<section class="panel mt">' + panelTitle('build', 'Path of Building 2') +
-    '<form id="pob-form"><label class="field" for="pob-name">Build name</label><input id="pob-name" name="name" maxlength="80" placeholder="Optional">' +
-    '<label class="field" for="pob-text">PoB2 share code or XML</label><textarea id="pob-text" name="code" maxlength="2097152" rows="2" required></textarea>' +
+    '<form id="pob-form"><label class="field" for="pob-name">Build name</label><input id="pob-name" name="name" maxlength="80" placeholder="Optional" value="' + e(intel.importName) + '">' +
+    '<label class="field" for="pob-text">PoB2 share code or XML</label><textarea id="pob-text" name="code" maxlength="2097152" rows="2" required>' + e(intel.importText) + '</textarea>' +
     '<div class="actions controls"><button class="button primary" type="submit"' + (intel.characterBusy ? ' disabled' : '') + '>' + icon('import', 16) + 'Import PoB2 build</button></div></form>' +
-    (preferences.characters.length ? '<label class="field" for="pob-character">Active character</label><select id="pob-character"><option value="">Choose build</option>' +
+    (preferences.characters.length ? '<label class="field" for="pob-character">Active character</label><select id="pob-character"' + (intel.characterBusy ? ' disabled' : '') + '><option value="">Choose build</option>' +
       preferences.characters.map(row => '<option value="' + e(row.id) + '"' + (row.id === preferences.character ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') + '</select>' : '') +
     (intel.characterBusy ? '<p class="fine" role="status">Calculating with the local PoB2 engine…</p>' : '') +
     (intel.characterError ? '<p class="error" role="alert">' + e(intel.characterError) + '</p>' : '') +
+    (preferences.character && !report && !intel.characterBusy ? '<div class="actions controls">' + action('Load selected build', 'pob-load', 'build') + '</div>' : '') +
     (report ? '<p class="callout">' + e([report.class, report.ascendancy, report.level ? 'Level ' + report.level : '', 'PoB2 ' + report.engine, 'Tree ' + report.tree].filter(Boolean).join(' · ')) + '</p>' +
       '<details class="mt" open><summary>Character statistics</summary>' + statRows(report) + '</details>' +
       '<details class="mt"><summary>Equipped gear · ' + e(report.equipment.length) + '</summary><ul class="intelligence-list">' +
@@ -205,20 +223,22 @@ export function economyPanel() {
   if (!desktop) return ''
   const snapshot = intel.economy
   const loaded = snapshot?.category === preferences.category && snapshot.league === preferences.league ? snapshot : undefined
+  const leagues = preferences.league && !intel.leagues.some(row => row.id === preferences.league)
+    ? [{ id: preferences.league, name: preferences.league + ' · saved' }, ...intel.leagues] : intel.leagues
   const rows = loaded?.quotes.filter(row => row.name.toLowerCase().includes(intel.priceQuery.toLowerCase())).slice(0, 75) ?? []
   const quote = loaded?.quotes.find(row => row.id === intel.selectedPrice)
   const watching = Boolean(quote && preferences.watch.some(row => row.id === quote.id && row.league === preferences.league && row.category === preferences.category))
   const options = loaded?.quotes.map(row => '<option value="' + e(row.id) + '"' + (row.id === intel.conversionTo ? ' selected' : '') + '>' + e(row.name) + '</option>').join('')
   return '<section class="panel mt">' + panelTitle('market', 'poe.ninja estimates') +
     (preferences.proxy ? '<div class="campaign-controls"><div><label class="field" for="ninja-league">Economy league</label><select id="ninja-league"><option value="">Detect active league</option>' +
-      (intel.leagues.length ? intel.leagues : preferences.league ? [{ id: preferences.league, name: preferences.league }] : [])
+      leagues
         .map(row => '<option value="' + e(row.id) + '"' + (row.id === preferences.league ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') +
       '</select></div><div><label class="field" for="ninja-category">Category</label><select id="ninja-category">' +
       Object.entries(categories).map(([value, label]) => '<option value="' + e(value) + '"' + (value === preferences.category ? ' selected' : '') + '>' + e(label) + '</option>').join('') +
       '</select></div></div><div class="actions controls">' + action(intel.economyBusy ? 'Loading…' : 'Load market estimates', 'ninja-refresh', 'refresh', true) +
       (intel.economyError ? '<p class="error" role="alert">' + e(intel.economyError) + '</p>' : '') + '</div>' :
       '<p class="muted">Set the URL of your poe.ninja proxy in Settings to load estimates.</p><div class="actions controls"><button class="button" data-nav="settings">Open Settings</button></div>') +
-    (loaded ? '<p class="callout">' + e(loaded.league + ' · ' + snapshotTime(loaded.observed_at) + (isStale(loaded) ? ' · Stale data' : '') +
+    (loaded ? '<p class="callout">' + e(loaded.league + ' · ' + snapshotTime(loaded.observed_at) + (isStale(loaded) ? ' · Stale data' : loaded.needs_refresh ? ' · Saved observation' : '') +
       (loaded.warning ? ' · ' + loaded.warning : '')) + '</p><p class="fine">Market estimates can differ from an actual sale.</p>' +
       '<div class="two-cols mt"><div><label class="field" for="ninja-filter">Filter prices</label><input id="ninja-filter" type="search" value="' + e(intel.priceQuery) + '">' +
       '<label class="field" for="ninja-quote">Price estimate</label><select id="ninja-quote"><option value="">Choose an item</option>' + rows.map(row =>

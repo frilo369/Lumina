@@ -19,7 +19,7 @@ export interface Quote {
 }
 export interface EconomySnapshot {
   league: string; category: string; primary: string; primary_name: string;
-  observed_at: number; valid_until: number; quotes: Quote[]; warning?: string
+  observed_at: number; valid_until: number; quotes: Quote[]; warning?: string; needs_refresh?: boolean
 }
 export interface ItemEstimate { quote: Quote; snapshot: EconomySnapshot }
 export interface SavedCharacter { id: string; name: string }
@@ -30,7 +30,8 @@ export interface PobReport {
   engine: string; tree: string; level: number; class: string; ascendancy: string
   stats: Record<string, number>; config: Record<string, string | boolean | number>
   equipment: PobGear[]; gems: PobGem[]; nodes: PobNode[]; replacement?: Record<string, number>
-  unsupported?: string[]
+  slots: string[]; comparison_base?: Record<string, number>
+  pre_equip_shortfalls?: Partial<Record<'Str' | 'Dex' | 'Int', number>>; unsupported?: string[]
 }
 export interface PobImport { id: string; report: PobReport }
 export type PobScenario =
@@ -97,7 +98,11 @@ export const intel = {
   conversionQuantity: '1',
   report: undefined as { id: string; data: PobReport } | undefined,
   compare: undefined as { id: string; raw: string; slot: string; data: PobReport } | undefined,
+  comparisonSlot: '',
   scenario: undefined as { id: string; data: PobReport } | undefined,
+  scenarioDrafts: {} as Partial<Record<PobScenario['kind'], PobScenario>>,
+  importName: '',
+  importText: '',
   characterBusy: false,
   characterError: '',
 }
@@ -154,7 +159,7 @@ export function convert(snapshot: EconomySnapshot, from: string, to: string, raw
 }
 
 export function isStale(snapshot: EconomySnapshot, now = Date.now()) {
-  return Boolean(snapshot.warning) || now >= snapshot.valid_until || now - snapshot.observed_at > 2 * 60 * 60 * 1000
+  return Boolean(snapshot.warning) || now - snapshot.observed_at > 2 * 60 * 60 * 1000
 }
 
 export function itemQuantity(item: Pick<Item, 'properties'>) {

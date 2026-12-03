@@ -1,5 +1,6 @@
 use reqwest::{header, Client, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -65,6 +66,8 @@ pub struct Snapshot {
     quotes: Vec<Quote>,
     #[serde(skip_serializing_if = "Option::is_none")]
     warning: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    needs_refresh: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -132,6 +135,8 @@ struct Trend {
 struct Saved {
     origin: String,
     etag: Option<String>,
+    #[serde(default)]
+    must_revalidate: bool,
     snapshot: Snapshot,
 }
 
@@ -139,6 +144,10 @@ struct Saved {
 struct LeagueCache {
     origin: String,
     expires: u64,
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    must_revalidate: bool,
     rows: Vec<League>,
 }
 
@@ -284,6 +293,7 @@ fn normalize(
         valid_until,
         quotes,
         warning: None,
+        needs_refresh: false,
     })
 }
 
@@ -293,6 +303,10 @@ fn folder(window: &WebviewWindow) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map(|dir| dir.join("economy-v1"))
         .map_err(|_| "Lumina’s economy cache is unavailable.".into())
+}
+
+fn origin_folder(folder: &Path, origin: &Url) -> PathBuf {
+    folder.join(format!("{:x}", Sha256::digest(origin.as_str().as_bytes())))
 }
 
 fn file(folder: &Path, league: &str, category: &str) -> Result<PathBuf, String> {
@@ -310,11 +324,39 @@ fn file(folder: &Path, league: &str, category: &str) -> Result<PathBuf, String> 
 async fn load<T: DeserializeOwned + Send + 'static>(path: PathBuf) -> Option<T> {
     spawn_blocking(move || {
         let file = fs::File::open(path).ok()?;
+        if file.metadata().ok()?.len() > MAX_BODY as u64 {
+            return None;
+        }
         serde_json::from_reader(file.take(MAX_BODY as u64 + 1)).ok()
     })
     .await
     .ok()
     .flatten()
+}
+
+async fn saved_snapshot(
+    path: &Path,
+    legacy: PathBuf,
+    url: &Url,
+    league: &str,
+    category: &str,
+) -> Option<Saved> {
+    let row = match load::<Saved>(path.to_owned()).await {
+        Some(row) => row,
+        None => load::<Saved>(legacy).await?,
+    };
+    (row.origin == url.as_str()
+        && row.snapshot.league == league
+        && row.snapshot.category == category)
+        .then_some(row)
+}
+
+fn snapshot_fallback(old: Option<Saved>, warning: String) -> Result<Option<Snapshot>, String> {
+    old.map(|mut row| {
+        row.snapshot.warning = Some(warning.clone());
+        Some(row.snapshot)
+    })
+    .ok_or(warning)
 }
 
 async fn save<T: Serialize + Send + 'static>(path: PathBuf, value: T) -> Result<(), String> {
@@ -430,19 +472,66 @@ async fn parse<T: DeserializeOwned + Send + 'static>(
         .map_err(str::to_owned)
 }
 
-fn cache_deadline(response: &reqwest::Response, now: u64) -> u64 {
-    let seconds = response
-        .headers()
-        .get(header::CACHE_CONTROL)
-        .and_then(|header| header.to_str().ok())
-        .and_then(|value| {
-            value
-                .split(',')
-                .find_map(|part| part.trim().strip_prefix("max-age=")?.parse::<u64>().ok())
+struct CachePolicy {
+    expires: u64,
+    retain: bool,
+    must_revalidate: bool,
+}
+
+fn cache_policy(headers: &header::HeaderMap, now: u64) -> CachePolicy {
+    let directives = headers
+        .get_all(header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|part| part.trim().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    let no_cache = directives
+        .iter()
+        .any(|part| part == "no-cache" || part.starts_with("no-cache="));
+    let seconds = directives
+        .iter()
+        .find_map(|part| {
+            part.strip_prefix("max-age=")?
+                .trim_matches('"')
+                .parse::<u64>()
+                .ok()
         })
         .unwrap_or(0)
         .min(3600);
-    now + seconds * 1000
+    let age = headers
+        .get(header::AGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    CachePolicy {
+        expires: if no_cache {
+            now
+        } else {
+            now + seconds.saturating_sub(age) * 1000
+        },
+        retain: !directives.iter().any(|part| part == "no-store"),
+        must_revalidate: no_cache || directives.iter().any(|part| part == "must-revalidate"),
+    }
+}
+
+fn response_etag(headers: &header::HeaderMap) -> Option<String> {
+    headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.len() <= 300)
+        .map(str::to_owned)
+}
+
+async fn discard_cache(path: PathBuf, legacy: PathBuf) {
+    let _ = spawn_blocking(move || {
+        let _ = fs::remove_file(path);
+        // Old-format entries share a path across origins, so only delete at the call site after verifying origin.
+        if !legacy.as_os_str().is_empty() {
+            let _ = fs::remove_file(legacy);
+        }
+    })
+    .await;
 }
 
 fn proxy_reports_stale(headers: &header::HeaderMap) -> bool {
@@ -456,28 +545,68 @@ pub async fn market_leagues(
     window: WebviewWindow,
     provider: State<'_, MarketProvider>,
     proxy: String,
+    online: Option<bool>,
 ) -> Result<Vec<League>, String> {
     if window.label() != "main" {
         return Err("Open Exchange to refresh economy data.".into());
     }
     let url = origin(&proxy)?;
-    let path = folder(&window)?.join("leagues.json");
-    let mut session = provider.0.lock().await;
-    let previous = load::<LeagueCache>(path.clone())
+    let folder = folder(&window)?;
+    let path = origin_folder(&folder, &url).join("leagues.json");
+    let legacy = folder.join("leagues.json");
+    let mut session = if online == Some(false) {
+        None
+    } else {
+        Some(provider.0.lock().await)
+    };
+    let legacy_cache = load::<LeagueCache>(legacy.clone())
         .await
         .filter(|cached| cached.origin == url.as_str());
+    let matching_legacy = legacy_cache.is_some();
+    let previous = load::<LeagueCache>(path.clone())
+        .await
+        .or(legacy_cache)
+        .filter(|cached| cached.origin == url.as_str());
+    let Some(session) = session.as_mut() else {
+        return Ok(previous.map(|old| old.rows).unwrap_or_default());
+    };
     if let Some(old) = previous.as_ref().filter(|old| old.expires > milliseconds()) {
         return Ok(old.rows.clone());
     }
     let response = match session
-        .request(url.join("v1/leagues").expect("validated proxy"), None)
+        .request(
+            url.join("v1/leagues").expect("validated proxy"),
+            previous.as_ref().and_then(|old| old.etag.as_deref()),
+        )
         .await
     {
         Ok(response) => response,
-        Err(error) => return previous.map(|old| old.rows).ok_or(error),
+        Err(error) => {
+            return previous
+                .filter(|old| !old.must_revalidate)
+                .map(|old| old.rows)
+                .ok_or(error)
+        }
     };
-    let expires = cache_deadline(&response, milliseconds());
-    let rows = parse::<Vec<League>>(response).await?;
+    let policy = cache_policy(response.headers(), milliseconds());
+    let etag = response_etag(response.headers())
+        .or_else(|| previous.as_ref().and_then(|old| old.etag.clone()));
+    let stale = proxy_reports_stale(response.headers());
+    let rows = if response.status() == StatusCode::NOT_MODIFIED {
+        previous
+            .ok_or("The proxy returned no usable league list.")?
+            .rows
+    } else {
+        match parse::<Vec<League>>(response).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                return previous
+                    .filter(|old| !old.must_revalidate)
+                    .map(|old| old.rows)
+                    .ok_or(error)
+            }
+        }
+    };
     let mut ids = HashSet::new();
     let rows: Vec<_> = rows
         .into_iter()
@@ -493,12 +622,24 @@ pub async fn market_leagues(
     if rows.is_empty() {
         return Err("No PoE2 economy leagues are available.".into());
     }
-    if expires > milliseconds() {
+    if !policy.retain {
+        discard_cache(
+            path,
+            if matching_legacy {
+                legacy
+            } else {
+                PathBuf::new()
+            },
+        )
+        .await;
+    } else if !stale {
         let _ = save(
             path,
             LeagueCache {
                 origin: url.to_string(),
-                expires,
+                expires: policy.expires,
+                etag,
+                must_revalidate: policy.must_revalidate,
                 rows: rows.clone(),
             },
         )
@@ -515,22 +656,39 @@ pub async fn market_snapshot(
     league: String,
     category: String,
     online: bool,
+    name: Option<String>,
 ) -> Result<Option<Snapshot>, String> {
     let url = origin(&proxy)?;
-    let path = file(&folder(&window)?, &league, &category)?;
+    let folder = folder(&window)?;
+    let legacy = file(&folder, &league, &category)?;
+    let path = file(&origin_folder(&folder, &url), &league, &category)?;
+    if name
+        .as_ref()
+        .is_some_and(|name| name.is_empty() || name.len() > 800)
+        || (online && name.is_some())
+    {
+        return Err("Item quote lookups require a valid name and a saved snapshot.".into());
+    }
     if !online {
-        return Ok(load::<Saved>(path)
+        return Ok(saved_snapshot(&path, legacy, &url, &league, &category)
             .await
-            .filter(|row| row.origin == url.as_str())
-            .map(|row| row.snapshot));
+            .map(|mut row| {
+                if let Some(name) = name {
+                    let name = name.trim().to_lowercase();
+                    row.snapshot
+                        .quotes
+                        .retain(|quote| quote.name.trim().to_lowercase() == name);
+                }
+                row.snapshot.needs_refresh =
+                    row.must_revalidate && row.snapshot.valid_until <= milliseconds();
+                row.snapshot
+            }));
     }
     if window.label() != "main" {
         return Err("Open Exchange to refresh economy data.".into());
     }
     let mut session = provider.0.lock().await;
-    let old = load::<Saved>(path.clone())
-        .await
-        .filter(|row| row.origin == url.as_str());
+    let old = saved_snapshot(&path, legacy.clone(), &url, &league, &category).await;
     let now = milliseconds();
     if let Some(value) = old
         .as_ref()
@@ -548,60 +706,61 @@ pub async fn market_snapshot(
         .await
     {
         Ok(response) => response,
-        Err(warning) => {
-            return old
-                .map(|mut row| {
-                    row.snapshot.warning = Some(warning.clone());
-                    Some(row.snapshot)
-                })
-                .ok_or(warning)
-        }
+        Err(warning) => return snapshot_fallback(old, warning),
     };
-    let expires = cache_deadline(&response, now);
+    let policy = cache_policy(response.headers(), now);
+    if !policy.retain {
+        let matches = load::<Saved>(legacy.clone())
+            .await
+            .is_some_and(|row| row.origin == url.as_str());
+        discard_cache(path.clone(), if matches { legacy } else { PathBuf::new() }).await;
+    }
     let upstream_stale = proxy_reports_stale(response.headers());
     let observed = response
         .headers()
         .get("x-lumina-observed")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
-        .filter(|time| *time > 0 && *time <= now + 300000)
-        .unwrap_or(now);
-    let etag = response
-        .headers()
-        .get(header::ETAG)
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| value.len() <= 300)
-        .map(str::to_owned);
-    let mut snapshot = if response.status() == StatusCode::NOT_MODIFIED {
+        .filter(|time| *time > 0 && *time <= now + 300000);
+    let response_tag = response_etag(response.headers());
+    let unchanged = response.status() == StatusCode::NOT_MODIFIED;
+    let etag = if unchanged {
+        response_tag.or_else(|| old.as_ref()?.etag.clone())
+    } else {
+        response_tag
+    };
+    let mut snapshot = if unchanged {
         let mut result = old
             .ok_or("The proxy returned no usable snapshot.")?
             .snapshot;
-        result.valid_until = expires;
+        result.valid_until = policy.expires;
+        if let Some(observed) = observed {
+            result.observed_at = observed;
+        }
         result
     } else {
-        match parse(response)
-            .await
-            .and_then(|data| normalize(data, league, category, observed, expires))
-        {
+        match parse(response).await.and_then(|data| {
+            normalize(
+                data,
+                league,
+                category,
+                observed.unwrap_or(now),
+                policy.expires,
+            )
+        }) {
             Ok(snapshot) => snapshot,
-            Err(warning) => {
-                return old
-                    .map(|mut row| {
-                        row.snapshot.warning = Some(warning.clone());
-                        Some(row.snapshot)
-                    })
-                    .ok_or(warning)
-            }
+            Err(warning) => return snapshot_fallback(old, warning),
         }
     };
     snapshot.warning =
         upstream_stale.then(|| "The proxy is serving its last saved snapshot.".into());
-    if expires > now && !upstream_stale {
+    if policy.retain && !upstream_stale {
         if let Err(warning) = save(
             path,
             Saved {
                 origin: url.to_string(),
                 etag,
+                must_revalidate: policy.must_revalidate,
                 snapshot: snapshot.clone(),
             },
         )
@@ -625,6 +784,37 @@ mod tests {
         assert!(!proxy_reports_stale(&headers));
         headers.insert("x-lumina-stale", header::HeaderValue::from_static("1"));
         assert!(proxy_reports_stale(&headers));
+    }
+
+    #[test]
+    fn cache_policy_accounts_for_upstream_age_and_mandatory_revalidation() {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("private, max-age=\"600\""),
+        );
+        headers.insert(header::AGE, header::HeaderValue::from_static("100"));
+        let cached = cache_policy(&headers, 1_000);
+        assert_eq!(cached.expires, 501_000);
+        assert!(cached.retain);
+        headers.append(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-cache, must-revalidate"),
+        );
+        let revalidate = cache_policy(&headers, 1_000);
+        assert_eq!(revalidate.expires, 1_000);
+        assert!(revalidate.must_revalidate && revalidate.retain);
+        headers.append(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        assert!(!cache_policy(&headers, 1_000).retain);
+        let a = origin("http://localhost:4388").unwrap();
+        let b = origin("http://localhost:4389").unwrap();
+        assert_ne!(
+            origin_folder(Path::new("cache"), &a),
+            origin_folder(Path::new("cache"), &b)
+        );
     }
 
     #[test]

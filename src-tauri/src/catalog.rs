@@ -178,8 +178,8 @@ fn base_for(db: &Connection, title: Option<&str>) -> rusqlite::Result<Option<Bas
         return Ok(None);
     };
     let mut select = db.prepare_cached(
-        "SELECT e.id,e.kind,e.name,e.category,e.facts,b.pool,b.implicits,b.tags
-         FROM entry e JOIN base b USING(id) WHERE e.name=?1 LIMIT 2",
+        "SELECT e.id,e.kind,e.name,e.category,e.facts,b.pool,coalesce(b.implicits,'[]'),coalesce(b.tags,'[]')
+         FROM entry e LEFT JOIN base b USING(id) WHERE e.name=?1 AND e.kind IN ('base','currency') LIMIT 2",
     )?;
     let mut values = select.query_map([title], |row| {
         Ok(Base {
@@ -279,8 +279,8 @@ fn match_modifier(
         "SELECT a.id,a.name,a.kind,a.groups_json,a.required,a.lines_json,a.bounds_json,a.weights_json,a.essence
          FROM affix_shape s JOIN affix a ON s.id=a.id WHERE s.shape=?1
          AND (?2 IS NULL OR a.name=?2 COLLATE NOCASE)
-         AND (?3 IS NULL OR a.kind=?3) AND (a.required<=?4 OR ?2 IS NOT NULL)
-         AND (?5 IS NULL OR EXISTS(SELECT 1 FROM pool WHERE pool=?5 AND id=a.id) OR ?2 IS NOT NULL)
+         AND (?3 IS NULL OR a.kind=?3) AND (a.required<=?4 OR ?6)
+         AND (?5 IS NULL OR ?6 OR EXISTS(SELECT 1 FROM pool WHERE pool=?5 AND id=a.id))
          ORDER BY a.required DESC,a.id LIMIT 300",
     )?;
     let kind = if result.kind == "corrupted" {
@@ -299,6 +299,7 @@ fn match_modifier(
             } else {
                 pool
             },
+            known_special,
         ],
         |row| {
             let weights: Vec<Weight> = decode(row.get(7)?)?;
@@ -343,7 +344,11 @@ fn match_modifier(
     }
     result.state = match candidates.len() {
         0 => "unmatched",
-        1 if result.kind == "unknown" && named.is_none() => "possible",
+        1 if (result.kind == "unknown" && named.is_none())
+            || (pool.is_none() && matches!(result.kind.as_str(), "explicit" | "unknown")) =>
+        {
+            "possible"
+        }
         1 => "matched",
         _ => "ambiguous",
     };
@@ -554,6 +559,14 @@ mod tests {
             .iter()
             .any(|entry| entry.name == "Divine Orb"));
         assert!(search(&db, "\" -- ").unwrap().is_empty());
+        assert_eq!(
+            base_for(&db, Some("Divine Orb"))
+                .unwrap()
+                .unwrap()
+                .entry
+                .kind,
+            "currency"
+        );
         let mods = vec![Modifier {
             kind: "explicit".into(),
             affix: Some("prefix".into()),
@@ -581,5 +594,31 @@ mod tests {
             Some(vec![50])
         );
         assert!(score(&["+1 to maximum Life".into()], &[vec![[21.0, 31.0]]]).is_none());
+    }
+
+    #[test]
+    fn known_base_and_level_constrain_named_explicit_affixes() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        let modifier = || Modifier {
+            kind: "explicit".into(),
+            affix: Some("prefix".into()),
+            name: Some("Healthy".into()),
+            tier: None,
+            lines: vec!["+26 to maximum Life".into()],
+        };
+        let boots = base_for(&db, Some("Wrapped Sandals")).unwrap().unwrap();
+        assert_eq!(
+            match_modifier(&db, modifier(), Some(&boots), Some(1), "Rare")
+                .unwrap()
+                .state,
+            "unmatched"
+        );
+        assert_eq!(
+            match_modifier(&db, modifier(), None, Some(32), "Rare")
+                .unwrap()
+                .state,
+            "possible"
+        );
     }
 }

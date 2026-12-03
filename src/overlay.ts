@@ -6,6 +6,15 @@ import { catalogLine, quoteLine } from './intelligence-view'
 import type { CatalogResult, ItemEstimate } from './intelligence'
 
 export type OverlayTab = 'item' | 'field' | 'build'
+export type OverlayInsight = { catalog?: CatalogResult; estimate?: ItemEstimate & { quantity: number } }
+
+export function overlayPrice(insight?: OverlayInsight) {
+  return insight?.estimate ? '<div class="overlay-comparison">' + quoteLine(insight.estimate) + '</div>' : ''
+}
+
+export function overlayCatalog(insight?: OverlayInsight) {
+  return catalogLine(insight?.catalog)
+}
 
 const tabs = [
   { id: 'item', label: 'Item', glyph: 'sword' },
@@ -14,7 +23,7 @@ const tabs = [
 ] as const
 
 export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState(),
-  insight?: { catalog?: CatalogResult; estimate?: ItemEstimate & { quantity: number } }) {
+  insight?: OverlayInsight) {
   const campaign = activeCampaign(saved)
   const field = () => {
     const current = guidesForZone(zone ?? '')
@@ -30,8 +39,8 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
     empty('build', saved.build ? 'All checkpoints complete' : 'No build checkpoints', 'Open Build Planner to add a checkpoint or import a build.')
   const inspection = tab === 'item' ? itemInspection(text, saved) : undefined
   const content = tab === 'field' ? field() : tab === 'build' ? build() :
-    (insight?.estimate ? '<div class="overlay-comparison">' + quoteLine(insight.estimate) + '</div>' : '') +
-    (inspection?.body ?? '') + catalogLine(insight?.catalog)
+    '<div id="overlay-price">' + overlayPrice(insight) + '</div>' + (inspection?.body ?? '') +
+    '<div id="overlay-catalog">' + overlayCatalog(insight) + '</div>'
   const footer = tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
     tab === 'build' ? action('Open Build Planner', 'overlay-page:builds', 'arrow', true) :
     inspection?.valid ? action('Open Workbench', 'overlay-workbench', 'arrow', true) : action('Dismiss', 'close-overlay', 'close')

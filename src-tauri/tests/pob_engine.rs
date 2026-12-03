@@ -34,6 +34,11 @@ fn native_engine_equipment_and_gem_scenario_match_independent_reloads() {
     assert_eq!(original["tree"], "0_5");
     assert_eq!(original["equipment"][0]["name"], "Ash Walk");
     assert_eq!(original["gems"][0]["name"], "Arc");
+    assert!(original["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|slot| slot == "Helmet"));
     assert!(original["stats"]["TotalDPS"].as_f64().unwrap() > 5.0);
 
     let comparison = calculate(json!({"xml": XML, "item": ITEM, "slot": "Boots"}));
@@ -76,4 +81,10 @@ fn native_engine_equipment_and_gem_scenario_match_independent_reloads() {
         passive["replacement"]["TotalDPS"].as_f64().unwrap()
             > original["stats"]["TotalDPS"].as_f64().unwrap()
     );
+
+    // Wrapped Sandals require 17 Intelligence. The Witch has 15 before equipping.
+    let self_funding = format!("{ITEM}\n+15 to Intelligence");
+    let gate = calculate(json!({"xml": XML, "item": self_funding, "slot": "Boots"}));
+    assert_eq!(gate["pre_equip_shortfalls"]["Int"], 2);
+    assert!(gate["replacement"]["Int"].as_f64().unwrap() > 17.0);
 }

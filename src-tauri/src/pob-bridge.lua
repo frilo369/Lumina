@@ -56,16 +56,24 @@ local function assumptions()
     return result
 end
 
+local function slot_active(slot)
+    local weaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
+    return slot and not slot.inactive and not slot.nodeId and (not slot.weaponSet or slot.weaponSet == weaponSet) and slot.shown()
+end
+
 local function equipment()
-    local result = {}
+    local result, slots = {}, {}
     for _, slot in ipairs(build.itemsTab.orderedSlots) do
-        local candidate = build.itemsTab.items[slot.selItemId or 0]
-        if candidate and not slot.inactive and not slot.nodeId then
-            table.insert(result, {slot = slot.slotName, name = candidate.title or candidate.name or candidate.baseName or "",
-                base = candidate.baseName or "", rarity = candidate.rarity or "", corrupted = not not candidate.corrupted})
+        if slot_active(slot) then
+            slots[#slots + 1] = slot.slotName
+            local candidate = build.itemsTab.items[slot.selItemId or 0]
+            if candidate then
+                table.insert(result, {slot = slot.slotName, name = candidate.title or candidate.name or candidate.baseName or "",
+                    base = candidate.baseName or "", rarity = candidate.rarity or "", corrupted = not not candidate.corrupted})
+            end
         end
     end
-    return result
+    return result, slots
 end
 
 local function unsupported(item)
@@ -140,19 +148,32 @@ function lumina_calculate(xml, item, slot, scenario)
     start()
     loadBuildFromXML(xml, "Lumina")
     if launch.promptMsg or not build.calcsTab or not build.spec then error(launch.promptMsg or "PoB2 could not load this build") end
-    build.calcsTab:BuildOutput()
+    if build.buildFlag or not build.calcsTab.mainOutput then build.calcsTab:BuildOutput() end
+    local gear, slots = equipment()
     local result = {engine = "0.23.1", tree = build.spec.treeVersion or "",
         level = build.characterLevel or 0, class = build.spec.curClassName or "", ascendancy = build.spec.curAscendClassName or "",
-        stats = stats(build.calcsTab.mainOutput), config = assumptions(), equipment = equipment(), gems = skills(), nodes = passive_nodes()}
+        stats = stats(build.calcsTab.mainOutput), config = assumptions(), equipment = gear, slots = slots, gems = skills(), nodes = passive_nodes()}
     if item then
         local upgrade = new("Item", item)
-        local valid = upgrade and upgrade.base and slot and build.itemsTab.slots[slot]
+        local valid = upgrade and upgrade.base and slot and slot_active(build.itemsTab.slots[slot])
             and build.itemsTab:IsItemValidForSlot(upgrade, slot, build.itemsTab.activeItemSet)
         if not valid then error("The candidate does not fit that equipped slot in PoB2") end
         local calculator = build.calcsTab.miscCalculator[1]
         local output = calculator({repSlotName = slot, repItem = upgrade}, true)
         result.replacement = stats(output)
+        result.comparison_base = stats(build.calcsTab.miscCalculator[2])
         result.unsupported = unsupported(upgrade)
+        local gate = calculator({repSlotName = slot}, false)
+        local shortfalls = {}
+        for _, attribute in ipairs({"Str", "Dex", "Int"}) do
+            local requirement = output[attribute .. "RequirementsOn" .. slot]
+            local available = gate[attribute]
+            local aggregate = output["Req" .. attribute] or 0
+            if requirement and available and aggregate >= requirement and requirement > available then
+                shortfalls[attribute] = requirement - available
+            end
+        end
+        result.pre_equip_shortfalls = shortfalls
     end
     if scenario then result.replacement = simulate(require("dkjson").decode(scenario)) end
     return require("dkjson").encode(result)

@@ -38,6 +38,10 @@ Rare equipment and unresolved unique variants have no estimated price in Workben
 
 The character view shows the selected gear and skills, an allocated-passive graph, configuration, and supported offense/defense outputs from the upstream engine. Equipment comparison uses PoB2’s replacement calculator. Gem level and quality, passive paths and selected enemy and charge assumptions use the same engine in a new worker. For unsupported inputs, Lumina displays an error rather than a calculated estimate.
 
+Equipment comparisons can target empty active slots. The requirement check also evaluates available attributes with the replaced slot empty, so attributes from the candidate itself do not hide an equipment shortfall.
+
+Market snapshots retain their source and league across restarts. A saved league can still be selected after it leaves the live feed. Refresh follows HTTP revalidation rules, and a saved observation keeps the provider’s timestamp. The proxy cache retains up to 40 responses and 24 MiB of response bodies.
+
 The game catalog and calculation engine have separate version pins. A catalog match describes the catalog patch. A stat comparison describes the imported build under the pinned PoB2 release. The test build checks item-swap and gem scenario parity against fresh imports with the equipment and gem changes applied. Standalone PoB2 GUI parity and live in-game results need separate validation.
 
 Run `pwsh -File scripts/check.ps1` for TypeScript, proxy behavior, Rust unit tests, native PoB2 parity tests and Clippy. Run `pnpm setup` for the Windows installer. The first build needs Python to prepare assets and may fetch two pinned archives. The installed application needs neither Python nor Node for the catalog and PoB2.

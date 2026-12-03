@@ -30,7 +30,20 @@ test('matches one exact unique including corruption and excludes rare gear and v
   assert.equal(quoteFor({ ...item, base: undefined }, snapshot), undefined)
   assert.equal(quoteFor(item, { ...snapshot, quotes: [{ ...snapshot.quotes[0], variant: 'special' }] }), undefined)
   assert.equal(isStale(snapshot, 1500), false)
-  assert.equal(isStale(snapshot, 2000), true)
+  assert.equal(isStale(snapshot, 2000), false)
+  assert.equal(isStale(snapshot, 1000 + 2 * 60 * 60 * 1000 + 1), true)
+  assert.equal(isStale({ ...snapshot, warning: 'Proxy offline' }, 1500), true)
+})
+
+test('attaches explicit copy tags to the same named hybrid or fractured modifier', () => {
+  const item = parseItem([
+    'Item Class: Boots', 'Rarity: Rare', 'Stone Pace', 'Wrapped Sandals', '--------',
+    '{ Fractured Prefix Modifier "Combined" (Tier: 2) — Life, Armour }',
+    '+23 to maximum Life (explicit) (fractured)', '+40 to Armour (explicit)',
+  ].join('\n'))
+  assert.equal(item.modifierGroups.length, 1)
+  assert.equal(item.modifierGroups[0].kind, 'fractured')
+  assert.deepEqual(item.modifierGroups[0].lines, ['+23 to maximum Life', '+40 to Armour'])
 })
 
 test('cross rates divide primary values and reject missing endpoints and invalid quantities', () => {

@@ -18,3 +18,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.3 puts shared tokens in `src/theme.css`, the illustrated dashboard shell in `src/shell.css` and shared tool and inspector components in `src/styles.css`. Keep dashboard illustrations scoped to their elements so the inspector loads none of the large WebP assets. Check the compact rail at 680 px and the inspector at 428 px after layout changes.
 
 0.1.4 bundles a read-only PoE2 catalog and a local PoB2 worker. Run `pnpm catalog` and `pnpm pob:stage` before direct Cargo builds on a fresh checkout. The economy proxy is optional and hosted separately. Keep quotes scoped to the configured proxy, league and category. See `docs/intelligence.md` for pins, settings and verification.
+
+0.1.5 uses PoB2’s calculator baseline for gear swaps and checks attributes with the replaced slot empty. Keep empty active slots available for simulations. Market freshness uses observation time and provider warnings. HTTP cache expiry determines when a refresh revalidates the snapshot. Keep the legacy economy cache readable when its origin and scope match.

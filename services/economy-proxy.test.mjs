@@ -45,3 +45,61 @@ test('proxy scopes PoE2 traffic, deduplicates requests, revalidates ETags and se
   }
   assert.equal(upstreamRequests, 3)
 })
+
+test('shared cache prioritizes s-maxage and inherits directives across a headerless 304', async t => {
+  let now = 1700000000000
+  let requests = 0
+  const server = economyProxy({ contact: 'https://example.org/lumina', clock: () => now, fetcher: async (url, options) => {
+    if (url.endsWith('/leagues')) return Response.json([{ id: 'Test', name: 'Test' }], { headers: { 'Cache-Control': 'max-age=1800' } })
+    requests++
+    if (requests === 2) {
+      assert.equal(options.headers['If-None-Match'], '"original"')
+      return new Response(null, { status: 304 })
+    }
+    if (requests > 2) return new Response(null, { status: 503, headers: { 'Retry-After': '120' } })
+    return Response.json({ core: { primary: 'divine' }, lines: [] }, {
+      headers: { 'Cache-Control': 'max-age=5, s-maxage=60', 'Age': '10', ETag: '"original"' },
+    })
+  } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const route = 'http://127.0.0.1:' + server.address().port + '/v1/prices?league=Test&category=Currency'
+  const first = await fetch(route)
+  assert.match(first.headers.get('cache-control'), /max-age=50.*must-revalidate/)
+  await first.json()
+  now += 15000
+  await (await fetch(route)).json()
+  assert.equal(requests, 1)
+  now += 36000
+  const next = await fetch(route, { headers: { 'If-None-Match': '"original"' } })
+  assert.equal(next.status, 304)
+  assert.equal(next.headers.get('x-lumina-observed'), String(now))
+  assert.match(next.headers.get('cache-control'), /max-age=60.*must-revalidate/)
+  now += 61000
+  const expired = await fetch(route)
+  assert.equal(expired.status, 429)
+  await expired.json()
+  assert.equal(requests, 3)
+})
+
+test('a no-store price response is forwarded without becoming a conditional cache entry', async t => {
+  let requests = 0
+  const server = economyProxy({ contact: 'https://example.org/lumina', fetcher: async (url, options) => {
+    if (url.endsWith('/leagues')) return Response.json([{ id: 'Test', name: 'Test' }])
+    requests++
+    assert.equal(options.headers['If-None-Match'], undefined)
+    return Response.json({ core: { primary: 'divine' }, lines: [] }, {
+      headers: { 'Cache-Control': 'max-age=300, no-store', ETag: '"not-retained"' },
+    })
+  } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const route = 'http://127.0.0.1:' + server.address().port + '/v1/prices?league=Test&category=Currency'
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(route, { headers: { 'If-None-Match': '"not-retained"' } })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    await response.json()
+  }
+  assert.equal(requests, 2)
+})

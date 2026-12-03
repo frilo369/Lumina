@@ -9,7 +9,7 @@ export interface ModGroup {
 }
 
 const special = new Set<ModifierKind>(['implicit', 'fractured', 'corrupted', 'rune', 'socketed', 'enchant', 'crafted', 'desecrated', 'sanctified'])
-const suffix = /\s+\((implicit|fractured|corrupted|rune|socketed|enchant|crafted|desecrated|sanctified|augmented)\)$/i
+const suffix = /\s+\((explicit|implicit|fractured|corrupted|rune|socketed|enchant|crafted|desecrated|sanctified|augmented)\)$/i
 
 export function groupModifiers(lines: string[]): ModGroup[] {
   const groups: ModGroup[] = []
@@ -17,7 +17,8 @@ export function groupModifiers(lines: string[]): ModGroup[] {
   for (const text of lines) {
     if (text.startsWith('{') && text.endsWith('}')) {
       const metadata = text.slice(1, -1)
-      const affix = /\b(prefix|suffix)\b(?=[^"]*(?:"|$))/i.exec(metadata)?.[1].toLowerCase() as ModGroup['affix']
+      const header = metadata.split(/["“(]/, 1)[0]
+      const affix = /\b(prefix|suffix)\b/i.exec(header)?.[1].toLowerCase() as ModGroup['affix']
       const name = /["“]([^"”]{1,160})["”]/.exec(metadata)?.[1]
       const tier = /\bTier:\s*(\d{1,2})/i.exec(metadata)?.[1]
       const tags = metadata.split(/Modifier/i, 1)[0].toLowerCase().split(/\W+/)
@@ -30,10 +31,11 @@ export function groupModifiers(lines: string[]): ModGroup[] {
     let kind: ModifierKind | undefined
     for (let match = suffix.exec(line); match; match = suffix.exec(line)) {
       const tag = match[1].toLowerCase() as ModifierKind
-      if (special.has(tag)) kind ??= tag
+      if (special.has(tag)) kind = tag
+      else if (tag === 'explicit') kind ??= tag
       line = line.slice(0, match.index)
     }
-    if (active && (!kind || kind === active.kind)) active.lines.push(line)
+    if (active && (!kind || kind === active.kind || (kind === 'explicit' && active.affix))) active.lines.push(line)
     else {
       groups.push({ kind: kind ?? 'unknown', lines: [line] })
       active = undefined

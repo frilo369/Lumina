@@ -9,7 +9,7 @@ export async function loadItem(text: string, saved = preferences) {
   if (!item) return undefined
   const category = priceCategory(item)
   const price = category && saved.proxy && saved.league
-    ? native.marketSnapshot(saved.proxy, saved.league, category, false).then(snapshot => snapshot ? quoteFor(item, snapshot) : undefined)
+    ? native.marketSnapshot(saved.proxy, saved.league, category, false, item.name).then(snapshot => snapshot ? quoteFor(item, snapshot) : undefined)
     : Promise.resolve(undefined)
   const [catalog, estimate] = await Promise.allSettled([native.catalogInspect(catalogInput(item)), price])
   return { raw: text, catalog: catalog.status === 'fulfilled' ? catalog.value : undefined,
@@ -30,7 +30,7 @@ export async function enrichItem(raw: string, refresh: () => void) {
   }
 }
 
-export function invalidateItem() { inspectedKey = ''; itemRequest++ }
+export function invalidateItem() { inspectedKey = ''; itemRequest++; intel.item = undefined }
 
 export async function overlayItem(raw: string) { return loadItem(raw, readPreferences()) }
 
@@ -40,35 +40,47 @@ export async function loadEconomy(online: boolean, refresh: () => void, select?:
   const request = ++economyRequest
   const config = preferences.proxy
   const category = preferences.category
+  let changed = online
   if (online) {
     intel.economyBusy = true
     intel.economyError = ''
     refresh()
   }
   try {
-    if (online) {
-      const leagues = await native.marketLeagues(config)
-      if (request !== economyRequest || preferences.proxy !== config || preferences.category !== category) return
+    const leagues = await native.marketLeagues(config, online).catch(error => {
+      if (online) throw error
+      return []
+    })
+    if (request !== economyRequest || preferences.proxy !== config || preferences.category !== category) return
+    if (leagues.length || intel.leagues.length) {
       intel.leagues = leagues
-      if (!leagues.some(row => row.id === preferences.league)) {
+      changed = true
+    }
+    let fetchPrices = online
+    if (online) {
+      if (!preferences.league) {
         preferences.league = leagues[0]?.id ?? ''
         savePreferences()
         invalidateItem()
+      } else if (!leagues.some(row => row.id === preferences.league)) {
+        fetchPrices = false
+        intel.economyError = 'This league is absent from the current feed. Saved estimates remain available.'
       }
     }
     const league = preferences.league
     if (!league) return
-    const data = await native.marketSnapshot(config, league, category, online)
+    const data = await native.marketSnapshot(config, league, category, fetchPrices)
     if (request === economyRequest && preferences.proxy === config && preferences.league === league && preferences.category === category) {
       intel.economy = data ?? undefined
       intel.selectedPrice = data?.quotes.some(row => row.id === (select ?? intel.selectedPrice)) ? select ?? intel.selectedPrice : ''
       if (online) invalidateItem()
+      changed = true
     }
   } catch (error) {
-    if (online && preferences.proxy === config && preferences.category === category) intel.economyError = String(error)
+    if (online && request === economyRequest && preferences.proxy === config && preferences.category === category) intel.economyError = String(error)
   } finally {
     if (online) intel.economyBusy = false
-    refresh()
+    if (online || (changed && request === economyRequest)) refresh()
   }
 }
 
@@ -93,7 +105,9 @@ export async function importCharacter(text: string, name = '') {
   preferences.character = result.id
   intel.report = { id: result.id, data: result.report }
   intel.compare = undefined
+  intel.comparisonSlot = ''
   intel.scenario = undefined
+  intel.scenarioDrafts = {}
   savePreferences()
 }
 
@@ -126,13 +140,16 @@ export async function simulateCharacter(data: FormData) {
   } else {
     scenario = { kind: 'config', enemy: String(data.get('enemy')), power: data.has('power'), frenzy: data.has('frenzy'), endurance: data.has('endurance') }
   }
+  intel.scenarioDrafts[scenario.kind] = scenario
+  intel.scenario = undefined
   const report = await native.simulatePob(id, scenario)
   if (preferences.character === id) intel.scenario = { id, data: report }
 }
 
 export async function priceBuild() {
-  const report = intel.report?.id === preferences.character ? intel.report?.data : undefined
-  if (!report || !preferences.proxy || !preferences.league) return 'Select a character and load prices for its league in Exchange.'
+  const { character, league, proxy } = preferences
+  const report = intel.report?.id === character ? intel.report?.data : undefined
+  if (!report || !proxy || !league) return 'Select a character and load prices for its league in Exchange.'
   const pricedSlots = report.equipment.filter(row => row.rarity.toLowerCase() === 'unique')
   const byCategory = new Map<string, Promise<EconomySnapshot | null>>()
   const totals = new Map<string, number>()
@@ -143,7 +160,7 @@ export async function priceBuild() {
     for (const category of match) {
       let load = byCategory.get(category)
       if (!load) {
-        load = native.marketSnapshot(preferences.proxy, preferences.league, category, false).catch(() => null)
+        load = native.marketSnapshot(proxy, league, category, false).catch(() => null)
         byCategory.set(category, load)
       }
       const snapshot = await load
@@ -155,7 +172,10 @@ export async function priceBuild() {
       break
     }
   }
+  if (character !== preferences.character || proxy !== preferences.proxy || league !== preferences.league) {
+    return 'The character or market changed. Estimate the build again.'
+  }
   if (!counted) return 'No fresh, exact prices for this build’s equipped items in the saved league snapshots.'
   return [...totals].map(([currency, value]) => '≈ ' + amount(value) + ' ' + currency).join(' · ') +
-    ' across ' + counted + ' of ' + report.equipment.length + ' equipped items in ' + preferences.league + '. Partial market estimate.'
+    ' across ' + counted + ' of ' + report.equipment.length + ' equipped items in ' + league + '. Partial market estimate.'
 }

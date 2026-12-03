@@ -36,9 +36,9 @@ export const native = {
   catalogLivePatch: () => invoke<string>('catalog_live_patch'),
   catalogSearch: (query: string) => invoke<CatalogEntry[]>('catalog_search', { query }),
   catalogInspect: (input: CatalogInspection) => invoke<CatalogResult>('catalog_inspect', { input }),
-  marketLeagues: (proxy: string) => invoke<EconomyLeague[]>('market_leagues', { proxy }),
-  marketSnapshot: (proxy: string, league: string, category: string, online: boolean) =>
-    invoke<EconomySnapshot | null>('market_snapshot', { proxy, league, category, online }),
+  marketLeagues: (proxy: string, online: boolean) => invoke<EconomyLeague[]>('market_leagues', { proxy, online }),
+  marketSnapshot: (proxy: string, league: string, category: string, online: boolean, name?: string) =>
+    invoke<EconomySnapshot | null>('market_snapshot', { proxy, league, category, online, name }),
   importPob: (text: string) => invoke<PobImport>('import_pob', { text }),
   calculatePob: (id: string, item?: string, slot?: string) => invoke<PobReport>('calculate_pob', { id, item, slot }),
   simulatePob: (id: string, scenario: PobScenario) => invoke<PobReport>('calculate_pob', { id, scenario }),

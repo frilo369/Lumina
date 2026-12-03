@@ -118,7 +118,7 @@ export function settings() {
     '<p class="callout">' + e(state.logPath ? (view.logWatching ? 'Watching · ' : 'Saved · ') + state.logPath : 'No client log selected') + '</p>' +
     '<div class="actions controls">' + action('Select Client.txt', 'select-log', 'import', true) + (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
     (desktop ? '<section class="panel mt">' + panelTitle('market', 'Data sources') +
-      '<p class="muted">' + e(intel.catalogInfo ? 'Local ExileData catalog · PoE2 ' + intel.catalogInfo.patch + ' · ' + intel.catalogInfo.records.toLocaleString() + ' records' : 'The catalog is bundled with the Windows app.') + '</p>' +
+      '<p class="muted" id="catalog-source-label">' + e(intel.catalogInfo ? 'Local ExileData catalog · PoE2 ' + intel.catalogInfo.patch + ' · ' + intel.catalogInfo.records.toLocaleString() + ' records' : 'The catalog is bundled with the Windows app.') + '</p>' +
       '<div class="actions controls">' + action('Check live patch', 'catalog-live', 'refresh') +
       '<span class="muted" id="catalog-live-result" role="status">' + e(intel.catalogStatus) + '</span></div>' +
       '<form id="proxy-form"><label class="field" for="ninja-proxy">poe.ninja proxy URL</label><input id="ninja-proxy" name="proxy" type="url" maxlength="253" placeholder="https://your-economy-proxy.example" value="' + e(preferences.proxy) + '">' +
