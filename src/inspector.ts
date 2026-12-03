@@ -1,7 +1,7 @@
-import { desktop, listenNative, native, type Inspection } from './native'
+import { desktop, listenNative, native, type Inspection, type ZoneUpdate } from './native'
 import { readState, type AppState } from './state'
-import { overlayBody, overlayCatalog, overlayPrice, switchOverlayBaseline, type OverlayInsight, type OverlayTab } from './overlay'
-import { readPreferences } from './intelligence'
+import { overlayBody, overlayCatalog, overlayCurrencyCopy, overlayCurrencyPrices, overlayPrice, switchOverlayBaseline, type OverlayInsight, type OverlayTab } from './overlay'
+import { readPreferences, type EconomySnapshot } from './intelligence'
 import { notify } from './toast'
 import type { BaselineSlot } from './gear'
 
@@ -12,11 +12,26 @@ let tab: OverlayTab = 'item'
 let insight: OverlayInsight | undefined
 let pullSerial = 0
 let comparisonSlot: BaselineSlot | undefined
+let zone: ZoneUpdate = { revision: 0, name: null }
+let currency: EconomySnapshot | null | undefined
+let currencyRequested = false
 
 document.body.classList.add('overlay-mode')
 
 function render() {
-  root.innerHTML = overlayBody(inspection?.text ?? null, tab, inspection?.zone ?? null, saved, insight, comparisonSlot)
+  root.innerHTML = overlayBody(inspection?.text ?? null, tab, zone.name, saved, insight, comparisonSlot, desktop ? currency : null)
+}
+
+async function loadCurrency() {
+  if (currencyRequested) return
+  currencyRequested = true
+  const serial = pullSerial
+  const { proxy, league } = readPreferences()
+  const result = proxy && league ? await native.marketSnapshot(proxy, league, 'Currency', false).catch(() => null) : null
+  if (serial !== pullSerial) return
+  currency = result?.league === league && result.category === 'Currency' ? result : null
+  const panel = document.getElementById('overlay-currency-prices')
+  if (panel) panel.innerHTML = overlayCurrencyPrices(currency)
 }
 
 async function pull() {
@@ -26,11 +41,14 @@ async function pull() {
   inspection = capture
   insight = undefined
   comparisonSlot = undefined
+  currency = undefined
+  currencyRequested = false
   if (!capture) {
     saved = undefined
     root.replaceChildren()
     return
   }
+  if (capture.zone.revision > zone.revision) zone = capture.zone
   tab = 'item'
   saved = readState()
   render()
@@ -45,6 +63,8 @@ async function pull() {
     document.getElementById('overlay-price')!.innerHTML = overlayPrice(insight)
     document.getElementById('overlay-catalog')!.innerHTML = overlayCatalog(insight)
   }
+  const currencyCopy = document.getElementById('overlay-currency-copy')
+  if (currencyCopy) currencyCopy.innerHTML = overlayCurrencyCopy(capture.text, insight)
 }
 
 function act(name: string) {
@@ -58,11 +78,13 @@ function act(name: string) {
     return desktop ? Promise.resolve(native.reference(url)).then(() => native.dismiss()) : native.reference(url)
   }
   switch (name) {
-    case 'overlay-tab:item': case 'overlay-tab:field': case 'overlay-tab:build':
+    case 'overlay-tab:item': case 'overlay-tab:currency': case 'overlay-tab:field': case 'overlay-tab:build':
       tab = target as OverlayTab
       render()
       root.querySelector<HTMLButtonElement>('[data-action="' + name + '"]')?.focus({ preventScroll: true })
+      if (tab === 'currency' && desktop) return loadCurrency()
       return
+    case 'overlay-page:exchange': return desktop ? native.openPanel('exchange') : location.assign('/?page=exchange')
     case 'overlay-page:guides': return desktop ? native.openPanel('guides') : location.assign('/?page=guides')
     case 'overlay-page:builds': return desktop ? native.openPanel('builds') : location.assign('/?page=builds')
     case 'overlay-workbench': if (desktop && inspection?.text) return native.workbench(inspection.text, comparisonSlot); return
@@ -80,10 +102,10 @@ if (desktop) {
   const safePull = () => { void pull().catch(error => notify(String(error))) }
   void Promise.all([
     listenNative<void>('inspection-changed', safePull),
-    listenNative<string | null>('overlay-zone', zone => {
-      if (!inspection) return
-      inspection.zone = zone
-      if (tab === 'field') render()
+    listenNative<ZoneUpdate>('overlay-zone', update => {
+      if (update.revision <= zone.revision) return
+      zone = update
+      if (inspection && tab === 'field') render()
     }),
   ]).then(safePull).catch(error => notify(String(error)))
 } else render()

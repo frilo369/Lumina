@@ -4,12 +4,16 @@ An independent Windows companion for Path of Exile 2.
 
 ## Quick start
 
-Run Lumina, then select **Preview overlay** on the Overview page. In Path of Exile 2, use windowed or borderless mode. Hover a drop, press **Ctrl+C** in the game, then press **Ctrl+Shift+D** to inspect it. Use the overlay tabs to view pinned guides, area hints and unfinished build checkpoints. Press the Lumina shortcut again to close the panel. Use Settings to rebind or disable it. Exclusive fullscreen may cover Lumina. Use borderless or windowed mode if the panel does not appear.
+Run Lumina, then select **Preview overlay** on the Overview page. In Path of Exile 2, use windowed or borderless mode. Hover a drop, press **Ctrl+C** in the game, then press **Ctrl+Shift+D** to inspect it. Use the overlay tabs to browse currency icons and saved prices, view pinned guides and area hints, or check build checkpoints. Press the Lumina shortcut again to close the panel. Use Settings to rebind or disable it. Exclusive fullscreen may cover Lumina. Use borderless or windowed mode if the panel does not appear.
 
 - **Item Workbench** compares visible gear stats against up to four saved baselines per item class, checks custom resistance and attribute thresholds, and prepares criteria for the official trade site.
-- **Field Guide** contains selected Act 1–4 and endgame cards. Pin references, keep a separate checklist for each character, and check copied Waystone and tablet modifiers for common risks.
-- **Build Planner** imports GGG’s .build file format and supports manual checkpoints. Import uses the information present in the guide, and checkpoint completion is manual.
-- **Currency Exchange** uses public GGG historical digests for selected orb pairs. Rates describe completed-hour aggregate activity for the selected league. Previously fetched snapshots are available offline and carry their original timestamps.
+- **Game Database** searches the bundled game catalog, including gear, gems, currency, passives, bosses, and mechanics. Open equipment bases to browse natural affixes by item level.
+- **Crafting Bench** totals material costs and repeat attempts using manual prices or observed direct Exchange pairs from the chosen league.
+- **Field Guide** covers selected campaign, Interlude, and endgame encounters. Pin references and keep a separate reward checklist for each character.
+- **Atlas Desk** tracks the current Early Access Atlas route and boss-entry objectives by character. Check copied map modifiers or record a map attempt in the active journal.
+- **Build Planner** integrates PoB2 calculations and exports PoB2 builds. GGG .build imports and manual checkpoints remain available.
+- **Currency Exchange** displays named pairs with completed-hour activity in Grinding Gear Games’ public feed. Save league-specific pairs to the watchlist. Cached snapshots keep their original timestamps.
+- **Loot Filter Workshop** previews and exports a filter, or adds priority rules to a filter you supply. The Windows app can save it as a Lumina-named file in your PoE2 filter folder. Select it in PoE2’s UI settings.
 - **Session Journal** records notes, map attempts and deaths, keeps recent sessions and exports CSV. To include supported zone, level and death events, select your PoE2 logs/Client.txt in Settings. The watcher starts at the end of the file. Quit Lumina from Settings or the Windows tray to stop watching the log.
 - **PoE2 Account** shows official account snapshots once a registered GGG public OAuth client is configured. It displays characters, gear, skills, passives, leagues, and opted-in online item filters. See the [account setup guide](docs/intelligence.md#ggg-account).
 
@@ -27,9 +31,9 @@ In **Item Workbench**, paste a complete copy into the empty field or select all 
 
 Save each equipped ring or weapon you want to compare to a separate slot in **Equipped gear**. **Stat changes** remembers your chosen slot for that item class and the inspector starts with that choice. You can switch slots in the inspector, then select **Open Workbench** to take that comparison to the dashboard. Existing baselines and their thresholds move to slot 1.
 
-Import a PoB2 share code or local XML file in **Build Planner**. A selected character can be compared with copied equipment in **Item Workbench**. Calculations use the bundled PoB2 engine and work offline.
+In **Build Planner**, create a PoB2 character or import a share code, pobb.in link, or XML file. Browse the passive tree, try gear, gems and configuration changes, then save a separate variant or export a share code. The bundled engine calculates offline and also powers character comparisons in **Item Workbench**. **Full PoB2 editor** opens an editable copy in the official portable application. The editor is a one-time download from the PoB2 project.
 
-The original GGG exchange view is available by default. The inspector and Workbench open PoE2DB references for copied items. To display poe.ninja estimates inside Lumina, save and test an economy proxy in **Settings**. **Check price** in Workbench refreshes the item’s category. The inspector shows saved prices and opens poe.ninja in your browser on request. See the [data integration guide](docs/intelligence.md) for setup and coverage.
+The public GGG exchange view is available by default. The inspector and Workbench open PoE2DB references for copied items. To display poe.ninja estimates inside Lumina, save and test an economy proxy in **Settings**. **Check price** in Workbench refreshes the item’s category. The inspector shows saved prices and opens poe.ninja in your browser on request. See the [data integration guide](docs/intelligence.md) for setup and coverage.
 
 ## Development
 

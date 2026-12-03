@@ -1,0 +1,61 @@
+import { marketIdByName, pairHistory, type MarketHistory } from './market'
+
+export const budgetCurrencies = ['Exalted Orb', 'Divine Orb', 'Chaos Orb'] as const
+export type BudgetCurrency = typeof budgetCurrencies[number]
+export interface Material { name: string; count: number; price?: { amount: number; currency: BudgetCurrency } }
+export interface CraftBudget {
+  name: string; league: string; currency: BudgetCurrency; attempts: number; materials: Material[]
+}
+const defaultBudget: CraftBudget = { name: 'New craft', league: '', currency: 'Exalted Orb', attempts: 1, materials: [] }
+
+export function isBudgetCurrency(value: unknown): value is BudgetCurrency {
+  return budgetCurrencies.some(currency => currency === value)
+}
+
+function boundedNumber(value: unknown, upper: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= upper
+}
+
+export function decodeCraftBudget(raw: string | null): CraftBudget {
+  try {
+    const data = JSON.parse(raw ?? 'null') as Partial<CraftBudget> | null
+    if (!data || typeof data !== 'object') return { ...defaultBudget }
+    const materials = Array.isArray(data.materials) ? data.materials.slice(0, 32).flatMap(row => {
+      if (!row || typeof row.name !== 'string' || !row.name.trim() || row.name.length > 100 ||
+          !Number.isInteger(row.count) || !boundedNumber(row.count, 100000) || row.count === 0) return []
+      const price = row.price && isBudgetCurrency(row.price.currency) && boundedNumber(row.price.amount, 1e9)
+        ? { amount: row.price.amount, currency: row.price.currency } : undefined
+      return [{ name: row.name, count: row.count, price }]
+    }) : []
+    return {
+      name: typeof data.name === 'string' && data.name.trim() && data.name.length <= 100 ? data.name : defaultBudget.name,
+      league: typeof data.league === 'string' && data.league.length <= 80 ? data.league : '',
+      currency: isBudgetCurrency(data.currency) ? data.currency : defaultBudget.currency,
+      attempts: Number.isInteger(data.attempts) && boundedNumber(data.attempts, 100000) && data.attempts > 0 ? data.attempts : 1,
+      materials,
+    }
+  } catch { return { ...defaultBudget } }
+}
+
+// A blank price field only clears a price in the budget currency, because the form cannot show one saved in another currency.
+export function updateMaterial(material: Material, count: number, price: string, currency: BudgetCurrency): Material {
+  const numeric = Number(price)
+  if (!Number.isInteger(count) || count < 1 || count > 100000 ||
+    (price.trim() && (!Number.isFinite(numeric) || numeric < 0 || numeric > 1e9))) {
+    throw new Error('Check the material quantity and optional price.')
+  }
+  const kept = material.price && material.price.currency !== currency ? material.price : undefined
+  return { name: material.name, count, price: price.trim() ? { amount: numeric, currency } : kept }
+}
+
+export function budgetPrices(plan: CraftBudget, history?: MarketHistory) {
+  const to = marketIdByName(history, plan.league, plan.currency)
+  return plan.materials.map(material => {
+    if (material.price?.currency === plan.currency) return { unit: material.price.amount, source: 'manual' as const }
+    if (material.name.trim().toLowerCase() === plan.currency.toLowerCase()) return { unit: 1, source: 'same' as const }
+    const from = marketIdByName(history, plan.league, material.name)
+    const observation = from && to && history ? pairHistory(history.markets, plan.league, from, to).at(-1) : undefined
+    if (observation) return { unit: observation.rate, source: 'exchange' as const, hour: observation.hour }
+    return undefined
+  })
+}

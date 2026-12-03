@@ -46,6 +46,7 @@ export interface Campaign {
   id: string
   name: string
   checked: string[]
+  atlas?: string[]
 }
 
 export function activeCampaign(saved: AppState): Campaign {
@@ -100,7 +101,7 @@ export function preferredBaseline(saved: AppState, item: Pick<Item, 'itemClass'>
 
 function savedGear(saved: Record<string, unknown>): GearBaseline[] {
   const candidates = Array.isArray(saved.gear)
-    ? saved.gear.slice(0, 48)
+    ? saved.gear
     : [{ text: saved.baseline, thresholds: saved.guardrails }]
   const gear: GearBaseline[] = []
   const keys = new Set<string>()
@@ -131,7 +132,8 @@ function savedCampaigns(saved: Record<string, unknown>): Campaign[] {
     if (!id || !name || ids.has(id) || names.has(name.toLowerCase())) continue
     ids.add(id)
     names.add(name.toLowerCase())
-    campaigns.push({ id, name, checked: stringList(row.checked) })
+    const atlas = stringList(row.atlas)
+    campaigns.push({ id, name, checked: stringList(row.checked), ...(atlas.length ? { atlas } : {}) })
   }
   return campaigns.length ? campaigns : [{ id: 'default', name: 'My first character', checked: stringList(saved.checked) }]
 }
@@ -194,7 +196,7 @@ function savedBuild(value: unknown): Build | undefined {
 
 export function decodeState(raw: string | null): AppState {
   let saved: Record<string, unknown> = {}
-  if (raw && raw.length <= 3 * 1024 * 1024) {
+  if (raw) {
     try { saved = object(JSON.parse(raw)) } catch { /* Use clean defaults. */ }
   }
   const campaigns = savedCampaigns(saved)
@@ -260,6 +262,7 @@ export const view = {
   market: undefined as MarketHistory | undefined,
   marketBusy: false,
   marketError: '',
+  exchangeQuery: '',
   league: '',
   spend: 'CurrencyModValues',
   receive: 'CurrencyAddModToRare',

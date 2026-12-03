@@ -88,3 +88,49 @@ fn native_engine_equipment_and_gem_scenario_match_independent_reloads() {
     assert_eq!(gate["pre_equip_shortfalls"]["Int"], 2);
     assert!(gate["replacement"]["Int"].as_f64().unwrap() > 17.0);
 }
+
+#[test]
+fn studio_reads_the_full_tree_and_saves_real_pob2_variants() {
+    let original = calculate(json!({ "xml": XML }));
+    let tree = original["tree_nodes"].as_array().unwrap();
+    assert!(tree.len() > 2000, "only {} tree nodes", tree.len());
+    assert!(tree
+        .iter()
+        .any(|node| node["id"] == "4739" && node["reachable"] == true));
+    assert_eq!(original["skill_groups"][0]["name"], "Arc");
+    assert_eq!(original["sets"]["gear"]["active"], 1);
+    assert!(original["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["key"] == "enemyIsBoss"));
+
+    let variant = calculate(json!({ "xml": XML, "save": true, "scenario": {
+        "kind": "gear", "slot": "Boots", "item": ITEM
+    }}));
+    assert_eq!(variant["equipment"][0]["name"], "Bramble Pace");
+    let reloaded = calculate(json!({ "xml": variant["xml"] }));
+    assert_eq!(variant["stats"], reloaded["stats"]);
+    assert_eq!(reloaded["equipment"][0]["name"], "Bramble Pace");
+    assert_eq!(original["equipment"][0]["name"], "Ash Walk");
+
+    let settings = calculate(json!({ "xml": XML, "save": true, "scenario": {
+        "kind": "settings", "changes": [{ "key": "enemyIsBoss", "value": "None" }]
+    }}));
+    assert_eq!(settings["config"]["enemyIsBoss"], "None");
+    let fresh = calculate(json!({ "xml": "", "save": true, "new_character": {
+        "class": "Huntress", "level": 20
+    }}));
+    assert_eq!(fresh["class"], "Huntress");
+    assert_eq!(fresh["level"], 20);
+    let fresh_reload = calculate(json!({ "xml": fresh["xml"] }));
+    assert_eq!(fresh_reload["stats"], fresh["stats"]);
+
+    let added = calculate(json!({ "xml": fresh["xml"], "save": true, "scenario": {
+        "kind": "add_gem", "id": "Metadata/Items/Gems/SkillGemArc", "level": 3, "quality": 0
+    }}));
+    assert_eq!(added["gems"][0]["name"], "Arc");
+    assert_eq!(added["gems"][0]["level"], 3);
+    assert_eq!(added["skill_groups"][0]["active"], true);
+    assert!(added["stats"]["TotalDPS"].as_f64().unwrap() > 0.0);
+}

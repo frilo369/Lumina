@@ -20,7 +20,7 @@ use tauri::{async_runtime::spawn_blocking, Manager, WebviewWindow};
 const REVISION: &str = "7d6f530cbdab20389ff8bc6ba97a37ac27f74e41";
 const MAX_XML: usize = 2 * 1024 * 1024;
 const MAX_IPC: usize = MAX_XML * 3;
-const MAX_RESULT: usize = 512 * 1024;
+const MAX_RESULT: usize = 4 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static RUNNING: Mutex<()> = Mutex::new(());
 
@@ -31,6 +31,22 @@ struct Calculation {
     slot: Option<String>,
     #[serde(default)]
     scenario: Option<Scenario>,
+    #[serde(default)]
+    save: bool,
+    #[serde(default)]
+    new_character: Option<NewCharacter>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NewCharacter {
+    class: String,
+    level: u8,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Setting {
+    key: String,
+    value: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,6 +57,7 @@ pub enum Scenario {
         index: u16,
         level: u8,
         quality: u8,
+        enabled: Option<bool>,
     },
     Passive {
         node: u32,
@@ -52,6 +69,32 @@ pub enum Scenario {
         frenzy: bool,
         endurance: bool,
     },
+    Settings {
+        changes: Vec<Setting>,
+    },
+    Set {
+        section: String,
+        id: u16,
+    },
+    Skill {
+        group: u16,
+    },
+    AddGem {
+        id: String,
+        group: Option<u16>,
+        level: u8,
+        quality: u8,
+    },
+    Ascendancy {
+        id: u8,
+    },
+    Level {
+        level: u8,
+    },
+    Gear {
+        slot: String,
+        item: String,
+    },
 }
 
 impl Scenario {
@@ -62,15 +105,51 @@ impl Scenario {
                 index,
                 level,
                 quality,
-            } => {
-                (1..=80).contains(group)
-                    && (1..=12).contains(index)
-                    && (1..=40).contains(level)
-                    && *quality <= 100
-            }
+                ..
+            } => *group > 0 && *index > 0 && (1..=40).contains(level) && *quality <= 100,
             Self::Passive { node, .. } => *node > 0,
             Self::Config { enemy, .. } => {
                 matches!(enemy.as_str(), "None" | "Boss" | "Pinnacle" | "Uber")
+            }
+            Self::Settings { changes } => {
+                !changes.is_empty()
+                    && changes.len() <= 128
+                    && changes.iter().all(|edit| {
+                        !edit.key.is_empty()
+                            && edit.key.len() <= 100
+                            && edit.value.as_ref().is_none_or(|value| match value {
+                                Value::Bool(_) => true,
+                                Value::Number(value) => {
+                                    value.as_f64().is_some_and(|value| value.abs() <= 1e10)
+                                }
+                                Value::String(value) => value.len() <= 16_384,
+                                _ => false,
+                            })
+                    })
+            }
+            Self::Set { section, id } => {
+                *id > 0 && matches!(section.as_str(), "skills" | "gear" | "tree" | "config")
+            }
+            Self::Skill { group } => *group > 0,
+            Self::AddGem {
+                id,
+                group,
+                level,
+                quality,
+            } => {
+                !id.is_empty()
+                    && id.len() <= 180
+                    && group.is_none_or(|group| group > 0)
+                    && (1..=40).contains(level)
+                    && *quality <= 100
+            }
+            Self::Ascendancy { id } => *id <= 12,
+            Self::Level { level } => (1..=100).contains(level),
+            Self::Gear { slot, item } => {
+                !slot.is_empty()
+                    && slot.len() <= 48
+                    && !item.is_empty()
+                    && item.len() <= crate::overlay::MAX_ITEM_BYTES
             }
         }
     }
@@ -212,7 +291,11 @@ fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
         return Err("The PoB2 request is too large.".into());
     }
     let request: Calculation = serde_json::from_slice(&buffer)?;
-    let xml = xml_text(&request.xml)?;
+    let xml = if request.new_character.is_some() {
+        String::new()
+    } else {
+        xml_text(&request.xml)?
+    };
     std::env::set_current_dir(home.join("src"))?;
     let lua = Lua::new();
     lua.set_memory_limit(440 * 1024 * 1024)?;
@@ -247,7 +330,18 @@ fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
         .scenario
         .map(|value| serde_json::to_string(&value))
         .transpose()?;
-    let output: String = run.call((xml, request.item, request.slot, scenario))?;
+    let new_character = request
+        .new_character
+        .map(|value| serde_json::to_string(&value))
+        .transpose()?;
+    let output: String = run.call((
+        xml,
+        request.item,
+        request.slot,
+        scenario,
+        request.save,
+        new_character,
+    ))?;
     Ok(serde_json::from_str(&output)?)
 }
 
@@ -288,28 +382,136 @@ fn build_path(folder: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(folder.join(format!("{id}.xml")))
 }
 
+pub fn load_build(window: &WebviewWindow, id: &str) -> Result<String, String> {
+    let path = build_path(&builds(window)?, id)?;
+    let file = fs::File::open(path).map_err(|_| "This saved build is unavailable.")?;
+    let mut text = String::new();
+    file.take(MAX_XML as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "This saved build cannot be read.")?;
+    if text.len() > MAX_XML {
+        return Err("This saved build exceeds 2 MB.".into());
+    }
+    Ok(text)
+}
+
+fn store_build(folder: &Path, xml: &str, report: Value) -> Result<Imported, String> {
+    let id = format!("{:x}", Sha256::digest(xml.as_bytes()));
+    let path = build_path(folder, &id)?;
+    fs::create_dir_all(folder).map_err(|_| "Could not create the local build library.")?;
+    let mut temp = tempfile::NamedTempFile::new_in(folder)
+        .map_err(|_| "Could not prepare this build for saving.")?;
+    temp.write_all(xml.as_bytes())
+        .map_err(|_| "Could not save this build.")?;
+    temp.persist(path)
+        .map_err(|_| "Could not save this build.")?;
+    Ok(Imported { id, report })
+}
+
+fn store_worker_build(folder: &Path, mut report: Value) -> Result<Imported, String> {
+    let value = report
+        .as_object_mut()
+        .and_then(|data| data.remove("xml"))
+        .ok_or("PoB2 did not export this build.")?;
+    let xml = xml_text(
+        value
+            .as_str()
+            .ok_or("PoB2 returned an invalid build export.")?,
+    )?;
+    store_build(folder, &xml, report)
+}
+
+fn raw_share_url(input: &str) -> Result<reqwest::Url, String> {
+    let mut url = reqwest::Url::parse(input).map_err(|_| "Enter a valid pobb.in share link.")?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("pobb.in")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Use a pobb.in link, a PoB2 share code, or a local XML file.".into());
+    }
+    let mut parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
+    if parts.last() == Some(&"raw") {
+        parts.pop();
+    }
+    let valid_part = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 100
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            && !matches!(part, "." | "..")
+    };
+    if !matches!(parts.as_slice(), [_] | ["u", _, _]) || !parts.iter().all(|part| valid_part(part))
+    {
+        return Err("Enter a pobb.in link to a specific build.".into());
+    }
+    let endpoint = format!("/{}/raw", parts.join("/"));
+    url.set_path(&endpoint);
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
+async fn import_text(text: String) -> Result<String, String> {
+    let input = text.trim().trim_start_matches('\u{feff}').trim();
+    if !input.starts_with("https://") && !input.starts_with("http://") {
+        return Ok(text);
+    }
+    let url = raw_share_url(input)?;
+    let mut response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .user_agent(concat!(
+            "Lumina/",
+            env!("CARGO_PKG_VERSION"),
+            " (contact: https://github.com/frilo369)"
+        ))
+        .build()
+        .map_err(|_| "The PoB2 share connection could not be started.")?
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "Could not reach pobb.in.")?;
+    if !response.status().is_success() {
+        return Err(
+            "pobb.in could not return that build. Copy its share code to import it directly."
+                .into(),
+        );
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "The PoB2 download was interrupted.")?
+    {
+        if bytes.len() + chunk.len() > MAX_XML {
+            return Err("The shared PoB2 build exceeds 2 MB.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    String::from_utf8(bytes).map_err(|_| "pobb.in returned unreadable build text.".into())
+}
+
 #[tauri::command]
 pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported, String> {
     if window.label() != "main" {
         return Err("Import builds from Build Planner.".into());
     }
     let folder = builds(&window)?;
+    let text = import_text(text).await?;
     spawn_blocking(move || {
         let xml = xml_text(&text)?;
-        let id = format!("{:x}", Sha256::digest(xml.as_bytes()));
         let report = child(Calculation {
             xml: xml.clone(),
             item: None,
             slot: None,
             scenario: None,
+            save: false,
+            new_character: None,
         })?;
-        let path = build_path(&folder, &id)?;
-        fs::create_dir_all(&folder).map_err(|_| "Could not create the local build library.")?;
-        let temp = path.with_extension("tmp");
-        fs::write(&temp, xml)
-            .and_then(|_| fs::rename(&temp, path))
-            .map_err(|_| "Could not save this build.")?;
-        Ok(Imported { id, report })
+        store_build(&folder, &xml, report)
     })
     .await
     .map_err(|_| "PoB2 import was interrupted.")?
@@ -337,22 +539,89 @@ pub async fn calculate_pob(
     {
         return Err("Invalid PoB2 equipment comparison.".into());
     }
-    let path = build_path(&builds(&window)?, &id)?;
     spawn_blocking(move || {
-        let file = fs::File::open(path).map_err(|_| "This saved build is unavailable.")?;
-        let mut xml = String::new();
-        file.take(MAX_XML as u64 + 1)
-            .read_to_string(&mut xml)
-            .map_err(|_| "This saved build cannot be read.")?;
         child(Calculation {
-            xml,
+            xml: load_build(&window, &id)?,
             item,
             slot,
             scenario,
+            save: false,
+            new_character: None,
         })
     })
     .await
     .map_err(|_| "PoB2 calculation was interrupted.")?
+}
+
+#[tauri::command]
+pub async fn new_pob(window: WebviewWindow, class: String, level: u8) -> Result<Imported, String> {
+    if window.label() != "main" || !(1..=100).contains(&level) || class.len() > 40 {
+        return Err("Choose a character class and a level between 1 and 100.".into());
+    }
+    spawn_blocking(move || {
+        let result = child(Calculation {
+            xml: String::new(),
+            item: None,
+            slot: None,
+            scenario: None,
+            save: true,
+            new_character: Some(NewCharacter { class, level }),
+        })?;
+        store_worker_build(&builds(&window)?, result)
+    })
+    .await
+    .map_err(|_| "Creating the PoB2 build was interrupted.")?
+}
+
+#[tauri::command]
+pub async fn save_pob_variant(
+    window: WebviewWindow,
+    id: String,
+    scenario: Scenario,
+) -> Result<Imported, String> {
+    if window.label() != "main" || !scenario.valid() {
+        return Err("Choose a valid what-if change first.".into());
+    }
+    spawn_blocking(move || {
+        let result = child(Calculation {
+            xml: load_build(&window, &id)?,
+            item: None,
+            slot: None,
+            scenario: Some(scenario),
+            save: true,
+            new_character: None,
+        })?;
+        store_worker_build(&builds(&window)?, result)
+    })
+    .await
+    .map_err(|_| "Saving the PoB2 build was interrupted.")?
+}
+
+#[tauri::command]
+pub async fn export_pob(
+    window: WebviewWindow,
+    id: String,
+    share_code: bool,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Export builds from Build Planner.".into());
+    }
+    spawn_blocking(move || {
+        let xml = load_build(&window, &id)?;
+        if !share_code {
+            return Ok(xml);
+        }
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(xml.as_bytes())
+            .map_err(|_| "Could not encode this build.")?;
+        let bytes = encoder
+            .finish()
+            .map_err(|_| "Could not encode this build.")?;
+        Ok(URL_SAFE_NO_PAD.encode(bytes))
+    })
+    .await
+    .map_err(|_| "Exporting the PoB2 build was interrupted.")?
 }
 
 #[cfg(test)]
@@ -372,5 +641,29 @@ mod tests {
         )
         .is_err());
         assert!(xml_text("<PathOfBuilding2><Build></PathOfBuilding2>").is_err());
+    }
+
+    #[test]
+    fn only_uses_public_raw_endpoints_for_pobb_in_links() {
+        assert_eq!(
+            raw_share_url("https://pobb.in/a_01?any=123#example")
+                .unwrap()
+                .as_str(),
+            "https://pobb.in/a_01/raw"
+        );
+        assert_eq!(
+            raw_share_url("https://pobb.in/u/example/guide/raw")
+                .unwrap()
+                .as_str(),
+            "https://pobb.in/u/example/guide/raw"
+        );
+        for url in [
+            "https://pobb.in.evil.example/a",
+            "http://pobb.in/id",
+            "https://pobb.in//user/id",
+            "https://pobb.in/id%2fprivate",
+        ] {
+            assert!(raw_share_url(url).is_err(), "{url}");
+        }
     }
 }

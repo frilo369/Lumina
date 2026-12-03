@@ -20,6 +20,29 @@ test('quick paste accepts complete replacements and preserves ordinary partial e
   assert.equal(decodeState('{"inspectOnPaste":false,"keepRecentItems":false}').keepRecentItems, false)
 })
 
+test('compares supported stats from explicit and socketed modifier lines', () => {
+  const candidate = parseItem(SAMPLE_ITEM + '\n+14 to Dexterity (explicit)\n+10% to Cold Resistance (socketed)')
+  const equipped = parseItem(SAMPLE_CURRENT)
+  const changes = itemDifference(candidate, equipped)
+  assert.equal(changes.find(row => row.key === 'Dexterity')?.delta, 5)
+  assert.equal(changes.find(row => row.key === 'Cold Resistance')?.after, 18)
+})
+
+test('reloads a large gear library without dropping slots or unrelated settings', () => {
+  const classes = ['Amulets', 'Belts', 'Body Armours', 'Boots', 'Gloves', 'Helmets', 'Rings',
+    'Shields', 'Bucklers', 'Foci', 'Quivers', 'Sceptres', 'Wands']
+  const gear = classes.flatMap(itemClass => [1, 2, 3, 4].map(slot => ({
+    text: SAMPLE_CURRENT.replace('Boots', itemClass) + '\n' + 'x'.repeat(62_000), slot,
+  })))
+  const raw = JSON.stringify({ gear, inspected: SAMPLE_ITEM, comparisonSlots: { wands: 4 }, keepRecentItems: false })
+  assert.ok(raw.length > 3 * 1024 * 1024)
+  const restored = decodeState(raw)
+  assert.equal(restored.gear.length, 52)
+  assert.equal(restored.comparisonSlots.wands, 4)
+  assert.equal(restored.inspected, SAMPLE_ITEM)
+  assert.equal(restored.keepRecentItems, false)
+})
+
 test('recent inspections normalize line endings, keep distinct gear rolls, and enforce both limits', () => {
   let recent: RecentItem[] = []
   for (let index = 0; index < 18; index++) {

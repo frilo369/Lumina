@@ -2,7 +2,7 @@ import { guides, guideMatches, guidesForZone, type Guide } from './guide'
 import { mapRiskDetails } from './item-card'
 import { activeCampaign, state, view } from './state'
 import { icon, eyebrow, e, action, title, empty, panelTitle, referenceAction } from './ui'
-import { buildIntelligence } from './intelligence-view'
+import { buildIntelligence } from './pob-view'
 import { poe2dbIndexes } from './references'
 
 export function guideRow(guide: Guide) {
@@ -32,7 +32,7 @@ function guideDetail(guide: Guide) {
     action(state.pinned.includes(guide.id) ? 'Unpin' : 'Pin', 'pin:' + guide.id, 'pin') + action('Open reference', 'wiki:' + guide.id, 'external') + '</div></article>'
 }
 
-function riskResult() {
+export function riskResult() {
   if (!view.riskChecked) return ''
   const text = view.riskDraft.trim()
   if (!text) return '<p class="callout">Paste a modifier to check first.</p>'
@@ -63,13 +63,13 @@ export function fieldGuide() {
     referenceAction('PoE2DB gems', poe2dbIndexes.gems) + referenceAction('PoE2DB Atlas', poe2dbIndexes.atlas)) + campaignPanel() +
     '<div class="guide-layout"><section class="panel guide-index"><div class="search-field">' + icon('search') +
     '<input id="guide-search" type="search" placeholder="Find a boss, zone, or reward" aria-label="Find a reference" value="' + e(view.guideQuery) + '"></div>' +
-    '<div class="chips" role="group" aria-label="Reference filters">' + ['All', 'Pinned', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Endgame', 'Rewards', 'Unclaimed'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '" aria-pressed="' + (view.guideGroup === group) + '">' + e(group) + '</button>').join('') +
+    '<div class="chips" role="group" aria-label="Reference filters">' + ['All', 'Pinned', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Interludes', 'Endgame', 'Rewards', 'Unclaimed'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '" aria-pressed="' + (view.guideGroup === group) + '">' + e(group) + '</button>').join('') +
     '</div><div id="guide-list">' + guideList() + '</div></section><div>' +
     (current.length ? '<div class="callout zone-callout">' + icon('crosshair') + '<span>In ' + e(view.zone) + '</span>' + current.map(guide => '<button class="text-button" data-guide="' + e(guide.id) + '">' + e(guide.name) + '</button>').join('') + '</div>' : '') +
     (view.guide ? guideDetail(view.guide) : '<section class="panel">' + empty('compass', 'Choose a reference', 'Select a boss, zone, or reward to see the details.') + '</section>') + '</div></div>' +
     '<section class="panel mt">' + panelTitle('shield', 'Waystone risk check') + '<p class="muted">Paste Waystone or tablet text to flag common risks.</p>' +
     '<textarea id="risk-input" aria-label="Waystone and tablet text" rows="3" maxlength="65536" placeholder="Paste modifiers here.">' + e(view.riskDraft) + '</textarea><div class="actions controls">' +
-    action('Check modifiers', 'risk', 'shield', true) + '</div>' + riskResult() + '</section>'
+    action('Check modifiers', 'risk', 'shield', true) + '</div><div id="risk-result" aria-live="polite">' + riskResult() + '</div></section>'
 }
 
 export function builds() {
@@ -78,7 +78,8 @@ export function builds() {
   const done = build?.goals.filter(goal => goal.done).length ?? 0
   const next = build?.goals.find(goal => !goal.done)
   const shown = build?.goals.filter(goal => !view.buildFilter || goal.category === view.buildFilter) ?? []
-  return title('Build Planner', 'Bring your build into Lumina and work through its checkpoints.', action('Import .build', 'import-build', 'import', true)) +
+  return title('Build Planner', 'Plan a character, compare changes and track your next upgrades.', action('Open build file', 'import-build', 'import')) +
+    buildIntelligence() + '<section class="pob-checkpoints" aria-label="Campaign checkpoints"><h2>Build checkpoints</h2>' +
     '<div class="two-cols"><section class="panel">' + panelTitle('build', build?.name ?? 'Your build') +
     (build ? '<p class="muted">' + e([build.author, build.ascendancy].filter(Boolean).join(' · ') || 'Local build checkpoints') + '</p><div class="progress-track"><i style="width:' +
       (total ? (done / total) * 100 : 0) + '%"></i></div><p class="fine">' + done + ' / ' + total + ' complete</p>' +
@@ -91,5 +92,5 @@ export function builds() {
       (shown.length ? shown.map(goal => '<div class="goal-row"><button class="check-row' + (goal.done ? ' done' : '') + '" data-action="goal:' + e(goal.id) + '" aria-pressed="' + goal.done + '"><span class="check-box">' + (goal.done ? icon('check', 13) : '') + '</span><span><b>' + e(goal.label) + '</b><small>' +
         e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + (goal.detail ? ' · ' + e(goal.detail) : '') + '</small></span></button>' +
         (goal.category === 'Custom' ? '<button class="icon-button" aria-label="Remove ' + e(goal.label) + '" data-action="delete-goal:' + e(goal.id) + '">' + icon('close', 15) + '</button>' : '') + '</div>').join('') :
-        '<p class="muted">No checkpoints in this category.</p>') + '</div></section>' : '') + buildIntelligence()
+      '<p class="muted">No checkpoints in this category.</p>') + '</div></section>' : '') + '</section>'
 }

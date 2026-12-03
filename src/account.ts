@@ -69,6 +69,7 @@ async function loadCharacters(refresh: boolean) {
 
 export async function accountAction(action: string, refresh: () => void, selection?: string) {
   if (action === 'disconnect') {
+    if (account.busy === 'Disconnecting…') return
     ++revision
     clearAccountData()
     account.busy = 'Disconnecting…'
@@ -106,7 +107,13 @@ export async function accountAction(action: string, refresh: () => void, selecti
       await request('character', false, selection)
     }
     if (action === 'leagues') await request('leagues', true)
-    if (action === 'filters') await request('filters', true)
+    if (action === 'filters') {
+      await request('filters', true)
+      if (token === revision && !account.data.filters?.data.filters.some(row => row.id === account.filter)) {
+        account.filter = ''
+        account.data.filter = undefined
+      }
+    }
     if (action === 'filter' && selection) {
       if (account.filter !== selection) account.data.filter = undefined
       account.filter = selection

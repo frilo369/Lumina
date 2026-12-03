@@ -3,7 +3,7 @@
 ## Audit and implementation order
 
 1. The original inspector parsed English clipboard text and compared a small set of unconditional visible stats. It had no patch catalog or stable affix identifiers. The new catalog is a separate read-only SQLite resource with a full-text index, source metadata and base-specific modifier pools.
-2. The original marketplace used the official GGG exchange digests for seven currencies. It still does. The separate poe.ninja estimate panel adds listings, cross-rates and trend data through a shared proxy with bounded requests and stale-cache fallback.
+2. The official GGG exchange digests cover selected currency pairs. The separate poe.ninja estimate panel adds listings, cross-rates and trend data through a shared proxy with bounded requests and stale-cache fallback.
 3. The original Build Planner treated GGG .build JSON as checkpoints. PoB2 XML and share codes now go to a separate, pinned local worker. The imported build library stores source XML independently from the checkpoint planner.
 4. Workbench brings together patch-specific catalog facts, exact cached quotes and a selected character’s equipment comparison. The inspector does only local lookups after its window is shown. Character simulations start on request in the dashboard.
 
@@ -14,6 +14,8 @@ The catalog is built from the ExileData PoE2 0.5.5.10 archive and was matched ag
 The bundled database has one patch and one schema. Search works offline. Exact modifier identification requires compatible text and ranges, and some hybrid, special, legacy or unannotated modifiers are unresolved. Tier numbers come from the copied advanced header. Roll percentages describe the selected affix’s printed range. Base weights are raw data, and the crafting section shows candidate examples from the standard pool. Jewel slot exceptions and incomplete or ambiguous affix sets are excluded.
 
 PoE2DB provides contextual reference links. The inspector and Workbench link an identified unique to its named page and other copied items to their base when available. Catalog affixes and passive nodes link to the corresponding indexes. The Field Guide links to the gem and Atlas references. Lumina opens these pages in the browser on request. [PoE2DB](https://poe2db.tw/us/)
+
+The inspector’s Currency tab browses the bundled icon atlas offline. The PoE2 0.5.5.10 snapshot includes 655 names from the PoE2DB exchange and stackable item listings, with shared images reused for variants. Saved poe.ninja prices keep the configured league and the original observation time. The atlas is regenerated with `python scripts/build-currency-icons.py --patch 0.5.5.10 --cache <scratch-folder>` with Pillow installed. Use a fresh source cache for a new patch. [PoE2DB Currency Exchange](https://poe2db.tw/us/Currency_Exchange) · [Stackable Currency](https://poe2db.tw/us/Stackable_Currency)
 
 Use `pnpm catalog` to ensure the pinned resource exists, or `python scripts/build-catalog.py --archive C:/path/to/pinned.zip` with a local copy. To update, review the new patch manifest and change `scripts/catalog-source.json`. The builder verifies the archive size and SHA-256, constructs a complete database, checks SQLite integrity and atomically replaces the earlier file. A failed build leaves the earlier catalog usable. Catalog updates ship in new installers. Lumina does not mix two patch datasets at runtime.
 
@@ -34,9 +36,11 @@ Rare equipment and unresolved unique variants have no estimated price in Workben
 
 ## Path of Building 2
 
-[Upstream release v0.23.1](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/tag/v0.23.1) is pinned to `7d6f530cbdab20389ff8bc6ba97a37ac27f74e41`. `pnpm pob:stage` verifies the source archive and stages Lua, data and the upstream license. The Windows build links LuaJIT from source. It installs no upstream executable or updater. The worker runs only on request, accepts bounded PoB2 XML as data, checks the runtime version and returns structured results. Original builds remain unchanged during what-if calculations.
+[Upstream release v0.23.1](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/tag/v0.23.1) is pinned to `7d6f530cbdab20389ff8bc6ba97a37ac27f74e41`. `pnpm pob:stage` verifies the source archive and stages Lua, data and the upstream license. The Windows build links LuaJIT from source. The worker runs on request, accepts bounded PoB2 XML as data, checks the runtime version and returns structured results. Original builds remain intact during previews and when saving a variant.
 
-The character view shows the selected gear and skills, an allocated-passive graph, configuration, and supported offense/defense outputs from the upstream engine. Equipment comparison uses PoB2’s replacement calculator. Gem level and quality, passive paths and selected enemy and charge assumptions use the same engine in a new worker. For unsupported inputs, Lumina displays an error rather than a calculated estimate.
+The workspace covers build creation, skills and supports, gear, the full searchable passive tree, imported loadout selection, configuration, and player and minion calculation output. Previews use the upstream engine and can be saved under a separate name. Lumina exports the saved XML or a compatible share code. For a pobb.in link Lumina retrieves the build from the documented raw endpoint when the player chooses to import it. [pobb.in public API](https://github.com/Dav1dde/pasteofexile#public-api)
+
+The complete upstream desktop editor is available through **Full PoB2 editor**. On first use, Lumina requests the official portable release, checks its published SHA-256, and extracts it to Lumina’s local app data. Advanced editing uses the upstream window and an editable copy of the selected build. Export the edited copy in PoB2 and import it in Lumina to bring changes back. The bundled calculator and existing library stay available offline.
 
 Equipment comparisons can target empty active slots. The requirement check also evaluates available attributes with the replaced slot empty, so attributes from the candidate itself do not hide an equipment shortfall.
 

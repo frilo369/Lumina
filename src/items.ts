@@ -32,7 +32,6 @@ propertyNames.set('chance to block', 'Block Chance')
 const gearClasses = new Set('Amulets|Belts|Body Armours|Boots|Gloves|Helmets|Rings|Shields|Bucklers|Foci|Quivers|Sceptres|Wands|Staves|Quarterstaves|Bows|Crossbows|Claws|Daggers|Flails|Spears|Talismans|One Hand Axes|Two Hand Axes|One Hand Maces|Two Hand Maces|One Hand Swords|Two Hand Swords'.toLowerCase().split('|'))
 const requirementAliases: Record<string, string> = { level: 'Level', str: 'Strength', strength: 'Strength', dex: 'Dexterity',
   dexterity: 'Dexterity', int: 'Intelligence', intelligence: 'Intelligence' }
-const metadataSuffix = /(?:\s+\((?:implicit|enchant|crafted|fractured|rune|desecrated|sanctified|augmented|corrupted)\))+$/i
 
 function truncatedNumber(value: string) {
   const match = value.match(/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d,.])/)
@@ -80,8 +79,7 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
 
   const add = (key: string, value: number) => { stats[key] = (stats[key] ?? 0) + value }
   for (const raw of modifiers) {
-    if (raw.startsWith('{')) continue
-    const line = raw.replace(metadataSuffix, '').replace(/(\d)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
+    const line = raw.replace(/(\d)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
     const flat = line.match(/^([+-]\d+) to (maximum Life|maximum Mana|Spirit|Strength|Dexterity|Intelligence)$/i)
     if (flat) {
       const key = [...attributes, 'Maximum Life', 'Maximum Mana', 'Spirit'].find(value => value.toLowerCase() === flat[2].toLowerCase())!
@@ -120,7 +118,7 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
 
   const attacks = truncatedNumber(properties['Attacks per Second'] ?? '')
   const damage = damageTypes.filter(key => properties[key] !== undefined).map(key => damageAverage(properties[key]))
-  const weaponDps = attacks && damage.length && damage.every(value => value !== undefined)
+  const weaponDps = attacks !== undefined && attacks > 0 && damage.length && damage.every(value => value !== undefined)
     ? damage.reduce<number>((total, value) => total + (value ?? 0), 0) * attacks : undefined
   if (weaponDps !== undefined) stats['Weapon DPS'] = weaponDps
   return { stats, uncertainStats, weaponDps }
@@ -185,7 +183,7 @@ export function parseItem(raw: string): Item {
   return {
     raw, name: names[0], base: names[1] ?? ((rarity === 'Magic' || ((rarity === 'Rare' || rarity === 'Unique') && !flags.includes('Unidentified'))) ? undefined : names[0]),
     rarity, itemClass, itemLevel, properties, modifiers, modifierGroups, requirements, flags,
-    ...summarize(properties, modifiers),
+    ...summarize(properties, modifierGroups.flatMap(group => group.lines)),
   }
 }
 

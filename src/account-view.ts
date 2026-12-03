@@ -1,6 +1,7 @@
 import { account } from './account'
 import { desktop } from './native'
 import { action, e, panelTitle, referenceAction, title } from './ui'
+import { currencyLabel } from './currency-view'
 
 const docs = 'https://www.pathofexile.com/developer/docs/authorization'
 const manage = 'https://www.pathofexile.com/my-account/applications'
@@ -24,7 +25,7 @@ function itemList(items: NonNullable<NonNullable<typeof account.data.character>[
       .slice(0, 55).map(mod => typeof mod === 'string' ? mod : mod?.description)
     const lines = [...properties, ...mods].filter(Boolean)
     const sockets = !nested && item.socketedItems?.length ? itemList(item.socketedItems, true) : ''
-    const heading = '<b>' + e(name) + '</b>' + (detail ? '<small>' + e(detail) + '</small>' : '')
+    const heading = '<b>' + currencyLabel(name) + '</b>' + (detail ? '<small>' + e(detail) + '</small>' : '')
     return '<li>' + (lines.length || sockets ? '<details><summary>' + heading + '</summary>' +
       '<ul class="mod-list">' + lines.map(line => '<li>' + e(line) + '</li>').join('') + '</ul>' + sockets + '</details>' : heading) + '</li>'
   }).join('') + '</ul>'

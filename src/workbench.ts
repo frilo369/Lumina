@@ -7,10 +7,11 @@ import { itemIntelligence } from './intelligence-view'
 import { itemCard, mapRiskDetails } from './item-card'
 import { recentItems, type RecentItem } from './inspection-history'
 import { isMapItem } from './map-risk'
+import { currencyLabel } from './currency-view'
 
 export function recentItemRow(item: RecentItem, index: number) {
   return '<button type="button" class="result-row" data-action="recent-item:' + index + '">' + icon('clock', 16) +
-    '<span><b>' + e(item.name) + '</b><small>' + e(item.itemClass + (item.base && item.base !== item.name ? ' · ' + item.base : '')) + '</small></span>' + icon('chevron', 15) + '</button>'
+    '<span><b>' + currencyLabel(item.name) + '</b><small>' + e(item.itemClass) + (item.base && item.base !== item.name ? ' · ' + currencyLabel(item.base) : '') + '</small></span>' + icon('chevron', 15) + '</button>'
 }
 
 function recentList() {
@@ -47,7 +48,9 @@ export function workbench() {
     '<label class="field" for="baseline-input">Equipped item text</label><textarea id="baseline-input" rows="6" maxlength="65536" placeholder="Copy your currently equipped item and paste it here.">' + e(view.baselineDraft ?? managed?.text) + '</textarea>' +
     '<div class="actions controls">' + action('Save baseline', 'baseline', 'check', true) + (managed ? action('Remove baseline', 'clear-baseline', 'close') : '') + '</div>' +
     (view.baselineError ? '<p class="error" role="alert">' + e(view.baselineError) + '</p>' : '') + '<p class="fine" id="baseline-hint">Save up to four baselines per item class. Choose a different slot for each ring or weapon you want to compare.</p></section></div>' +
-    '<div class="' + (!item || comparable || mapItem ? 'two-cols mt' : 'mt') + '"><section>' + (item ? itemCard(item) + '<div class="actions controls">' + action('Copy trade criteria', 'criteria', 'copy') + action('Open official trade', 'trade', 'external') + '</div>' :
+    '<div class="' + (!item || comparable || mapItem ? 'two-cols mt' : 'mt') + '"><section>' + (item ? itemCard(item) + '<div class="actions controls">' +
+      action('Copy trade criteria', 'criteria', 'copy') + action('Open official trade', 'trade', 'external') +
+      action('Look up in Game Database', 'database-find:' + encodeURIComponent(item.rarity === 'Unique' ? item.name : item.base || item.name), 'search') + '</div>' :
       '<section class="panel">' + empty('sword', 'No item selected', 'Your parsed item and its visible modifiers appear here.') + '</section>') + '</section>' +
     (mapItem && item ? '<section class="panel">' + panelTitle('shield', 'Map risk check') + mapRiskDetails(item.modifiers) + '</section>' :
     (item && !comparable ? '' : '<section class="panel" id="stat-comparison">' + panelTitle('pulse', 'Stat changes') +

@@ -2,6 +2,8 @@ import type { Item } from './items'
 import type { ModGroup } from './modifiers'
 
 export interface CatalogEntry { id: string; kind: string; name: string; category: string; facts: string[] }
+export interface CatalogPage { rows: CatalogEntry[]; total: number }
+export interface CatalogPoolRow { name: string; groups: string[]; lines: string[]; level: number; weight?: number | null }
 export interface CatalogInspection { base?: string; level?: number; rarity: string; standard_equipment: boolean; modifiers: ModGroup[] }
 export interface Affix {
   id: string; name: string; kind: string; groups: string[]; minimum_level: number
@@ -28,21 +30,44 @@ export type ItemMarket = {
 }
 export interface ItemInsight { raw: string; catalog?: CatalogResult; market: ItemMarket; error?: string }
 export interface SavedCharacter { id: string; name: string }
-export interface PobGear { slot: string; name: string; base: string; rarity: string; corrupted: boolean }
+export interface PobGear { slot: string; name: string; base: string; rarity: string; corrupted: boolean; text?: string }
 export interface PobGem { group: number; index: number; name: string; level: number; quality: number; enabled: boolean }
-export interface PobNode { id: string; name: string; x?: number; y?: number; edges?: string[] }
+export interface PobNode {
+  id: string; name: string; x?: number; y?: number; edges?: string[]; kind?: string
+  allocated?: boolean; reachable?: boolean; lines?: string[]
+}
+export interface PobSkillGroup { id: number; name: string; enabled: boolean; active: boolean; full_dps: boolean; editable: boolean }
+export interface PobGemChoice { id: string; name: string; support: boolean; tier?: number }
+export type PobValue = string | boolean | number
+export type PobSet = 'skills' | 'gear' | 'tree' | 'config'
+export interface PobSetting {
+  key: string; label: string; section: string; kind: string; value?: PobValue; tip?: string
+  choices?: { value: PobValue; label: string }[]
+}
 export interface PobReport {
   engine: string; tree: string; level: number; class: string; ascendancy: string
   stats: Record<string, number>; config: Record<string, string | boolean | number>
   equipment: PobGear[]; gems: PobGem[]; nodes: PobNode[]; replacement?: Record<string, number>
+  tree_nodes: PobNode[]; skill_groups: PobSkillGroup[]; settings: PobSetting[]
+  gem_library: PobGemChoice[]; ascendancies: { active: number; choices: { id: number; name: string }[] }
+  sets: Record<PobSet, { active: number; choices: { id: number; name: string }[] }>
+  calculations: Record<string, number>; minion: Record<string, number>
   slots: string[]; comparison_base?: Record<string, number>
   pre_equip_shortfalls?: Partial<Record<'Str' | 'Dex' | 'Int', number>>; unsupported?: string[]
 }
 export interface PobImport { id: string; report: PobReport }
 export type PobScenario =
-  | { kind: 'gem'; group: number; index: number; level: number; quality: number }
+  | { kind: 'gem'; group: number; index: number; level: number; quality: number; enabled?: boolean }
   | { kind: 'passive'; node: number; allocate: boolean }
   | { kind: 'config'; enemy: string; power: boolean; frenzy: boolean; endurance: boolean }
+  | { kind: 'settings'; changes: { key: string; value?: PobValue }[] }
+  | { kind: 'set'; section: PobSet; id: number }
+  | { kind: 'skill'; group: number }
+  | { kind: 'add_gem'; id: string; group?: number; level: number; quality: number }
+  | { kind: 'ascendancy'; id: number }
+  | { kind: 'level'; level: number }
+  | { kind: 'gear'; slot: string; item: string }
+type PobDrafts = { [Kind in PobScenario['kind']]?: Extract<PobScenario, { kind: Kind }> }
 
 export const categories = {
   Currency: 'Currency', Fragments: 'Fragments', Abyss: 'Abyssal bones', UncutGems: 'Uncut gems',
@@ -107,8 +132,8 @@ export const intel = {
   report: undefined as { id: string; data: PobReport } | undefined,
   compare: undefined as { id: string; raw: string; slot: string; data: PobReport } | undefined,
   comparisonSlot: '',
-  scenario: undefined as { id: string; data: PobReport } | undefined,
-  scenarioDrafts: {} as Partial<Record<PobScenario['kind'], PobScenario>>,
+  scenario: undefined as { id: string; data: PobReport; change: PobScenario } | undefined,
+  scenarioDrafts: {} as PobDrafts,
   importName: '',
   importText: '',
   characterBusy: false,

@@ -1,7 +1,7 @@
 export interface Guide {
   id: string
   name: string
-  group: 'Act 1' | 'Act 2' | 'Act 3' | 'Act 4' | 'Endgame'
+  group: 'Act 1' | 'Act 2' | 'Act 3' | 'Act 4' | 'Interludes' | 'Endgame'
   zone: string
   tags: string[]
   summary: string
@@ -92,6 +92,24 @@ export const guides: Guide[] = [
     summary: 'Find the Goddess of Justice in the Abandoned Prison to choose a permanent flask recovery bonus.',
     tips: ['Choose Life or Mana based on the recovery your build depends on.'],
     reward: 'Choice of Life or Mana flask recovery bonus', wiki: 'Abandoned_Prison' },
+  { id: 'oswin', name: 'Oswin, the Dread Warden', group: 'Interludes', zone: 'Wolvenhold', tags: ['Permanent reward', 'Ogham'],
+    summary: 'Defeat the Dread Warden in Wolvenhold during the Ogham interlude.',
+    tips: ['Check for a reward book after the fight.'], reward: '+2 Weapon Set Passive Skill Points', wiki: 'Wolvenhold', source: 'https://poe2db.tw/us/Quest' },
+  { id: 'khari-life', name: 'Skullmaw Stairway', group: 'Interludes', zone: 'The Khari Crossing', tags: ['Permanent reward', 'Life'],
+    summary: 'Explore the Khari Crossing for the Skullmaw Stairway.',
+    tips: ['Claim the permanent Life reward before moving on.'], reward: '5% increased maximum Life', wiki: 'The_Khari_Crossing', source: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya' },
+  { id: 'khari-points', name: 'Clearing the Way', group: 'Interludes', zone: 'The Khari Crossing', tags: ['Permanent reward', 'Boss'],
+    summary: 'Find and defeat the worm and scorpion in the Khari Crossing.',
+    tips: ['Use the reward book after the encounter.'], reward: '+2 Weapon Set Passive Skill Points', wiki: 'The_Khari_Crossing', source: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya' },
+  { id: 'orbala-boon', name: 'Orbala’s Pillar', group: 'Interludes', zone: 'Qimah', tags: ['Permanent reward', 'Choice'],
+    summary: 'Find the pillar in Qimah and choose a permanent boon for your character.',
+    tips: ['Return to the pillar whenever you want to change the chosen boon.'], reward: 'Choice of boon', wiki: 'Qimah', source: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya' },
+  { id: 'lythara', name: 'Lythara, the Wayward Spear', group: 'Interludes', zone: 'Kriar Village', tags: ['Permanent reward', 'Spirit'],
+    summary: 'Defeat Lythara in Kriar Village during the Mount Kriar interlude.',
+    tips: ['Use the permanent reward after the fight.'], reward: '+40 maximum Spirit', wiki: 'Kriar_Village', source: 'https://poe2db.tw/us/Quest' },
+  { id: 'yeti', name: 'The Abominable Yeti', group: 'Interludes', zone: 'Howling Caves', tags: ['Permanent reward', 'Boss'],
+    summary: 'Find the Abominable Yeti in the Howling Caves.',
+    tips: ['Use the reward book after the encounter.'], reward: '+2 Weapon Set Passive Skill Points', wiki: 'Howling_Caves', source: 'https://poe2db.tw/us/Quest' },
   { id: 'waystones', name: 'Waystone preparation', group: 'Endgame', zone: 'Atlas', tags: ['Maps', 'Preparation'],
     summary: 'Read a Waystone and its active modifiers before opening a map. Use Lumina’s risk check for modifiers you can supply.',
     tips: ['Consider tablet and Atlas effects alongside the Waystone.', 'Start a session and tag your setup to compare pacing over several attempts.'],
