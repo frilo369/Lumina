@@ -14,7 +14,7 @@ import { overlayBody, switchOverlayBaseline, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds, riskResult } from './reference-views'
 import { choosePair, conversionResult, exchange, exchangeWatch, officialSpendOptions, updateExchangeWatch } from './exchange-view'
 import { marketIdByName, type MarketHistory } from './market'
-import { intel, isCategory, isStale, preferences, savePreferences, type CatalogEntry } from './intelligence'
+import { intel, isCategory, isStale, itemQuantity, preferences, priceLookup, savePreferences, type CatalogEntry } from './intelligence'
 import { compareCharacter, createCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, saveVariant, simulateCharacter } from './intelligence-actions'
 import { catalogEntryDetails, economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
@@ -22,6 +22,7 @@ import { notify } from './toast'
 import { account, accountAction, readAccountStatus } from './account'
 import { accountPage, accountPanel } from './account-view'
 import { currencyLabel } from './currency-view'
+import { directory, directoryName, directoryPair, loadDirectoryFacts, selectCurrencyGroup, stackValue, updateDirectory } from './currency-directory'
 import { calculationRows, choosePobTab, currentPobReport, gemOptions, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
 import { passiveResults, treeView } from './pob-tree'
 import { affixPoolRows, browseDatabase, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
@@ -61,6 +62,7 @@ function render(resetScroll = false) {
     exchange, filters: filterPage, journal, account: accountPage, settings }[page]()
   const railScroll = root.querySelector('.sidebar')?.scrollTop ?? 0
   root.innerHTML = frame(page, output)
+  if (page === 'exchange' && directory.open) void loadDirectoryFacts()
   root.querySelector('.sidebar')?.scrollTo(0, railScroll)
   document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
   if (resetScroll) {
@@ -332,6 +334,7 @@ function updateExchange() {
   if (page !== 'exchange' || !main) return
   const focused = document.activeElement
   main.innerHTML = exchange()
+  if (directory.open) void loadDirectoryFacts()
   if (focused && main !== focused && !focused.isConnected) {
     if (focused.id) document.getElementById(focused.id)?.focus({ preventScroll: true })
     else main.querySelector<HTMLElement>('[data-action="market"]')?.focus({ preventScroll: true })
@@ -395,8 +398,43 @@ async function dispatch(id: string) {
       if (details.getBoundingClientRect().top > window.innerHeight - 100) details.scrollIntoView({ block: 'start' })
       return
     }
+    case 'exchange-tab':
+      directory.open = target === 'directory'
+      render()
+      return
+    case 'directory-feature':
+      selectCurrencyGroup(target)
+      render()
+      return document.getElementById('directory-item')?.focus()
+    case 'directory-craft':
+      craftView.material = directory.selected
+      craftView.count = directory.quantity
+      nav('craft')
+      return document.getElementById('craft-material-name')?.focus()
+    case 'directory-pair': {
+      const pair = directoryPair(decodeURIComponent(target))
+      if (!pair) return
+      directory.open = false
+      Object.assign(view, { spend: pair.from, receive: pair.to, quantity: directory.quantity, exchangeQuery: '' })
+      render()
+      return document.getElementById('quantity')?.focus({ preventScroll: true })
+    }
+    case 'directory-copy': {
+      const item = safeItem(state.inspected)
+      const name = item && directoryName(priceLookup(item).name ?? '')
+      if (!item || !name) return
+      Object.assign(directory, { open: true, selected: name, group: '', query: '', quantity: String(itemQuantity(item)) })
+      return nav('exchange')
+    }
     case 'exchange-find': {
       const name = decodeURIComponent(target)
+      const entry = directoryName(name)
+      if (entry) {
+        Object.assign(directory, { open: true, selected: entry, group: '', query: '', quantity: '1' })
+        nav('exchange')
+        return document.getElementById('directory-item')?.focus()
+      }
+      directory.open = false
       view.exchangeQuery = name
       if (view.market) selectMarketItem(name)
       else exchangeRequested = name
@@ -876,9 +914,20 @@ root.addEventListener('toggle', event => {
 root.addEventListener('input', event => {
   const input = event.target as HTMLInputElement
   switch (input.id) {
+    case 'directory-query':
+      directory.query = input.value
+      updateDirectory(true)
+      break
+    case 'directory-quantity':
+      directory.quantity = input.value
+      document.getElementById('directory-value')!.innerHTML = stackValue()
+      break
     case 'craft-material-name':
       craftView.material = input.value
       document.getElementById('craft-material-matches')!.innerHTML = craftMaterialMatches()
+      break
+    case 'craft-material-count':
+      craftView.count = input.value
       break
     case 'database-query':
       Object.assign(database, { query: input.value, offset: 0 })
@@ -1036,6 +1085,13 @@ root.addEventListener('change', event => {
     render()
   }
   if (input.id === 'league') { view.league = input.value; choosePair(); render() }
+  if (input.id === 'directory-group') { directory.group = input.value; updateDirectory(true) }
+  if (input.id === 'directory-item') { directory.selected = input.value; updateDirectory(false) }
+  if (input.id === 'directory-league') {
+    view.league = input.value
+    choosePair()
+    document.getElementById('directory-value')!.innerHTML = stackValue()
+  }
   if (input.id === 'spend') { view.spend = input.value; choosePair(); render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
   if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }

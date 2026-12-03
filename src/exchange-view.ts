@@ -3,6 +3,7 @@ import { view } from './state'
 import { action, amount, dateHour, e, empty, icon, panelTitle, title } from './ui'
 import { economyPanel } from './intelligence-view'
 import { currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
+import { currencyDirectory, directory } from './currency-directory'
 
 const watchKey = 'lumina.exchange-watch.v1'
 export const exchangeWatch = parseMarketWatch(localStorage.getItem(watchKey))
@@ -78,6 +79,13 @@ export function conversionResult() {
 
 export function exchange() {
   const { market, league, spend, receive, marketBusy, marketError } = view
+  const header = title('Currency Exchange', 'Historical exchange activity from Grinding Gear Games.', action(marketBusy ? 'Loading snapshots…' : 'Refresh rates', 'market', 'refresh', true)) +
+    '<div class="actions controls exchange-tabs">' + ['rates', 'directory'].map((tab, index) =>
+      '<button type="button" class="button" data-action="exchange-tab:' + tab + '" aria-pressed="' + (directory.open === Boolean(index)) + '">' +
+      (index ? 'Currency directory' : 'Exchange rates') + '</button>').join('') + '</div>' +
+    (marketError || market?.warning ? '<p class="callout error" role="alert">' + e(marketError || market?.warning) + '</p>' : '') +
+    (market?.saved ? '<p class="callout">Saved snapshots · Last fetched ' + e(dateHour(market.observed_at)) + '</p>' : '')
+  if (directory.open) return header + currencyDirectory()
   const leagues = market ? [...new Set(market.markets.map(row => row.league))].sort() : []
   const rows = pairHistory(market?.markets ?? [], league, spend, receive)
   const latest = rows.at(-1)
@@ -86,9 +94,7 @@ export function exchange() {
     '<div><span class="chart-bar"><i style="height:' + Math.max(6, row.rate / maximum * 100) + '%"></i></span><small>' +
     e(new Date(row.hour * 1000).getUTCHours().toString().padStart(2, '0') + ':00') + '</small><b>' + e(amount(row.rate)) + '</b></div>').join('') + '</div>' : ''
   const targets = selectedCurrencyContent + optionsFor(league, spend).map(row => currencyOption(row.id, row.name, receive, '', true)).join('')
-  return title('Currency Exchange', 'Historical exchange activity from Grinding Gear Games.', action(marketBusy ? 'Loading snapshots…' : 'Refresh rates', 'market', 'refresh', true)) +
-    (marketError || market?.warning ? '<p class="callout error" role="alert">' + e(marketError || market?.warning) + '</p>' : '') +
-    (market?.saved ? '<p class="callout">Saved snapshots · Last fetched ' + e(dateHour(market.observed_at)) + '</p>' : '') +
+  return header +
     (market ? '<div class="two-cols equal"><section class="panel">' + panelTitle('market', 'Converter') +
       '<label class="field" for="league">League</label><select id="league">' +
       leagues.map(name => '<option' + (name === league ? ' selected' : '') + '>' + e(name) + '</option>').join('') + '</select>' +

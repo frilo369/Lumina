@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { currencyAtlas, currencyGroups, currencySprite } from '../src/currency-catalog'
-import { currencyNames, marketPairKey, parseMarketWatch, type MarketHistory } from '../src/market'
+import { currencyNames, marketIdByName, marketPairKey, pairHistory, parseMarketWatch, type MarketHistory } from '../src/market'
 import { budgetPrices, decodeCraftBudget, updateMaterial } from '../src/craft-budget'
 import { filterPreview, filterRules, filterSamples, filterSource, originalFilter, readFilterConfig } from '../src/loot-filter'
 import { parseItem } from '../src/items'
@@ -27,6 +27,34 @@ test('the bundled atlas covers each listed currency group and exchange label', (
   assert.equal(currencyNames.CurrencyUpgradeToRare, 'Orb of Alchemy')
   assert.equal(currencyNames.CurrencyUpgradeMagicToRare, 'Regal Orb')
   assert.equal(currencySprite('Wrapped Sandals'), undefined)
+})
+
+test('prices copied 0.5.5 currencies in their observed provider categories', () => {
+  const cases = [
+    ['Liquid Verisium', 'Verisium'],
+    ['Runic Alloy', 'Verisium'],
+    ['Thaumaturgic Flux (Level 20)', 'Expedition'],
+    ['Concentrated Liquid Fear', 'Delirium'],
+    ["Jiquani's Soul Core of Quaking", 'SoulCores'],
+  ] as const
+  for (const [name, category] of cases) {
+    const item = parseItem('Item Class: Stackable Currency\nRarity: Currency\n' + name.replaceAll("'", '’') + '\n--------\nStack Size: 3/20')
+    assert.deepEqual(priceLookup(item), { name, category })
+    assert.equal(itemQuantity(item), 3)
+  }
+})
+
+test('matches exchange labels only to an unambiguous ID observed in the selected league', () => {
+  const name = "Jiquani's Soul Core of Quaking"
+  const row = { hour: 3600, league: 'Trade', from: 'exalted', to: 'core', from_volume: 450, to_volume: 3 }
+  const history: MarketHistory = { markets: [row, { ...row, league: 'Standard', to: 'legacy' }],
+    names: { core: name, legacy: name, exalted: 'Exalted Orb' }, observed_at: 7200, missing_hours: 0, saved: false, warning: null }
+  assert.equal(marketIdByName(history, 'Trade', name.replace("'", '’')), 'core')
+  assert.equal(marketIdByName(history, 'Standard', name), 'legacy')
+  assert.equal(marketIdByName(history, 'Hardcore', name), undefined)
+  assert.equal(pairHistory(history.markets, 'Trade', 'core', 'exalted').at(-1)?.rate, 150)
+  history.markets.push({ ...row, to: 'legacy' })
+  assert.equal(marketIdByName(history, 'Trade', name), undefined)
 })
 
 test('filter strictness follows area level and protects exceptional or socketed gear', () => {
@@ -63,9 +91,12 @@ test('craft budgets preserve manual currency and use direct prices from the sele
     { name: 'Base', count: 1, price: { amount: 0, currency: 'Exalted Orb' } },
   ] }))
   assert.deepEqual(budgetPrices(budget, history), [
-    { unit: 250, source: 'exchange', hour: 2000 }, undefined, undefined, { unit: 0, source: 'manual' },
+    { unit: 250, source: 'exchange', hour: 2000 }, undefined, { unit: 1250, source: 'manual-exchange', hour: 2000 }, { unit: 0, source: 'manual' },
   ])
   assert.deepEqual(budgetPrices({ ...budget, currency: 'Divine Orb' }, history)[2], { unit: 5, source: 'manual' })
+  assert.equal(budgetPrices({ ...budget, league: 'Other' }, history)[2], undefined)
+  assert.equal(budgetPrices({ ...budget, league: 'Other', materials: [{ ...budget.materials[2], name: 'Vaal Orb' }] }, history)[0], undefined)
+  assert.deepEqual(budgetPrices({ ...budget, currency: 'Divine Orb' })[3], { unit: 0, source: 'manual' })
 })
 
 test('re-importing a Lumina export keeps one copy of the overrides and the original rules', () => {

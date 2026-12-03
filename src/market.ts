@@ -1,3 +1,5 @@
+import { currencyKey } from './currency-catalog'
+
 export interface MarketRow {
   hour: number
   league: string
@@ -39,11 +41,11 @@ export function parseMarketWatch(raw: string | null): MarketPair[] {
 
 export function marketIdByName(history: MarketHistory | undefined, league: string, name: string) {
   if (!history) return undefined
-  const target = name.trim().toLowerCase()
+  const target = currencyKey(name)
   // Market identifiers are independent of the provider's display labels, and league history can omit an item.
-  for (const [id, label] of Object.entries(history.names ?? currencyNames)) {
-    if (target === label.toLowerCase() && history.markets.some(row => row.league === league && (row.from === id || row.to === id))) return id
-  }
+  const ids = Object.entries({ ...currencyNames, ...history.names }).filter(([, label]) => target === currencyKey(label))
+    .map(([id]) => id).filter(id => history.markets.some(row => row.league === league && (row.from === id || row.to === id)))
+  return ids.length === 1 ? ids[0] : undefined
 }
 
 export function marketItemName(history: MarketHistory | undefined, id: string) {

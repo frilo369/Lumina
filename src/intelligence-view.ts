@@ -5,6 +5,7 @@ import { desktop } from './native'
 import { marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
 import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from './references'
 import { currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
+import { directoryName } from './currency-directory'
 
 export function catalogEntryDetails(entry: CatalogEntry) {
   return '<section class="catalog-detail"><div class="panel-title">' + icon('journal') + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div>' +
@@ -111,6 +112,7 @@ export function itemIntelligence(item: Item) {
     (checkPrice ? '<button class="button primary" type="button" data-action="item-price"' + (intel.itemPriceBusy ? ' aria-disabled="true"' : '') + '>' + icon('refresh', 16) +
       (intel.itemPriceBusy ? 'Checking price…' : estimate ? 'Refresh price' : 'Check price') + '</button>' : '') +
     (lookup.category ? referenceAction(link.label, link.url) : '') +
+    (lookup.name && directoryName(lookup.name) ? action('Value this stack', 'directory-copy', 'coins') : '') +
     (market?.status === 'setup' ? '<button class="button" data-nav="settings">Open Settings</button>' : '') +
     (estimate && !isStale(estimate.snapshot) ? action('Record loot estimate', 'record-quote', 'plus') : '') + '</div>' +
     '<div class="mt">' + panelTitle('journal', 'Game catalog') +
