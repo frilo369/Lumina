@@ -103,3 +103,25 @@ test('a no-store price response is forwarded without becoming a conditional cach
   }
   assert.equal(requests, 2)
 })
+
+test('holds the full Retry-After interval from the moment the provider responds', async t => {
+  let now = 1700000000000
+  let requests = 0
+  const server = economyProxy({ contact: 'https://example.org/lumina', clock: () => now, fetcher: async url => {
+    if (url.endsWith('/leagues')) return Response.json([{ id: 'Test', name: 'Test' }])
+    requests++
+    now += 10000
+    return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+  } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const route = 'http://127.0.0.1:' + server.address().port + '/v1/prices?league=Test&category=Currency'
+  const first = await fetch(route)
+  assert.equal(first.status, 429)
+  await first.json()
+  now += 59000
+  const blocked = await fetch(route)
+  assert.equal(blocked.headers.get('retry-after'), '1')
+  await blocked.json()
+  assert.equal(requests, 1)
+})

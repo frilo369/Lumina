@@ -5,10 +5,12 @@ mod account_oauth;
 mod catalog;
 mod economy;
 mod exchange;
+mod filters;
 mod focus;
 mod logs;
 mod overlay;
 mod pob;
+mod pob_editor;
 
 use std::{
     path::{Component, Path, Prefix},
@@ -45,7 +47,7 @@ fn open_panel(window: WebviewWindow, panel: String) -> Result<(), String> {
         return Err("This request belongs to the inspector.".into());
     }
     let app = window.app_handle();
-    if !matches!(panel.as_str(), "guides" | "builds") {
+    if !matches!(panel.as_str(), "guides" | "builds" | "exchange") {
         return Err("Unknown panel.".into());
     }
     overlay::dismiss(app);
@@ -240,6 +242,7 @@ fn main() {
         .manage(logs::LogState::default())
         .manage(exchange::MarketState::default())
         .manage(economy::MarketProvider::default())
+        .manage(pob_editor::Editor::default())
         .invoke_handler(tauri::generate_handler![
             overlay::preview_overlay,
             overlay::read_inspection,
@@ -258,14 +261,22 @@ fn main() {
             logs::watch_log,
             exchange::cached_exchange,
             exchange::exchange_history,
+            filters::save_loot_filter,
             catalog::catalog_info,
             catalog::catalog_live_patch,
             catalog::catalog_search,
+            catalog::catalog_browse,
+            catalog::catalog_pool,
             catalog::catalog_inspect,
             economy::market_leagues,
             economy::market_snapshot,
             pob::import_pob,
-            pob::calculate_pob
+            pob::calculate_pob,
+            pob::new_pob,
+            pob::save_pob_variant,
+            pob::export_pob,
+            pob_editor::pob_editor_ready,
+            pob_editor::open_pob_editor
         ])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Open Lumina", true, None::<&str>)?;

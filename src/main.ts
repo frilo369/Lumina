@@ -1,24 +1,35 @@
+import './pob.css'
+import './player-tools.css'
 import { isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria, type Item } from './items'
 import { parseBuild } from './builds'
 import { guides, guideMatches, guidesForZone } from './guide'
 import { desktop, chooseFile, listenNative, native, type GameBatch, type WorkbenchSelection } from './native'
 import { baselineKey, baselineLabel, baselineSlots, isBaselineSlot, matchingBaseline, sameItemText, saveBaseline, type BaselineSlot } from './gear'
 import { activeCampaign, addCampaign, editedBaseline, journalSession, preferredBaseline, removeCampaign, renameCampaign, state, saveState, view, type JournalEntry } from './state'
-import { e, icon, safeItem } from './ui'
+import { amount, e, icon, safeItem } from './ui'
 import { frame, home, journal, journalEntries, journalSummary, journalValuation, pages, settings, type Page } from './dashboard'
 import { recentItemRow, workbench } from './workbench'
 import { recentItems, rememberItem, saveRecentItems } from './inspection-history'
 import { overlayBody, switchOverlayBaseline, type OverlayTab } from './overlay'
-import { fieldGuide, guideList, guideRow, builds } from './reference-views'
-import { choosePair, conversionResult, exchange } from './exchange-view'
-import type { MarketHistory } from './market'
+import { fieldGuide, guideList, guideRow, builds, riskResult } from './reference-views'
+import { choosePair, conversionResult, exchange, exchangeWatch, officialSpendOptions, updateExchangeWatch } from './exchange-view'
+import { marketIdByName, type MarketHistory } from './market'
 import { intel, isCategory, isStale, preferences, savePreferences, type CatalogEntry } from './intelligence'
-import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, simulateCharacter } from './intelligence-actions'
-import { catalogEntryDetails, economyConversion, itemIntelligence } from './intelligence-view'
+import { compareCharacter, createCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, saveVariant, simulateCharacter } from './intelligence-actions'
+import { catalogEntryDetails, economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
 import { account, accountAction, readAccountStatus } from './account'
 import { accountPage, accountPanel } from './account-view'
+import { currencyLabel } from './currency-view'
+import { calculationRows, choosePobTab, currentPobReport, gemOptions, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
+import { passiveResults, treeView } from './pob-tree'
+import { affixPoolRows, browseDatabase, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
+import { atlasPage, atlasRisk, atlasView } from './atlas-view'
+import { atlasMilestone, atlasRoutes } from './atlas'
+import { clearFilterImport, filterCurrencyResults, filterPage, filterPreviewPanel, filterView, importFilter, saveFilterToGame, selectFilterPreset, toggleFilterCurrency, updateFilterSetting, workshopExport } from './filter-view'
+import { isMapItem } from './map-risk'
+import { addCraftMaterial, craft, craftMaterialMatches, craftPage, craftView, removeCraftMaterial, saveCraftSettings, setCraftMaterial } from './craft-view'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
 const requestedPage = new URLSearchParams(location.search).get('page')
@@ -46,15 +57,19 @@ function render(resetScroll = false) {
   root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
   const previous = document.querySelector('main')?.scrollTop ?? 0
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-  const output = { home, items: workbench, guides: fieldGuide, builds, exchange, journal, account: accountPage, settings }[page]()
+  const output = { home, items: workbench, database: databasePage, craft: craftPage, guides: fieldGuide, atlas: atlasPage, builds,
+    exchange, filters: filterPage, journal, account: accountPage, settings }[page]()
+  const railScroll = root.querySelector('.sidebar')?.scrollTop ?? 0
   root.innerHTML = frame(page, output)
+  root.querySelector('.sidebar')?.scrollTo(0, railScroll)
   document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
   if (resetScroll) {
     const heading = root.querySelector<HTMLElement>('main h1')
     heading?.setAttribute('tabindex', '-1')
     heading?.focus({ preventScroll: true })
   } else if (focused && !focused.isConnected && !focused.closest('dialog')) {
-    const dataKey = focused.dataset.action !== undefined ? 'data-action' : focused.dataset.guide !== undefined ? 'data-guide' : 'data-nav'
+    const dataKey = focused.dataset.action !== undefined ? 'data-action' : focused.dataset.guide !== undefined ? 'data-guide' :
+      focused.dataset.atlasStep !== undefined ? 'data-atlas-step' : 'data-nav'
     const value = focused.getAttribute(dataKey)
     const replacement = focused.id ? document.getElementById(focused.id) : value ?
       root.querySelector<HTMLElement>('[' + dataKey + '="' + CSS.escape(value) + '"]') : undefined
@@ -68,7 +83,9 @@ function nav(next: Page) {
   page = next
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed || leavingDialog)
+  if (next === 'database') browseDatabase()
   if (desktop && next === 'items') void enrichItem(state.inspected, updateItemIntelligence)
+  if (desktop && next === 'builds' && preferences.character && !currentPobReport() && !intel.characterBusy) void runPob(readCharacter, refreshPob)
   if (desktop && next === 'account') void readAccountStatus().then(updateAccount).catch(error => {
     account.error = String(error)
     updateAccount()
@@ -81,14 +98,25 @@ function nav(next: Page) {
       if (label) label.textContent = 'Local ExileData catalog · PoE2 ' + info.patch + ' · ' + info.records.toLocaleString() + ' records'
     }).catch(() => undefined)
   }
-  if (next === 'exchange' && desktop && !cacheChecked) {
+  if ((next === 'exchange' || next === 'craft') && desktop && !cacheChecked) {
     cacheChecked = true
     void native.cachedMarket().then(cache => {
-      if (!cache || view.market || view.marketBusy) return
+      if (!cache || view.market) return
       installMarket(cache)
       if (page === 'exchange') updateExchange()
+      if (page === 'craft') updateCraftRates()
     }).catch(() => undefined)
   }
+}
+
+function refreshPob() {
+  if (page === 'builds') render()
+}
+
+function updatePobEditorStatus(message: string) {
+  pobView.editorStatus = message
+  const status = document.getElementById('pob-editor-status')
+  if (status) status.textContent = message
 }
 
 function updateAccount() {
@@ -154,7 +182,7 @@ function searchCatalog(input: HTMLInputElement) {
         status.remove()
         results.insertAdjacentHTML('beforeend', '<p class="eyebrow padded">Local game catalog</p>' + rows.map((row, index) =>
           '<button class="result-row" data-action="catalog:' + index + '">' + icon('journal', 17) +
-          '<span>' + e(row.name) + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
+          '<span>' + currencyLabel(row.name, row.kind === 'currency') + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
       } else if (!local) status.textContent = 'No matching results.'
       else status.hidden = true
     }).catch(() => {
@@ -269,20 +297,34 @@ function exportJournal() {
   const literal = (value: string) => '"' + (/^\s*[=+@-]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"'
   const rows = session.entries.map(entry => [new Date(entry.at).toISOString(), entry.kind, entry.text, entry.value?.league ?? '',
     entry.value?.currency ?? '', String(entry.value?.amount ?? ''), entry.value ? new Date(entry.value.observedAt).toISOString() : ''].map(literal).join(','))
-  const blob = new Blob([['Time (UTC),Type,Event,League,Currency,Amount,Valuation timestamp (UTC)', ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  downloadText('lumina-session-' + new Date(session.startedAt).toISOString().slice(0, 10) + '.csv',
+    ['Time (UTC),Type,Event,League,Currency,Amount,Valuation timestamp (UTC)', ...rows].join('\r\n'), 'text/csv;charset=utf-8')
+}
+
+function downloadText(name: string, content: string, type = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = 'lumina-session-' + new Date(session.startedAt).toISOString().slice(0, 10) + '.csv'
+  link.download = name
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+}
+
+let exchangeRequested = ''
+
+function selectMarketItem(name: string) {
+  view.spend = marketIdByName(view.market, view.league, name) ?? view.spend
+  choosePair()
 }
 
 function installMarket(data: MarketHistory) {
   view.market = data
   const names = [...new Set(data.markets.map(row => row.league))]
   if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
-  choosePair()
+  if (exchangeRequested) selectMarketItem(exchangeRequested)
+  else choosePair()
+  exchangeRequested = ''
 }
 
 function updateExchange() {
@@ -296,12 +338,26 @@ function updateExchange() {
   }
 }
 
+function updateCraftRates() {
+  if (page !== 'craft') return
+  const pending = [...root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, [data-craft-material]')].map(form => new FormData(form))
+  render()
+  root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, [data-craft-material]').forEach((form, index) => {
+    pending[index]?.forEach((value, key) => {
+      const field = form.elements.namedItem(key)
+      if (typeof value === 'string' && (field instanceof HTMLInputElement ||
+        (field instanceof HTMLSelectElement && [...field.options].some(option => option.value === value)))) field.value = value
+    })
+  })
+}
+
 async function refreshMarket() {
   if (view.marketBusy) return
   if (!desktop) throw new Error('The GGG exchange connection is available in the Windows app.')
   view.marketBusy = true
   view.marketError = ''
   updateExchange()
+  updateCraftRates()
   try {
     installMarket(await native.market())
   } catch (error) {
@@ -309,6 +365,7 @@ async function refreshMarket() {
   } finally {
     view.marketBusy = false
     updateExchange()
+    updateCraftRates()
   }
 }
 
@@ -319,6 +376,94 @@ function toggleEntry(entries: string[], id: string) {
 async function dispatch(id: string) {
   const [name, target] = id.split(':')
   switch (name) {
+    case 'database-find':
+      Object.assign(database, { query: decodeURIComponent(target).slice(0, 110), kind: '', offset: 0 })
+      selectDatabaseEntry()
+      return nav('database')
+    case 'database-page':
+      database.offset = Math.max(0, Math.min(database.total - 1, database.offset + (target === 'next' ? 24 : -24)))
+      browseDatabase()
+      return document.getElementById('database-query')?.focus({ preventScroll: true })
+    case 'database-entry': {
+      selectDatabaseEntry(database.rows[Number(target)])
+      const details = document.getElementById('database-details')
+      if (!details || !database.entry) return
+      details.innerHTML = databaseDetails()
+      document.querySelectorAll('[data-action^="database-entry:"]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.getAttribute('data-action') === id))
+      })
+      if (details.getBoundingClientRect().top > window.innerHeight - 100) details.scrollIntoView({ block: 'start' })
+      return
+    }
+    case 'exchange-find': {
+      const name = decodeURIComponent(target)
+      view.exchangeQuery = name
+      if (view.market) selectMarketItem(name)
+      else exchangeRequested = name
+      nav('exchange')
+      if (!view.market && desktop) void refreshMarket()
+      return
+    }
+    case 'exchange-watch-add':
+      updateExchangeWatch()
+      return updateExchange()
+    case 'exchange-watch-remove':
+      updateExchangeWatch(Number(target))
+      return updateExchange()
+    case 'exchange-watch-open': {
+      const pair = exchangeWatch[Number(target)]
+      if (!pair) return
+      Object.assign(view, { league: pair.league, spend: pair.from, receive: pair.to, exchangeQuery: '' })
+      choosePair()
+      return updateExchange()
+    }
+    case 'craft-for':
+      saveCraftSettings(decodeURIComponent(target).slice(0, 100), craft.league, craft.currency, craft.attempts)
+      return nav('craft')
+    case 'craft-material': {
+      craftView.material = decodeURIComponent(target)
+      const input = document.querySelector<HTMLInputElement>('#craft-material-name')
+      if (input) { input.value = craftView.material; input.focus() }
+      const matches = document.getElementById('craft-material-matches')
+      if (matches) matches.innerHTML = craftMaterialMatches()
+      return
+    }
+    case 'craft-remove':
+      removeCraftMaterial(Number(target))
+      return render()
+    case 'atlas-route':
+      if (atlasRoutes.some(route => route.id === target)) { atlasView.route = target; render() }
+      return
+    case 'atlas-copy-last': {
+      const item = safeItem(state.inspected)
+      if (!item || !isMapItem(item)) throw new Error('Inspect a Waystone or Tablet in Item Workbench first.')
+      atlasView.copy = state.inspected
+      atlasView.checkedCopy = true
+      return render()
+    }
+    case 'filter-preset':
+      selectFilterPreset(target)
+      return render()
+    case 'filter-currency':
+      toggleFilterCurrency(decodeURIComponent(target))
+      return render()
+    case 'filter-clear':
+      clearFilterImport()
+      return render()
+    case 'filter-export': {
+      const output = workshopExport()
+      downloadText(output.name, output.content)
+      filterView.status = 'Export started for ' + output.name + '.'
+      document.getElementById('filter-export-status')!.textContent = filterView.status
+      notify(filterView.status, true)
+      return
+    }
+    case 'filter-save':
+      return void saveFilterToGame().then(status => {
+        const line = document.getElementById('filter-export-status')
+        if (line) line.textContent = status
+        notify('Filter saved for PoE2.', true)
+      }).catch(error => notify(error instanceof Error ? error.message : String(error)))
     case 'quit': return desktop ? native.quit() : undefined
     case 'account': return accountAction(target, updateAccount)
     case 'account-checklist': {
@@ -437,15 +582,15 @@ async function dispatch(id: string) {
       overlayTab = 'item'
       overlayComparisonSlot = undefined
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
-      dialog.innerHTML = overlayBody(text, overlayTab, view.zone, state)
+      dialog.innerHTML = overlayBody(text, overlayTab, view.zone, state, undefined, undefined, null)
       return dialog.showModal()
     }
     case 'overlay-tab':
-      if (target === 'item' || target === 'field' || target === 'build') {
+      if (target === 'item' || target === 'currency' || target === 'field' || target === 'build') {
         overlayTab = target
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
         if (dialog?.open) {
-          dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone, state, undefined, overlayComparisonSlot)
+          dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone, state, undefined, overlayComparisonSlot, null)
           dialog.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + target + '"]')?.focus()
         }
       }
@@ -456,7 +601,7 @@ async function dispatch(id: string) {
       return
     }
     case 'overlay-page':
-      if (target === 'guides' || target === 'builds') return nav(target)
+      if (target === 'guides' || target === 'builds' || target === 'exchange') return nav(target)
       return
     case 'close-overlay':
       return document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
@@ -467,7 +612,7 @@ async function dispatch(id: string) {
       view.guideGroup = target
       return render()
     case 'delete-campaign': {
-      if (state.campaigns.length <= 1 || !await confirmAction('Delete campaign checklist?', 'Claimed rewards for ' + activeCampaign(state).name + ' will be removed from Lumina.', 'Delete checklist')) return
+      if (state.campaigns.length <= 1 || !await confirmAction('Delete character checklist?', 'Claimed rewards and Atlas progress for ' + activeCampaign(state).name + ' will be removed from Lumina.', 'Delete checklist')) return
       removeCampaign(state)
       view.campaignError = ''
       persist()
@@ -490,14 +635,19 @@ async function dispatch(id: string) {
     }
     case 'risk':
       view.riskChecked = true
-      return render()
+      document.getElementById('risk-result')!.innerHTML = riskResult()
+      return
     case 'import-build': {
       if (!desktop) throw new Error('Use the desktop app to open files, or paste Build Planner JSON here.')
       const path = await chooseFile('build')
       if (typeof path === 'string') {
         const text = await native.build(path)
         if (/\.(?:xml|txt)$/i.test(path) || text.trimStart().startsWith('<')) {
-          return runPob(() => importCharacter(text), () => { if (page === 'builds') render() })
+          return runPob(async () => {
+            await importCharacter(text)
+            resetPobView()
+            pobView.library = pobView.newBuild = false
+          }, refreshPob)
         }
         return acceptBuild(text)
       }
@@ -507,6 +657,76 @@ async function dispatch(id: string) {
       const resume = page
       return runPob(readCharacter, () => { if (page === resume) render() })
     }
+    case 'pob-tab':
+      choosePobTab(target)
+      return render()
+    case 'pob-library':
+      if (target === 'import') {
+        pobView.library = !pobView.library || pobView.newBuild
+        pobView.newBuild = false
+      } else {
+        pobView.newBuild = !pobView.newBuild
+        pobView.library = false
+      }
+      render()
+      document.getElementById(pobView.newBuild ? 'pob-new-class' : 'pob-text')?.focus()
+      return
+    case 'pob-share':
+    case 'pob-export': {
+      const build = preferences.characters.find(row => row.id === preferences.character)
+      if (!build) return
+      const share = name === 'pob-share'
+      const data = await native.exportPob(build.id, share)
+      if (share) {
+        await navigator.clipboard.writeText(data)
+        return notify('PoB2 share code copied.', true)
+      }
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/xml;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = build.name.replace(/[^\p{L}\p{N}._ -]/gu, '-') + '.xml'
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+      return
+    }
+    case 'pob-editor': {
+      if (!desktop || pobView.editorBusy) return
+      const ready = await native.pobEditorReady()
+      if (!ready && !await confirmAction('Download the full PoB2 editor?', 'Lumina will download the official 383 MB release and keep it on this PC for future use.', 'Download editor')) return
+      const build = preferences.characters.find(row => row.id === preferences.character)
+      pobView.editorBusy = true
+      updatePobEditorStatus(ready ? 'Opening the full editor…' : 'Starting the PoB2 download…')
+      refreshPob()
+      try {
+        await native.openPobEditor(!ready, build?.id, build?.name)
+        updatePobEditorStatus(build ? 'Opened an editable copy. Export it from PoB2 and import it here to bring back changes.' : 'Opened the full PoB2 editor.')
+      } catch (error) {
+        updatePobEditorStatus(String(error))
+      } finally {
+        pobView.editorBusy = false
+        refreshPob()
+      }
+      return
+    }
+    case 'pob-clear':
+      intel.scenario = undefined
+      intel.characterError = ''
+      return render()
+    case 'pob-node':
+      if (!currentPobReport()?.tree_nodes.some(node => node.id === target)) return
+      treeView.selected = target
+      return render()
+    case 'pob-tree-view':
+      if (target !== 'allocated' && target !== 'whole') return
+      treeView.mode = target
+      treeView.zoom = 1
+      return render()
+    case 'pob-tree-zoom':
+      treeView.zoom = Math.max(0.5, Math.min(4, treeView.zoom * (target === 'in' ? 1.3 : 1 / 1.3)))
+      return render()
+    case 'pob-calcs':
+      pobView.minion = target === 'minion'
+      return render()
     case 'pob-compare': {
       const slot = document.querySelector<HTMLSelectElement>('#pob-slot')?.value ?? ''
       const raw = state.inspected
@@ -519,7 +739,9 @@ async function dispatch(id: string) {
       const note = document.querySelector('#pob-cost-result')
       if (!note) return
       note.textContent = 'Checking saved market estimates…'
-      note.textContent = await priceBuild()
+      const result = await priceBuild()
+      if (typeof result === 'string') note.textContent = result
+      else note.innerHTML = [...result.totals].map(([currency, value]) => '≈ ' + e(amount(value)) + ' ' + currencyLabel(currency, true)).join(' · ') + e(result.detail)
       return
     }
     case 'ninja-refresh': return loadEconomy(true, updateExchange)
@@ -654,16 +876,78 @@ root.addEventListener('toggle', event => {
 root.addEventListener('input', event => {
   const input = event.target as HTMLInputElement
   switch (input.id) {
+    case 'craft-material-name':
+      craftView.material = input.value
+      document.getElementById('craft-material-matches')!.innerHTML = craftMaterialMatches()
+      break
+    case 'database-query':
+      Object.assign(database, { query: input.value, offset: 0 })
+      browseDatabase(180)
+      break
+    case 'database-mod-search':
+      database.modQuery = input.value
+      document.getElementById('database-pool')!.innerHTML = affixPoolRows()
+      break
+    case 'atlas-copy':
+      atlasView.copy = input.value
+      atlasView.checkedCopy = false
+      document.getElementById('atlas-risk-result')!.replaceChildren()
+      break
+    case 'filter-query':
+      filterView.query = input.value
+      document.getElementById('filter-currency-results')!.innerHTML = filterCurrencyResults()
+      break
+    case 'filter-area':
+      filterView.area = input.valueAsNumber
+      document.getElementById('filter-area-value')!.textContent = input.value
+      document.getElementById('filter-preview')!.innerHTML = filterPreviewPanel()
+      break
     case 'item-input': view.itemDraft = input.value; break
     case 'pob-name': intel.importName = input.value; break
     case 'pob-text': intel.importText = input.value; break
+    case 'pob-new-level': pobView.creation.level = input.value; break
+    case 'pob-new-name': pobView.creation.name = input.value; break
+    case 'pob-preview-item': pobView.gearText = input.value; break
+    case 'pob-gem-search': {
+      pobView.gemQuery = input.value
+      const report = currentPobReport()
+      if (report) document.getElementById('pob-add-gem')!.innerHTML = gemOptions(report)
+      break
+    }
+    case 'pob-tree-search': {
+      treeView.query = input.value
+      const report = currentPobReport()
+      if (report) document.getElementById('pob-node-results')!.innerHTML = passiveResults(report)
+      break
+    }
+    case 'pob-setting-search': {
+      pobView.settingQuery = input.value
+      const report = currentPobReport()
+      if (report) {
+        const select = document.getElementById('pob-setting') as HTMLSelectElement
+        select.innerHTML = settingResults(report)
+        pobView.setting = select.value
+        document.getElementById('pob-setting-editor')!.innerHTML = settingEditor(report)
+      }
+      break
+    }
+    case 'pob-stat-search': {
+      pobView.statQuery = input.value
+      const report = currentPobReport()
+      if (report) document.getElementById('pob-calculation-rows')!.innerHTML = calculationRows(report)
+      break
+    }
     case 'baseline-input': {
       view.baselineDraft = input.value
       const slot = Number(document.querySelector<HTMLSelectElement>('#baseline-slot')?.value)
       if (isBaselineSlot(slot)) view.baselineSlot = slot
       break
     }
-    case 'risk-input': view.riskDraft = input.value; view.riskChecked = false; break
+    case 'risk-input':
+      view.riskDraft = input.value
+      view.riskChecked = false
+      document.getElementById('risk-result')?.replaceChildren()
+      break
     case 'guide-search':
       view.guideQuery = input.value
       document.querySelector('#guide-list')!.innerHTML = guideList()
@@ -673,12 +957,15 @@ root.addEventListener('input', event => {
       break
     case 'ninja-filter': {
       intel.priceQuery = input.value
-      const position = input.selectionStart
-      updateExchange()
-      const replacement = document.querySelector<HTMLInputElement>('#ninja-filter')
-      if (position !== null) replacement?.setSelectionRange(position, position)
+      const quotes = document.querySelector('#ninja-quote')
+      if (quotes && intel.economy) quotes.innerHTML = economyQuoteOptions(intel.economy)
       break
     }
+    case 'official-currency-search':
+      exchangeRequested = ''
+      view.exchangeQuery = input.value
+      document.getElementById('spend')!.innerHTML = officialSpendOptions()
+      break
     case 'ninja-quantity':
       intel.conversionQuantity = input.value
       document.querySelector('#ninja-conversion')!.innerHTML = economyConversion()
@@ -692,12 +979,32 @@ root.addEventListener('input', event => {
 
 root.addEventListener('change', event => {
   const input = event.target as HTMLSelectElement
+  if (input.id === 'database-kind') {
+    Object.assign(database, { kind: input.value, offset: 0 })
+    browseDatabase()
+  }
+  if (input.id === 'filter-palette' || input.id === 'filter-font' || input.id === 'filter-sound') {
+    try {
+      updateFilterSetting(input.id, input.value)
+      document.getElementById('filter-preview')!.innerHTML = filterPreviewPanel()
+    } catch { notify('Windows could not save the filter settings.') }
+  }
   if (input.id === 'account-character' && input.value) void accountAction('character', updateAccount, input.value)
   if (input.id === 'account-filter') {
     if (input.value) void accountAction('filter', updateAccount, input.value)
     else { account.filter = ''; account.data.filter = undefined; updateAccount() }
   }
   if (event.target instanceof HTMLInputElement) {
+    const atlasStep = event.target.dataset.atlasStep
+    if (atlasStep && atlasMilestone(atlasStep)) {
+      const character = activeCampaign(state)
+      character.atlas = toggleEntry(character.atlas ?? [], atlasStep)
+      persist()
+      render()
+    }
+    if (input.id === 'filter-import' && event.target.files?.[0]) {
+      void importFilter(event.target.files[0]).then(() => { if (page === 'filters') render() }).catch(error => notify(String(error)))
+    }
     if (input.id === 'account-include-filters') account.includeFilters = event.target.checked
     if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
     if (input.id === 'keep-recent-items') { state.keepRecentItems = event.target.checked; persist() }
@@ -729,7 +1036,7 @@ root.addEventListener('change', event => {
     render()
   }
   if (input.id === 'league') { view.league = input.value; choosePair(); render() }
-  if (input.id === 'spend') { view.spend = input.value; render() }
+  if (input.id === 'spend') { view.spend = input.value; choosePair(); render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
   if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }
   if (input.id === 'pob-character') {
@@ -740,8 +1047,16 @@ root.addEventListener('change', event => {
     intel.scenario = undefined
     intel.scenarioDrafts = {}
     intel.characterError = ''
+    resetPobView()
     savePreferences()
-    void runPob(readCharacter, () => { if (page === 'builds') render() })
+    void runPob(readCharacter, refreshPob)
+  }
+  if (input.id === 'pob-preview-slot') pobView.gearSlot = input.value
+  if (input.id === 'pob-new-class') pobView.creation.class = input.value
+  if (input.id === 'pob-setting') {
+    pobView.setting = input.value
+    const report = currentPobReport()
+    if (report) document.getElementById('pob-setting-editor')!.innerHTML = settingEditor(report)
   }
   if (input.id === 'pob-slot') {
     intel.comparisonSlot = input.value
@@ -753,8 +1068,10 @@ root.addEventListener('change', event => {
     if (gem) {
       const level = document.querySelector<HTMLInputElement>('#scenario-level')
       const quality = document.querySelector<HTMLInputElement>('#scenario-quality')
+      const enabled = document.querySelector<HTMLInputElement>('#pob-gem-enabled')
       if (level) level.value = String(gem.level)
       if (quality) quality.value = String(gem.quality)
+      if (enabled) enabled.checked = gem.enabled
     }
   }
   if (input.id === 'ninja-league' || input.id === 'ninja-category') {
@@ -776,6 +1093,31 @@ root.addEventListener('submit', event => {
   if (form.method === 'dialog') return
   event.preventDefault()
   const data = new FormData(form)
+  if (form.id === 'craft-plan-form' || form.id === 'craft-material-form' || form.dataset.craftMaterial !== undefined) {
+    try {
+      const price = String(data.get('price') ?? '')
+      if (form.id === 'craft-plan-form') saveCraftSettings(String(data.get('name')), String(data.get('league')), String(data.get('currency')), Number(data.get('attempts')))
+      else if (form.id === 'craft-material-form') addCraftMaterial(String(data.get('name')), Number(data.get('count')), price ? Number(price) : undefined)
+      else setCraftMaterial(Number(form.dataset.craftMaterial), Number(data.get('count')), price)
+      render()
+    } catch (error) { notify(error instanceof Error ? error.message : String(error)) }
+    return
+  }
+  if (form.id === 'database-pool-form') return void loadAffixPool(Number(data.get('level')), String(data.get('side')))
+  if (form.id === 'atlas-risk-form') {
+    atlasView.copy = String(data.get('map'))
+    atlasView.checkedCopy = true
+    document.getElementById('atlas-risk-result')!.innerHTML = atlasRisk() || '<p class="callout">Paste a Waystone, Tablet, or modifier first.</p>'
+    return
+  }
+  if (form.id === 'atlas-run-form') {
+    const name = String(data.get('map')).trim()
+    if (name && recordEvents([{ at: Date.now(), kind: 'map', text: 'Map attempt · ' + name.slice(0, 160) }])) {
+      form.reset()
+      notify('Map attempt saved to the active session.', true)
+    }
+    return
+  }
   if (form.id === 'pob-form') {
     const code = String(data.get('code') ?? '')
     const name = String(data.get('name') ?? '')
@@ -785,14 +1127,32 @@ root.addEventListener('submit', event => {
       await importCharacter(code, name)
       if (intel.importText === code) intel.importText = ''
       if (intel.importName === name) intel.importName = ''
-    }, () => { if (page === 'builds') render() })
+      resetPobView()
+      pobView.library = false
+    }, refreshPob)
+  }
+  if (form.id === 'pob-new-form') {
+    void runPob(async () => {
+      await createCharacter(data)
+      resetPobView()
+      pobView.newBuild = false
+      pobView.creation.name = ''
+    }, refreshPob)
+  }
+  if (form.id === 'pob-variant-form') {
+    void runPob(() => saveVariant(String(data.get('name') ?? '')), refreshPob)
   }
   if (form.classList.contains('pob-scenario')) {
     void runPob(() => simulateCharacter(data), () => {
       if (page !== 'builds') return
-      if (!intel.characterBusy) render()
-      else {
-        document.querySelectorAll<HTMLButtonElement>('#pob-form button, .pob-scenario button').forEach(button => { button.disabled = true })
+      if (!intel.characterBusy) {
+        render()
+        const result = document.querySelector<HTMLElement>('#pob-what-if h3')
+        result?.focus()
+      } else {
+        const status = document.getElementById('pob-engine-progress')
+        if (status) status.hidden = false
+        document.querySelectorAll<HTMLButtonElement>('.pob-studio button[type="submit"]').forEach(button => { button.disabled = true })
         const character = document.querySelector<HTMLSelectElement>('#pob-character')
         if (character) character.disabled = true
       }
@@ -953,12 +1313,13 @@ window.addEventListener('keydown', event => {
 nav(page)
 if (desktop) {
   void Promise.all([
-    listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel)),
+    listenNative<'guides' | 'builds' | 'exchange'>('overlay-panel', panel => nav(panel)),
     listenNative<WorkbenchSelection>('workbench-item', ({ text, slot }) => {
       const item = safeItem(text)
       if (item) selectItem(item, isBaselineSlot(slot) ? slot : undefined)
     }),
     listenNative<string>('inspection-error', message => notify(message)),
+    listenNative<string>('pob-editor-progress', updatePobEditorStatus),
     listenNative<GameBatch>('game-events', batch => {
       if (pendingLog) {
         pendingLog.push(batch)

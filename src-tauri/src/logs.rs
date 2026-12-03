@@ -29,8 +29,23 @@ pub struct LogState {
 #[derive(Default)]
 struct Observation {
     id: u64,
-    zone: Option<String>,
+    zone: ZoneUpdate,
     tail: Tail,
+}
+
+#[derive(Clone, Default, Serialize)]
+pub struct ZoneUpdate {
+    revision: u64,
+    name: Option<String>,
+}
+
+impl ZoneUpdate {
+    fn next(&self, name: Option<String>) -> Self {
+        Self {
+            revision: self.revision + 1,
+            name,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Debug, PartialEq, Eq)]
@@ -216,12 +231,13 @@ impl Tail {
     }
 }
 
-pub fn current_zone(app: &AppHandle) -> Option<String> {
+pub fn current_zone(app: &AppHandle) -> ZoneUpdate {
     app.state::<LogState>()
         .observation
         .lock()
         .ok()
-        .and_then(|value| value.zone.clone())
+        .map(|value| value.zone.clone())
+        .unwrap_or_default()
 }
 
 pub fn stop(app: &AppHandle) {
@@ -241,12 +257,20 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
         .lock()
         .map_err(|_| "The log watcher is unavailable.")?;
     let Some(path) = path.map(PathBuf::from) else {
-        *state
-            .observation
-            .lock()
-            .map_err(|_| "The log watcher is unavailable.")? = Observation::default();
+        let zone = {
+            let mut observation = state
+                .observation
+                .lock()
+                .map_err(|_| "The log watcher is unavailable.")?;
+            let zone = observation.zone.next(None);
+            *observation = Observation {
+                zone: zone.clone(),
+                ..Observation::default()
+            };
+            zone
+        };
         *current = None;
-        let _ = app.emit_to("overlay", "overlay-zone", None::<String>);
+        let _ = app.emit_to("overlay", "overlay-zone", zone);
         return Ok(None);
     };
     if !crate::local_path(&path)
@@ -291,27 +315,25 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
             let Ok((reset, events)) = observation.tail.pump(&log_path, timestamp) else {
                 return;
             };
-            if reset {
-                observation.zone = None;
-            }
-            if let Some(name) = events.iter().rev().find_map(|event| match event {
-                LogEvent::Zone { name, .. } => Some(name),
+            let name = events.iter().rev().find_map(|event| match event {
+                LogEvent::Zone { name, .. } => Some(name.clone()),
                 _ => None,
-            }) {
-                observation.zone = Some(name.clone());
-            }
-            let zone = observation.zone.clone();
+            });
+            let zone = (reset || name.is_some()).then(|| {
+                observation.zone = observation.zone.next(name);
+                observation.zone.clone()
+            });
             drop(observation);
             if reset || !events.is_empty() {
                 let _ = event_app.emit_to("main", "game-events", Batch { id, reset, events });
-                if crate::overlay::has_request(&event_app) {
-                    let _ = event_app.emit_to("overlay", "overlay-zone", zone);
-                }
+            }
+            if let Some(zone) = zone.filter(|_| crate::overlay::has_request(&event_app)) {
+                let _ = event_app.emit_to("overlay", "overlay-zone", zone);
             }
         })
         .map_err(|_| "Windows could not initialize the log watcher.")?;
 
-    {
+    let zone = {
         let mut observation = state
             .observation
             .lock()
@@ -323,14 +345,16 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
         let tail = File::open(&path)
             .and_then(|mut file| Tail::attach(&mut file))
             .map_err(|_| "Lumina could not open Client.txt.")?;
+        let zone = observation.zone.next(None);
         *observation = Observation {
             id,
-            zone: None,
+            zone: zone.clone(),
             tail,
         };
-    }
+        zone
+    };
     *current = Some(watcher);
-    let _ = app.emit_to("overlay", "overlay-zone", None::<String>);
+    let _ = app.emit_to("overlay", "overlay-zone", zone);
     Ok(Some(id))
 }
 

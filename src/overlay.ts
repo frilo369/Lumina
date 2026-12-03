@@ -1,13 +1,15 @@
 import { guides, guidesForZone, type Guide } from './guide'
 import { activeCampaign, readState } from './state'
-import { icon, logo, eyebrow, action, empty, e, safeItem, referenceAction } from './ui'
+import { icon, logo, eyebrow, action, amount, empty, e, safeItem, referenceAction } from './ui'
 import { itemInspection, overlayComparison } from './item-card'
-import { catalogLine, marketMessage, quoteLine } from './item-insight-lines'
+import { catalogLine, marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
 import { isBaselineSlot, type BaselineSlot } from './gear'
-import type { ItemInsight } from './intelligence'
+import { isStale, type EconomySnapshot, type ItemInsight } from './intelligence'
 import { ninjaReference, poe2dbItemReference } from './references'
+import { currencyGroups, currencySprite } from './currency-catalog'
+import { currencyLabel } from './currency-view'
 
-export type OverlayTab = 'item' | 'field' | 'build'
+export type OverlayTab = 'item' | 'currency' | 'field' | 'build'
 export type OverlayInsight = ItemInsight
 
 export function overlayPrice(insight?: OverlayInsight) {
@@ -23,6 +25,21 @@ export function overlayCatalog(insight?: OverlayInsight) {
   return catalogLine(insight?.catalog) + (link ? '<div class="actions overlay-links">' + referenceAction(link.label, link.url) + '</div>' : '')
 }
 
+export function overlayCurrencyCopy(text: string | null, insight?: OverlayInsight) {
+  const item = text ? safeItem(text) : undefined
+  if (!item || (item.rarity !== 'Currency' && currencySprite(item.name) === undefined)) return ''
+  return '<section class="panel peek"><h2>' + currencyLabel(item.name, true) + '</h2>' + overlayPrice(insight) + '</section>'
+}
+
+export function overlayCurrencyPrices(snapshot?: EconomySnapshot | null) {
+  if (snapshot === undefined) return '<p class="fine" role="status">Checking saved prices…</p>'
+  if (!snapshot?.quotes.length) return '<p class="fine">Load market estimates in Exchange to see saved prices here.</p>'
+  return '<details class="currency-group"><summary>Saved prices · ' + e(snapshot.league) + '</summary><p class="fine">poe.ninja · ' +
+    e(snapshotTime(snapshot.observed_at)) + (isStale(snapshot) ? ' · Stale' : '') + ' · In ' + currencyLabel(snapshot.primary_name, true) +
+    '</p><ul class="currency-rows">' + snapshot.quotes.map(quote =>
+      '<li>' + currencyLabel(quote.name, true) + '<span>≈ ' + e(amount(quote.price)) + '</span></li>').join('') + '</ul></details>'
+}
+
 export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string) {
   const slot = Number(target)
   const panel = root.querySelector('#overlay-baseline')
@@ -35,12 +52,13 @@ export function switchOverlayBaseline(root: HTMLElement, text: string | null, sa
 
 const tabs = [
   { id: 'item', label: 'Item', glyph: 'sword' },
+  { id: 'currency', label: 'Currency', glyph: 'coins' },
   { id: 'field', label: 'Field Guide', glyph: 'compass' },
   { id: 'build', label: 'Build', glyph: 'build' },
 ] as const
 
 export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState(),
-  insight?: OverlayInsight, slot?: BaselineSlot) {
+  insight?: OverlayInsight, slot?: BaselineSlot, currency?: EconomySnapshot | null) {
   const campaign = activeCampaign(saved)
   const field = () => {
     const current = guidesForZone(zone ?? '')
@@ -55,10 +73,16 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
       '<div><b>' + e(goal.label) + '</b><small>' + e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + '</small></div></div>').join('') + '</article>' :
     empty('build', saved.build ? 'All checkpoints complete' : 'No build checkpoints', 'Open Build Planner to add a checkpoint or import a build.')
   const inspection = tab === 'item' ? itemInspection(text, saved, slot) : undefined
-  const content = tab === 'field' ? field() : tab === 'build' ? build() :
+  const currencies = () => '<div id="overlay-currency-copy">' + overlayCurrencyCopy(text, insight) + '</div>' +
+    '<div id="overlay-currency-prices">' + overlayCurrencyPrices(currency) + '</div>' +
+    currencyGroups.map(([group, items]) => '<details class="currency-group"' + (group === 'Currency' ? ' open' : '') +
+      '><summary>' + e(group) + '</summary><ul class="currency-rows">' + items.map(([name]) => '<li>' + currencyLabel(name) + '</li>').join('') +
+      '</ul></details>').join('')
+  const content = tab === 'currency' ? currencies() : tab === 'field' ? field() : tab === 'build' ? build() :
     '<div id="overlay-price">' + overlayPrice(insight) + '</div>' + (inspection?.body ?? '') +
     '<div id="overlay-catalog">' + overlayCatalog(insight) + '</div>'
-  const footer = tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
+  const footer = tab === 'currency' ? action('Open Exchange', 'overlay-page:exchange', 'arrow', true) :
+    tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
     tab === 'build' ? action('Open Build Planner', 'overlay-page:builds', 'arrow', true) :
     inspection?.item ? referenceAction('PoE2DB', poe2dbItemReference(inspection.item, insight?.catalog)) +
       action('Open Workbench', 'overlay-workbench', 'arrow', true) : action('Dismiss', 'close-overlay', 'close')

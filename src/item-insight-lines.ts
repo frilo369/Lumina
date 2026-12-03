@@ -1,5 +1,6 @@
 import { categories, isStale, type CatalogResult, type ItemEstimate, type ItemMarket } from './intelligence'
 import { amount, e } from './ui'
+import { currencyLabel } from './currency-view'
 
 export function snapshotTime(value: number) {
   return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -7,7 +8,7 @@ export function snapshotTime(value: number) {
 
 export function catalogLine(result: CatalogResult | undefined) {
   if (!result?.base) return ''
-  return '<div class="overlay-comparison"><b>' + e(result.base.name) + '</b><small>Local catalog · PoE2 ' + e(result.patch) + '</small></div>'
+  return '<div class="overlay-comparison"><b>' + currencyLabel(result.base.name) + '</b><small>Local catalog · PoE2 ' + e(result.patch) + '</small></div>'
 }
 
 export function quoteLine(estimate: ItemEstimate & { quantity?: number }) {
@@ -15,12 +16,13 @@ export function quoteLine(estimate: ItemEstimate & { quantity?: number }) {
   const count = estimate.quantity ?? 1
   const total = quote.price * count
   const showStack = count > 1 && Number.isFinite(total)
-  return '<b>≈ ' + e(amount(showStack ? total : quote.price)) + ' ' + e(snapshot.primary_name) + '</b>' +
-    (showStack ? '<small>' + e(count + ' items · ' + amount(quote.price) + ' ' + snapshot.primary_name + ' each') + '</small>' : '') + '<small>' +
+  const currency = currencyLabel(snapshot.primary_name, true)
+  return '<b>≈ ' + e(amount(showStack ? total : quote.price)) + ' ' + currency + '</b>' +
+    (showStack ? '<small>' + e(count + ' items · ' + amount(quote.price)) + ' ' + currency + ' each</small>' : '') + '<small>' +
     e(snapshot.league) + ' · poe.ninja estimate · Checked ' + e(snapshotTime(snapshot.observed_at)) +
     (isStale(snapshot) ? ' · Stale' : snapshot.needs_refresh ? ' · Saved observation' : '') + '</small>' +
     (quote.listings != null ? '<small>Reported listings · ' + e(amount(quote.listings)) + '</small>' : '') +
-    (quote.volume != null ? '<small>Reported volume · ' + e(amount(quote.volume)) + ' ' + e(snapshot.primary_name) + '</small>' : '')
+    (quote.volume != null ? '<small>Reported volume · ' + e(amount(quote.volume)) + ' ' + currency + '</small>' : '')
 }
 
 export function marketMessage(market: ItemMarket) {

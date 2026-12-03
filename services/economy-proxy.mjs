@@ -82,9 +82,10 @@ export function economyProxy({ contact, fetcher = fetch, clock = Date.now }) {
         if (old?.etag) headers['If-None-Match'] = old.etag
         const response = await fetcher(url, { headers, redirect: 'error', signal: AbortSignal.timeout(12000) })
         if (response.status === 429 || response.status === 503) {
-          blockedUntil = Math.max(blockedUntil, now + retryDelay(response.headers.get('retry-after'), now))
+          const received = clock()
+          blockedUntil = Math.max(blockedUntil, received + retryDelay(response.headers.get('retry-after'), received))
           await response.body?.cancel()
-          throw Object.assign(new Error('Upstream requested a pause'), { retry: Math.ceil((blockedUntil - now) / 1000) })
+          throw Object.assign(new Error('Upstream requested a pause'), { retry: Math.ceil((blockedUntil - received) / 1000) })
         }
         const { policy, lifetime, age } = cachePolicy(response.headers, fallback, response.status === 304 ? old?.policy : undefined)
         const observed = Math.max(1, now - age * 1000)
@@ -107,7 +108,7 @@ export function economyProxy({ contact, fetcher = fetch, clock = Date.now }) {
         retain(url, next)
         return next
       } catch (error) {
-        if (!error.retry) blockedUntil = Math.max(blockedUntil, now + 60000)
+        if (!error.retry) blockedUntil = Math.max(blockedUntil, clock() + 60000)
         if (old?.policy.staleAllowed) return { ...old, stale: true }
         throw error
       }

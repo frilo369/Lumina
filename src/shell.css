@@ -46,7 +46,7 @@
   pointer-events: none;
   border-image: var(--corners) 32 / 20px;
 }
-.side-bottom { margin-top: auto; padding-top: 80px; }
+.side-bottom { margin-top: auto; padding-top: var(--space-4); }
 .side-bottom .nav-button:not(.active) { background-color: #100e0bc9; }
 .side-bottom .nav-button:hover { background-color: var(--raised); }
 .surface { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }

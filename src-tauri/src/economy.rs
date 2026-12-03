@@ -294,10 +294,11 @@ fn normalize(
     if quotes.is_empty() {
         return Err("The provider has no supported prices for this category.".into());
     }
-    if !stash {
+    if category == "Currency" {
         for (id, units) in data.core.rates.into_iter().chain([(primary.clone(), 1.0)]) {
             if let Some(item) = items.get(id.as_str()) {
-                if units.is_finite() && units > 0.0 && !quotes.iter().any(|q| q.id == id) {
+                let price = 1.0 / units;
+                if price.is_finite() && price > 0.0 && !quotes.iter().any(|q| q.id == id) {
                     quotes.push(Quote {
                         id,
                         name: item.name.clone(),
@@ -305,7 +306,7 @@ fn normalize(
                         base: None,
                         corrupted: None,
                         variant: None,
-                        price: 1.0 / units,
+                        price,
                         volume: None,
                         listings: None,
                         trend: Vec::new(),
@@ -932,6 +933,23 @@ mod tests {
         assert!(origin("https://poe.ninja").is_err());
         assert!(origin("http://192.168.1.2:4388").is_err());
         assert!(origin("http://127.0.0.1:4388").is_ok());
+    }
+
+    #[test]
+    fn market_categories_keep_only_their_traded_items() {
+        let response = serde_json::from_value(serde_json::json!({
+            "core": {
+                "primary": "divine",
+                "items": [{"id":"divine","name":"Divine Orb"}, {"id":"chaos","name":"Chaos Orb"}],
+                "rates": {"chaos": 12.5}
+            },
+            "lines": [{"id":"splinter","name":"Simulacrum Splinter","primaryValue":0.02}]
+        }))
+        .unwrap();
+        let snapshot = normalize(response, "League".into(), "Fragments".into(), 100, 200).unwrap();
+        assert_eq!(snapshot.primary_name, "Divine Orb");
+        assert_eq!(snapshot.quotes.len(), 1);
+        assert_eq!(snapshot.quotes[0].id, "splinter");
     }
 
     #[test]

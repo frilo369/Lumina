@@ -229,6 +229,7 @@ dialog::backdrop { background: #080706c7; }
 .overlay-panel > header button { margin-left: auto; }
 .overlay-tabs { display: flex; align-items: center; gap: 5px; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--edge); background: var(--surface); }
 .overlay-tabs button { display: inline-flex; align-items: center; gap: 5px; }
+.overlay-tabs { flex-wrap: wrap; }
 .overlay-scroll { min-width: 0; padding: var(--space-3); overflow: auto; }
 .overlay-panel > footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--bronze-subtle); background: var(--raised); }
 .overlay-price-note { margin: 0 0 var(--space-2); }
@@ -236,6 +237,30 @@ dialog::backdrop { background: #080706c7; }
 [data-action="item-price"][aria-disabled="true"] { opacity: .65; cursor: wait; }
 .overlay-panel .item-title { padding: var(--space-3); }
 .overlay-comparison { margin-top: var(--space-2); }
+.currency-label { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; max-width: 100%; }
+.currency-icon { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--gold); }
+.currency-art { width: 100%; height: 100%; background-image: url('./assets/currency-icons.webp'); background-repeat: no-repeat; }
+.currency-group { margin-top: var(--space-2); }
+.currency-group summary { padding: 5px 0; }
+.currency-rows { list-style: none; padding: 0; margin: 0; }
+.currency-rows li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--edge); }
+.currency-rows li > span:last-child:not(.currency-label) { white-space: nowrap; color: var(--muted); }
+@supports (appearance: base-select) {
+  .currency-select, .currency-select::picker(select) { appearance: base-select; }
+  .currency-select { display: flex; align-items: center; gap: 8px; }
+  .currency-select::picker-icon { margin-inline-start: auto; flex: none; color: var(--muted); }
+  .currency-select::picker(select) {
+    background: var(--raised);
+    color: var(--text);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius);
+    max-width: min(34rem, 94vw);
+  }
+  .currency-select option { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 5px 8px; }
+  .currency-select option:hover, .currency-select option:focus-visible { background: var(--surface); }
+  .currency-select option::checkmark { order: 1; margin-inline-start: auto; }
+  .currency-select selectedcontent { min-width: 0; }
+}
 .peek { margin-bottom: var(--space-2); padding: var(--space-3); }
 .peek h2 { margin: var(--space-1) 0 6px; color: var(--text); font-size: 17px; }
 .peek p, .peek-row { font-size: 13px; }
@@ -250,9 +275,6 @@ dialog::backdrop { background: #080706c7; }
 .intelligence-list small { display: block; margin-top: 2px; color: var(--muted); }
 .price-trend { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-2) 0; padding: 0; list-style: none; }
 .price-trend li { padding: 3px 6px; border: 1px solid var(--edge); border-radius: var(--radius); }
-.pob-tree { display: block; width: 100%; height: clamp(170px, 43vw, 450px); padding: var(--space-4); border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ink); color: var(--gold); }
-.pob-tree circle { fill: currentColor; }
-.pob-tree line { stroke: var(--bronze); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .toggle-field { display: inline-flex; align-items: center; gap: var(--space-1); }
 .toggle-field input { width: auto; min-height: auto; accent-color: var(--gold); }
 button:disabled { opacity: .65; cursor: wait; }

@@ -1,7 +1,11 @@
 use regex::Regex;
 use rusqlite::{params, Connection, OpenFlags, Row};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::PathBuf, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::LazyLock,
+};
 use tauri::{async_runtime::spawn_blocking, path::BaseDirectory, Manager, WebviewWindow};
 
 static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:\.\d+)?").unwrap());
@@ -23,6 +27,21 @@ pub struct Entry {
     name: String,
     category: String,
     facts: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct CatalogPage {
+    rows: Vec<Entry>,
+    total: u32,
+}
+
+#[derive(Serialize)]
+pub struct PoolRow {
+    name: String,
+    groups: Vec<String>,
+    lines: Vec<String>,
+    level: u16,
+    weight: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -154,13 +173,18 @@ async fn read<T: Send + 'static>(
     .map_err(|_| UNAVAILABLE)?
 }
 
-fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
-    let words = query
+fn search_words(query: &str) -> String {
+    query
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| word.chars().count() >= 2)
         .take(7)
         .map(|word| format!("\"{word}\"*"))
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
+    let words = search_words(query);
     if words.is_empty() {
         return Ok(Vec::new());
     }
@@ -169,8 +193,147 @@ fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
          JOIN entry e ON e.id=search.id WHERE search MATCH ?1
          ORDER BY (e.name = ?2) DESC, bm25(search,0,9,2,1),e.id LIMIT 12",
     )?;
-    let results = statement.query_map(params![words.join(" "), query.trim()], entry)?;
+    let results = statement.query_map(params![words, query.trim()], entry)?;
     results.collect()
+}
+
+fn browse(db: &Connection, query: &str, kind: &str, offset: u32) -> rusqlite::Result<CatalogPage> {
+    let words = search_words(query);
+    let (total, rows) = if words.is_empty() {
+        let contains = query.trim();
+        let total = db.query_row(
+            "SELECT count(*) FROM entry WHERE (?1='' OR kind=?1) AND (?2='' OR instr(lower(name),lower(?2))>0)",
+            params![kind, contains], |row| row.get(0))?;
+        let mut list = db.prepare(
+            "SELECT id,kind,name,category,facts FROM entry
+            WHERE (?1='' OR kind=?1) AND (?2='' OR instr(lower(name),lower(?2))>0)
+            ORDER BY name COLLATE NOCASE,id LIMIT 24 OFFSET ?3",
+        )?;
+        let rows = list
+            .query_map(params![kind, contains, offset], entry)?
+            .collect::<rusqlite::Result<_>>()?;
+        (total, rows)
+    } else {
+        let total = db.query_row(
+            "SELECT count(*) FROM search JOIN entry e ON e.id=search.id
+            WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)",
+            params![words, kind],
+            |row| row.get(0),
+        )?;
+        let mut list = db.prepare("SELECT e.id,e.kind,e.name,e.category,e.facts FROM search JOIN entry e ON e.id=search.id
+            WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)
+            ORDER BY (e.name=?3) DESC, bm25(search,0,9,2,1),e.name,e.id LIMIT 24 OFFSET ?4")?;
+        let rows = list
+            .query_map(params![words, kind, query.trim(), offset], entry)?
+            .collect::<rusqlite::Result<_>>()?;
+        (total, rows)
+    };
+    Ok(CatalogPage { rows, total })
+}
+
+fn pool_rows(db: &Connection, id: &str, level: u16, side: &str) -> rusqlite::Result<Vec<PoolRow>> {
+    let pool = db.query_row(
+        "SELECT pool,tags FROM base WHERE id=?1 AND pool IS NOT NULL",
+        [id],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                decode::<HashSet<String>>(row.get(1)?)?,
+            ))
+        },
+    );
+    let (pool, tags) = match pool {
+        Ok(row) => row,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut list = db.prepare("SELECT a.name, a.groups_json, a.lines_json, a.required, a.weights_json
+        FROM pool p JOIN affix a USING(id) WHERE p.pool=?1 AND a.required<=?2 AND a.kind=?3 AND a.essence=0
+        ORDER BY a.name COLLATE NOCASE, a.required DESC, a.id LIMIT 600")?;
+    let rows = list.query_map(params![pool, level, side], |row| {
+        let weights: Vec<Weight> = decode(row.get(4)?)?;
+        Ok(PoolRow {
+            name: row.get(0)?,
+            groups: decode(row.get(1)?)?,
+            lines: decode(row.get(2)?)?,
+            level: row.get(3)?,
+            weight: weights
+                .iter()
+                .find(|weight| tags.contains(&weight.tag))
+                .map(|weight| weight.weight),
+        })
+    })?;
+    rows.collect()
+}
+
+#[tauri::command]
+pub async fn catalog_browse(
+    window: WebviewWindow,
+    query: String,
+    kind: String,
+    offset: u32,
+) -> Result<CatalogPage, String> {
+    if window.label() != "main"
+        || query.len() > 512
+        || offset > 30_000
+        || !matches!(
+            kind.as_str(),
+            "" | "base"
+                | "unique"
+                | "affix"
+                | "gem"
+                | "currency"
+                | "passive"
+                | "area"
+                | "boss"
+                | "class"
+                | "ascendancy"
+                | "mechanic"
+        )
+    {
+        return Err("Choose a valid catalog query.".into());
+    }
+    read(window, move |db| browse(db, &query, &kind, offset)).await
+}
+
+#[tauri::command]
+pub async fn catalog_pool(
+    window: WebviewWindow,
+    id: String,
+    level: u16,
+    side: String,
+) -> Result<Vec<PoolRow>, String> {
+    if window.label() != "main"
+        || id.len() > 350
+        || !id.starts_with("base:")
+        || !(1..=100).contains(&level)
+        || !matches!(side.as_str(), "prefix" | "suffix")
+    {
+        return Err("Choose an equipment base, item level, and affix type.".into());
+    }
+    read(window, move |db| pool_rows(db, &id, level, &side)).await
+}
+
+pub async fn exchange_names(window: WebviewWindow) -> Result<HashMap<String, String>, String> {
+    read(window, |db| {
+        let mut query =
+            db.prepare("SELECT id,name FROM entry WHERE kind IN ('base','currency','gem')")?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut entries = HashMap::new();
+        for row in rows {
+            let (key, name) = row?;
+            let Some((_, id)) = key.split_once(':') else {
+                continue;
+            };
+            if id.starts_with("Metadata/Items/") {
+                entries.insert(crate::exchange::item_key(id).to_owned(), name);
+            }
+        }
+        Ok(entries)
+    })
+    .await
 }
 
 fn base_for(db: &Connection, title: Option<&str>) -> rusqlite::Result<Option<Base>> {
@@ -548,6 +711,34 @@ pub async fn catalog_inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paginates_exact_names_and_constrains_natural_affixes_by_level_and_side() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        let page = browse(&db, "", "currency", 0).unwrap();
+        assert!(page.total > 100);
+        assert_eq!(page.rows.len(), 24);
+        assert!(page.rows.iter().all(|row| row.kind == "currency"));
+        let second = browse(&db, "", "currency", 24).unwrap();
+        assert_eq!(page.total, second.total);
+        assert!(page
+            .rows
+            .iter()
+            .all(|row| second.rows.iter().all(|next| next.id != row.id)));
+        let search = browse(&db, "Wrapped Sandals", "base", 0).unwrap();
+        let base = &search.rows[0];
+        assert_eq!(base.name, "Wrapped Sandals");
+        let low = pool_rows(&db, &base.id, 1, "prefix").unwrap();
+        let high = pool_rows(&db, &base.id, 32, "prefix").unwrap();
+        let suffix = pool_rows(&db, &base.id, 32, "suffix").unwrap();
+        assert!(low.iter().all(|row| row.level <= 1));
+        assert!(high.iter().all(|row| row.level <= 32));
+        assert!(high
+            .iter()
+            .any(|row| row.name == "Healthy" && row.weight.is_some()));
+        assert!(suffix.iter().all(|row| row.name != "Healthy"));
+    }
 
     #[test]
     fn opens_patch_catalog_and_matches_an_advanced_copy() {

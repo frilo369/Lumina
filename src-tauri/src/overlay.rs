@@ -36,7 +36,7 @@ struct PanelState {
 pub struct Inspection {
     id: u64,
     text: Option<String>,
-    zone: Option<String>,
+    zone: crate::logs::ZoneUpdate,
 }
 
 impl PanelState {
@@ -268,7 +268,7 @@ fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Resul
     state.inspection = Some(Inspection {
         id: state.revision,
         text,
-        zone: None,
+        zone: Default::default(),
     });
     if app.get_webview_window(LABEL).is_some() {
         drop(state);

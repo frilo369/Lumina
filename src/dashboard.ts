@@ -6,13 +6,18 @@ import { journalSession, state, view, type Session } from './state'
 import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText, amount } from './ui'
 import { intel, preferences } from './intelligence'
 import { recentItems } from './inspection-history'
+import { currencyLabel } from './currency-view'
 
 export const pages = [
   { id: 'home', label: 'Overview', icon: 'home' },
   { id: 'items', label: 'Item Workbench', icon: 'sword' },
+  { id: 'database', label: 'Game Database', icon: 'search' },
+  { id: 'craft', label: 'Crafting Bench', icon: 'flask' },
   { id: 'guides', label: 'Field Guide', icon: 'map' },
+  { id: 'atlas', label: 'Atlas Desk', icon: 'compass' },
   { id: 'builds', label: 'Build Planner', icon: 'build' },
   { id: 'exchange', label: 'Exchange', icon: 'market' },
+  { id: 'filters', label: 'Loot Filters', icon: 'crosshair' },
   { id: 'journal', label: 'Session Journal', icon: 'journal' },
   { id: 'account', label: 'PoE2 Account', icon: 'shield' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
@@ -51,14 +56,19 @@ export function home() {
   const goal = state.build?.goals.find(entry => !entry.done)
   const pinned = guides.filter(guide => state.pinned.includes(guide.id))
   return '<section class="hero"><div class="hero-body">' + eyebrow('Path of Exile 2 companion') +
-    '<h1>Lumina</h1><p>Inspect drops, plan your next upgrade,<br class="desktop-break"> and keep the field guide close while you play.</p><div class="actions">' +
+    '<h1>Lumina</h1><p>Plan a build, prepare your next map,<br class="desktop-break"> and make the most of your drops.</p><div class="actions">' +
     '<button class="button primary" data-nav="items">' + icon('sword', 17) + 'Open Workbench</button>' + action('Preview overlay', 'preview', 'monitor') +
     '</div></div><div class="hero-shortcut">' + icon('crosshair', 18) + '<span>In-game inspector</span><kbd>' + e(state.shortcut || 'Off') + '</kbd></div></section>' +
     '<div class="section-header"><h2>Tools at a glance</h2></div><div class="feature-grid">' +
     featureCard('sword', 'Item Workbench', 'Compare equipment and prepare a trade search.', 'items') +
     featureCard('compass', 'Field Guide', 'Boss notes and permanent campaign rewards.', 'guides') +
-    featureCard('build', 'Build Planner', 'Keep gear, gem and passive goals in view.', 'builds') +
+    featureCard('build', 'Build Planner', 'Build characters with Path of Building 2 calculations.', 'builds') +
     featureCard('market', 'Currency Exchange', 'Compare completed-hour exchange activity.', 'exchange') +
+    '</div><div class="tool-launchers">' +
+    activity('search', 'Look up', 'Game Database', 'Gems, bases, mechanics, and natural affix pools.', 'database') +
+    activity('flask', 'Budget', 'Crafting Bench', 'Price materials and calculate the cost of repeated attempts.', 'craft') +
+    activity('compass', 'Progress', 'Atlas Desk', 'Endgame routes, map risk checks, and run logging.', 'atlas') +
+    activity('crosshair', 'Customize', 'Loot Filter Workshop', 'Preview drop rules or extend an existing filter.', 'filters') +
     '</div><div class="section-header"><h2>Pick up where you left off</h2></div><div class="activity-grid">' +
     activity('sword', 'Last inspected', previous?.name ?? 'Inspect your first item', previous ? previous.base + ' · ' + previous.rarity : 'Paste a drop or load the example.', 'items') +
     activity('build', 'Next build checkpoint', goal?.label ?? 'Add a build checkpoint', goal ? (goal.level ? 'Level ' + goal.level : goal.category) : 'Import a .build file or enter a goal.', 'builds') +
@@ -90,14 +100,18 @@ export function journalValuation(session: Session) {
     valuation.set(key, group)
   }
   return valuation.size ? '<div class="stat-list timeline">' + [...valuation.values()].map(row => '<div><span>' +
-    e(row.league + ' · ' + row.currency + ' · ' + row.count + ' priced entries') +
+    e(row.league + ' · ') + currencyLabel(row.currency, true) + e(' · ' + row.count + ' priced entries') +
     '<small>' + e(amount(row.loot) + ' loot − ' + amount(row.expense) + ' costs ≈ ' + amount(row.loot - row.expense)) + '</small></div>').join('') + '</div>' :
     '<p class="fine">' + (session.finishedAt ? 'This session has no recorded valuations.' : 'Record a priced item from Item Workbench to start.') + '</p>'
 }
 
 export function journalEntries(session: Session) {
-  return session.entries.length ? '<div class="stat-list timeline">' + session.entries.slice(-75).reverse().map(entry => '<div><span>' + e(entry.text +
-    (entry.value ? ' · ' + amount(entry.value.amount) + ' ' + entry.value.currency : '')) + '</span><small>' + e(timeText(entry.at)) + '</small></div>').join('') +
+  return session.entries.length ? '<div class="stat-list timeline">' + session.entries.slice(-75).reverse().map(entry => {
+    const loot = entry.kind === 'loot' && /^(Market estimate · \d+ × )(.+)$/.exec(entry.text)
+    return '<div><span>' + (loot ? e(loot[1]) + currencyLabel(loot[2]) : e(entry.text)) +
+      (entry.value ? ' · ' + e(amount(entry.value.amount)) + ' ' + currencyLabel(entry.value.currency, true) : '') +
+      '</span><small>' + e(timeText(entry.at)) + '</small></div>'
+  }).join('') +
     '</div>' : empty('journal', 'No events yet', session.finishedAt ? 'This session has no recorded events.' : 'Add a note or connect Client.txt in Settings to record supported game events.')
 }
 
@@ -116,7 +130,7 @@ export function journal() {
       '<p class="muted">Loot estimates use the saved quote at the time of recording. The subtotal covers recorded items and costs.</p>' +
       '<div id="journal-valuation">' + journalValuation(timeline) + '</div>' +
       (timeline === session && !session.finishedAt && expenseContext ? '<form id="expense-form" class="mt"><div class="campaign-controls"><div><label class="field" for="expense-note">Expense</label><input id="expense-note" name="expense" required maxlength="100" placeholder="Waystone or crafting cost"></div>' +
-        '<div><label class="field" for="expense-amount">Amount in ' + e(expenseContext.primary_name) + '</label><input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></div></div>' +
+        '<div><label class="field" for="expense-amount">Amount in ' + currencyLabel(expenseContext.primary_name, true) + '</label><input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></div></div>' +
         '<div class="actions controls"><button class="button" type="submit">' + icon('plus', 16) + 'Record cost</button></div></form>' : '') + '</section>' : '') +
     (timeline ? '<section class="panel mt">' + panelTitle('journal', 'Timeline', action('Export CSV', 'export-journal', 'import')) +
       (state.journalArchive.length ? '<label class="field" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +

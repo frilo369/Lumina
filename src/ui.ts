@@ -26,11 +26,12 @@ import Pin from 'lucide/icons/pin.svg?raw'
 import Bolt from 'lucide/icons/zap.svg?raw'
 import Copy from 'lucide/icons/copy.svg?raw'
 import Refresh from 'lucide/icons/refresh-cw.svg?raw'
+import Coins from 'lucide/icons/coins.svg?raw'
 
 const icons: Record<string, string> = { home: Home, sword: Sword, map: MapIcon, build: Tree, market: Exchange,
   journal: Journal, settings: Settings, arrow: Arrow, chevron: Chevron, search: Search, crosshair: Crosshair,
   compass: Compass, shield: Shield, flask: Flask, monitor: Monitor, pulse: Pulse, clock: Clock, import: Import,
-  plus: Plus, external: External, check: Check, close: Close, pin: Pin, bolt: Bolt, copy: Copy, refresh: Refresh }
+  plus: Plus, external: External, check: Check, close: Close, pin: Pin, bolt: Bolt, copy: Copy, refresh: Refresh, coins: Coins }
 
 export function e(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, character => ({

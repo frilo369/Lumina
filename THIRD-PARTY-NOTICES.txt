@@ -1,3 +1,9 @@
+Path of Exile 2 currency and item icons
+Copyright Grinding Gear Games. Bundled atlas artwork is sourced from PoE2DB
+(https://poe2db.tw/us/Currency_Exchange, https://poe2db.tw/us/Stackable_Currency,
+https://poe2db.tw/us/Currency and https://poe2db.tw/us/Lineage_Supports).
+Lumina is an independent companion and is not endorsed by Grinding Gear Games.
+
 Cinzel
 Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
 

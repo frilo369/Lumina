@@ -56,6 +56,98 @@ local function assumptions()
     return result
 end
 
+local function plain(value)
+    return tostring(value or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^[0-9]", "")
+end
+
+local configDefinitions
+local function config_definitions()
+    if not configDefinitions then configDefinitions = LoadModule("Modules/ConfigOptions") end
+    return configDefinitions
+end
+
+local function settings()
+    local rows, seen, section = {}, {}, "General"
+    for _, def in ipairs(config_definitions()) do
+        local control = def.var and build.configTab.varControls[def.var]
+        local value = def.var and build.configTab.input[def.var]
+        if def.section then
+            section = plain(def.section)
+        elseif control and not seen[def.var] and (control:IsShown() or value ~= nil) and def.label then
+            seen[def.var] = true
+            local choices
+            if def.type == "list" then
+                choices = {}
+                for _, entry in ipairs(def.list or {}) do
+                    if type(entry.val) == "string" or type(entry.val) == "number" or type(entry.val) == "boolean" then
+                        choices[#choices + 1] = { value = entry.val, label = plain(entry.label) }
+                    end
+                end
+            end
+            rows[#rows + 1] = {key = def.var, label = plain(def.label):gsub(":%s*$", ""), section = section, kind = def.type,
+                value = value, tip = type(def.tooltip) == "string" and plain(def.tooltip):sub(1, 1400) or nil, choices = choices}
+        end
+    end
+    return rows
+end
+
+local function edit_settings(changes)
+    for _, edit in ipairs(changes) do
+        local def
+        for _, option in ipairs(config_definitions()) do
+            if option.var == edit.key then def = option; break end
+        end
+        if not def then error("Scenario: unknown configuration option") end
+        local value = edit.value
+        if value ~= nil then
+            local valid = (def.type == "check" and type(value) == "boolean") or (def.type == "text" and type(value) == "string")
+            if def.type == "list" then
+                for _, entry in ipairs(def.list or {}) do
+                    if entry.val == value then valid = true; break end
+                end
+            elseif type(value) == "number" then
+                valid = def.type == "float" and value >= 0 or value % 1 == 0 and
+                    (def.type == "integer" or def.type == "count" and value > 0 or def.type == "countAllowZero" and value >= 0)
+            end
+            if not valid then error("Scenario: invalid value for " .. def.var) end
+        end
+        build.configTab.input[def.var] = value
+    end
+end
+
+local function variants(rows, order, active)
+    local result = {}
+    for _, id in ipairs(order) do
+        if rows[id] then result[#result + 1] = {id = id, name = rows[id].title or "Default"} end
+    end
+    return {choices = result, active = active}
+end
+
+local function build_sets()
+    local tree, gear, skills, config = build.treeTab, build.itemsTab, build.skillsTab, build.configTab
+    local trees = {}
+    for id in ipairs(tree.specList) do trees[#trees + 1] = id end
+    return {tree = variants(tree.specList, trees, tree.activeSpec),
+        gear = variants(gear.itemSets, gear.itemSetOrderList, gear.activeItemSetId),
+        skills = variants(skills.skillSets, skills.skillSetOrderList, skills.activeSkillSetId),
+        config = variants(config.configSets, config.configSetOrderList, config.activeConfigSetId)}
+end
+
+local function select_set(change)
+    local id = change.id
+    if change.section == "tree" and build.treeTab.specList[id] then
+        build.treeTab:SetActiveSpec(id)
+    elseif change.section == "gear" and build.itemsTab.itemSets[id] then
+        build.itemsTab:SetActiveItemSet(id)
+    elseif change.section == "skills" and build.skillsTab.skillSets[id] then
+        build.skillsTab:SetActiveSkillSet(id)
+    elseif change.section == "config" and build.configTab.configSets[id] then
+        build.configTab:SetActiveConfigSet(id)
+    else
+        error("Scenario: the selected loadout is unavailable")
+    end
+end
+
 local function slot_active(slot)
     local weaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
     return slot and not slot.inactive and not slot.nodeId and (not slot.weaponSet or slot.weaponSet == weaponSet) and slot.shown()
@@ -69,7 +161,8 @@ local function equipment()
             local candidate = build.itemsTab.items[slot.selItemId or 0]
             if candidate then
                 table.insert(result, {slot = slot.slotName, name = candidate.title or candidate.name or candidate.baseName or "",
-                    base = candidate.baseName or "", rarity = candidate.rarity or "", corrupted = not not candidate.corrupted})
+                    base = candidate.baseName or "", rarity = candidate.rarity or "", corrupted = not not candidate.corrupted,
+                    text = candidate.raw and candidate.raw:sub(1, 10000) or nil})
             end
         end
     end
@@ -87,29 +180,106 @@ local function unsupported(item)
 end
 
 local function skills()
-    local result = {}
+    local result, groups = {}, {}
     for index, group in ipairs(build.skillsTab.socketGroupList or {}) do
+        groups[#groups + 1] = {id = index, name = plain(group.displayLabel or group.label or group.gemList[1] and group.gemList[1].nameSpec or "Skill group"),
+            enabled = group.enabled ~= false, active = index == build.mainSocketGroup, full_dps = not not group.includeInFullDPS,
+            editable = group.source == nil}
         for gemIndex, gem in ipairs(group.gemList) do
             table.insert(result, {group = index, index = gemIndex, name = gem.nameSpec or gem.name or "Unknown gem",
                 level = gem.level or 0, quality = gem.quality or 0, enabled = gem.enabled ~= false})
         end
     end
+    return result, groups
+end
+
+local function permitted_gem(gem)
+    return gem and type(gem.name) == "string" and gem.grantedEffect and not gem.grantedEffect.hideFromSideBar
+end
+
+local function gem_library()
+    local result = {}
+    for id, gem in pairs(build.data.gems) do
+        if permitted_gem(gem) then
+            result[#result + 1] = {id = id, name = gem.name, support = not not gem.grantedEffect.support,
+                tier = type(gem.Tier) == "number" and gem.Tier or nil}
+        end
+    end
+    table.sort(result, function(a, b)
+        if a.name == b.name then return a.id < b.id end
+        return a.name < b.name
+    end)
     return result
 end
 
-local function passive_nodes()
+local function ascendancies()
     local result = {}
-    for id, node in pairs(build.spec.allocNodes or {}) do
-        if #result >= 350 then break end
+    for id, class in pairs(build.spec.curClass.classes or {}) do
+        if type(id) == "number" then result[#result + 1] = {id = id, name = class.name or "None"} end
+    end
+    table.sort(result, function(a, b) return a.id < b.id end)
+    return {active = build.spec.curAscendClassId, choices = result}
+end
+
+local function add_gem(change)
+    local tab = build.skillsTab
+    local gem = build.data.gems[change.id]
+    if not permitted_gem(gem) then error("Scenario: the selected gem is unavailable") end
+    local group = change.group and tab.socketGroupList[change.group] or nil
+    if change.group and (not group or group.source ~= nil) then error("Scenario: the selected skill group cannot be edited") end
+    if not group then
+        if gem.grantedEffect.support then error("Scenario: add support gems to an existing skill group") end
+        group = {label = "", enabled = true, includeInFullDPS = true, gemList = {}}
+        table.insert(tab.socketGroupList, group)
+        if #tab.socketGroupList == 1 then build.mainSocketGroup = 1 end
+    end
+    table.insert(group.gemList, {gemId = change.id, nameSpec = gem.name, level = change.level, quality = change.quality,
+        enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1, corruptLevel = 0, corrupted = false})
+    tab:ProcessSocketGroup(group)
+end
+
+local function passive_nodes(all)
+    local result = {}
+    local nodes = all and build.spec.nodes or build.spec.allocNodes
+    for id, node in pairs(nodes or {}) do
+        if #result >= 9000 then error("The passive tree exceeds Lumina's display limit") end
         local edges = {}
         for _, other in ipairs(node.linkedId or {}) do
-            if build.spec.allocNodes[other] then edges[#edges + 1] = tostring(other) end
+            if nodes[other] then edges[#edges + 1] = tostring(other) end
         end
         table.insert(result, {id = tostring(id), name = node.dn or node.name or tostring(id),
-            x = type(node.x) == "number" and node.x or nil, y = type(node.y) == "number" and node.y or nil, edges = edges})
+            x = type(node.x) == "number" and node.x or nil, y = type(node.y) == "number" and node.y or nil, edges = edges,
+            kind = node.type, allocated = not not node.alloc, reachable = node.path ~= nil,
+            lines = type(node.sd) == "table" and node.sd or nil})
     end
     table.sort(result, function(a, b) return a.id < b.id end)
     return result
+end
+
+local function numeric_stats(output)
+    local values = {}
+    for key, value in pairs(output or {}) do
+        if type(key) == "string" and type(value) == "number" and value == value and math.abs(value) < math.huge then
+            values[key] = value
+        end
+    end
+    return values
+end
+
+local function character_level(level)
+    build.characterLevel = level
+    build.characterLevelAutoMode = false
+    build.controls.characterLevel:SetText(level)
+end
+
+local function candidate_item(text, name)
+    local upgrade = new("Item", text)
+    local slot = name and build.itemsTab.slots[name]
+    if not upgrade or not upgrade.base or not slot_active(slot)
+        or not build.itemsTab:IsItemValidForSlot(upgrade, name, build.itemsTab.activeItemSet) then
+        error("The candidate does not fit that equipped slot in PoB2")
+    end
+    return upgrade, slot
 end
 
 local function simulate(change)
@@ -118,6 +288,7 @@ local function simulate(change)
         local gem = group and group.gemList[change.index]
         if not gem then error("Scenario: the selected gem is unavailable") end
         gem.level, gem.quality = change.level, change.quality
+        if change.enabled ~= nil then gem.enabled = change.enabled end
         build.skillsTab:ProcessSocketGroup(group)
     elseif change.kind == "passive" then
         local node = build.spec.nodes[change.node]
@@ -137,27 +308,66 @@ local function simulate(change)
         input.usePowerCharges = change.power
         input.useFrenzyCharges = change.frenzy
         input.useEnduranceCharges = change.endurance
-        build.configTab:UpdateControls()
-        build.configTab:BuildModList()
+    elseif change.kind == "settings" then
+        edit_settings(change.changes)
+    elseif change.kind == "set" then
+        select_set(change)
+    elseif change.kind == "skill" then
+        local group = build.skillsTab.socketGroupList[change.group]
+        if not group or #group.gemList == 0 then error("Scenario: the selected skill group is unavailable") end
+        build.mainSocketGroup = change.group
+    elseif change.kind == "add_gem" then
+        add_gem(change)
+    elseif change.kind == "ascendancy" then
+        if not build.spec.curClass.classes[change.id] then error("Scenario: the selected ascendancy is unavailable") end
+        build.spec:SelectAscendClass(change.id)
+    elseif change.kind == "level" then
+        character_level(change.level)
+    elseif change.kind == "gear" then
+        local item, slot = candidate_item(change.item, change.slot)
+        build.itemsTab:AddItem(item, true)
+        slot:SetSelItemId(item.id)
+        build.itemsTab:PopulateSlots()
     end
+    build.configTab:UpdateControls()
+    build.configTab:BuildModList()
     build.calcsTab:BuildOutput()
     return stats(build.calcsTab.mainOutput)
 end
 
-function lumina_calculate(xml, item, slot, scenario)
+local function report_build(full)
+    local gear, slots = equipment()
+    local gems, groups = skills()
+    local output = build.calcsTab.mainOutput
+    return {engine = "0.23.1", tree = build.spec.treeVersion or "",
+        level = build.characterLevel or 0, class = build.spec.curClassName or "", ascendancy = build.spec.curAscendClassName or "",
+        stats = stats(output), calculations = numeric_stats(output), minion = numeric_stats(output.Minion),
+        config = assumptions(), settings = full and settings() or {}, sets = build_sets(),
+        equipment = gear, slots = slots, gems = gems, skill_groups = groups, gem_library = full and gem_library() or {},
+        ascendancies = ascendancies(), nodes = passive_nodes(false), tree_nodes = full and passive_nodes(true) or {}}
+end
+
+function lumina_calculate(xml, item, slot, scenario, save, creation)
     start()
-    loadBuildFromXML(xml, "Lumina")
+    local json = require("dkjson")
+    if creation then
+        local character = json.decode(creation)
+        newBuild()
+        local id = build.spec.tree.classNameMap[character.class]
+        if id == nil then error("Scenario: unknown character class") end
+        build.spec:SelectClass(id)
+        character_level(character.level)
+        build.configTab:BuildModList()
+        build.calcsTab:BuildOutput()
+    else
+        loadBuildFromXML(xml, "Lumina")
+    end
     if launch.promptMsg or not build.calcsTab or not build.spec then error(launch.promptMsg or "PoB2 could not load this build") end
     if build.buildFlag or not build.calcsTab.mainOutput then build.calcsTab:BuildOutput() end
-    local gear, slots = equipment()
-    local result = {engine = "0.23.1", tree = build.spec.treeVersion or "",
-        level = build.characterLevel or 0, class = build.spec.curClassName or "", ascendancy = build.spec.curAscendClassName or "",
-        stats = stats(build.calcsTab.mainOutput), config = assumptions(), equipment = gear, slots = slots, gems = skills(), nodes = passive_nodes()}
+    if save and scenario then simulate(json.decode(scenario)) end
+    local result = report_build(save or not (item or scenario))
     if item then
-        local upgrade = new("Item", item)
-        local valid = upgrade and upgrade.base and slot and slot_active(build.itemsTab.slots[slot])
-            and build.itemsTab:IsItemValidForSlot(upgrade, slot, build.itemsTab.activeItemSet)
-        if not valid then error("The candidate does not fit that equipped slot in PoB2") end
+        local upgrade = candidate_item(item, slot)
         local calculator = build.calcsTab.miscCalculator[1]
         local output = calculator({repSlotName = slot, repItem = upgrade}, true)
         result.replacement = stats(output)
@@ -175,6 +385,7 @@ function lumina_calculate(xml, item, slot, scenario)
         end
         result.pre_equip_shortfalls = shortfalls
     end
-    if scenario then result.replacement = simulate(require("dkjson").decode(scenario)) end
-    return require("dkjson").encode(result)
+    if scenario and not save then result.replacement = simulate(json.decode(scenario)) end
+    if save then result.xml = assert(build:SaveDB("Lumina export")) end
+    return json.encode(result)
 end

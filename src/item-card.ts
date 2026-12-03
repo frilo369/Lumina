@@ -4,12 +4,13 @@ import { baselineLabel, matchingBaselines, sameItemText, type BaselineSlot } fro
 import { checkUpgrade } from './upgrade'
 import { e, empty, eyebrow, safeItem } from './ui'
 import { findMapRisks, isMapItem } from './map-risk'
+import { currencyLabel } from './currency-view'
 
 export function itemCard(item: Item, compact = false) {
   const props = Object.entries(item.properties).slice(0, compact ? 5 : 16)
   const requirements = Object.entries(item.requirements).map(([key, value]) => e(key) + ' ' + e(value)).join(' · ')
   return '<article class="item-card"><div class="item-title ' + e(item.rarity.toLowerCase()) + '">' + eyebrow(item.rarity + ' · ' + item.itemClass) + '<h2>' +
-    e(item.name) + '</h2>' + (item.name !== item.base ? '<p>' + e(item.base) + '</p>' : '') + '</div>' +
+    currencyLabel(item.name, item.rarity === 'Currency') + '</h2>' + (item.base && item.name !== item.base ? '<p>' + currencyLabel(item.base) + '</p>' : '') + '</div>' +
     (item.itemLevel || item.flags.length ? '<div class="item-meta">' + (item.itemLevel ? '<span>Item level ' + e(item.itemLevel) + '</span>' : '') + item.flags.map(flag => '<span class="tag">' + e(flag) + '</span>').join('') + '</div>' : '') +
     (props.length || item.weaponDps ? '<div class="item-props">' + props.map(([key, value]) => '<div><span>' + e(key) + '</span><b>' + e(value) + '</b></div>').join('') + (item.weaponDps ? '<div><span>' + (item.properties['Reload Time'] ? 'Weapon DPS before reload' : 'Weapon DPS') + '</span><b>' + e(Number(item.weaponDps.toFixed(2))) + '</b></div>' : '') + '</div>' : '') +
     (item.modifiers.length ? '<ul class="mod-list">' + item.modifiers.slice(0, compact ? 10 : 40).map(modifier => '<li>' + e(modifier) + '</li>').join('') + '</ul>' : '') +

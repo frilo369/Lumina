@@ -6,6 +6,7 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 - `pwsh -File scripts/check.ps1` runs local TypeScript and Rust checks without building an installer.
 - `cargo test --manifest-path src-tauri/Cargo.toml` and `cargo fmt --manifest-path src-tauri/Cargo.toml --check`.
 - `python scripts/prepare-art.py --help` lists the Pillow commands for rebuilding the committed artwork and Windows icon.
+- `python scripts/build-currency-icons.py --help` rebuilds the offline Currency tab and shared icon atlas from PoE2DB. Use a fresh source cache for each patch.
 - Use only player-provided inputs, disclosed log reads, and supported data integrations. Keep game input manual and game internals untouched. Preserve observed vs inferred data throughout the UI.
 - The inspector is created on first use. Keep its windows non-activating, clipboard reads one per manual shortcut, and log reads event-driven. No overlay data should be needed at startup.
 - Keep the app responsive offline. Keep any currency estimate league-specific, timestamped and clearly historical. First release targets Windows keyboard/mouse and English item copy.
@@ -30,3 +31,11 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.9 adds explicit Workbench price checks and PoE2DB plus poe.ninja browser references. Preserve provider `detailsId` separately from the quote ID. Keep inspector price checks local and match uncut gems by their copied level. Verify external site paths before adding shortcuts.
 
 0.1.10 uses a registered GGG public OAuth client for session-only account data. Keep tokens in Rust memory. Use the documented PoE2 routes and keep filter permissions optional. See `docs/intelligence.md` for approved client configuration.
+
+The 0.1.10 follow-up audit updated bundled SQLite and verified the market, journal, and inspector in an isolated WebView2 profile. Keep log zone revisions increasing across watcher switches so an older update cannot replace a newer zone. Reload every saved comparison slot and preserve legacy saves. Account consent was verified with fixtures and still needs a registered client for a live check.
+
+The PoB2 workspace uses real upstream calculations for previews and saves variants as distinct XML builds. Keep the complete editor on demand and verify its official portable archive before extraction. Launch it with an editable copy in app-local storage. Test import, export and reload parity before changing the engine.
+
+0.1.11 adds the Game Database, Crafting Bench, Atlas Desk and Loot Filter Workshop. Refresh the pinned game data and curated Atlas and campaign content separately when PoE2 1.0 ships. Generate the loot preview and export from the same rules. Keep imported filter rules after Lumina’s overrides and preserve the original file. Preserve exchange IDs, league and observation hour in the watchlist and price lookup. Manual craft prices retain their original denomination, including after quantity edits. Check live exchange names against the sprite atlas when refreshing currency artwork.
+
+Save to PoE2 writes only `Lumina-*.filter` files into an existing Documents\My Games\Path of Exile 2 folder and never overwrites the imported source name. Exports with an imported filter end their overrides with a marker line, so re-importing a Lumina export keeps one copy of the overrides. Keep that marker text stable. `.claude/launch.json` starts the browser preview through `corepack pnpm dev` when pnpm is not on PATH.

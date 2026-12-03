@@ -1,9 +1,107 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { currencyAtlas, currencyGroups, currencySprite } from '../src/currency-catalog'
+import { currencyNames, marketPairKey, parseMarketWatch, type MarketHistory } from '../src/market'
+import { budgetPrices, decodeCraftBudget, updateMaterial } from '../src/craft-budget'
+import { filterPreview, filterRules, filterSamples, filterSource, originalFilter, readFilterConfig } from '../src/loot-filter'
 import { parseItem } from '../src/items'
 import { catalogInput, convert, isStale, itemQuantity, priceCategory, priceLookup, quoteFor, type EconomySnapshot } from '../src/intelligence'
 import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from '../src/references'
 
+test('the bundled atlas covers each listed currency group and exchange label', () => {
+  const names = currencyGroups.flatMap(([, entries]) => entries.map(([name]) => name))
+  assert.ok(names.length >= 690)
+  assert.equal(new Set(names).size, names.length)
+  for (const [group, entries] of currencyGroups) {
+    assert.ok(entries.length > 0, group)
+    for (const [name, sprite] of entries) {
+      assert.equal(currencySprite(name), sprite, name)
+      assert.ok(Number.isInteger(sprite) && sprite >= 0 && sprite < currencyAtlas.columns * currencyAtlas.rows, name)
+    }
+  }
+  for (const name of [...Object.values(currencyNames), 'Gold', "Hinekora’s Lock", 'Preserved Cranium',
+    'Greater Essence of the Body', 'Soul Core of Topotante', 'Lesser Desert Rune', 'Simulacrum Splinter',
+    'Bear Idol', 'Uncut Spirit Gem', "Catha's Brilliance", "Einhar's Beastrite", "Romira's Requital", "Tangmazu's Thurible"]) {
+    assert.notEqual(currencySprite(name), undefined, name)
+  }
+  assert.equal(currencyNames.CurrencyUpgradeToRare, 'Orb of Alchemy')
+  assert.equal(currencyNames.CurrencyUpgradeMagicToRare, 'Regal Orb')
+  assert.equal(currencySprite('Wrapped Sandals'), undefined)
+})
+
+test('filter strictness follows area level and protects exceptional or socketed gear', () => {
+  const config = readFilterConfig(JSON.stringify({ preset: 'strict', priority: ['Divine Orb', 'Vaal Orb', 'Invalid"\nHide'] }))
+  const rules = filterRules(config)
+  const [divine, , uncut, , plain, magic, socketed, rare] = filterSamples
+  assert.equal(filterPreview(rules, divine, 80)?.label, 'Priority drops')
+  assert.equal(filterPreview(rules, uncut, 80)?.visible, true)
+  assert.equal(filterPreview(rules, plain, 40)?.visible, true)
+  assert.equal(filterPreview(rules, plain, 70)?.visible, false)
+  assert.equal(filterPreview(rules, magic, 70)?.visible, false)
+  assert.equal(filterPreview(rules, { ...plain, always: true }, 70)?.visible, true)
+  assert.equal(filterPreview(rules, { ...plain, fractured: true }, 70)?.visible, true)
+  assert.equal(filterPreview(rules, socketed, 70)?.visible, true)
+  assert.equal(filterPreview(rules, rare, 70)?.visible, true)
+  assert.deepEqual(config.priority, ['Divine Orb', 'Vaal Orb'])
+  assert.match(filterSource(config), /\r\nHide\r\n[\s\S]*ItemLevel < 82/)
+  const original = 'Hide\n    BaseType == "Scroll of Wisdom"\n'
+  const overlay = filterSource(config, original)
+  assert.ok(overlay.endsWith(original))
+  assert.ok(!overlay.includes('ItemLevel'))
+  assert.match(overlay, /BaseType == "Divine Orb" "Vaal Orb"/)
+})
+
+test('craft budgets preserve manual currency and use direct prices from the selected league', () => {
+  const history: MarketHistory = { markets: [
+    { hour: 2000, league: 'Trade', from: 'divine', to: 'exalted', from_volume: 2, to_volume: 500 },
+    { hour: 2000, league: 'Other', from: 'exalted', to: 'vaal', from_volume: 10, to_volume: 5 },
+  ], names: { divine: 'Divine Orb', exalted: 'Exalted Orb', vaal: 'Vaal Orb' }, observed_at: 2000, missing_hours: 0, saved: false, warning: null }
+  const budget = decodeCraftBudget(JSON.stringify({ currency: 'Exalted Orb', league: 'Trade', attempts: 3, materials: [
+    { name: 'Divine Orb', count: 3 },
+    { name: 'Vaal Orb', count: 2 },
+    { name: 'Wrapped Sandals', count: 1, price: { amount: 5, currency: 'Divine Orb' } },
+    { name: 'Base', count: 1, price: { amount: 0, currency: 'Exalted Orb' } },
+  ] }))
+  assert.deepEqual(budgetPrices(budget, history), [
+    { unit: 250, source: 'exchange', hour: 2000 }, undefined, undefined, { unit: 0, source: 'manual' },
+  ])
+  assert.deepEqual(budgetPrices({ ...budget, currency: 'Divine Orb' }, history)[2], { unit: 5, source: 'manual' })
+})
+
+test('re-importing a Lumina export keeps one copy of the overrides and the original rules', () => {
+  const config = readFilterConfig(JSON.stringify({ priority: ['Divine Orb'] }))
+  const crlf = String.fromCharCode(13, 10)
+  const bom = String.fromCharCode(0xfeff)
+  const original = ['Show', '    Rarity = Unique', ''].join(crlf)
+  const first = filterSource(config, bom + original)
+  assert.ok(first.endsWith(crlf + crlf + original))
+  assert.equal(originalFilter(first), original)
+  assert.equal(originalFilter(bom + first), original)
+  const second = filterSource(config, originalFilter(first))
+  assert.equal(second, first)
+  assert.equal(second.match(/BaseType == "Divine Orb"/g)?.length, 1)
+  assert.equal(originalFilter(original), original)
+  // An export without the end marker cannot be split safely, so it is kept whole.
+  const unmarked = ['# Lumina · Path of Exile 2', 'Show', ''].join(crlf)
+  assert.equal(originalFilter(unmarked), unmarked)
+})
+
+test('updating a craft quantity keeps a manual price saved in another currency', () => {
+  const sandals = { name: 'Wrapped Sandals', count: 1, price: { amount: 5, currency: 'Divine Orb' as const } }
+  assert.deepEqual(updateMaterial(sandals, 2, '', 'Exalted Orb'), { ...sandals, count: 2 })
+  assert.deepEqual(updateMaterial(sandals, 2, '40', 'Exalted Orb').price, { amount: 40, currency: 'Exalted Orb' })
+  assert.equal(updateMaterial(sandals, 2, ' ', 'Divine Orb').price, undefined)
+  assert.throws(() => updateMaterial(sandals, 0, '', 'Exalted Orb'))
+  assert.throws(() => updateMaterial(sandals, 1, '-1', 'Exalted Orb'))
+})
+
+test('keeps Exchange watch pairs separate by league and deduplicates saved rows', () => {
+  const pair = { league: 'Trade', from: 'divine', to: 'vaal', fromName: 'Divine Orb', toName: 'Vaal Orb' }
+  const other = { ...pair, league: 'Hardcore' }
+  const rows = parseMarketWatch(JSON.stringify([pair, other, pair, { ...pair, to: 'divine' }, null]))
+  assert.deepEqual(rows, [pair, other])
+  assert.notEqual(marketPairKey(pair), marketPairKey(other))
+})
 test('advanced copied hybrid, fractured, corrupted, and socketed modifiers keep their provenance', () => {
   const item = parseItem([
     'Item Class: Boots', 'Rarity: Rare', 'Stone Pace', 'Wrapped Sandals', '--------', 'Item Level: 79', '--------',

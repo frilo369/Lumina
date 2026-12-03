@@ -4,7 +4,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -18,18 +18,10 @@ use tauri::{
 const HOUR: u64 = 3600;
 const HISTORY_HOURS: u32 = 6;
 const MAX_CACHE_HOURS: usize = 12;
-const MAX_CACHE_BYTES: u64 = 1024 * 1024;
+const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_DIGEST_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MARKETS_PER_HOUR: usize = 24_000;
 const MAX_SAFE_VOLUME: u64 = (1 << 53) - 1;
-const CURRENCIES: [&str; 7] = [
-    "CurrencyRerollRare",
-    "CurrencyModValues",
-    "CurrencyAddModToRare",
-    "CurrencyUpgradeToRare",
-    "CurrencyCorrupt",
-    "CurrencyUpgradeToMagic",
-    "CurrencyAddModToMagic",
-];
 
 #[derive(Default)]
 pub struct MarketState(Mutex<MarketSession>);
@@ -37,6 +29,7 @@ pub struct MarketState(Mutex<MarketSession>);
 #[derive(Default)]
 struct MarketSession {
     cache: Option<Cache>,
+    names: Option<HashMap<String, String>>,
     blocked: Option<(Instant, String)>,
     end_of_stream: Option<(u64, u64)>,
 }
@@ -45,6 +38,8 @@ struct MarketSession {
 struct Cache {
     hours: BTreeMap<u64, Vec<Market>>,
     fetched_at: u64,
+    #[serde(default)]
+    complete_hours: BTreeSet<u64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -73,23 +68,26 @@ struct RawMarket {
 #[derive(Serialize)]
 pub struct ExchangeHistory {
     markets: Vec<Market>,
+    names: HashMap<String, String>,
     missing_hours: u32,
     observed_at: u64,
     saved: bool,
     warning: Option<String>,
 }
 
-fn known(id: &str) -> Option<&str> {
-    let currency = id.strip_prefix("Metadata/Items/Currency/")?;
-    CURRENCIES.contains(&currency).then_some(currency)
+pub fn item_key(id: &str) -> &str {
+    id.strip_prefix("Metadata/Items/Currency/").unwrap_or(id)
 }
 
 impl RawMarket {
-    fn supported(self, hour: u64) -> Option<Market> {
+    fn supported(self, hour: u64, names: &HashMap<String, String>) -> Option<Market> {
         let [from, to] = self.market_pair.as_slice() else {
             return None;
         };
-        let (from_id, to_id) = (known(from)?, known(to)?);
+        let (from_id, to_id) = (item_key(from), item_key(to));
+        if !names.contains_key(from_id) || !names.contains_key(to_id) {
+            return None;
+        }
         let (from_volume, to_volume) =
             (*self.volume_traded.get(from)?, *self.volume_traded.get(to)?);
         if from_id == to_id
@@ -120,13 +118,15 @@ impl Cache {
             return Self::default();
         };
         if cache.hours.len() > MAX_CACHE_HOURS
+            || cache.complete_hours.len() > MAX_CACHE_HOURS
             || cache.hours.iter().any(|(hour, rows)| {
                 hour % HOUR != 0
+                    || rows.len() > MAX_MARKETS_PER_HOUR
                     || rows.iter().any(|row| {
                         row.hour != *hour
                             || row.from == row.to
-                            || !CURRENCIES.contains(&row.from.as_str())
-                            || !CURRENCIES.contains(&row.to.as_str())
+                            || row.from.len() > 400
+                            || row.to.len() > 400
                             || !(1..=MAX_SAFE_VOLUME).contains(&row.from_volume)
                             || !(1..=MAX_SAFE_VOLUME).contains(&row.to_volume)
                     })
@@ -158,9 +158,12 @@ impl Cache {
 
     fn insert(&mut self, hour: u64, rows: Vec<Market>, now: u64) {
         self.hours.insert(hour, rows);
+        self.complete_hours.insert(hour);
         self.fetched_at = now;
         while self.hours.len() > MAX_CACHE_HOURS {
-            self.hours.pop_first();
+            if let Some((previous, _)) = self.hours.pop_first() {
+                self.complete_hours.remove(&previous);
+            }
         }
     }
 
@@ -169,6 +172,7 @@ impl Cache {
         boundary: u64,
         saved: bool,
         warning: Option<String>,
+        names: &HashMap<String, String>,
     ) -> Option<ExchangeHistory> {
         let start = boundary.saturating_sub(HOUR * u64::from(HISTORY_HOURS));
         let current = self.hours.range(start..boundary);
@@ -186,8 +190,15 @@ impl Cache {
         } else {
             saved
         };
+        markets.retain(|row| names.contains_key(&row.from) && names.contains_key(&row.to));
+        let names = markets
+            .iter()
+            .flat_map(|row| [&row.from, &row.to])
+            .map(|key| (key.clone(), names[key].clone()))
+            .collect();
         (!markets.is_empty()).then_some(ExchangeHistory {
             markets,
+            names,
             missing_hours: HISTORY_HOURS - count as u32,
             observed_at: self.fetched_at,
             saved,
@@ -293,7 +304,7 @@ async fn setup_cache(window: &WebviewWindow) -> Result<(PathBuf, u64), String> {
         .path()
         .app_local_data_dir()
         .map_err(|_| "The application data folder is unavailable.")?
-        .join("exchange-v1.json");
+        .join("exchange-v2.json");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Windows clock is invalid.")?
@@ -301,15 +312,30 @@ async fn setup_cache(window: &WebviewWindow) -> Result<(PathBuf, u64), String> {
     Ok((path, now))
 }
 
-async fn load_once(session: &mut MarketSession, path: &Path) {
+async fn load_once(
+    session: &mut MarketSession,
+    path: &Path,
+    window: &WebviewWindow,
+) -> Result<(), String> {
+    if session.names.is_none() {
+        session.names = Some(crate::catalog::exchange_names(window.clone()).await?);
+    }
     if session.cache.is_none() {
         let path = path.to_owned();
         session.cache = Some(
-            spawn_blocking(move || Cache::load(&path))
-                .await
-                .unwrap_or_default(),
+            spawn_blocking(move || {
+                let upgraded = Cache::load(&path);
+                if upgraded.hours.is_empty() {
+                    Cache::load(&path.with_file_name("exchange-v1.json"))
+                } else {
+                    upgraded
+                }
+            })
+            .await
+            .unwrap_or_default(),
         );
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -317,11 +343,15 @@ pub async fn cached_exchange(window: WebviewWindow) -> Result<Option<ExchangeHis
     let (path, now) = setup_cache(&window).await?;
     let state = window.state::<MarketState>();
     let mut session = state.0.lock().await;
-    load_once(&mut session, &path).await;
-    Ok(session
-        .cache
-        .as_ref()
-        .and_then(|cache| cache.history(now / HOUR * HOUR, true, None)))
+    load_once(&mut session, &path, &window).await?;
+    Ok(session.cache.as_ref().and_then(|cache| {
+        cache.history(
+            now / HOUR * HOUR,
+            true,
+            None,
+            session.names.as_ref().unwrap(),
+        )
+    }))
 }
 
 #[tauri::command]
@@ -330,10 +360,18 @@ pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, 
     let boundary = now / HOUR * HOUR;
     let state = window.state::<MarketState>();
     let mut session = state.0.lock().await;
-    load_once(&mut session, &path).await;
+    load_once(&mut session, &path, &window).await?;
     let pending = (1..=HISTORY_HOURS)
         .map(|offset| boundary.saturating_sub(HOUR * u64::from(offset)))
-        .filter(|hour| *hour != 0 && !session.cache.as_ref().unwrap().hours.contains_key(hour))
+        .filter(|hour| {
+            *hour != 0
+                && !session
+                    .cache
+                    .as_ref()
+                    .unwrap()
+                    .complete_hours
+                    .contains(hour)
+        })
         .collect::<Vec<_>>();
     let mut warning = session
         .blocked
@@ -409,7 +447,8 @@ pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, 
                     let mut rows: Vec<_> = data
                         .markets
                         .into_iter()
-                        .filter_map(|row| row.supported(hour))
+                        .filter_map(|row| row.supported(hour, session.names.as_ref().unwrap()))
+                        .take(MAX_MARKETS_PER_HOUR)
                         .collect();
                     rows.sort_unstable_by(|left, right| {
                         (&left.league, &left.from, &left.to).cmp(&(
@@ -455,7 +494,12 @@ pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, 
         }
     }
     cache
-        .history(boundary, false, warning.clone())
+        .history(
+            boundary,
+            false,
+            warning.clone(),
+            session.names.as_ref().unwrap(),
+        )
         .ok_or_else(|| {
             warning.unwrap_or_else(|| {
                 "No completed exchange snapshots are available for these currencies.".into()
@@ -484,24 +528,49 @@ mod tests {
     #[test]
     fn shows_saved_older_data_without_marking_recent_hours_complete() {
         let mut cache = Cache::default();
+        let names = HashMap::from([
+            ("CurrencyRerollRare".into(), "Chaos Orb".into()),
+            ("CurrencyModValues".into(), "Divine Orb".into()),
+        ]);
         cache.insert(
             HOUR,
             vec![Market {
                 hour: HOUR,
                 league: "Standard".into(),
-                from: CURRENCIES[0].into(),
-                to: CURRENCIES[1].into(),
+                from: "CurrencyRerollRare".into(),
+                to: "CurrencyModValues".into(),
                 from_volume: 8,
                 to_volume: 1,
             }],
             2 * HOUR,
         );
         let history = cache
-            .history(20 * HOUR, false, Some("offline".into()))
+            .history(20 * HOUR, false, Some("offline".into()), &names)
             .unwrap();
         assert!(history.saved);
         assert_eq!(history.missing_hours, 6);
         assert_eq!(history.markets[0].hour, HOUR);
         assert_eq!(history.warning.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn recognizes_league_materials_and_gems_from_the_catalog() {
+        let gem = "Metadata/Items/Gems/SkillGemUncut20";
+        let orb = "Metadata/Items/Currency/CurrencyModValues";
+        let names = HashMap::from([
+            (gem.into(), "Uncut Skill Gem (Level 20)".into()),
+            (item_key(orb).into(), "Divine Orb".into()),
+        ]);
+        let row = RawMarket {
+            league: "Standard".into(),
+            market_pair: vec![gem.into(), orb.into()],
+            volume_traded: HashMap::from([(gem.into(), 5), (orb.into(), 2)]),
+        };
+        let result = row
+            .supported(HOUR, &names)
+            .expect("both items are in the catalog");
+        assert_eq!(result.from, gem);
+        assert_eq!(result.to, "CurrencyModValues");
+        assert_eq!(result.from_volume, 5);
     }
 }
