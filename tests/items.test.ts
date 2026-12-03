@@ -4,8 +4,8 @@ import { comparisonProblem, isFullItemPaste, itemDifference, parseItem, SAMPLE_I
 import { parseBuild } from '../src/builds'
 import { pairHistory } from '../src/market'
 import { checkUpgrade } from '../src/upgrade'
-import { activeCampaign, addCampaign, decodeState, removeCampaign, renameCampaign } from '../src/state'
-import { matchingBaseline, saveBaseline } from '../src/gear'
+import { activeCampaign, addCampaign, decodeState, preferredBaseline, removeCampaign, renameCampaign } from '../src/state'
+import { baselineKey, matchingBaseline, matchingBaselines, saveBaseline } from '../src/gear'
 import { guidesForZone, guideMatches } from '../src/guide'
 import { decodeRecentItems, rememberItem, type RecentItem } from '../src/inspection-history'
 import { findMapRisks, isMapItem } from '../src/map-risk'
@@ -187,6 +187,45 @@ test('gear baselines select the same class and preserve unrelated thresholds', (
   assert.equal(state.gear.length, 2)
   assert.deepEqual(matchingBaseline(state.gear, boots)?.thresholds, {})
   assert.equal(matchingBaseline(decodeState(JSON.stringify(state)).gear, gloves)?.text, gloves.raw)
+})
+
+test('ring slots preserve independent thresholds and the preferred comparison after reload', () => {
+  const ring = (name: string, resistance: number) =>
+    parseItem(`Item Class: Rings\nRarity: Rare\n${name}\nRuby Ring\n--------\n+${resistance}% to Fire Resistance`)
+  const first = ring('Loop One', 30)
+  const second = ring('Loop Two', 8)
+  const candidate = ring('Harbor Spiral', 24)
+  const thresholds = { 'Fire Resistance': { current: 70, minimum: 75 } }
+  const state = decodeState(JSON.stringify({ gear: [{ text: first.raw, thresholds }] }))
+  assert.equal(matchingBaseline(state.gear, candidate)?.slot, 1)
+  state.gear = saveBaseline(state.gear, second, 2)
+  matchingBaseline(state.gear, second, 2)!.thresholds = { 'Fire Resistance': { current: 60, minimum: 75 } }
+  state.comparisonSlots.rings = 2
+  const restored = decodeState(JSON.stringify(state))
+  assert.deepEqual(matchingBaselines(restored.gear, candidate).map(baselineKey), ['rings:1', 'rings:2'])
+  const selected = preferredBaseline(restored, candidate)!
+  assert.equal(selected.name, 'Loop Two')
+  assert.equal(checkUpgrade(candidate, second, selected.thresholds)[0]?.after, 76)
+  const primary = matchingBaseline(restored.gear, candidate, 1)!
+  assert.equal(checkUpgrade(candidate, first, primary.thresholds)[0]?.gap, 11)
+  restored.gear = saveBaseline(restored.gear, candidate, 2)
+  assert.deepEqual(preferredBaseline(restored, candidate)?.thresholds, {})
+  assert.deepEqual(matchingBaseline(restored.gear, candidate, 1)?.thresholds, thresholds)
+  restored.gear = restored.gear.filter(entry => entry.slot !== 2)
+  assert.equal(preferredBaseline(decodeState(JSON.stringify(restored)), candidate)?.slot, 1)
+})
+
+test('saved gear ignores invalid or duplicate slots and only offers comparisons for supported gear', () => {
+  const currency = parseItem('Item Class: Stackable Currency\nRarity: Currency\nDivine Orb')
+  const restored = decodeState(JSON.stringify({ gear: [
+    { text: SAMPLE_CURRENT, slot: 3 }, { text: SAMPLE_ITEM, slot: 3 }, { text: SAMPLE_ITEM, slot: 99 },
+    { text: currency.raw },
+  ], comparisonSlots: { boots: 99, 'stackable currency': 1 } }))
+  assert.deepEqual(restored.gear.map(baselineKey), ['boots:3', 'stackable currency:1'])
+  assert.equal(preferredBaseline(restored, parseItem(SAMPLE_ITEM))?.name, 'Ash Walk')
+  assert.equal(preferredBaseline(restored, currency), undefined)
+  assert.deepEqual(restored.comparisonSlots, {})
+  assert.throws(() => saveBaseline(restored.gear, currency), /supported piece of equipment/)
 })
 
 test('campaign migration keeps old marks and separates new characters after reload', () => {

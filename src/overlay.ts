@@ -1,8 +1,9 @@
 import { guides, guidesForZone, type Guide } from './guide'
 import { activeCampaign, readState } from './state'
-import { icon, logo, eyebrow, action, empty, e } from './ui'
-import { itemInspection } from './item-card'
+import { icon, logo, eyebrow, action, empty, e, safeItem } from './ui'
+import { itemInspection, overlayComparison } from './item-card'
 import { catalogLine, quoteLine } from './item-insight-lines'
+import { isBaselineSlot, type BaselineSlot } from './gear'
 import type { CatalogResult, ItemEstimate } from './intelligence'
 
 export type OverlayTab = 'item' | 'field' | 'build'
@@ -16,6 +17,16 @@ export function overlayCatalog(insight?: OverlayInsight) {
   return catalogLine(insight?.catalog)
 }
 
+export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string) {
+  const slot = Number(target)
+  const panel = root.querySelector('#overlay-baseline')
+  const item = text && safeItem(text)
+  if (!panel || !item || !isBaselineSlot(slot)) return undefined
+  panel.innerHTML = overlayComparison(item, saved, slot)
+  panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true })
+  return slot
+}
+
 const tabs = [
   { id: 'item', label: 'Item', glyph: 'sword' },
   { id: 'field', label: 'Field Guide', glyph: 'compass' },
@@ -23,7 +34,7 @@ const tabs = [
 ] as const
 
 export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState(),
-  insight?: OverlayInsight) {
+  insight?: OverlayInsight, slot?: BaselineSlot) {
   const campaign = activeCampaign(saved)
   const field = () => {
     const current = guidesForZone(zone ?? '')
@@ -37,7 +48,7 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
     '<article class="panel peek"><h2>' + e(saved.build?.name) + '</h2>' + active.map(goal => '<div class="peek-row">' + icon('build', 15) +
       '<div><b>' + e(goal.label) + '</b><small>' + e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + '</small></div></div>').join('') + '</article>' :
     empty('build', saved.build ? 'All checkpoints complete' : 'No build checkpoints', 'Open Build Planner to add a checkpoint or import a build.')
-  const inspection = tab === 'item' ? itemInspection(text, saved) : undefined
+  const inspection = tab === 'item' ? itemInspection(text, saved, slot) : undefined
   const content = tab === 'field' ? field() : tab === 'build' ? build() :
     '<div id="overlay-price">' + overlayPrice(insight) + '</div>' + (inspection?.body ?? '') +
     '<div id="overlay-catalog">' + overlayCatalog(insight) + '</div>'

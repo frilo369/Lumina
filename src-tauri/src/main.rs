@@ -23,6 +23,12 @@ const MAX_BUILD_SIZE: u64 = 2 * 1024 * 1024;
 #[derive(Default)]
 struct Binding(Mutex<Option<Shortcut>>);
 
+#[derive(Clone, serde::Serialize)]
+struct WorkbenchSelection {
+    text: String,
+    slot: Option<u8>,
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -48,7 +54,7 @@ fn open_panel(window: WebviewWindow, panel: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn send_to_workbench(window: WebviewWindow, text: String) -> Result<(), String> {
+fn send_to_workbench(window: WebviewWindow, text: String, slot: Option<u8>) -> Result<(), String> {
     if window.label() != "overlay" {
         return Err("This request belongs to the inspector.".into());
     }
@@ -57,11 +63,8 @@ fn send_to_workbench(window: WebviewWindow, text: String) -> Result<(), String> 
         return Err("Item text is too large.".into());
     }
     overlay::dismiss(app);
-    if let Some(window) = app.get_webview_window("main") {
-        window
-            .emit("workbench-item", text)
-            .map_err(|error| error.to_string())?;
-    }
+    app.emit_to("main", "workbench-item", WorkbenchSelection { text, slot })
+        .map_err(|error| error.to_string())?;
     show_main(app);
     Ok(())
 }

@@ -193,13 +193,17 @@ export function itemClassKey(item: Pick<Item, 'itemClass'>) {
   return item.itemClass.toLowerCase()
 }
 
+export function isComparableGear(item: Pick<Item, 'itemClass'>) {
+  return gearClasses.has(itemClassKey(item))
+}
+
 export function isFullItemPaste(value: string, start: number, end: number) {
   return !value.trim() || (start === 0 && end === value.length)
 }
 
 export function comparisonProblem(next: Item, current: Item) {
   if ([next, current].some(item => item.flags.includes('Unidentified'))) return 'Identify both items before comparing modifiers.'
-  if (itemClassKey(next) !== itemClassKey(current) || !gearClasses.has(itemClassKey(next))) {
+  if (itemClassKey(next) !== itemClassKey(current) || !isComparableGear(next)) {
     return 'Choose two pieces of gear from the same item class and equipment slot.'
   }
   return undefined

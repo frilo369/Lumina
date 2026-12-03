@@ -24,3 +24,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.6 listens for Windows foreground changes only during in-game captures and while their inspector is open. Keep hook registration and cleanup on the Windows event-loop thread. Journal events update the current session’s rendered totals and timeline without replacing editable controls.
 
 0.1.7 loads the dashboard and native inspector through separate entry modules. Workbench quick inspection uses the manual paste event and treats partial pastes as normal edits. Keep recent copies in their bounded local key and leave transient overlay results out until the player opens them in Workbench. Share risk rules across the inspector, Workbench and Field Guide. Use the dashboard’s confirmation dialog for saved data changes because the native runtime restricts system dialogs.
+
+0.1.8 keys manual gear baselines and threshold settings by item class and slot. Read older baselines into slot 1. Keep saved comparison choices by class and treat inspector slot changes as temporary until the player opens Workbench.

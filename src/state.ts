@@ -1,8 +1,8 @@
 import type { Build } from './builds'
 import type { Guide } from './guide'
 import type { MarketHistory } from './market'
-import { readBaseline, type GearBaseline } from './gear'
-import { itemClassKey } from './items'
+import { baselineKey, isBaselineSlot, matchingBaseline, readBaseline, sortBaselines, type BaselineSlot, type GearBaseline } from './gear'
+import { isComparableGear, itemClassKey, type Item } from './items'
 import { guardrailStats, type Guardrails } from './upgrade'
 
 export interface Valuation {
@@ -29,6 +29,7 @@ export interface AppState {
   inspectOnPaste: boolean
   keepRecentItems: boolean
   gear: GearBaseline[]
+  comparisonSlots: Partial<Record<string, BaselineSlot>>
   build?: Build
   campaigns: Campaign[]
   campaignId: string
@@ -91,21 +92,31 @@ function savedThresholds(value: unknown): Guardrails {
   return guardrails
 }
 
+export function preferredBaseline(saved: AppState, item: Pick<Item, 'itemClass'> | undefined) {
+  if (!item || !isComparableGear(item)) return undefined
+  const slot = saved.comparisonSlots[itemClassKey(item)]
+  return (slot === undefined ? undefined : matchingBaseline(saved.gear, item, slot)) ?? matchingBaseline(saved.gear, item)
+}
+
 function savedGear(saved: Record<string, unknown>): GearBaseline[] {
   const candidates = Array.isArray(saved.gear)
     ? saved.gear.slice(0, 48)
     : [{ text: saved.baseline, thresholds: saved.guardrails }]
   const gear: GearBaseline[] = []
-  const classes = new Set<string>()
+  const keys = new Set<string>()
   for (const value of candidates) {
     const row = object(value)
     const text = boundedText(row.text, 65536)
-    const entry = text && readBaseline(text, savedThresholds(row.thresholds))
-    if (!entry || classes.has(itemClassKey(entry))) continue
-    classes.add(itemClassKey(entry))
+    const slot = row.slot ?? 1
+    if (!text || !isBaselineSlot(slot)) continue
+    const entry = readBaseline(text, slot, savedThresholds(row.thresholds))
+    if (!entry) continue
+    const key = baselineKey(entry)
+    if (keys.has(key)) continue
+    keys.add(key)
     gear.push(entry)
   }
-  return gear.sort((left, right) => left.itemClass.localeCompare(right.itemClass))
+  return gear.sort(sortBaselines)
 }
 
 function savedCampaigns(saved: Record<string, unknown>): Campaign[] {
@@ -188,8 +199,14 @@ export function decodeState(raw: string | null): AppState {
   }
   const campaigns = savedCampaigns(saved)
   const campaignId = campaigns.find(entry => entry.id === saved.campaignId)?.id ?? campaigns[0].id
+  const gear = savedGear(saved)
+  const slots = object(saved.comparisonSlots)
+  const comparisonSlots = Object.fromEntries(gear.flatMap(entry => {
+    const key = itemClassKey(entry)
+    return isComparableGear(entry) && slots[key] === entry.slot ? [[key, entry.slot] as const] : []
+  }))
   return {
-    gear: savedGear(saved), campaigns, campaignId,
+    gear, comparisonSlots, campaigns, campaignId,
     inspected: boundedText(saved.inspected, 65536) ?? initial.inspected,
     inspectOnPaste: saved.inspectOnPaste !== false,
     keepRecentItems: saved.keepRecentItems !== false,
@@ -216,11 +233,17 @@ export function journalSession() {
   return state.journalArchive[view.archiveIndex] ?? state.session
 }
 
+export function editedBaseline(item: Item | undefined) {
+  return view.gearEditor === undefined ? preferredBaseline(state, item) : state.gear.find(entry => baselineKey(entry) === view.gearEditor)
+}
+
 export const view = {
   itemDraft: state.inspected,
   recentOpen: false,
   baselineDraft: undefined as string | undefined,
-  gearClass: '',
+  baselineSlot: undefined as BaselineSlot | undefined,
+  gearEditor: undefined as string | undefined,
+  thresholdsOpen: false,
   campaignError: '',
   itemError: '',
   baselineError: '',

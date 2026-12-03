@@ -1,8 +1,9 @@
 import { desktop, listenNative, native, type Inspection } from './native'
 import { readState, type AppState } from './state'
-import { overlayBody, overlayCatalog, overlayPrice, type OverlayInsight, type OverlayTab } from './overlay'
+import { overlayBody, overlayCatalog, overlayPrice, switchOverlayBaseline, type OverlayInsight, type OverlayTab } from './overlay'
 import { readPreferences } from './intelligence'
 import { notify } from './toast'
+import type { BaselineSlot } from './gear'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
 let inspection: Inspection | null = null
@@ -10,11 +11,12 @@ let saved: AppState | undefined
 let tab: OverlayTab = 'item'
 let insight: OverlayInsight | undefined
 let pullSerial = 0
+let comparisonSlot: BaselineSlot | undefined
 
 document.body.classList.add('overlay-mode')
 
 function render() {
-  root.innerHTML = overlayBody(inspection?.text ?? null, tab, inspection?.zone ?? null, saved, insight)
+  root.innerHTML = overlayBody(inspection?.text ?? null, tab, inspection?.zone ?? null, saved, insight, comparisonSlot)
 }
 
 async function pull() {
@@ -23,6 +25,7 @@ async function pull() {
   if (serial !== pullSerial) return
   inspection = capture
   insight = undefined
+  comparisonSlot = undefined
   if (!capture) {
     saved = undefined
     root.replaceChildren()
@@ -45,15 +48,20 @@ async function pull() {
 }
 
 function act(name: string) {
+  const [action, target] = name.split(':')
+  if (action === 'overlay-baseline' && saved) {
+    comparisonSlot = switchOverlayBaseline(root, inspection?.text ?? null, saved, target) ?? comparisonSlot
+    return
+  }
   switch (name) {
     case 'overlay-tab:item': case 'overlay-tab:field': case 'overlay-tab:build':
-      tab = name.split(':')[1] as OverlayTab
+      tab = target as OverlayTab
       render()
       root.querySelector<HTMLButtonElement>('[data-action="' + name + '"]')?.focus({ preventScroll: true })
       return
     case 'overlay-page:guides': return desktop ? native.openPanel('guides') : location.assign('/?page=guides')
     case 'overlay-page:builds': return desktop ? native.openPanel('builds') : location.assign('/?page=builds')
-    case 'overlay-workbench': if (desktop && inspection?.text) return native.workbench(inspection.text); return
+    case 'overlay-workbench': if (desktop && inspection?.text) return native.workbench(inspection.text, comparisonSlot); return
     case 'close-overlay': return desktop ? native.dismiss() : root.replaceChildren()
   }
 }

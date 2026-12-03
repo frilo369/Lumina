@@ -1,14 +1,14 @@
-import { isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria, type Item } from './items'
+import { isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria, type Item } from './items'
 import { parseBuild } from './builds'
 import { guides, guideMatches, guidesForZone } from './guide'
-import { desktop, chooseFile, listenNative, native, type GameBatch } from './native'
-import { matchingBaseline, sameItemText, saveBaseline } from './gear'
-import { activeCampaign, addCampaign, journalSession, removeCampaign, renameCampaign, state, saveState, view, type JournalEntry } from './state'
+import { desktop, chooseFile, listenNative, native, type GameBatch, type WorkbenchSelection } from './native'
+import { baselineKey, baselineLabel, baselineSlots, isBaselineSlot, matchingBaseline, sameItemText, saveBaseline, type BaselineSlot } from './gear'
+import { activeCampaign, addCampaign, editedBaseline, journalSession, preferredBaseline, removeCampaign, renameCampaign, state, saveState, view, type JournalEntry } from './state'
 import { e, icon, safeItem } from './ui'
 import { frame, home, journal, journalEntries, journalSummary, journalValuation, pages, settings, type Page } from './dashboard'
 import { recentItemRow, workbench } from './workbench'
 import { recentItems, rememberItem, saveRecentItems } from './inspection-history'
-import { overlayBody, type OverlayTab } from './overlay'
+import { overlayBody, switchOverlayBaseline, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds } from './reference-views'
 import { choosePair, conversionResult, exchange } from './exchange-view'
 import type { MarketHistory } from './market'
@@ -23,6 +23,7 @@ const requestedPage = new URLSearchParams(location.search).get('page')
 let page: Page = pages.find(link => link.id === requestedPage)?.id ?? 'home'
 let overlayText: string | null = null
 let overlayTab: OverlayTab = 'item'
+let overlayComparisonSlot: BaselineSlot | undefined
 let lookupTimer: number | undefined
 let lookupRevision = 0
 let catalogRows: CatalogEntry[] = []
@@ -200,14 +201,9 @@ async function acceptBuild(text: string) {
   notify('Imported ' + build.name + '.', true)
 }
 
-function editedBaseline() {
-  return state.gear.find(entry => itemClassKey(entry) === view.gearClass) ??
-    matchingBaseline(state.gear, safeItem(state.inspected))
-}
-
-function selectItem(item: Item) {
+function selectItem(item: Item, slot?: BaselineSlot) {
   state.inspected = view.itemDraft = item.raw
-  view.gearClass = ''
+  if (slot !== undefined && matchingBaseline(state.gear, item, slot)) state.comparisonSlots[itemClassKey(item)] = slot
   view.itemError = ''
   persist()
   if (state.keepRecentItems) {
@@ -216,17 +212,25 @@ function selectItem(item: Item) {
   nav('items')
 }
 
-function inspect(asBaseline = false) {
+async function inspect(asBaseline = false) {
   try {
-    const raw = asBaseline ? (view.baselineDraft ?? editedBaseline()?.text ?? '') : view.itemDraft
+    const managed = asBaseline ? editedBaseline(safeItem(state.inspected)) : undefined
+    const raw = asBaseline ? (view.baselineDraft ?? managed?.text ?? '') : view.itemDraft
     const item = parseItem(raw)
     if (asBaseline) {
-      const previous = matchingBaseline(state.gear, item)
-      const resetThresholds = previous && !sameItemText(previous.text, raw) && Object.keys(previous.thresholds).length > 0
-      state.gear = saveBaseline(state.gear, item)
-      view.gearClass = itemClassKey(item)
+      if (!isComparableGear(item)) throw new Error('Copy a supported piece of equipment to save a baseline.')
+      const slot = view.baselineSlot ?? managed?.slot ?? 1
+      const previous = matchingBaseline(state.gear, item, slot)
+      const replaces = previous && !sameItemText(previous.text, raw)
+      const resetThresholds = replaces && Object.keys(previous.thresholds).length > 0
+      if (replaces && !await confirmAction('Replace gear baseline?', baselineLabel(previous) + ' will be replaced by ' + item.name + '.' +
+        (resetThresholds ? ' This slot’s thresholds will be cleared.' : ''), 'Replace baseline')) return
+      state.gear = saveBaseline(state.gear, item, slot)
+      state.comparisonSlots[itemClassKey(item)] = slot
+      view.gearEditor = baselineKey({ itemClass: item.itemClass, slot })
       view.baselineDraft = undefined
-      notify('Saved ' + item.name + ' for ' + item.itemClass.toLowerCase() + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
+      view.baselineSlot = undefined
+      notify('Saved ' + item.name + ' to slot ' + slot + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
     } else {
       notify('Inspected ' + item.name + '.', true)
       return selectItem(item)
@@ -353,6 +357,8 @@ async function dispatch(id: string) {
     case 'sample':
       view.itemDraft = SAMPLE_ITEM
       view.baselineDraft = SAMPLE_CURRENT
+      view.gearEditor = undefined
+      view.baselineSlot = undefined
       view.itemError = view.baselineError = ''
       if (!state.inspected && !state.gear.length) {
         state.inspected = SAMPLE_ITEM
@@ -363,16 +369,26 @@ async function dispatch(id: string) {
       render()
       if (desktop) void enrichItem(state.inspected, updateItemIntelligence)
       return
-    case 'baseline-item':
-      if (!state.inspected) throw new Error('Inspect an item first.')
-      view.baselineDraft = state.inspected
-      return inspect(true)
+    case 'baseline-item': {
+      const item = safeItem(state.inspected)
+      if (!item || !isComparableGear(item)) return
+      view.baselineDraft = item.raw
+      view.gearEditor = ''
+      view.baselineSlot = baselineSlots.find(slot => !matchingBaseline(state.gear, item, slot)) ?? preferredBaseline(state, item)?.slot
+      view.baselineError = ''
+      render()
+      document.getElementById('baseline-slot')?.focus()
+      return
+    }
     case 'clear-baseline': {
-      const selected = editedBaseline()
-      if (!selected || !await confirmAction('Remove gear baseline?', selected.name + ' and its saved thresholds will be removed.', 'Remove baseline')) return
+      const selected = editedBaseline(safeItem(state.inspected))
+      if (!selected || !await confirmAction('Remove gear baseline?', baselineLabel(selected) + ' and its saved thresholds will be removed.', 'Remove baseline')) return
       state.gear = state.gear.filter(entry => entry !== selected)
-      view.gearClass = ''
+      const key = itemClassKey(selected)
+      if (state.comparisonSlots[key] === selected.slot) delete state.comparisonSlots[key]
+      view.gearEditor = undefined
       view.baselineDraft = undefined
+      view.baselineSlot = undefined
       persist()
       return render()
     }
@@ -391,6 +407,7 @@ async function dispatch(id: string) {
       if (desktop) return native.preview(text)
       overlayText = text
       overlayTab = 'item'
+      overlayComparisonSlot = undefined
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
       dialog.innerHTML = overlayBody(text, overlayTab, view.zone, state)
       return dialog.showModal()
@@ -400,11 +417,16 @@ async function dispatch(id: string) {
         overlayTab = target
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
         if (dialog?.open) {
-          dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone, state)
+          dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone, state, undefined, overlayComparisonSlot)
           dialog.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + target + '"]')?.focus()
         }
       }
       return
+    case 'overlay-baseline': {
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) overlayComparisonSlot = switchOverlayBaseline(dialog, overlayText, state, target) ?? overlayComparisonSlot
+      return
+    }
     case 'overlay-page':
       if (target === 'guides' || target === 'builds') return nav(target)
       return
@@ -412,7 +434,7 @@ async function dispatch(id: string) {
       return document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
     case 'overlay-workbench':
       if (!overlayText) return
-      return selectItem(parseItem(overlayText))
+      return selectItem(parseItem(overlayText), overlayComparisonSlot)
     case 'group':
       view.guideGroup = target
       return render()
@@ -579,9 +601,9 @@ root.addEventListener('paste', event => {
 })
 
 root.addEventListener('toggle', event => {
-  if (event.target instanceof HTMLDetailsElement && event.target.id === 'recent-items' && event.target.isConnected) {
-    view.recentOpen = event.target.open
-  }
+  if (!(event.target instanceof HTMLDetailsElement) || !event.target.isConnected) return
+  if (event.target.id === 'recent-items') view.recentOpen = event.target.open
+  if (event.target.id === 'comparison-thresholds') view.thresholdsOpen = event.target.open
 }, true)
 
 root.addEventListener('input', event => {
@@ -590,7 +612,12 @@ root.addEventListener('input', event => {
     case 'item-input': view.itemDraft = input.value; break
     case 'pob-name': intel.importName = input.value; break
     case 'pob-text': intel.importText = input.value; break
-    case 'baseline-input': view.baselineDraft = input.value; break
+    case 'baseline-input': {
+      view.baselineDraft = input.value
+      const slot = Number(document.querySelector<HTMLSelectElement>('#baseline-slot')?.value)
+      if (isBaselineSlot(slot)) view.baselineSlot = slot
+      break
+    }
     case 'risk-input': view.riskDraft = input.value; view.riskChecked = false; break
     case 'guide-search':
       view.guideQuery = input.value
@@ -624,10 +651,24 @@ root.addEventListener('change', event => {
     if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
     if (input.id === 'keep-recent-items') { state.keepRecentItems = event.target.checked; persist() }
   }
-  if (input.id === 'gear-class') {
-    view.gearClass = input.value
+  if (input.id === 'gear-editor') {
+    view.gearEditor = input.value === 'match' ? undefined : input.value
     view.baselineError = ''
     view.baselineDraft = undefined
+    view.baselineSlot = undefined
+    render()
+  }
+  if (input.id === 'baseline-slot') {
+    const slot = Number(input.value)
+    if (isBaselineSlot(slot)) view.baselineSlot = slot
+  }
+  if (input.id === 'comparison-baseline') {
+    const item = safeItem(state.inspected)
+    const slot = Number(input.value)
+    const baseline = item && isBaselineSlot(slot) && matchingBaseline(state.gear, item, slot)
+    if (!baseline) return
+    state.comparisonSlots[itemClassKey(baseline)] = baseline.slot
+    persist()
     render()
   }
   if (input.id === 'campaign-select' && state.campaigns.some(entry => entry.id === input.value)) {
@@ -762,7 +803,7 @@ root.addEventListener('submit', event => {
       const minimum = String(data.get(key + '-minimum') ?? '')
       if (current) next[key] = { current: Number(current), minimum: minimum ? Number(minimum) : key.endsWith('Resistance') ? 75 : 0 }
     }
-    const baseline = matchingBaseline(state.gear, safeItem(state.inspected))
+    const baseline = preferredBaseline(state, safeItem(state.inspected))
     if (!baseline) return
     baseline.thresholds = next
     persist()
@@ -820,7 +861,7 @@ window.addEventListener('keydown', event => {
   if (event.target instanceof HTMLElement && event.ctrlKey && event.key === 'Enter' &&
     (event.target.id === 'item-input' || event.target.id === 'baseline-input')) {
     event.preventDefault()
-    if (!event.repeat) inspect(event.target.id === 'baseline-input')
+    if (!event.repeat) void inspect(event.target.id === 'baseline-input')
     return
   }
   const search = root.querySelector<HTMLDialogElement>('#search-dialog[open]')
@@ -861,9 +902,9 @@ render()
 if (desktop) {
   void Promise.all([
     listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel)),
-    listenNative<string>('workbench-item', text => {
+    listenNative<WorkbenchSelection>('workbench-item', ({ text, slot }) => {
       const item = safeItem(text)
-      if (item) selectItem(item)
+      if (item) selectItem(item, isBaselineSlot(slot) ? slot : undefined)
     }),
     listenNative<string>('inspection-error', message => notify(message)),
     listenNative<GameBatch>('game-events', batch => {

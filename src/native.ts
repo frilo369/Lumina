@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { MarketHistory } from './market'
+import type { BaselineSlot } from './gear'
 import type { CatalogEntry, CatalogInspection, CatalogResult, EconomyLeague, EconomySnapshot, PobImport, PobReport, PobScenario } from './intelligence'
 
 export const desktop = isTauri()
@@ -18,6 +19,7 @@ export async function chooseFile(kind: 'log' | 'build') {
 
 export type GameBatch = { id: number; reset: boolean; events: GameEvent[] }
 export type Inspection = { id: number; text: string | null; zone: string | null }
+export type WorkbenchSelection = { text: string; slot: number | null }
 
 export const native = {
   setCaptureShortcut: (value: string) => invoke<void>('set_capture_shortcut', { value }),
@@ -28,7 +30,7 @@ export const native = {
   showInspection: (id: number) => invoke<void>('show_inspection', { id }),
   dismiss: () => invoke<void>('dismiss_overlay'),
   openPanel: (panel: 'guides' | 'builds') => invoke<void>('open_panel', { panel }),
-  workbench: (text: string) => invoke<void>('send_to_workbench', { text }),
+  workbench: (text: string, slot?: BaselineSlot) => invoke<void>('send_to_workbench', { text, slot }),
   quit: () => invoke<void>('quit_lumina'),
   cachedMarket: () => invoke<MarketHistory | null>('cached_exchange'),
   market: () => invoke<MarketHistory>('exchange_history'),

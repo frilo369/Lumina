@@ -1,6 +1,6 @@
-import { comparisonProblem, itemDifference, type Item } from './items'
-import type { AppState } from './state'
-import { matchingBaseline, sameItemText } from './gear'
+import { comparisonProblem, isComparableGear, itemDifference, type Item } from './items'
+import { preferredBaseline, type AppState } from './state'
+import { baselineLabel, matchingBaselines, sameItemText, type BaselineSlot } from './gear'
 import { checkUpgrade } from './upgrade'
 import { e, empty, eyebrow, safeItem } from './ui'
 import { findMapRisks, isMapItem } from './map-risk'
@@ -23,21 +23,33 @@ export function mapRiskDetails(lines: string[]) {
     '<p class="callout">No supported risk patterns matched. Review the full modifiers before opening the map.</p>'
 }
 
-export function itemInspection(text: string | null, saved: AppState) {
+export function itemInspection(text: string | null, saved: AppState, slot?: BaselineSlot) {
   const item = text ? safeItem(text) : undefined
   if (!item) return { valid: false, body: empty('crosshair', 'Copy an item first', 'Hover an item and press Ctrl+C in PoE2. Use the Lumina shortcut again.') }
   const risks = isMapItem(item) ? findMapRisks(item.modifiers) : undefined
   const warning = risks?.length ? '<div class="overlay-comparison map-risk-warning"><b>Map risks</b>' +
     risks.map(risk => '<small>' + e(risk.text) + '</small>').join('') + '</div>' : ''
-  return { valid: true, body: warning + itemCard(item, true) + overlayComparison(item, saved) }
+  return { valid: true, body: warning + itemCard(item, true) + '<div id="overlay-baseline">' + overlayComparison(item, saved, slot) + '</div>' }
 }
 
-function overlayComparison(item: Item, saved: AppState) {
-  const match = matchingBaseline(saved.gear, item)
+export function overlayComparison(item: Item, saved: AppState, slot?: BaselineSlot) {
+  if (!isComparableGear(item)) return ''
+  const choices = matchingBaselines(saved.gear, item)
+  const match = choices.find(entry => entry.slot === slot) ?? preferredBaseline(saved, item)
   const baseline = match && safeItem(match.text)
-  if (!baseline || comparisonProblem(item, baseline) || sameItemText(baseline.raw, item.raw)) return ''
-  const gaps = checkUpgrade(item, baseline, match?.thresholds ?? {}).filter(row => row.gap === undefined || row.gap > 0 || (row.equipGap ?? 0) > 0)
+  if (!match || !baseline) return ''
+  const controls = choices.length > 1 ? '<div class="chips overlay-slots" role="group" aria-label="Compare with saved gear">' + choices.map(entry =>
+    '<button type="button" class="chip' + (entry === match ? ' active' : '') + '" data-action="overlay-baseline:' + entry.slot +
+    '" aria-pressed="' + (entry === match) + '" aria-label="Compare with ' + e(baselineLabel(entry)) + '">Slot ' + entry.slot + '</button>').join('') + '</div>' : ''
+  const heading = '<div class="overlay-comparison"><b>' + e(baselineLabel(match)) + '</b>'
+  const problem = comparisonProblem(item, baseline)
+  if (problem || sameItemText(baseline.raw, item.raw)) {
+    return controls ? controls + heading + '<small>' + e(problem ?? 'Same copied item') + '</small></div>' : ''
+  }
+  const gaps = checkUpgrade(item, baseline, match.thresholds).filter(row => row.gap === undefined || row.gap > 0 || (row.equipGap ?? 0) > 0)
   const differences = itemDifference(item, baseline).filter(row => row.delta !== 0).slice(0, 3)
   const lines = gaps.length ? gaps.slice(0, 3).map(row => row.key + (row.equipGap ? ' · equip short ' + row.equipGap : row.gap === undefined ? ' · uncertain' : ' · short ' + row.gap + row.unit)) : differences.map(row => row.key + ' · ' + (row.delta > 0 ? '+' : '') + Number(row.delta.toFixed(2)) + row.unit)
-  return lines.length ? '<div class="overlay-comparison"><b>' + (gaps.length ? 'Review build thresholds' : 'Compared with ' + e(baseline.name)) + '</b>' + lines.map(line => '<small>' + e(line) + '</small>').join('') + '</div>' : ''
+  if (!lines.length) return controls ? controls + heading + '<small>No differences in comparable stats</small></div>' : ''
+  return controls + heading + (gaps.length ? '<small>Review build thresholds</small>' : '') +
+    lines.map(line => '<small>' + e(line) + '</small>').join('') + '</div>'
 }

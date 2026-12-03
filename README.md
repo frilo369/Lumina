@@ -6,7 +6,7 @@ An independent Windows companion for Path of Exile 2.
 
 Run Lumina, then select **Preview overlay** on the Overview page. In Path of Exile 2, use windowed or borderless mode. Hover a drop, press **Ctrl+C** in the game, then press **Ctrl+Shift+D** to inspect it. Use the overlay tabs to view pinned guides, area hints and unfinished build checkpoints. Press the Lumina shortcut again to close the panel. Use Settings to rebind or disable it. Exclusive fullscreen may cover Lumina. Use borderless or windowed mode if the panel does not appear.
 
-- **Item Workbench** compares visible gear stats against one saved baseline per item class, checks custom resistance and attribute thresholds, and prepares criteria for the official trade site.
+- **Item Workbench** compares visible gear stats against up to four saved baselines per item class, checks custom resistance and attribute thresholds, and prepares criteria for the official trade site.
 - **Field Guide** contains selected Act 1–4 and endgame cards. Pin references, keep a separate checklist for each character, and check copied Waystone and tablet modifiers for common risks.
 - **Build Planner** imports GGG’s .build file format and supports manual checkpoints. Import uses the information present in the guide, and checkpoint completion is manual.
 - **Currency Exchange** uses public GGG historical digests for selected orb pairs. Rates describe completed-hour aggregate activity for the selected league. Previously fetched snapshots are available offline and carry their original timestamps.
@@ -23,6 +23,8 @@ Lumina is not affiliated with or endorsed by Grinding Gear Games.
 Use **Ctrl+K** to search the bundled game catalog. Copy an item with advanced details for the most reliable affix identification. Settings displays the bundled patch and can check the live patch.
 
 In **Item Workbench**, paste a complete copy into the empty field or select all and paste to replace the current copy and inspect it. **Ctrl+Enter** inspects edited text. Open **Recent inspections** or search with **Ctrl+K** to revisit saved copies. Settings controls automatic inspection on paste and recent item storage. Waystone and tablet checks use the modifiers in the copy you supplied.
+
+Save each equipped ring or weapon you want to compare to a separate slot in **Equipped gear**. **Stat changes** remembers your chosen slot for that item class and the inspector starts with that choice. You can switch slots in the inspector, then select **Open Workbench** to take that comparison to the dashboard. Existing baselines and their thresholds move to slot 1.
 
 Import a PoB2 share code or local XML file in **Build Planner**. A selected character can be compared with copied equipment in **Item Workbench**. Calculations use the bundled PoB2 engine and work offline.
 
