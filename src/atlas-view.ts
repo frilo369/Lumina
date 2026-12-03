@@ -22,7 +22,7 @@ export function atlasPage() {
   const count = (route: typeof selected) => route.steps.filter((_, index) => character.atlas?.includes(route.id + '-' + index)).length
   const total = atlasRoutes.reduce((sum, route) => sum + route.steps.length, 0)
   const completed = atlasRoutes.reduce((sum, route) => sum + count(route), 0)
-  return '<section class="tool-banner atlas-banner"><div><h1>Atlas Desk</h1><p>Plan your next map and track the endgame encounters you’ve unlocked.</p></div>' +
+  return '<section class="tool-banner atlas-banner"><div><h1>Atlas Desk</h1><p>Early Access 0.5.5 routes. Check your in-game quest for the next objective.</p></div>' +
     '<div class="atlas-progress"><strong>' + completed + ' / ' + total + '</strong><span>Milestones completed</span>' +
     '<progress value="' + completed + '" max="' + total + '" aria-label="Atlas milestones completed"></progress></div></section>' +
     '<div class="tool-columns mt"><section class="panel">' + panelTitle('compass', 'Endgame routes') +

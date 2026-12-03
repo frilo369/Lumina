@@ -11,7 +11,8 @@ use windows_sys::Win32::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::WindowsAndMessaging::{
-        GetClientRect, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+        GetClientRect, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, SetWindowPos,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     },
 };
 
@@ -201,7 +202,7 @@ fn client_bounds(owner: isize) -> Option<Bounds> {
     })
 }
 
-fn place(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String> {
+fn show_panel(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String> {
     let cursor = window
         .cursor_position()
         .map_err(|error| error.to_string())?;
@@ -251,10 +252,24 @@ fn place(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String> {
         (config.height * scale).round() as i32,
     );
     let (position, size) = placement(area, anchor, dimensions, (16.0 * scale).round() as i32);
-    window
-        .set_position(position)
-        .map_err(|error| error.to_string())?;
-    window.set_size(size).map_err(|error| error.to_string())
+    // Showing the WebView or its host with SW_SHOW can briefly take keyboard focus.
+    // Keep the child visible inside its host and present only the host without activation.
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let shown = unsafe {
+        SetWindowPos(
+            hwnd.0,
+            std::ptr::null_mut(),
+            position.x,
+            position.y,
+            size.width as i32,
+            size.height as i32,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+        )
+    };
+    if shown == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
 }
 
 fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Result<(), String> {
@@ -387,8 +402,19 @@ pub fn dismiss(app: &AppHandle) {
     crate::focus::stop();
     if was_open {
         if let Some(window) = app.get_webview_window(LABEL) {
-            let _ = window.as_ref().hide();
-            let _ = window.hide();
+            if let Ok(hwnd) = window.hwnd() {
+                unsafe {
+                    SetWindowPos(
+                        hwnd.0,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                    )
+                };
+            }
             let _ = app.emit_to(LABEL, "inspection-changed", ());
         }
     }
@@ -471,13 +497,7 @@ pub fn show_inspection(window: WebviewWindow, id: u64) -> Result<(), String> {
         dismiss(window.app_handle());
         return Ok(());
     }
-    if let Err(error) = place(&window, owner).and_then(|_| {
-        window
-            .as_ref()
-            .show()
-            .and_then(|_| window.show())
-            .map_err(|error| error.to_string())
-    }) {
+    if let Err(error) = show_panel(&window, owner) {
         dismiss(window.app_handle());
         return Err(error);
     }

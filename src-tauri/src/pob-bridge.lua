@@ -364,8 +364,12 @@ function lumina_calculate(xml, item, slot, scenario, save, creation)
     end
     if launch.promptMsg or not build.calcsTab or not build.spec then error(launch.promptMsg or "PoB2 could not load this build") end
     if build.buildFlag or not build.calcsTab.mainOutput then build.calcsTab:BuildOutput() end
-    if save and scenario then simulate(json.decode(scenario)) end
+    local change = scenario and json.decode(scenario)
+    if save and change then simulate(change) end
     local result = report_build(save or not (item or scenario))
+    if not save and change and change.kind == "gear" then
+        item, slot = change.item, change.slot
+    end
     if item then
         local upgrade = candidate_item(item, slot)
         local calculator = build.calcsTab.miscCalculator[1]
@@ -384,8 +388,9 @@ function lumina_calculate(xml, item, slot, scenario, save, creation)
             end
         end
         result.pre_equip_shortfalls = shortfalls
+    elseif change and not save then
+        result.replacement = simulate(change)
     end
-    if scenario and not save then result.replacement = simulate(json.decode(scenario)) end
     if save then result.xml = assert(build:SaveDB("Lumina export")) end
     return json.encode(result)
 end

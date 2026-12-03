@@ -87,6 +87,14 @@ fn native_engine_equipment_and_gem_scenario_match_independent_reloads() {
     let gate = calculate(json!({"xml": XML, "item": self_funding, "slot": "Boots"}));
     assert_eq!(gate["pre_equip_shortfalls"]["Int"], 2);
     assert!(gate["replacement"]["Int"].as_f64().unwrap() > 17.0);
+    let scenario = json!({"kind": "gear", "slot": "Boots", "item": self_funding});
+    let preview = calculate(json!({"xml": XML, "scenario": scenario}));
+    assert_eq!(
+        preview["pre_equip_shortfalls"],
+        gate["pre_equip_shortfalls"]
+    );
+    assert_eq!(preview["comparison_base"], gate["comparison_base"]);
+    assert_eq!(preview["replacement"], gate["replacement"]);
 }
 
 #[test]

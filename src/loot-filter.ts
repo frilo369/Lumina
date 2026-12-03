@@ -115,9 +115,9 @@ const overridesEnd = '# End of Lumina overrides. Your original filter follows.'
 // Re-importing an earlier Lumina export keeps only the player's original rules, so overrides never stack.
 export function originalFilter(text: string) {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
-  if (!source.startsWith(header)) return source
-  const end = source.indexOf(overridesEnd)
-  return end === -1 ? source : source.slice(end + overridesEnd.length).replace(/^(?:\r?\n)+/, '')
+  if (source.split(/\r?\n/, 1)[0] !== header) return source
+  const marker = /^# End of Lumina overrides\. Your original filter follows\.\r?\n(?:\r?\n)?/m.exec(source)
+  return marker ? source.slice(marker.index + marker[0].length) : source
 }
 
 export function filterSource(config: FilterConfig, existing = '') {
