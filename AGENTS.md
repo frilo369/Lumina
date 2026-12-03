@@ -28,3 +28,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.8 keys manual gear baselines and threshold settings by item class and slot. Read older baselines into slot 1. Keep saved comparison choices by class and treat inspector slot changes as temporary until the player opens Workbench.
 
 0.1.9 adds explicit Workbench price checks and PoE2DB plus poe.ninja browser references. Preserve provider `detailsId` separately from the quote ID. Keep inspector price checks local and match uncut gems by their copied level. Verify external site paths before adding shortcuts.
+
+0.1.10 uses a registered GGG public OAuth client for session-only account data. Keep tokens in Rust memory. Use the documented PoE2 routes and keep filter permissions optional. See `docs/intelligence.md` for approved client configuration.

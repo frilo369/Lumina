@@ -11,6 +11,7 @@ Run Lumina, then select **Preview overlay** on the Overview page. In Path of Exi
 - **Build Planner** imports GGG’s .build file format and supports manual checkpoints. Import uses the information present in the guide, and checkpoint completion is manual.
 - **Currency Exchange** uses public GGG historical digests for selected orb pairs. Rates describe completed-hour aggregate activity for the selected league. Previously fetched snapshots are available offline and carry their original timestamps.
 - **Session Journal** records notes, map attempts and deaths, keeps recent sessions and exports CSV. To include supported zone, level and death events, select your PoE2 logs/Client.txt in Settings. The watcher starts at the end of the file. Quit Lumina from Settings or the Windows tray to stop watching the log.
+- **PoE2 Account** shows official account snapshots once a registered GGG public OAuth client is configured. It displays characters, gear, skills, passives, leagues, and opted-in online item filters. See the [account setup guide](docs/intelligence.md#ggg-account).
 
 On upgrade from 0.1.1, Lumina imports your saved baseline and its thresholds. Previous reward checkmarks appear under My first character. Campaign checklists are manually selected.
 

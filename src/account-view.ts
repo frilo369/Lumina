@@ -1,0 +1,83 @@
+import { account } from './account'
+import { desktop } from './native'
+import { action, e, panelTitle, referenceAction, title } from './ui'
+
+const docs = 'https://www.pathofexile.com/developer/docs/authorization'
+const manage = 'https://www.pathofexile.com/my-account/applications'
+
+function checked(at: number) {
+  return '<p class="fine">Checked ' + e(new Date(at).toLocaleString()) + ' · GGG account snapshot</p>'
+}
+
+function itemList(items: NonNullable<NonNullable<typeof account.data.character>['data']['character']['equipment']>, nested = false): string {
+  return '<ul class="intelligence-list">' + items.slice(0, 80).map(item => {
+    const name = item.name || item.typeLine || item.baseType || 'Unnamed item'
+    const detail = [item.inventoryId, item.name && item.baseType !== name ? item.baseType : '', item.ilvl ? 'Item level ' + item.ilvl : '', item.corrupted ? 'Corrupted' : ''].filter(Boolean).join(' · ')
+    const properties = [...(item.properties ?? []), ...(item.requirements ?? []), ...(item.grantedSkills ?? [])].slice(0, 60).flatMap(row => {
+      if (row.displayMode === 4) return []
+      const values = row.values?.map(value => value[0]) ?? []
+      if (row.displayMode === 3) return [row.name.replace(/\{(\d+)\}/g, (_, index) => values[Number(index)] ?? '')]
+      const parts = row.displayMode === 1 ? [...values, row.name] : [row.name, ...values]
+      return [parts.filter(Boolean).join(' · ')]
+    })
+    const mods = [...(item.implicitMods ?? []), ...(item.explicitMods ?? []), ...(item.runeMods ?? []), ...(item.enchantMods ?? []), ...(item.bondedMods ?? [])]
+      .slice(0, 55).map(mod => typeof mod === 'string' ? mod : mod?.description)
+    const lines = [...properties, ...mods].filter(Boolean)
+    const sockets = !nested && item.socketedItems?.length ? itemList(item.socketedItems, true) : ''
+    const heading = '<b>' + e(name) + '</b>' + (detail ? '<small>' + e(detail) + '</small>' : '')
+    return '<li>' + (lines.length || sockets ? '<details><summary>' + heading + '</summary>' +
+      '<ul class="mod-list">' + lines.map(line => '<li>' + e(line) + '</li>').join('') + '</ul>' + sockets + '</details>' : heading) + '</li>'
+  }).join('') + '</ul>'
+}
+
+export function accountPanel() {
+  const { status, data, busy } = account
+  const connected = Boolean(status?.scopes.length)
+  const profile = data.profile?.data
+  const detail = data.character?.data.character
+  const wait = busy ? ' disabled' : ''
+  const header = '<section class="panel">' + panelTitle('shield', 'Account connection') +
+    (connected ? '<p>' + e(profile?.name ?? 'Connected to Grinding Gear Games') + '</p>' :
+      '<p class="muted">' + (!desktop ? 'Open Lumina for Windows to connect.' : status?.configured ?
+        'Sign in on the official Path of Exile website to see your account’s PoE2 characters and leagues.' : status ?
+        'This build needs a registered GGG public OAuth client before it can connect.' : 'Checking account setup…') + '</p>') +
+    '<p class="fine">Lumina keeps this account data in memory until you disconnect or quit.</p>' +
+    (!connected && status?.configured ? '<label class="check-setting"><input type="checkbox" id="account-include-filters"' + (account.includeFilters ? ' checked' : '') + wait +
+      '><span><b>Include online item filters</b><small>GGG grants a filter management permission. Lumina uses it to read your PoE2 filters.</small></span></label>' : '') +
+    '<div class="actions controls">' + (connected ? action('Refresh account', 'account:refresh', 'refresh', true) + action('Disconnect', 'account:disconnect', 'close') :
+      (busy || status?.pending ? action('Cancel sign-in', 'account:disconnect', 'close') : status?.configured ? action('Connect GGG account', 'account:connect', 'shield', true) : '')) +
+    referenceAction(connected ? 'Manage GGG access' : 'GGG authorization docs', connected ? manage : docs) + '</div>' +
+    (busy ? '<p class="fine" role="status">' + e(busy) + '</p>' : '') +
+    (account.error ? '<p class="error" role="alert">' + e(account.error) + '</p>' : '') + '</section>'
+  if (!connected) return header
+  const characters = data.characters?.data.characters ?? []
+  const characterPanel = status?.scopes.includes('account:characters') ? '<section class="panel mt">' + panelTitle('sword', 'PoE2 characters') +
+    (characters.length ? '<label class="field" for="account-character">Character</label><select id="account-character"' + wait + '>' +
+      characters.map(row => '<option value="' + e(row.name) + '"' + (row.deleted ? ' disabled' : '') + (row.name === account.character ? ' selected' : '') + '>' +
+        e([row.name, row.class, 'Level ' + row.level, row.league, row.current ? 'Current in GGG' : '', row.expired ? 'Expired' : '', row.deleted ? 'Deleted' : ''].filter(Boolean).join(' · ')) + '</option>').join('') + '</select>' :
+      '<p class="muted">' + (data.characters ? 'GGG returned no PoE2 characters.' : 'Refresh account to load your characters.') + '</p>') +
+    (detail && data.character ? '<div class="mt"><h3>' + e(detail.name) + '</h3><p class="muted">' + e([detail.class, 'Level ' + detail.level, detail.league, detail.metadata?.version ? 'Patch ' + detail.metadata.version : ''].filter(Boolean).join(' · ')) + '</p>' +
+      checked(data.character.checked_at) + '<div class="actions controls">' + action('Open campaign checklist', 'account-checklist', 'journal') + '</div>' +
+      '<div class="two-cols equal mt"><div><h3>Equipped gear</h3>' + (detail.equipment?.length ? itemList(detail.equipment) : '<p class="fine">No equipment returned.</p>') +
+      (detail.jewels?.length ? '<h3 class="mt">Jewels</h3>' + itemList(detail.jewels) : '') + '</div><div><h3>Skills and supports</h3>' +
+      (detail.skills?.length ? itemList(detail.skills) : '<p class="fine">No skills returned.</p>') + '</div></div>' +
+      (detail.passives ? '<details class="mt"><summary>Allocated passives and quest bonuses</summary><p class="muted">' + e(detail.passives.hashes?.length ?? 0) + ' allocated passives</p>' +
+        (detail.passives.quest_stats?.length ? '<ul class="mod-list">' + detail.passives.quest_stats.slice(0, 120).map(stat => '<li>' + e(stat) + '</li>').join('') + '</ul>' : '') +
+        (Object.entries(detail.passives.specialisations ?? {}).map(([set, nodes]) => '<p class="fine">' + e(set + ' · ' + nodes.length + ' specialised nodes') + '</p>').join('')) + '</details>' : '') + '</div>' : '') + '</section>' : ''
+  const leagues = data.leagues?.data.leagues
+  const filters = data.filters?.data.filters
+  const filter = data.filter?.data.filter
+  return header + characterPanel + '<div class="two-cols equal mt">' +
+    (status?.scopes.includes('account:leagues') ? '<section class="panel">' + panelTitle('map', 'Available leagues', action(leagues ? 'Refresh leagues' : 'Load leagues', 'account:leagues')) +
+      (data.leagues ? checked(data.leagues.checked_at) : '') + (leagues ? (leagues.length ? '<ul class="intelligence-list">' + leagues.map(row => '<li><b>' + e(row.name ?? row.id) + '</b><small>' +
+        e(row.rules?.map(rule => rule.name).join(' · ') || row.description || '') + '</small></li>').join('') + '</ul>' : '<p class="muted">GGG returned no leagues.</p>') : '') + '</section>' : '') +
+    (status?.scopes.includes('account:item_filter') ? '<section class="panel">' + panelTitle('journal', 'Online PoE2 filters', action(filters ? 'Refresh filters' : 'Load filters', 'account:filters')) +
+      (data.filters ? checked(data.filters.checked_at) : '') + (filters?.length ? '<label class="field" for="account-filter">Inspect a filter</label><select id="account-filter"' + wait + '><option value="">Choose filter</option>' +
+        filters.map(row => '<option value="' + e(row.id) + '"' + (row.id === account.filter ? ' selected' : '') + '>' + e(row.filter_name) + '</option>').join('') + '</select>' : filters ? '<p class="muted">No online PoE2 filters on this account.</p>' : '') +
+      (filter && account.filter ? '<h3 class="mt">' + e(filter.filter_name) + '</h3><p class="muted">' + e([filter.version, filter.public ? 'Public' : 'Private', filter.validation ? filter.validation.valid ? 'Valid for ' + (filter.validation.version || 'reported patch') : 'GGG reports validation issues' : '', filter.description].filter(Boolean).join(' · ')) + '</p>' +
+       (filter.filter ? '<details class="mt"><summary>Filter text</summary><textarea readonly aria-label="Filter text" rows="8">' + e(filter.filter) + '</textarea></details>' : '') : '') + '</section>' : '') + '</div>'
+}
+
+export function accountPage() {
+  return title('PoE2 Account', 'View the characters, gear and leagues your account shares with Lumina.') + '<div id="account-panel">' + accountPanel() + '</div>'
+}

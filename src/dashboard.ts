@@ -14,6 +14,7 @@ export const pages = [
   { id: 'builds', label: 'Build Planner', icon: 'build' },
   { id: 'exchange', label: 'Exchange', icon: 'market' },
   { id: 'journal', label: 'Session Journal', icon: 'journal' },
+  { id: 'account', label: 'PoE2 Account', icon: 'shield' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ] as const
 export type Page = typeof pages[number]['id']
@@ -26,7 +27,7 @@ export function frame(page: Page, content: string) {
     icon(link.icon, 20) + '<span>' + link.label + '</span></button>'
   return '<div class="shell"><aside class="sidebar"><a class="brand" href="#home" data-nav="home" aria-label="Lumina overview">' + logo +
     '<span>Lumina<small>Path of Exile 2</small></span></a><nav class="side-nav" aria-label="Workspace">' + pages.slice(0, -1).map(navButton).join('') +
-    '</nav><div class="side-bottom">' + navButton(pages[6]) + '</div></aside>' +
+    '</nav><div class="side-bottom">' + navButton(pages[pages.length - 1]) + '</div></aside>' +
     '<section class="surface"><header class="topbar"><div class="breadcrumb"><span>Lumina</span>' + icon('chevron', 13) + '<strong>' + e(pages.find(link => link.id === page)?.label) +
     '</strong></div><button class="quick-search" data-action="search" aria-label="Search references" aria-keyshortcuts="Control+K">' + icon('search', 17) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
     content + '</main></section><footer class="shell-footer"><div class="shell-status"><span class="status-dot' + (view.logWatching ? ' online' : '') +

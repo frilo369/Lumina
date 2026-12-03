@@ -1,0 +1,483 @@
+use crate::{account_oauth as oauth, exchange};
+use reqwest::{Client, Response, StatusCode, Url};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::VecDeque,
+    net::{Ipv4Addr, TcpListener},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tauri::{
+    async_runtime::{spawn_blocking, Mutex},
+    Manager, WebviewWindow,
+};
+use tauri_plugin_opener::OpenerExt;
+
+const PROFILE: &str = "account:profile";
+const CHARACTERS: &str = "account:characters";
+const LEAGUES: &str = "account:leagues";
+const FILTERS: &str = "account:item_filter";
+const API: &str = "https://api.pathofexile.com/";
+const TOKEN: &str = "https://www.pathofexile.com/oauth/token";
+const SNAPSHOT_TTL: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub struct AccountState {
+    generation: Arc<AtomicU64>,
+    connection: Mutex<Connection>,
+}
+
+#[derive(Default)]
+struct Connection {
+    pending: bool,
+    session: Option<Session>,
+    blocked: Option<Instant>,
+}
+
+struct Session {
+    client: Client,
+    token: String,
+    scopes: Vec<String>,
+    expires: Instant,
+    snapshots: VecDeque<(Url, Instant, Snapshot)>,
+}
+
+#[derive(Deserialize)]
+struct Token {
+    access_token: String,
+    token_type: String,
+    expires_in: u64,
+    scope: String,
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    configured: bool,
+    pending: bool,
+    scopes: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Snapshot {
+    checked_at: u64,
+    data: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Section {
+    Profile,
+    Characters,
+    Character,
+    Leagues,
+    Filters,
+    Filter,
+}
+
+impl Section {
+    fn endpoint(&self, name: Option<&str>) -> Result<(&'static str, Url), String> {
+        let (scope, path) = match self {
+            Self::Profile => (PROFILE, "profile"),
+            Self::Characters | Self::Character => (CHARACTERS, "character/poe2"),
+            Self::Leagues => (LEAGUES, "account/leagues/poe2"),
+            Self::Filters | Self::Filter => (FILTERS, "item-filter"),
+        };
+        let mut url = Url::parse(API)
+            .expect("constant URL")
+            .join(path)
+            .expect("constant path");
+        if matches!(self, Self::Character | Self::Filter) {
+            let name = name
+                .filter(|name| {
+                    !name.is_empty()
+                        && name.len() <= 128
+                        && !name.chars().any(char::is_control)
+                        && !name.contains(['/', '\\'])
+                        && !matches!(*name, "." | "..")
+                })
+                .ok_or("Choose a valid account entry.")?;
+            url.path_segments_mut().expect("fixed HTTPS URL").push(name);
+        }
+        Ok((scope, url))
+    }
+}
+
+fn guard(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Open Account in the dashboard.".into())
+    }
+}
+
+fn config() -> Option<(String, u16)> {
+    let client = std::env::var("LUMINA_GGG_CLIENT_ID")
+        .ok()
+        .or_else(|| option_env!("LUMINA_GGG_CLIENT_ID").map(str::to_owned))?;
+    if client.is_empty()
+        || client.len() > 100
+        || !client
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    let port = std::env::var("LUMINA_GGG_CALLBACK_PORT")
+        .ok()
+        .or_else(|| option_env!("LUMINA_GGG_CALLBACK_PORT").map(str::to_owned));
+    let port = match port {
+        Some(port) => port.parse::<u16>().ok().filter(|&port| port >= 1024)?,
+        None => 17691,
+    };
+    Some((client, port))
+}
+
+fn connection_status(state: &mut Connection) -> Status {
+    if state
+        .session
+        .as_ref()
+        .is_some_and(|session| session.expires <= Instant::now())
+    {
+        state.session = None;
+    }
+    Status {
+        configured: config().is_some(),
+        pending: state.pending,
+        scopes: state
+            .session
+            .as_ref()
+            .map(|session| session.scopes.clone())
+            .unwrap_or_default(),
+    }
+}
+
+fn apply_limits(state: &mut Connection, response: &Response) {
+    let headers = response.headers();
+    let wait = [
+        exchange::retry_after(headers, SystemTime::now()),
+        exchange::rate_delay(headers),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .or_else(|| {
+        (response.status() == StatusCode::TOO_MANY_REQUESTS).then_some(Duration::from_secs(60))
+    });
+    if let Some(wait) = wait {
+        if let Some(until) = Instant::now().checked_add(wait.max(Duration::from_secs(1))) {
+            state.blocked = Some(state.blocked.map_or(until, |old| old.max(until)));
+        }
+    }
+}
+
+fn check_limits(state: &Connection) -> Result<(), String> {
+    if let Some(wait) = state
+        .blocked
+        .and_then(|until| until.checked_duration_since(Instant::now()))
+    {
+        return Err(format!(
+            "GGG requested a pause. Try again in {} seconds.",
+            wait.as_secs().saturating_add(1)
+        ));
+    }
+    Ok(())
+}
+
+async fn read_json<T: DeserializeOwned>(mut response: Response, limit: usize) -> Result<T, String> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err("GGG’s account response is too large.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "GGG’s response was interrupted.")?
+    {
+        if bytes.len() + chunk.len() > limit {
+            return Err("GGG’s account response is too large.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "GGG returned an unreadable account response.".into())
+}
+
+#[tauri::command]
+pub async fn account_status(window: WebviewWindow) -> Result<Status, String> {
+    guard(&window)?;
+    let state = window.state::<AccountState>();
+    let mut connection = state.connection.lock().await;
+    Ok(connection_status(&mut connection))
+}
+
+#[tauri::command]
+pub async fn account_disconnect(window: WebviewWindow) -> Result<(), String> {
+    guard(&window)?;
+    let state = window.state::<AccountState>();
+    state.generation.fetch_add(1, Ordering::AcqRel);
+    let mut connection = state.connection.lock().await;
+    connection.pending = false;
+    connection.session = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Status, String> {
+    guard(&window)?;
+    let (id, port) = config().ok_or("Lumina needs a registered GGG public OAuth client.")?;
+    let state = window.state::<AccountState>();
+    let mut connection = state.connection.lock().await;
+    check_limits(&connection)?;
+    if connection.pending || !connection_status(&mut connection).scopes.is_empty() {
+        return Err("Disconnect the current account or finish signing in first.".into());
+    }
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|_| {
+        "The registered sign-in port is in use. Close the other application or try again."
+    })?;
+    let verifier = oauth::random_key()?;
+    let challenge_state = oauth::random_key()?;
+    let uri = oauth::redirect(port);
+    let mut scopes = vec![PROFILE, CHARACTERS, LEAGUES];
+    if filters {
+        scopes.push(FILTERS);
+    }
+    let requested = scopes.join(" ");
+    let url = oauth::authorize(&id, &uri, &requested, &challenge_state, &verifier);
+    let client = Client::builder()
+        .user_agent(format!(
+            "OAuth {id}/{} (contact: https://github.com/frilo369)",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|_| "Could not start the GGG connection.")?;
+    window
+        .opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|_| "Windows could not open the GGG sign-in page.")?;
+    let ticket = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    connection.pending = true;
+    drop(connection);
+    let generation = state.generation.clone();
+    let result: Result<Session, String> = async {
+        let code =
+            spawn_blocking(move || oauth::wait(listener, &challenge_state, &generation, ticket))
+                .await
+                .map_err(|_| "The sign-in listener stopped early.")??;
+        if state.generation.load(Ordering::Acquire) != ticket {
+            return Err("Sign-in cancelled.".into());
+        }
+        let response = client
+            .post(TOKEN)
+            .form(&[
+                ("client_id", id.as_str()),
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", uri.as_str()),
+                ("scope", requested.as_str()),
+                ("code_verifier", verifier.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|_| "Could not complete authorization with GGG.")?;
+        apply_limits(&mut *state.connection.lock().await, &response);
+        if !response.status().is_success() {
+            return Err(
+                "GGG could not authorize Lumina. Check the registered public client and try again."
+                    .into(),
+            );
+        }
+        let token = read_json::<Token>(response, 32 * 1024).await?;
+        let granted: Vec<String> = scopes
+            .into_iter()
+            .filter(|scope| token.scope.split_whitespace().any(|value| value == *scope))
+            .map(str::to_owned)
+            .collect();
+        if token.access_token.is_empty()
+            || token.expires_in == 0
+            || !token.token_type.eq_ignore_ascii_case("bearer")
+            || granted.is_empty()
+        {
+            return Err("GGG did not grant usable account access.".into());
+        }
+        Ok(Session {
+            client,
+            token: token.access_token,
+            scopes: granted,
+            expires: Instant::now() + Duration::from_secs(token.expires_in.min(36_000)),
+            snapshots: VecDeque::new(),
+        })
+    }
+    .await;
+    let mut connection = state.connection.lock().await;
+    if state.generation.load(Ordering::Acquire) != ticket {
+        return Err("Sign-in cancelled.".into());
+    }
+    connection.pending = false;
+    connection.session = Some(result?);
+    Ok(connection_status(&mut connection))
+}
+
+pub fn stop(app: &tauri::AppHandle) {
+    app.state::<AccountState>()
+        .generation
+        .fetch_add(1, Ordering::AcqRel);
+}
+
+fn account_payload(section: &Section, mut payload: Value) -> Result<Value, String> {
+    let key = match section {
+        Section::Profile => {
+            let profile = payload
+                .as_object_mut()
+                .filter(|profile| profile.get("name").is_some_and(Value::is_string))
+                .ok_or("GGG’s profile response is missing the account name.")?;
+            profile.retain(|key, _| matches!(key.as_str(), "name" | "locale"));
+            return Ok(payload);
+        }
+        Section::Characters => "characters",
+        Section::Character => "character",
+        Section::Leagues => "leagues",
+        Section::Filters => "filters",
+        Section::Filter => "filter",
+    };
+    let mut data = payload
+        .get_mut(key)
+        .map(Value::take)
+        .ok_or("GGG’s account response is missing the requested data.")?;
+    match section {
+        Section::Characters | Section::Leagues | Section::Filters => {
+            let rows = data
+                .as_array_mut()
+                .ok_or("GGG’s account list has an unexpected format.")?;
+            if matches!(section, Section::Filters) {
+                rows.retain(|row| row["realm"] == "poe2");
+            }
+            rows.truncate(500);
+        }
+        Section::Character if data.is_null() => {
+            return Err("GGG could not find that character.".into())
+        }
+        Section::Filter if data["realm"] != "poe2" => {
+            return Err("This filter belongs to a different Path of Exile realm.".into())
+        }
+        _ => {}
+    }
+    Ok(json!({ key: data }))
+}
+
+#[tauri::command]
+pub async fn account_read(
+    window: WebviewWindow,
+    section: Section,
+    name: Option<String>,
+    refresh: bool,
+) -> Result<Snapshot, String> {
+    guard(&window)?;
+    let (scope, url) = section.endpoint(name.as_deref())?;
+    let state = window.state::<AccountState>();
+    let ticket = state.generation.load(Ordering::Acquire);
+    let mut connection = state.connection.lock().await;
+    connection_status(&mut connection);
+    let session = connection
+        .session
+        .as_ref()
+        .ok_or("Connect your GGG account to load this information.")?;
+    if !session.scopes.iter().any(|granted| granted == scope) {
+        return Err("GGG did not grant access to this account section.".into());
+    }
+    if let Some((_, stored, value)) = session.snapshots.iter().find(|(path, _, _)| path == &url) {
+        if !refresh || stored.elapsed() < SNAPSHOT_TTL {
+            return Ok(value.clone());
+        }
+    }
+    check_limits(&connection)?;
+    let response = session
+        .client
+        .get(url.clone())
+        .bearer_auth(&session.token)
+        .send()
+        .await
+        .map_err(|_| "Could not reach the GGG account API.")?;
+    apply_limits(&mut connection, &response);
+    if response.status() == StatusCode::UNAUTHORIZED {
+        connection.session = None;
+        return Err("GGG account access expired or was revoked. Connect again.".into());
+    }
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        check_limits(&connection)?;
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "GGG could not load this account section (HTTP {}).",
+            response.status().as_u16()
+        ));
+    }
+    let value = read_json::<Value>(response, 2 * 1024 * 1024).await?;
+    if state.generation.load(Ordering::Acquire) != ticket {
+        return Err("The account was disconnected.".into());
+    }
+    let snapshot = Snapshot {
+        checked_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        data: account_payload(&section, value)?,
+    };
+    let session = connection
+        .session
+        .as_mut()
+        .expect("session protected by lock");
+    session.snapshots.retain(|(path, _, _)| path != &url);
+    if session.snapshots.len() >= 8 {
+        session.snapshots.pop_front();
+    }
+    session
+        .snapshots
+        .push_back((url, Instant::now(), snapshot.clone()));
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_only_documented_poe2_account_routes() {
+        assert_eq!(
+            Section::Characters.endpoint(None).unwrap().1.as_str(),
+            "https://api.pathofexile.com/character/poe2"
+        );
+        assert_eq!(
+            Section::Character
+                .endpoint(Some("Exile 2"))
+                .unwrap()
+                .1
+                .as_str(),
+            "https://api.pathofexile.com/character/poe2/Exile%202"
+        );
+        assert_eq!(
+            Section::Leagues.endpoint(None).unwrap().1.as_str(),
+            "https://api.pathofexile.com/account/leagues/poe2"
+        );
+        assert!(Section::Character.endpoint(Some("../stash")).is_err());
+    }
+
+    #[test]
+    fn limits_filter_views_to_the_poe2_realm() {
+        let value = json!({"filters":[{"realm":"pc"},{"realm":"poe2","filter_name":"My filter"}]});
+        assert_eq!(
+            account_payload(&Section::Filters, value).unwrap(),
+            json!({"filters":[{"realm":"poe2","filter_name":"My filter"}]})
+        );
+        assert!(account_payload(&Section::Filter, json!({"filter":{"realm":"pc"}})).is_err());
+        assert!(account_payload(&Section::Character, json!({"character":null})).is_err());
+    }
+}

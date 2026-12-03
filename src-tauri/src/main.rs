@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
+mod account_oauth;
 mod catalog;
 mod economy;
 mod exchange;
@@ -233,6 +235,7 @@ fn main() {
                 .build(),
         )
         .manage(Binding::default())
+        .manage(account::AccountState::default())
         .manage(overlay::Overlay::default())
         .manage(logs::LogState::default())
         .manage(exchange::MarketState::default())
@@ -248,6 +251,10 @@ fn main() {
             read_build,
             open_reference,
             quit_lumina,
+            account::account_status,
+            account::account_connect,
+            account::account_disconnect,
+            account::account_read,
             logs::watch_log,
             exchange::cached_exchange,
             exchange::exchange_history,
@@ -303,6 +310,7 @@ fn main() {
         .expect("failed to initialize Lumina")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                account::stop(app);
                 focus::stop();
                 logs::stop(app);
                 let _ = app.global_shortcut().unregister_all();

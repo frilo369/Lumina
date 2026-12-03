@@ -49,3 +49,11 @@ Run `pwsh -File scripts/check.ps1` for TypeScript, proxy behavior, Rust unit tes
 ## Windows verification
 
 An isolated release build passed the per-user NSIS install, bundled resource check, normal shutdown and uninstall. Its WebView2 test covered catalog search and live patch matching, PoB2 import and replacement, a live poe.ninja currency snapshot, conversion and watchlists, journal valuation, and the native inspector preview. A fresh process read saved quotes and ran local catalog and build queries with the proxy stopped. The catalog builder rejected a bad checksum and preserved the previous database.
+
+## GGG account
+
+Use **PoE2 Account** in the dashboard to authorize Lumina in your browser. Configure `LUMINA_GGG_CLIENT_ID` with Lumina’s approved public client ID at build time or in the environment before starting the application. Register the exact loopback URI `http://127.0.0.1:17691/callback`. Use `LUMINA_GGG_CALLBACK_PORT` if the registered URI uses a different port. A client secret is unnecessary. GGG currently says it cannot process new application registrations. [Registration status](https://www.pathofexile.com/developer/docs) · [Authorization reference](https://www.pathofexile.com/developer/docs/authorization)
+
+Lumina reads the basic profile, PoE2 character list and details, and the account’s available PoE2 leagues. It defaults to the character marked current by GGG when present. Optional filter access reads online PoE2 filters and their validation. The dashboard can open a local campaign checklist from the selected character’s name. The GGG API returns snapshots and documents inventory and stash reads for PoE1 only. [Account API reference](https://www.pathofexile.com/developer/docs/reference)
+
+The account connection uses PKCE and a short-lived loopback listener. Requests go to GGG from the Rust process. Lumina keeps access tokens and account snapshots only in memory. Disconnect clears the local connection. Use **Manage GGG access** to revoke consent on GGG’s website. Account API reads happen on demand and use a short in-memory cache to avoid repeated requests.

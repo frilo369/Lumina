@@ -196,7 +196,7 @@ impl Cache {
     }
 }
 
-fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
+pub(crate) fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     let raw = headers.get(RETRY_AFTER)?.to_str().ok()?;
     raw.parse::<u64>()
         .ok()
@@ -207,7 +207,7 @@ fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
         })
 }
 
-fn rate_delay(headers: &HeaderMap) -> Option<Duration> {
+pub(crate) fn rate_delay(headers: &HeaderMap) -> Option<Duration> {
     let names = headers.get("x-rate-limit-rules")?.to_str().ok()?;
     let mut duration = 0;
     for name in names

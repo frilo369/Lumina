@@ -17,6 +17,8 @@ import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEcon
 import { catalogEntryDetails, economyConversion, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
+import { account, accountAction, readAccountStatus } from './account'
+import { accountPage, accountPanel } from './account-view'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
 const requestedPage = new URLSearchParams(location.search).get('page')
@@ -44,7 +46,7 @@ function render(resetScroll = false) {
   root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
   const previous = document.querySelector('main')?.scrollTop ?? 0
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-  const output = { home, items: workbench, guides: fieldGuide, builds, exchange, journal, settings }[page]()
+  const output = { home, items: workbench, guides: fieldGuide, builds, exchange, journal, account: accountPage, settings }[page]()
   root.innerHTML = frame(page, output)
   document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
   if (resetScroll) {
@@ -67,6 +69,10 @@ function nav(next: Page) {
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed || leavingDialog)
   if (desktop && next === 'items') void enrichItem(state.inspected, updateItemIntelligence)
+  if (desktop && next === 'account') void readAccountStatus().then(updateAccount).catch(error => {
+    account.error = String(error)
+    updateAccount()
+  })
   if (desktop && changed && next === 'exchange' && preferences.proxy) void loadEconomy(false, updateExchange)
   if (desktop && next === 'settings' && !intel.catalogInfo) {
     void native.catalogInfo().then(info => {
@@ -83,6 +89,17 @@ function nav(next: Page) {
       if (page === 'exchange') updateExchange()
     }).catch(() => undefined)
   }
+}
+
+function updateAccount() {
+  const panel = document.getElementById('account-panel')
+  if (!panel) return
+  const focused = panel.contains(document.activeElement) ? document.activeElement : null
+  const id = focused?.id
+  const action = focused?.getAttribute('data-action')
+  panel.innerHTML = accountPanel()
+  if (id) document.getElementById(id)?.focus({ preventScroll: true })
+  else if (action) panel.querySelector<HTMLElement>('[data-action="' + CSS.escape(action) + '"]')?.focus({ preventScroll: true })
 }
 
 function updateItemIntelligence() {
@@ -303,6 +320,17 @@ async function dispatch(id: string) {
   const [name, target] = id.split(':')
   switch (name) {
     case 'quit': return desktop ? native.quit() : undefined
+    case 'account': return accountAction(target, updateAccount)
+    case 'account-checklist': {
+      const name = account.data.character?.data.character.name
+      if (!name || !account.status?.scopes.length) return
+      const checklist = state.campaigns.find(row => row.name.toLowerCase() === name.toLowerCase())
+      if (checklist) state.campaignId = checklist.id
+      else addCampaign(state, name, crypto.randomUUID())
+      view.campaignError = ''
+      persist()
+      return nav('guides')
+    }
     case 'search': return openSearch()
     case 'close-search': return document.querySelector<HTMLDialogElement>('#search-dialog')?.close()
     case 'catalog': {
@@ -664,7 +692,13 @@ root.addEventListener('input', event => {
 
 root.addEventListener('change', event => {
   const input = event.target as HTMLSelectElement
+  if (input.id === 'account-character' && input.value) void accountAction('character', updateAccount, input.value)
+  if (input.id === 'account-filter') {
+    if (input.value) void accountAction('filter', updateAccount, input.value)
+    else { account.filter = ''; account.data.filter = undefined; updateAccount() }
+  }
   if (event.target instanceof HTMLInputElement) {
+    if (input.id === 'account-include-filters') account.includeFilters = event.target.checked
     if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
     if (input.id === 'keep-recent-items') { state.keepRecentItems = event.target.checked; persist() }
   }
