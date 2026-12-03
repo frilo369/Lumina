@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod catalog;
+mod economy;
 mod exchange;
 mod focus;
 mod logs;
 mod overlay;
+mod pob;
 
 use std::{
     path::{Component, Path, Prefix},
@@ -132,10 +135,12 @@ async fn read_build(window: WebviewWindow, path: String) -> Result<String, Strin
             .extension()
             .and_then(|name| name.to_str())
             .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("build") || ext.eq_ignore_ascii_case("json")
+                ["build", "json", "xml", "txt"]
+                    .iter()
+                    .any(|supported| ext.eq_ignore_ascii_case(supported))
             })
         {
-            return Err("Choose a .build or .json file.".into());
+            return Err("Choose a .build, .json, .xml or .txt file.".into());
         }
         let metadata = path
             .metadata()
@@ -192,6 +197,13 @@ fn quit_lumina(window: WebviewWindow) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--pob-worker")
+    {
+        pob::worker();
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
@@ -217,6 +229,7 @@ fn main() {
         .manage(overlay::Overlay::default())
         .manage(logs::LogState::default())
         .manage(exchange::MarketState::default())
+        .manage(economy::MarketProvider::default())
         .invoke_handler(tauri::generate_handler![
             overlay::preview_overlay,
             overlay::read_inspection,
@@ -230,7 +243,15 @@ fn main() {
             quit_lumina,
             logs::watch_log,
             exchange::cached_exchange,
-            exchange::exchange_history
+            exchange::exchange_history,
+            catalog::catalog_info,
+            catalog::catalog_live_patch,
+            catalog::catalog_search,
+            catalog::catalog_inspect,
+            economy::market_leagues,
+            economy::market_snapshot,
+            pob::import_pob,
+            pob::calculate_pob
         ])
         .setup(|app| {
             focus::start(app.handle())?;

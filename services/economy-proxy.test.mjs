@@ -1,0 +1,47 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { economyProxy } from './economy-proxy.mjs'
+
+test('proxy scopes PoE2 traffic, deduplicates requests, revalidates ETags and serves stale on backoff', async t => {
+  let now = 1700000000000
+  let upstreamRequests = 0
+  let stage = 'first'
+  const server = economyProxy({ contact: 'https://example.org/lumina', clock: () => now, fetcher: async (url, options) => {
+    assert.match(options.headers['User-Agent'], /Lumina.*example\.org/)
+    assert.match(url, /^https:\/\/poe\.ninja\/poe2\/api\/economy\//)
+    if (url.endsWith('/leagues')) return Response.json([{ id: 'Test', name: 'Test' }], { headers: { 'Cache-Control': 'max-age=1800' } })
+    upstreamRequests++
+    assert.match(url, /league=Test&type=Currency/)
+    if (stage === 'validate') {
+      assert.equal(options.headers['If-None-Match'], '"abc"')
+      return new Response(null, { status: 304, headers: { 'Cache-Control': 'max-age=300' } })
+    }
+    if (stage === 'pause') return new Response(null, { status: 429, headers: { 'Retry-After': '600' } })
+    return Response.json({ core: { primary: 'divine' }, lines: [{ id: 'chaos', primaryValue: .1 }] }, {
+      headers: { 'Cache-Control': 'max-age=300', ETag: '"abc"' },
+    })
+  } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + server.address().port
+  const prices = base + '/v1/prices?league=Test&category=Currency'
+  assert.equal((await fetch(base + '/v1/prices?league=Test&category=Builds')).status, 400)
+  assert.equal((await fetch(base + '/v1/prices?league=Other&category=Currency')).status, 400)
+  for (const response of await Promise.all([fetch(prices), fetch(prices)])) assert.ok((await response.json()).lines.length)
+  assert.equal(upstreamRequests, 1)
+
+  now += 301000
+  stage = 'validate'
+  const unchanged = await fetch(prices, { headers: { 'If-None-Match': '"abc"' } })
+  assert.equal(unchanged.status, 304)
+  assert.equal(upstreamRequests, 2)
+
+  now += 301000
+  stage = 'pause'
+  for (let index = 0; index < 2; index++) {
+    const stale = await fetch(prices)
+    assert.equal(stale.headers.get('x-lumina-stale'), '1')
+    assert.equal((await stale.json()).lines[0].id, 'chaos')
+  }
+  assert.equal(upstreamRequests, 3)
+})

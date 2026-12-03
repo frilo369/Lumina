@@ -3,6 +3,7 @@ import { readState, state, view, type AppState } from './state'
 import { matchingBaseline, sameItemText } from './gear'
 import { checkUpgrade, guardrailStats, type Guardrails } from './upgrade'
 import { eyebrow, e, action, title, empty, panelTitle, safeItem } from './ui'
+import { itemIntelligence } from './intelligence-view'
 
 export function itemCard(item: Item, compact = false) {
   const props = Object.entries(item.properties).slice(0, compact ? 5 : 16)
@@ -40,7 +41,8 @@ export function workbench() {
       (problem ? '<p class="callout">' + e(problem) + '</p>' : '') +
       (results.length ? '<div class="stat-list">' + results.map(row => '<div><span>' + e(row.key) + '</span><small>' + e(Number(row.before.toFixed(2))) + row.unit + ' → ' + e(Number(row.after.toFixed(2))) + row.unit + '</small><b class="' + (row.delta > 0 ? 'positive' : 'negative') + '">' + (row.delta > 0 ? '+' : '') + e(Number(row.delta.toFixed(2))) + row.unit + '</b></div>').join('') + '</div>' : problem ? '' : '<p>No differences in comparable visible stats.</p>') +
       (problem ? '' : '<p class="fine">Shown deltas use supported unconditional modifiers. Conditional effects and full character calculations are excluded.</p>' + upgradeCheck(item, current, matching?.thresholds ?? {})) :
-      empty('market', 'Ready to compare', item ? 'Save a baseline for ' + item.itemClass.toLowerCase() + ' to compare this item.' : 'Inspect an item to see its matching baseline.')) + '</section></div>'
+      empty('market', 'Ready to compare', item ? 'Save a baseline for ' + item.itemClass.toLowerCase() + ' to compare this item.' : 'Inspect an item to see its matching baseline.')) + '</section></div>' +
+    (item ? itemIntelligence(item) : '')
 }
 
 function upgradeCheck(item: Item, baseline: Item, thresholds: Guardrails) {

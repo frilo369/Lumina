@@ -15,6 +15,9 @@ import { overlayBody, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds } from './reference-views'
 import { choosePair, conversionResult, exchange } from './exchange-view'
 import type { MarketHistory } from './market'
+import { intel, isCategory, isStale, preferences, savePreferences, type CatalogEntry } from './intelligence'
+import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, overlayItem, priceBuild, readCharacter, runPob, simulateCharacter } from './intelligence-actions'
+import { catalogEntryDetails, economyConversion, poe2dbUrl } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
@@ -25,6 +28,9 @@ let overlayTab: OverlayTab = 'item'
 let overlayZone: string | null = null
 let inspectionId: number | undefined
 let overlaySaved: AppState | undefined
+let overlayIntel: Awaited<ReturnType<typeof overlayItem>>
+let lookupTimer: number | undefined
+let catalogRows: CatalogEntry[] = []
 let cacheChecked = false
 let currentSaveShortcut = false
 let watchId: number | null = null
@@ -50,7 +56,7 @@ function notify(message: string, success = false) {
 
 function render(resetScroll = false) {
   if (overlay) {
-    root.innerHTML = overlayBody(overlayText, overlayTab, overlayZone, overlaySaved)
+    root.innerHTML = overlayBody(overlayText, overlayTab, overlayZone, overlaySaved, overlayIntel)
     return
   }
   const previous = document.querySelector('main')?.scrollTop ?? 0
@@ -76,6 +82,14 @@ function nav(next: Page) {
   page = next
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed)
+  if (desktop && next === 'items') void enrichItem(state.inspected, () => { if (page === 'items') render() })
+  if (desktop && changed && next === 'exchange' && preferences.proxy) void loadEconomy(false, updateExchange)
+  if (desktop && next === 'settings' && !intel.catalogInfo) {
+    void native.catalogInfo().then(info => {
+      intel.catalogInfo = info
+      if (page === 'settings' && canRefresh()) render()
+    }).catch(() => undefined)
+  }
   if (next === 'exchange' && desktop && !cacheChecked) {
     cacheChecked = true
     void native.cachedMarket().then(cache => {
@@ -94,11 +108,34 @@ function searchResults(query: string) {
   return results || '<p class="muted padded">No matching references.</p>'
 }
 
+function searchCatalog(input: HTMLInputElement) {
+  const results = document.querySelector('#search-results')
+  if (!results) return
+  window.clearTimeout(lookupTimer)
+  catalogRows = []
+  const query = input.value
+  results.innerHTML = searchResults(query)
+  if (!desktop || query.trim().length < 2) return
+  lookupTimer = window.setTimeout(() => {
+    void native.catalogSearch(query.slice(0, 140)).then(rows => {
+      if (!input.isConnected || !input.closest('dialog')?.open || input.value !== query) return
+      catalogRows = rows
+      if (rows.length) {
+        results.insertAdjacentHTML('beforeend', '<p class="eyebrow padded">Local game catalog</p>' + rows.map((row, index) =>
+          '<button class="result-row" data-action="catalog:' + index + '">' + icon('journal', 17) +
+          '<span>' + e(row.name) + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
+      }
+    }).catch(() => {
+      if (input.isConnected && input.value === query) results.insertAdjacentHTML('beforeend', '<p class="muted padded">The local catalog is unavailable.</p>')
+    })
+  }, 125)
+}
+
 function openSearch() {
   const dialog = document.querySelector<HTMLDialogElement>('#search-dialog')!
   if (dialog.open) return
   dialog.innerHTML = '<div class="dialog-head"><div class="search-field">' + icon('search') +
-    '<input id="global-search" type="search" placeholder="Search Lumina" aria-label="Search Lumina"></div>' +
+    '<input id="global-search" type="search" maxlength="140" placeholder="Search Lumina" aria-label="Search Lumina"></div>' +
     '<button class="icon-button" aria-label="Close search" data-action="close-search">' + icon('close') + '</button></div><div class="dialog-results" id="search-results">' + searchResults('') + '</div>'
   dialog.showModal()
   dialog.querySelector('input')?.focus()
@@ -157,6 +194,7 @@ function inspect(asBaseline = false) {
     else view.itemError = ''
     persist()
     render()
+    if (!asBaseline && desktop) void enrichItem(raw, () => { if (page === 'items') render() })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (asBaseline) view.baselineError = message
@@ -169,8 +207,9 @@ function exportJournal() {
   const session = view.archiveIndex >= 0 ? state.journalArchive[view.archiveIndex] : state.session
   if (!session) return
   const literal = (value: string) => '"' + (/^\s*[=+@-]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"'
-  const rows = session.entries.map(entry => [new Date(entry.at).toISOString(), entry.kind, entry.text].map(literal).join(','))
-  const blob = new Blob([['Time (UTC),Type,Event', ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const rows = session.entries.map(entry => [new Date(entry.at).toISOString(), entry.kind, entry.text, entry.value?.league ?? '',
+    entry.value?.currency ?? '', String(entry.value?.amount ?? ''), entry.value ? new Date(entry.value.observedAt).toISOString() : ''].map(literal).join(','))
+  const blob = new Blob([['Time (UTC),Type,Event,League,Currency,Amount,Valuation timestamp (UTC)', ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -223,6 +262,36 @@ async function dispatch(id: string) {
     case 'quit': return desktop ? native.quit() : undefined
     case 'search': return openSearch()
     case 'close-search': return document.querySelector<HTMLDialogElement>('#search-dialog')?.close()
+    case 'catalog': {
+      const entry = catalogRows[Number(target)]
+      const pane = document.getElementById('search-results')
+      if (entry && pane) {
+        pane.innerHTML = catalogEntryDetails(entry)
+        pane.querySelector('button')?.focus()
+      }
+      return
+    }
+    case 'catalog-back': {
+      const input = document.querySelector<HTMLInputElement>('#global-search')
+      if (input) { searchCatalog(input); input.focus() }
+      return
+    }
+    case 'catalog-live': {
+      if (intel.catalogStatus === 'Checking…') return
+      const update = (status: string) => {
+        intel.catalogStatus = status
+        const result = document.getElementById('catalog-live-result')
+        if (result) result.textContent = status
+      }
+      update('Checking…')
+      try {
+        const [patch, catalog] = await Promise.all([native.catalogLivePatch(), intel.catalogInfo ?? native.catalogInfo()])
+        intel.catalogInfo = catalog
+        update('Live PoE2 ' + patch + (catalog.patch === patch ? ' · bundled catalog matches' : ' · catalog version differs'))
+      } catch (error) { update(String(error)) }
+      return
+    }
+    case 'poe2db': return native.reference(poe2dbUrl(decodeURIComponent(target)))
     case 'inspect': return inspect()
     case 'baseline': return inspect(true)
     case 'sample':
@@ -235,7 +304,9 @@ async function dispatch(id: string) {
         view.baselineDraft = undefined
         persist()
       }
-      return render()
+      render()
+      if (desktop) void enrichItem(state.inspected, () => { if (page === 'items') render() })
+      return
     case 'baseline-item':
       if (!state.inspected) throw new Error('Inspect an item first.')
       view.baselineDraft = state.inspected
@@ -315,7 +386,63 @@ async function dispatch(id: string) {
     case 'import-build': {
       if (!desktop) throw new Error('Use the desktop app to open files, or paste Build Planner JSON here.')
       const path = await chooseFile('build')
-      if (typeof path === 'string') acceptBuild(await native.build(path))
+      if (typeof path === 'string') {
+        const text = await native.build(path)
+        if (/\.(?:xml|txt)$/i.test(path) || text.trimStart().startsWith('<')) {
+          return runPob(() => importCharacter(text), () => { if (page === 'builds') render() })
+        }
+        acceptBuild(text)
+      }
+      return
+    }
+    case 'pob-load': return runPob(readCharacter, render)
+    case 'pob-compare': {
+      const slot = document.querySelector<HTMLSelectElement>('#pob-slot')?.value ?? ''
+      const raw = state.inspected
+      return runPob(() => compareCharacter(raw, slot), () => { if (page === 'items') render() })
+    }
+    case 'pob-cost': {
+      const note = document.querySelector('#pob-cost-result')
+      if (!note) return
+      note.textContent = 'Checking saved market estimates…'
+      note.textContent = await priceBuild()
+      return
+    }
+    case 'ninja-refresh': return loadEconomy(true, updateExchange)
+    case 'ninja-watch': {
+      const loaded = intel.economy
+      if (!loaded || !isCategory(loaded.category) || loaded.category !== preferences.category || loaded.league !== preferences.league) return
+      const quote = loaded.quotes.find(row => row.id === intel.selectedPrice)
+      if (!quote) return
+      const old = preferences.watch.findIndex(row => row.id === quote.id && row.league === loaded.league && row.category === loaded.category)
+      if (old >= 0) preferences.watch.splice(old, 1)
+      else {
+        if (preferences.watch.length >= 50) throw new Error('The watchlist holds up to 50 prices.')
+        preferences.watch.push({ league: loaded.league, category: loaded.category, id: quote.id, name: quote.name })
+      }
+      savePreferences()
+      return updateExchange()
+    }
+    case 'ninja-watched': {
+      const row = preferences.watch[Number(target)]
+      if (!row) return
+      preferences.league = row.league
+      preferences.category = row.category
+      intel.priceQuery = ''
+      savePreferences()
+      invalidateItem()
+      return loadEconomy(false, updateExchange, row.id)
+    }
+    case 'record-quote': {
+      const estimate = intel.item?.raw === state.inspected ? intel.item.estimate : undefined
+      if (!estimate || isStale(estimate.snapshot)) throw new Error('Refresh this estimate in Exchange before recording it.')
+      if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
+      const quantity = estimate.quantity
+      const value = estimate.quote.price * quantity
+      if (!Number.isFinite(value) || value <= 0 || value > 1e15) throw new Error('The estimate is outside the supported range.')
+      recordEvents([{ at: Date.now(), kind: 'loot', text: 'Market estimate · ' + quantity + ' × ' + estimate.quote.name,
+        value: { league: estimate.snapshot.league, currency: estimate.snapshot.primary_name, amount: value, observedAt: estimate.snapshot.observed_at } }])
+      notify('Loot estimate added to the current session.', true)
       return
     }
     case 'import-json': return acceptBuild(document.querySelector<HTMLTextAreaElement>('#build-json')?.value ?? '')
@@ -385,7 +512,19 @@ root.addEventListener('input', event => {
       document.querySelector('#guide-list')!.innerHTML = guideList()
       break
     case 'global-search':
-      document.querySelector('#search-results')!.innerHTML = searchResults(input.value)
+      searchCatalog(input)
+      break
+    case 'ninja-filter': {
+      intel.priceQuery = input.value
+      const position = input.selectionStart
+      updateExchange()
+      const replacement = document.querySelector<HTMLInputElement>('#ninja-filter')
+      if (position !== null) replacement?.setSelectionRange(position, position)
+      break
+    }
+    case 'ninja-quantity':
+      intel.conversionQuantity = input.value
+      document.querySelector('#ninja-conversion')!.innerHTML = economyConversion()
       break
     case 'quantity':
       view.quantity = input.value
@@ -412,12 +551,71 @@ root.addEventListener('change', event => {
   if (input.id === 'spend') { view.spend = input.value; render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
   if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }
+  if (input.id === 'pob-character') {
+    preferences.character = input.value
+    intel.compare = undefined
+    intel.scenario = undefined
+    intel.characterError = ''
+    savePreferences()
+    void runPob(readCharacter, () => { if (page === 'builds') render() })
+  }
+  if (input.id === 'ninja-league' || input.id === 'ninja-category') {
+    if (input.id === 'ninja-league') preferences.league = input.value
+    else if (isCategory(input.value)) preferences.category = input.value
+    intel.economy = undefined
+    intel.priceQuery = ''
+    savePreferences()
+    invalidateItem()
+    updateExchange()
+    void loadEconomy(false, updateExchange)
+  }
+  if (input.id === 'ninja-quote') { intel.selectedPrice = input.value; updateExchange() }
+  if (input.id === 'ninja-to') { intel.conversionTo = input.value; updateExchange() }
 })
 
 root.addEventListener('submit', event => {
   event.preventDefault()
   const form = event.target as HTMLFormElement
   const data = new FormData(form)
+  if (form.id === 'pob-form') {
+    const code = String(data.get('code') ?? '')
+    const name = String(data.get('name') ?? '')
+    void runPob(() => importCharacter(code, name), () => { if (page === 'builds') render() })
+  }
+  if (form.classList.contains('pob-scenario')) {
+    void runPob(() => simulateCharacter(data), () => { if (page === 'builds') render() })
+  }
+  if (form.id === 'expense-form') {
+    const snapshot = intel.economy
+    const value = Number(data.get('amount'))
+    const label = String(data.get('expense') ?? '').trim()
+    if (!snapshot || snapshot.league !== preferences.league || snapshot.category !== 'Currency' ||
+      !label || !Number.isFinite(value) || value <= 0 || value > 1e15) return
+    if (!state.session || state.session.finishedAt) return
+    const at = Date.now()
+    recordEvents([{ at, kind: 'expense', text: label,
+      value: { league: snapshot.league, currency: snapshot.primary_name, amount: value, observedAt: at } }])
+    form.reset()
+  }
+  if (form.id === 'proxy-form') {
+    const next = String(data.get('proxy') ?? '').trim()
+    if (next) {
+      try {
+        const url = new URL(next)
+        if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) ||
+          url.pathname !== '/' || url.search || url.hash || url.username || url.password || ['poe.ninja', 'www.poe.ninja'].includes(url.hostname)) throw new Error()
+      } catch { return notify('Enter your HTTPS proxy origin or a local loopback URL.') }
+    }
+    preferences.proxy = next
+    preferences.league = ''
+    intel.leagues = []
+    intel.economy = undefined
+    intel.economyError = ''
+    invalidateItem()
+    savePreferences()
+    render()
+    notify('Economy proxy saved.', true)
+  }
   if (form.id === 'campaign-form') {
     try {
       addCampaign(state, String(data.get('character') ?? ''), crypto.randomUUID())
@@ -516,6 +714,7 @@ if (overlay && desktop) {
     overlayText = capture?.text ?? null
     overlayZone = capture?.zone ?? null
     overlayTab = 'item'
+    overlayIntel = undefined
     if (!capture) {
       overlaySaved = undefined
       root.replaceChildren()
@@ -524,6 +723,18 @@ if (overlay && desktop) {
     overlaySaved = readState()
     render()
     await native.showInspection(capture.id)
+    if (capture.text) {
+      const insight = await overlayItem(capture.text)
+      if (serial === pullSerial && insight) {
+        overlayIntel = insight
+        if (overlayTab === 'item') {
+          const scroll = root.querySelector('.overlay-scroll')?.scrollTop ?? 0
+          render()
+          const body = root.querySelector('.overlay-scroll')
+          if (body) body.scrollTop = scroll
+        }
+      }
+    }
   }
   const safePull = () => { void pull().catch(error => notify(String(error))) }
   void Promise.all([

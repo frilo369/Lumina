@@ -4,5 +4,10 @@ test-results/
 playwright-report/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/resources/catalog.sqlite3
+src-tauri/resources/catalog.building*
+src-tauri/resources/pob2/
+src-tauri/resources/pob2-stage-*/
 .claude/settings.local.json
 *.log
+__pycache__/

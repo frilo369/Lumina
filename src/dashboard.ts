@@ -3,7 +3,8 @@ import { guides } from './guide'
 import { desktop } from './native'
 import { guideRow } from './reference-views'
 import { state, view } from './state'
-import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText } from './ui'
+import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText, amount } from './ui'
+import { intel, preferences } from './intelligence'
 
 export const pages = [
   { id: 'home', label: 'Overview', icon: 'home' },
@@ -68,6 +69,17 @@ export function journal() {
   const entries = session?.entries ?? []
   const total = entries.filter(entry => entry.kind === 'map').length
   const deaths = entries.filter(entry => entry.kind === 'death').length
+  const valuation = new Map<string, { loot: number; expense: number; count: number; league: string; currency: string }>()
+  for (const entry of timeline?.entries ?? []) {
+    if (!entry.value) continue
+    const { league, currency, amount: value } = entry.value
+    const key = JSON.stringify([league, currency])
+    const group = valuation.get(key) ?? { loot: 0, expense: 0, count: 0, league, currency }
+    if (entry.kind === 'loot') { group.loot += value; group.count++ }
+    if (entry.kind === 'expense') group.expense += value
+    valuation.set(key, group)
+  }
+  const expenseContext = intel.economy?.league === preferences.league && intel.economy?.category === 'Currency' ? intel.economy : undefined
   return title('Session Journal', 'Track map attempts, deaths and observations while you play.', session && !session.finishedAt ? action('End session', 'end-session', 'clock') : '') +
     (session ? '<div class="metric-grid">' + activity('clock', session.finishedAt ? 'Last session' : 'Active session', session.name, timeText(session.startedAt) +
       (session.finishedAt ? ' – ' + timeText(session.finishedAt) : ''), 'journal') +
@@ -77,11 +89,21 @@ export function journal() {
       'Add note</button>' + action('Map attempt', 'map-event', 'map') + action('Death', 'death-event', 'shield') + '</div></form>' :
       panelTitle('clock', 'Start a session') + '<form id="session-form"><label class="field" for="session-name">Session name</label><input id="session-name" name="name" maxlength="80" placeholder="Evening maps"><div class="actions controls"><button class="button primary" type="submit">' + icon('pulse') + 'Start session</button></div></form>' +
       (session ? '<p class="fine">Lumina keeps up to ten previous sessions on this PC.</p>' : '')) + '</section>' +
+    (session ? '<section class="panel mt">' + panelTitle('market', 'Session valuation') +
+      '<p class="muted">Loot estimates use the saved quote at the time of recording. The subtotal covers recorded items and costs.</p>' +
+      (valuation.size ? '<div class="stat-list timeline">' + [...valuation.values()].map(row => '<div><span>' +
+        e(row.league + ' · ' + row.currency + ' · ' + row.count + ' priced entries') +
+        '<small>' + e(amount(row.loot) + ' loot − ' + amount(row.expense) + ' costs ≈ ' + amount(row.loot - row.expense)) + '</small></div>').join('') + '</div>' :
+        '<p class="fine">Record a priced item from Item Workbench to start.</p>') +
+      (!session.finishedAt && expenseContext ? '<form id="expense-form" class="mt"><div class="campaign-controls"><div><label class="field" for="expense-note">Expense</label><input id="expense-note" name="expense" required maxlength="100" placeholder="Waystone or crafting cost"></div>' +
+        '<div><label class="field" for="expense-amount">Amount in ' + e(expenseContext.primary_name) + '</label><input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></div></div>' +
+        '<div class="actions controls"><button class="button" type="submit">' + icon('plus', 16) + 'Record cost</button></div></form>' : '') + '</section>' : '') +
     (timeline ? '<section class="panel mt">' + panelTitle('journal', 'Timeline', action('Export CSV', 'export-journal', 'import')) +
       (state.journalArchive.length ? '<label class="field" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +
         state.journalArchive.map((past, index) => '<option value="' + index + '"' + (view.archiveIndex === index ? ' selected' : '') + '>' + e(past.name) + ' · ' +
           e(new Date(past.startedAt).toLocaleString()) + '</option>').join('') + '</select>' : '') +
-      (timeline.entries.length ? '<div class="stat-list timeline">' + [...timeline.entries].reverse().slice(0, 75).map(entry => '<div><span>' + e(entry.text) + '</span><small>' + e(timeText(entry.at)) + '</small></div>').join('') +
+      (timeline.entries.length ? '<div class="stat-list timeline">' + [...timeline.entries].reverse().slice(0, 75).map(entry => '<div><span>' + e(entry.text +
+        (entry.value ? ' · ' + amount(entry.value.amount) + ' ' + entry.value.currency : '')) + '</span><small>' + e(timeText(entry.at)) + '</small></div>').join('') +
       '</div>' : empty('journal', 'No events yet', 'Add a note or connect Client.txt in Settings to record supported game events.')) + '</section>' : '')
 }
 
@@ -95,5 +117,11 @@ export function settings() {
     '<section class="panel mt">' + panelTitle('journal', 'Game log') + '<p class="muted">Select Path of Exile 2’s Client.txt to see supported zone, level and death events. Lumina keeps relevant events on this PC and skips existing log history when connecting.</p>' +
     '<p class="callout">' + e(state.logPath ? (view.logWatching ? 'Watching · ' : 'Saved · ') + state.logPath : 'No client log selected') + '</p>' +
     '<div class="actions controls">' + action('Select Client.txt', 'select-log', 'import', true) + (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
+    (desktop ? '<section class="panel mt">' + panelTitle('market', 'Data sources') +
+      '<p class="muted">' + e(intel.catalogInfo ? 'Local ExileData catalog · PoE2 ' + intel.catalogInfo.patch + ' · ' + intel.catalogInfo.records.toLocaleString() + ' records' : 'The catalog is bundled with the Windows app.') + '</p>' +
+      '<div class="actions controls">' + action('Check live patch', 'catalog-live', 'refresh') +
+      '<span class="muted" id="catalog-live-result" role="status">' + e(intel.catalogStatus) + '</span></div>' +
+      '<form id="proxy-form"><label class="field" for="ninja-proxy">poe.ninja proxy URL</label><input id="ninja-proxy" name="proxy" type="url" maxlength="253" placeholder="https://your-economy-proxy.example" value="' + e(preferences.proxy) + '">' +
+      '<p class="fine">Use the Lumina economy proxy. For local setup, use http://127.0.0.1:4388.</p><div class="actions controls"><button type="submit" class="button">' + icon('check', 16) + 'Save proxy</button></div></form></section>' : '') +
     '<section class="panel mt">' + panelTitle('monitor', 'Desktop behavior') + '<p class="muted">Lumina stays in the Windows notification area after you close this window. Use windowed or borderless mode for the in-game panel.</p>' + (desktop ? '<div class="actions controls">' + action('Quit Lumina', 'quit', 'close') + '</div>' : '') + '</section>'
 }

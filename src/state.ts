@@ -5,10 +5,18 @@ import { readBaseline, type GearBaseline } from './gear'
 import { itemClassKey } from './items'
 import { guardrailStats, type Guardrails } from './upgrade'
 
+export interface Valuation {
+  league: string
+  currency: string
+  amount: number
+  observedAt: number
+}
+
 export interface JournalEntry {
   at: number
-  kind: 'zone' | 'level' | 'death' | 'map' | 'note'
+  kind: 'zone' | 'level' | 'death' | 'map' | 'note' | 'loot' | 'expense'
   text: string
+  value?: Valuation
 }
 export interface Session {
   name: string
@@ -121,8 +129,16 @@ function savedSession(value: unknown): Session | undefined {
     const row = object(entry)
     const text = boundedText(row.text, 280)
     const kind = row.kind
-    return text && timestamp(row.at) && (kind === 'zone' || kind === 'level' || kind === 'death' || kind === 'map' || kind === 'note')
-      ? [{ at: row.at, kind, text }] : []
+    if (!text || !timestamp(row.at)) return []
+    if (kind === 'zone' || kind === 'level' || kind === 'death' || kind === 'map' || kind === 'note') return [{ at: row.at, kind, text }]
+    const value = object(row.value)
+    const league = boundedText(value.league, 80)
+    const currency = boundedText(value.currency, 100)
+    if ((kind === 'loot' || kind === 'expense') && league && currency && typeof value.amount === 'number' &&
+      Number.isFinite(value.amount) && value.amount > 0 && value.amount <= 1e15 && timestamp(value.observedAt)) {
+      return [{ at: row.at, kind, text, value: { league, currency, amount: value.amount, observedAt: value.observedAt } }]
+    }
+    return []
   })
   return { name, startedAt: source.startedAt, finishedAt: timestamp(source.finishedAt) ? source.finishedAt : undefined, entries }
 }

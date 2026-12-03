@@ -1,0 +1,47 @@
+# Lumina data integration
+
+## Audit and implementation order
+
+1. The original inspector parsed English clipboard text and compared a small set of unconditional visible stats. It had no patch catalog or stable affix identifiers. The new catalog is a separate read-only SQLite resource with a full-text index, source metadata and base-specific modifier pools.
+2. The original marketplace used the official GGG exchange digests for seven currencies. It still does. The separate poe.ninja estimate panel adds listings, cross-rates and trend data through a shared proxy with bounded requests and stale-cache fallback.
+3. The original Build Planner treated GGG .build JSON as checkpoints. PoB2 XML and share codes now go to a separate, pinned local worker. The imported build library stores source XML independently from the checkpoint planner.
+4. Workbench brings together patch-specific catalog facts, exact cached quotes and a selected character’s equipment comparison. The inspector does only local lookups after its window is shown. Character simulations start on request in the dashboard.
+
+## Game catalog
+
+The catalog is built from the ExileData PoE2 0.5.5.10 archive and was matched against its documented live-patch feed. Settings can check that feed on demand. The database covers released bases, authored unique metadata, modifiers and group weights, gems and sampled level requirements, currencies and essence rules, character classes, ascendancies, passive nodes, areas, boss names and the glossary. Permanent campaign rewards and boss guidance still come from Lumina’s curated Field Guide. [ExileData patch downloads](https://docs.exiledata.dev/downloads)
+
+The bundled database has one patch and one schema. Search works offline. Exact modifier identification requires compatible text and ranges, and some hybrid, special, legacy or unannotated modifiers are unresolved. Tier numbers come from the copied advanced header. Roll percentages describe the selected affix’s printed range. Base weights are raw data, and the crafting section shows candidate examples from the standard pool. Jewel slot exceptions and incomplete or ambiguous affix sets are excluded.
+
+PoE2DB provides contextual reference links. Lumina does no scraping or bulk republishing from PoE2DB. [PoE2DB](https://poe2db.tw/us/)
+
+Use `pnpm catalog` to ensure the pinned resource exists, or `python scripts/build-catalog.py --archive C:/path/to/pinned.zip` with a local copy. To update, review the new patch manifest and change `scripts/catalog-source.json`. The builder verifies the archive size and SHA-256, constructs a complete database, checks SQLite integrity and atomically replaces the earlier file. A failed build leaves the earlier catalog usable. Catalog updates ship in new installers. Lumina does not mix two patch datasets at runtime.
+
+## Economy proxy
+
+[poe.ninja API documentation](https://poe.ninja/docs/api) permits the public economy routes and recommends a shared backend. The server in `services/economy-proxy.mjs` uses only documented PoE2 economy league and overview endpoints. It coalesces requests, limits concurrency, honors cache directives and ETags, and applies backoff with stale fallback. It has no account access, build/profile requests or gameplay actions. Desktop caches are scoped to the proxy origin, league and category. No polling is required.
+
+To run a local development proxy in PowerShell:
+
+```powershell
+$env:LUMINA_PROXY_CONTACT = 'https://github.com/frilo369'
+node services/economy-proxy.mjs
+```
+
+Set `http://127.0.0.1:4388` in **Settings → Data sources**. Open **Exchange**, choose a category and select **Load market estimates**. The initial league is the first league reported by poe.ninja. For distribution, run the same service behind an HTTPS endpoint and use that origin in Settings. This repository does not contain a deployed proxy.
+
+Rare equipment and unresolved unique variants have no estimated price in Workbench. Trends report the provider’s relative series, and the displayed volume and listing counts describe the available aggregate snapshots. A session captures only the loot estimates and expenses entered by the player. Build cost estimates include only priced gear found in fresh saved snapshots. These figures are estimates and recorded subtotals.
+
+## Path of Building 2
+
+[Upstream release v0.23.1](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/tag/v0.23.1) is pinned to `7d6f530cbdab20389ff8bc6ba97a37ac27f74e41`. `pnpm pob:stage` verifies the source archive and stages Lua, data and the upstream license. The Windows build links LuaJIT from source. It installs no upstream executable or updater. The worker runs only on request, accepts bounded PoB2 XML as data, checks the runtime version and returns structured results. Original builds remain unchanged during what-if calculations.
+
+The character view shows the selected gear and skills, an allocated-passive graph, configuration, and supported offense/defense outputs from the upstream engine. Equipment comparison uses PoB2’s replacement calculator. Gem level and quality, passive paths and selected enemy and charge assumptions use the same engine in a new worker. For unsupported inputs, Lumina displays an error rather than a calculated estimate.
+
+The game catalog and calculation engine have separate version pins. A catalog match describes the catalog patch. A stat comparison describes the imported build under the pinned PoB2 release. The test build checks item-swap and gem scenario parity against fresh imports with the equipment and gem changes applied. Standalone PoB2 GUI parity and live in-game results need separate validation.
+
+Run `pwsh -File scripts/check.ps1` for TypeScript, proxy behavior, Rust unit tests, native PoB2 parity tests and Clippy. Run `pnpm setup` for the Windows installer. The first build needs Python to prepare assets and may fetch two pinned archives. The installed application needs neither Python nor Node for the catalog and PoB2.
+
+## Windows verification
+
+An isolated release build passed the per-user NSIS install, bundled resource check, normal shutdown and uninstall. Its WebView2 test covered catalog search and live patch matching, PoB2 import and replacement, a live poe.ninja currency snapshot, conversion and watchlists, journal valuation, and the native inspector preview. A fresh process read saved quotes and ran local catalog and build queries with the proxy stopped. The catalog builder rejected a bad checksum and preserved the previous database.

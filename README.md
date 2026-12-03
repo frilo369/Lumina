@@ -18,6 +18,14 @@ The Windows release targets English item copy and keyboard/mouse. Data stays in 
 
 Lumina is not affiliated with or endorsed by Grinding Gear Games.
 
+## Data and character builds
+
+Use **Ctrl+K** to search the bundled game catalog. Copy an item with advanced details for the most reliable affix identification. Settings displays the bundled patch and can check the live patch.
+
+Import a PoB2 share code or local XML file in **Build Planner**. A selected character can be compared with copied equipment in **Item Workbench**. Calculations use the bundled PoB2 engine and work offline.
+
+The original GGG exchange view is available by default. To add poe.ninja prices, connect a Lumina economy proxy in **Settings**. See the [data integration guide](docs/intelligence.md) for setup, version pins and coverage.
+
 ## Development
 
 Requires Windows with Rust MSVC tooling, WebView2, and pnpm. With pnpm 11, use Node 22.13+.

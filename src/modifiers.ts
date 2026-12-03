@@ -1,0 +1,43 @@
+export type ModifierKind = 'unknown' | 'explicit' | 'implicit' | 'fractured' | 'corrupted' | 'rune' | 'socketed' | 'enchant' | 'crafted' | 'desecrated' | 'sanctified' | 'special'
+
+export interface ModGroup {
+  kind: ModifierKind
+  affix?: 'prefix' | 'suffix'
+  name?: string
+  tier?: number
+  lines: string[]
+}
+
+const special = new Set<ModifierKind>(['implicit', 'fractured', 'corrupted', 'rune', 'socketed', 'enchant', 'crafted', 'desecrated', 'sanctified'])
+const suffix = /\s+\((implicit|fractured|corrupted|rune|socketed|enchant|crafted|desecrated|sanctified|augmented)\)$/i
+
+export function groupModifiers(lines: string[]): ModGroup[] {
+  const groups: ModGroup[] = []
+  let active: ModGroup | undefined
+  for (const text of lines) {
+    if (text.startsWith('{') && text.endsWith('}')) {
+      const metadata = text.slice(1, -1)
+      const affix = /\b(prefix|suffix)\b(?=[^"]*(?:"|$))/i.exec(metadata)?.[1].toLowerCase() as ModGroup['affix']
+      const name = /["“]([^"”]{1,160})["”]/.exec(metadata)?.[1]
+      const tier = /\bTier:\s*(\d{1,2})/i.exec(metadata)?.[1]
+      const tags = metadata.split(/Modifier/i, 1)[0].toLowerCase().split(/\W+/)
+      const explicitKind = tags.find(tag => special.has(tag as ModifierKind)) as ModifierKind | undefined
+      active = { kind: explicitKind ?? (affix ? 'explicit' : 'special'), affix, name, tier: tier ? Number(tier) : undefined, lines: [] }
+      groups.push(active)
+      continue
+    }
+    let line = text
+    let kind: ModifierKind | undefined
+    for (let match = suffix.exec(line); match; match = suffix.exec(line)) {
+      const tag = match[1].toLowerCase() as ModifierKind
+      if (special.has(tag)) kind ??= tag
+      line = line.slice(0, match.index)
+    }
+    if (active && (!kind || kind === active.kind)) active.lines.push(line)
+    else {
+      groups.push({ kind: kind ?? 'unknown', lines: [line] })
+      active = undefined
+    }
+  }
+  return groups.filter(group => group.lines.length > 0)
+}

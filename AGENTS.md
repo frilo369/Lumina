@@ -16,3 +16,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.2 keeps a gear baseline and thresholds per item class, and manual campaign checkmarks per character. Preserve migration from the shared lumina.v1 storage key. The Field Guide remains curated Early Access content until PoE2 1.0 data can be checked.
 
 0.1.3 puts shared tokens in `src/theme.css`, the illustrated dashboard shell in `src/shell.css` and shared tool and inspector components in `src/styles.css`. Keep dashboard illustrations scoped to their elements so the inspector loads none of the large WebP assets. Check the compact rail at 680 px and the inspector at 428 px after layout changes.
+
+0.1.4 bundles a read-only PoE2 catalog and a local PoB2 worker. Run `pnpm catalog` and `pnpm pob:stage` before direct Cargo builds on a fresh checkout. The economy proxy is optional and hosted separately. Keep quotes scoped to the configured proxy, league and category. See `docs/intelligence.md` for pins, settings and verification.

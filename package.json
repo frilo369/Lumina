@@ -1,13 +1,17 @@
 {
   "name": "poe2-lumina",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
-    "test": "tsx --test tests/items.test.ts",
+    "test": "tsx --test tests/items.test.ts tests/intelligence.test.ts && node --test services/economy-proxy.test.mjs",
     "build": "tsc --noEmit && vite build",
+    "catalog": "python scripts/build-catalog.py --ensure",
+    "pob:stage": "python scripts/stage-pob.py",
+    "dev:desktop": "pnpm catalog && pnpm pob:stage && pnpm dev",
+    "build:desktop": "pnpm catalog && pnpm pob:stage && pnpm build",
     "tauri": "tauri",
     "setup": "tauri build --bundles nsis"
   },

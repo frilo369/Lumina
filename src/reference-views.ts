@@ -1,6 +1,7 @@
 import { guides, guideMatches, guidesForZone, waystoneRisks, type Guide } from './guide'
 import { activeCampaign, state, view } from './state'
 import { icon, eyebrow, e, action, title, empty, panelTitle } from './ui'
+import { buildIntelligence } from './intelligence-view'
 
 export function guideRow(guide: Guide) {
   return '<button class="result-row' + (view.guide?.id === guide.id ? ' selected' : '') + '" data-guide="' + guide.id + '"><span class="tile-icon">' +
@@ -86,5 +87,5 @@ export function builds() {
       (shown.length ? shown.map(goal => '<div class="goal-row"><button class="check-row' + (goal.done ? ' done' : '') + '" data-action="goal:' + e(goal.id) + '" aria-pressed="' + goal.done + '"><span class="check-box">' + (goal.done ? icon('check', 13) : '') + '</span><span><b>' + e(goal.label) + '</b><small>' +
         e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + (goal.detail ? ' · ' + e(goal.detail) : '') + '</small></span></button>' +
         (goal.category === 'Custom' ? '<button class="icon-button" aria-label="Remove ' + e(goal.label) + '" data-action="delete-goal:' + e(goal.id) + '">' + icon('close', 15) + '</button>' : '') + '</div>').join('') :
-        '<p class="muted">No checkpoints in this category.</p>') + '</div></section>' : '')
+        '<p class="muted">No checkpoints in this category.</p>') + '</div></section>' : '') + buildIntelligence()
 }

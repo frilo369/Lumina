@@ -1,3 +1,5 @@
+import { groupModifiers, type ModGroup } from './modifiers'
+
 export type Stats = Record<string, number>
 
 export interface Item {
@@ -10,6 +12,7 @@ export interface Item {
   properties: Record<string, string>
   requirements: Record<string, number>
   modifiers: string[]
+  modifierGroups: ModGroup[]
   flags: string[]
   stats: Stats
   uncertainStats: Set<string>
@@ -151,10 +154,12 @@ export function parseItem(raw: string): Item {
   const properties: Item['properties'] = {}
   const requirements: Item['requirements'] = {}
   const modifiers: string[] = []
+  const modifierGroups: ModGroup[] = []
   const flags: string[] = []
   let itemLevel: number | undefined
 
   for (const section of sections.slice(1)) {
+    const start = modifiers.length
     const requirementBlock = /^(?:Requirements|Requires):$/.test(section[0] ?? '')
     for (const line of requirementBlock ? section.slice(1) : section) {
       const keyValue = line.match(/^([A-Za-z][A-Za-z ()]+):\s+(.*)$/)
@@ -174,11 +179,12 @@ export function parseItem(raw: string): Item {
         modifiers.push(line)
       }
     }
+    if (modifiers.length > start) modifierGroups.push(...groupModifiers(modifiers.slice(start)))
   }
 
   return {
     raw, name: names[0], base: names[1] ?? ((rarity === 'Magic' || ((rarity === 'Rare' || rarity === 'Unique') && !flags.includes('Unidentified'))) ? undefined : names[0]),
-    rarity, itemClass, itemLevel, properties, modifiers, requirements, flags,
+    rarity, itemClass, itemLevel, properties, modifiers, modifierGroups, requirements, flags,
     ...summarize(properties, modifiers),
   }
 }

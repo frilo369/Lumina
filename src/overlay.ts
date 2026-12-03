@@ -2,6 +2,8 @@ import { guides, guidesForZone, type Guide } from './guide'
 import { activeCampaign, readState } from './state'
 import { icon, logo, eyebrow, action, empty, e } from './ui'
 import { itemInspection } from './workbench'
+import { catalogLine, quoteLine } from './intelligence-view'
+import type { CatalogResult, ItemEstimate } from './intelligence'
 
 export type OverlayTab = 'item' | 'field' | 'build'
 
@@ -11,7 +13,8 @@ const tabs = [
   { id: 'build', label: 'Build', glyph: 'build' },
 ] as const
 
-export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState()) {
+export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState(),
+  insight?: { catalog?: CatalogResult; estimate?: ItemEstimate & { quantity: number } }) {
   const campaign = activeCampaign(saved)
   const field = () => {
     const current = guidesForZone(zone ?? '')
@@ -26,7 +29,9 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
       '<div><b>' + e(goal.label) + '</b><small>' + e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + '</small></div></div>').join('') + '</article>' :
     empty('build', saved.build ? 'All checkpoints complete' : 'No build checkpoints', 'Open Build Planner to add a checkpoint or import a build.')
   const inspection = tab === 'item' ? itemInspection(text, saved) : undefined
-  const content = tab === 'field' ? field() : tab === 'build' ? build() : inspection?.body ?? ''
+  const content = tab === 'field' ? field() : tab === 'build' ? build() :
+    (insight?.estimate ? '<div class="overlay-comparison">' + quoteLine(insight.estimate) + '</div>' : '') +
+    (inspection?.body ?? '') + catalogLine(insight?.catalog)
   const footer = tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
     tab === 'build' ? action('Open Build Planner', 'overlay-page:builds', 'arrow', true) :
     inspection?.valid ? action('Open Workbench', 'overlay-workbench', 'arrow', true) : action('Dismiss', 'close-overlay', 'close')

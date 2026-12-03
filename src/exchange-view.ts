@@ -1,6 +1,7 @@
 import { currencyNames, pairHistory } from './market'
 import { view } from './state'
 import { action, amount, dateHour, e, empty, icon, panelTitle, title } from './ui'
+import { economyPanel } from './intelligence-view'
 
 function optionsFor(league: string) {
   const rows = view.market?.markets.filter(row => row.league === league) ?? []
@@ -47,5 +48,5 @@ export function exchange() {
         empty('clock', 'No observations for this pair', 'Choose another pair or league. Only direct pairs with positive volume appear.')) +
       '<p class="fine">Rates use received volume divided by spent volume for each hour. ' + (market.missing_hours ? e(market.missing_hours) + ' of 6 requested hours were unavailable.' : 'Times shown in UTC.') + '</p></section></div>' :
       '<section class="panel">' + empty('market', 'Exchange snapshots', 'Load completed hours to compare a currency pair.', action(marketBusy ? 'Loading…' : 'Load exchange data', 'market', 'refresh', true)) + '</section>') +
-    '<div class="actions controls">' + action('GGG data source', 'exchange-source', 'external') + '</div>'
+    '<div class="actions controls">' + action('GGG data source', 'exchange-source', 'external') + '</div>' + economyPanel()
 }

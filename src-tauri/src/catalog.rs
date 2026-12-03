@@ -1,0 +1,585 @@
+use regex::Regex;
+use rusqlite::{params, Connection, OpenFlags, Row};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, path::PathBuf, sync::LazyLock};
+use tauri::{async_runtime::spawn_blocking, path::BaseDirectory, Manager, WebviewWindow};
+
+static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:\.\d+)?").unwrap());
+static COPY_RANGES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\d)\s*\(-?\d+(?:\.\d+)?[-–]-?\d+(?:\.\d+)?\)").unwrap());
+const UNAVAILABLE: &str = "Lumina’s local game catalog could not be read.";
+
+#[derive(Serialize)]
+pub struct Info {
+    patch: String,
+    generated: String,
+    records: u32,
+}
+
+#[derive(Serialize)]
+pub struct Entry {
+    id: String,
+    kind: String,
+    name: String,
+    category: String,
+    facts: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Inspection {
+    base: Option<String>,
+    level: Option<u16>,
+    rarity: String,
+    #[serde(default)]
+    standard_equipment: bool,
+    modifiers: Vec<Modifier>,
+}
+
+#[derive(Deserialize)]
+struct Modifier {
+    kind: String,
+    affix: Option<String>,
+    name: Option<String>,
+    tier: Option<u16>,
+    lines: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct InspectionResult {
+    patch: String,
+    base: Option<Entry>,
+    modifiers: Vec<Match>,
+    crafting: Option<Crafting>,
+}
+
+#[derive(Serialize)]
+struct Crafting {
+    open_prefixes: usize,
+    open_suffixes: usize,
+    examples: Vec<String>,
+}
+#[derive(Serialize)]
+struct Match {
+    kind: String,
+    tier: Option<u16>,
+    state: &'static str,
+    candidates: Vec<Affix>,
+}
+
+#[derive(Serialize)]
+struct Affix {
+    id: String,
+    name: String,
+    kind: String,
+    groups: Vec<String>,
+    minimum_level: u16,
+    lines: Vec<String>,
+    ranges: Vec<Vec<[f64; 2]>>,
+    spawn_weight: Option<u32>,
+    quality: Option<Vec<u8>>,
+    essence_only: bool,
+}
+
+#[derive(Deserialize)]
+struct Weight {
+    tag: String,
+    weight: u32,
+}
+
+struct Base {
+    entry: Entry,
+    pool: Option<i64>,
+    implicits: HashSet<String>,
+    tags: HashSet<String>,
+}
+
+fn decode<T: serde::de::DeserializeOwned>(text: String) -> rusqlite::Result<T> {
+    serde_json::from_str(&text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+fn entry(row: &Row) -> rusqlite::Result<Entry> {
+    Ok(Entry {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        name: row.get(2)?,
+        category: row.get(3)?,
+        facts: decode(row.get(4)?)?,
+    })
+}
+
+fn info(db: &Connection) -> rusqlite::Result<Info> {
+    db.query_row(
+        "SELECT patch, generated, (SELECT count(*) FROM entry) FROM info WHERE game='poe2'",
+        [],
+        |row| {
+            Ok(Info {
+                patch: row.get(0)?,
+                generated: row.get(1)?,
+                records: row.get(2)?,
+            })
+        },
+    )
+}
+
+fn open(path: PathBuf) -> Result<Connection, String> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|_| UNAVAILABLE)?;
+    let version: i32 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|_| UNAVAILABLE)?;
+    if version != 3 {
+        return Err("This game catalog needs a compatible Lumina version.".into());
+    }
+    Ok(db)
+}
+
+async fn read<T: Send + 'static>(
+    window: WebviewWindow,
+    operation: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let path = window
+        .path()
+        .resolve("resources/catalog.sqlite3", BaseDirectory::Resource)
+        .map_err(|_| UNAVAILABLE)?;
+    spawn_blocking(move || {
+        let db = open(path)?;
+        operation(&db).map_err(|_| UNAVAILABLE.into())
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
+    let words = query
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 2)
+        .take(7)
+        .map(|word| format!("\"{word}\"*"))
+        .collect::<Vec<_>>();
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = db.prepare(
+        "SELECT e.id,e.kind,e.name,e.category,e.facts FROM search
+         JOIN entry e ON e.id=search.id WHERE search MATCH ?1
+         ORDER BY (e.name = ?2) DESC, bm25(search,0,9,2,1),e.id LIMIT 12",
+    )?;
+    let results = statement.query_map(params![words.join(" "), query.trim()], entry)?;
+    results.collect()
+}
+
+fn base_for(db: &Connection, title: Option<&str>) -> rusqlite::Result<Option<Base>> {
+    let Some(title) = title else {
+        return Ok(None);
+    };
+    let mut select = db.prepare_cached(
+        "SELECT e.id,e.kind,e.name,e.category,e.facts,b.pool,b.implicits,b.tags
+         FROM entry e JOIN base b USING(id) WHERE e.name=?1 LIMIT 2",
+    )?;
+    let mut values = select.query_map([title], |row| {
+        Ok(Base {
+            entry: entry(row)?,
+            pool: row.get(5)?,
+            implicits: decode(row.get(6)?)?,
+            tags: decode(row.get(7)?)?,
+        })
+    })?;
+    let first = values.next().transpose()?;
+    if values.next().transpose()?.is_some() {
+        return Ok(None);
+    }
+    Ok(first)
+}
+
+fn copy_line(line: &str) -> String {
+    COPY_RANGES.replace_all(line, "$1").trim().to_owned()
+}
+
+fn shape(text: &str) -> String {
+    NUMBERS
+        .replace_all(text, "#")
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn score(lines: &[String], ranges: &[Vec<[f64; 2]>]) -> Option<Vec<u8>> {
+    let mut quality = Vec::new();
+    for (line, bounds) in lines.iter().zip(ranges) {
+        let values = NUMBERS
+            .find_iter(line)
+            .map(|number| number.as_str().parse::<f64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        if values.len() != bounds.len() {
+            return None;
+        }
+        for (value, [min, max]) in values.into_iter().zip(bounds) {
+            if value < *min || value > *max {
+                return None;
+            }
+            if min < max {
+                quality.push(((value - min) / (max - min) * 100.0).round() as u8);
+            }
+        }
+    }
+    Some(quality)
+}
+
+fn match_modifier(
+    db: &Connection,
+    input: Modifier,
+    base: Option<&Base>,
+    level: Option<u16>,
+    rarity: &str,
+) -> rusqlite::Result<Match> {
+    let mut result = Match {
+        kind: input.kind,
+        tier: input.tier,
+        state: "unmatched",
+        candidates: Vec::new(),
+    };
+    let lines = input
+        .lines
+        .iter()
+        .map(|line| copy_line(line))
+        .collect::<Vec<_>>();
+    let signatures = lines.iter().map(|line| shape(line)).collect::<Vec<_>>();
+    let Some(first) = signatures.first() else {
+        return Ok(result);
+    };
+    let known_special = matches!(
+        result.kind.as_str(),
+        "enchant"
+            | "rune"
+            | "crafted"
+            | "desecrated"
+            | "socketed"
+            | "sanctified"
+            | "fractured"
+            | "special"
+    );
+    let named = input.name.as_deref().filter(|name| !name.is_empty());
+    let pool = base.and_then(|b| b.pool);
+    if (known_special && named.is_none())
+        || (rarity == "Unique" && !matches!(result.kind.as_str(), "implicit" | "corrupted"))
+    {
+        return Ok(result);
+    }
+    if pool.is_none() && named.is_none() && result.kind != "implicit" {
+        return Ok(result);
+    }
+
+    let mut search = db.prepare_cached(
+        "SELECT a.id,a.name,a.kind,a.groups_json,a.required,a.lines_json,a.bounds_json,a.weights_json,a.essence
+         FROM affix_shape s JOIN affix a ON s.id=a.id WHERE s.shape=?1
+         AND (?2 IS NULL OR a.name=?2 COLLATE NOCASE)
+         AND (?3 IS NULL OR a.kind=?3) AND (a.required<=?4 OR ?2 IS NOT NULL)
+         AND (?5 IS NULL OR EXISTS(SELECT 1 FROM pool WHERE pool=?5 AND id=a.id) OR ?2 IS NOT NULL)
+         ORDER BY a.required DESC,a.id LIMIT 300",
+    )?;
+    let kind = if result.kind == "corrupted" {
+        Some("corrupted")
+    } else {
+        input.affix.as_deref()
+    };
+    let rows = search.query_map(
+        params![
+            first,
+            named,
+            kind,
+            level.unwrap_or(1000),
+            if result.kind == "implicit" {
+                None
+            } else {
+                pool
+            },
+        ],
+        |row| {
+            let weights: Vec<Weight> = decode(row.get(7)?)?;
+            Ok(Affix {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                groups: decode(row.get(3)?)?,
+                minimum_level: row.get(4)?,
+                lines: decode(row.get(5)?)?,
+                ranges: decode(row.get(6)?)?,
+                spawn_weight: base
+                    .and_then(|b| weights.iter().find(|weight| b.tags.contains(&weight.tag)))
+                    .map(|weight| weight.weight),
+                quality: None,
+                essence_only: row.get(8)?,
+            })
+        },
+    )?;
+    let mut candidates = Vec::new();
+    for candidate in rows {
+        let mut candidate = candidate?;
+        let implicit = base.is_some_and(|b| b.implicits.contains(&candidate.id));
+        if (result.kind == "implicit" && !implicit)
+            || (matches!(result.kind.as_str(), "unknown" | "explicit")
+                && named.is_none()
+                && (!matches!(candidate.kind.as_str(), "prefix" | "suffix")
+                    || candidate.essence_only))
+            || candidate.lines.len() != signatures.len()
+            || candidate.lines.iter().zip(&signatures).any(|(line, key)| {
+                let no_ranges = regex_range(line);
+                shape(&no_ranges) != *key
+            })
+        {
+            continue;
+        }
+        let Some(quality) = score(&lines, &candidate.ranges) else {
+            continue;
+        };
+        candidate.quality = (!quality.is_empty()).then_some(quality);
+        candidates.push(candidate);
+    }
+    result.state = match candidates.len() {
+        0 => "unmatched",
+        1 if result.kind == "unknown" && named.is_none() => "possible",
+        1 => "matched",
+        _ => "ambiguous",
+    };
+    if result.state != "matched" {
+        for candidate in &mut candidates {
+            candidate.quality = None;
+        }
+    }
+    candidates.truncate(5);
+    result.candidates = candidates;
+    Ok(result)
+}
+
+fn regex_range(line: &str) -> String {
+    static RANGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\(-?\d+(?:\.\d+)?[-–]-?\d+(?:\.\d+)?\)").unwrap());
+    RANGE.replace_all(line, "#").into_owned()
+}
+
+fn crafting(
+    db: &Connection,
+    pool: i64,
+    level: u16,
+    rarity: &str,
+    modifiers: &[Match],
+) -> rusqlite::Result<Option<Crafting>> {
+    let limit = match rarity {
+        "Magic" => 1_usize,
+        "Rare" => 3,
+        _ => return Ok(None),
+    };
+    let mut used = HashSet::new();
+    let (mut prefixes, mut suffixes) = (0, 0);
+    for row in modifiers {
+        if row.kind == "implicit" {
+            continue;
+        }
+        if row.kind != "explicit" || row.state != "matched" {
+            return Ok(None);
+        }
+        let candidate = &row.candidates[0];
+        match candidate.kind.as_str() {
+            "prefix" => prefixes += 1,
+            "suffix" => suffixes += 1,
+            _ => return Ok(None),
+        }
+        used.extend(candidate.groups.iter().cloned());
+    }
+    if prefixes > limit || suffixes > limit || modifiers.is_empty() {
+        return Ok(None);
+    }
+    let mut statement = db.prepare_cached(
+        "SELECT a.groups_json,a.lines_json FROM pool p JOIN affix a USING(id)
+         WHERE p.pool=?1 AND a.required<=?2 AND a.kind=?3 AND a.essence=0
+         ORDER BY a.required DESC,a.id",
+    )?;
+    let mut examples = Vec::new();
+    for (kind, open) in [("prefix", limit - prefixes), ("suffix", limit - suffixes)] {
+        if open == 0 {
+            continue;
+        }
+        let rows = statement.query_map(params![pool, level, kind], |row| {
+            Ok((
+                decode::<Vec<String>>(row.get(0)?)?,
+                decode::<Vec<String>>(row.get(1)?)?,
+            ))
+        })?;
+        let mut shown = 0;
+        for row in rows {
+            let (groups, lines) = row?;
+            if groups.is_empty() || groups.iter().any(|group| used.contains(group)) {
+                continue;
+            }
+            examples.push(format!("{kind} · {}", lines.join(" / ")));
+            used.extend(groups);
+            shown += 1;
+            if shown == 3 {
+                break;
+            }
+        }
+    }
+    Ok(Some(Crafting {
+        open_prefixes: limit - prefixes,
+        open_suffixes: limit - suffixes,
+        examples,
+    }))
+}
+
+fn inspect(db: &Connection, input: Inspection) -> rusqlite::Result<InspectionResult> {
+    let patch = info(db)?.patch;
+    let base = base_for(db, input.base.as_deref())?;
+    let modifiers: Vec<_> = input
+        .modifiers
+        .into_iter()
+        .map(|modifier| match_modifier(db, modifier, base.as_ref(), input.level, &input.rarity))
+        .collect::<rusqlite::Result<_>>()?;
+    let craft = match (
+        input.standard_equipment,
+        base.as_ref().and_then(|b| b.pool),
+        input.level,
+    ) {
+        (true, Some(pool), Some(level)) => crafting(db, pool, level, &input.rarity, &modifiers)?,
+        _ => None,
+    };
+    Ok(InspectionResult {
+        patch,
+        base: base.map(|b| b.entry),
+        modifiers,
+        crafting: craft,
+    })
+}
+
+#[tauri::command]
+pub async fn catalog_info(window: WebviewWindow) -> Result<Info, String> {
+    read(window, info).await
+}
+
+#[tauri::command]
+pub async fn catalog_live_patch(window: WebviewWindow) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Check dataset versions from Settings.".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!(
+            "Lumina/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/frilo369)"
+        ))
+        .build()
+        .map_err(|_| "Unable to check the game patch.")?;
+    let mut response = client
+        .get("https://data.exiledata.dev/current.json")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| "ExileData’s live patch catalog is unavailable.")?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "The patch check was interrupted.")?
+    {
+        if body.len() + chunk.len() > 8192 {
+            return Err("Invalid patch response.".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let data: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|_| "Invalid patch response.")?;
+    data["games"]["poe2"]
+        .as_str()
+        .filter(|version| {
+            !version.is_empty()
+                && version.len() <= 24
+                && version
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        })
+        .map(str::to_owned)
+        .ok_or("No live PoE2 patch was reported.".into())
+}
+
+#[tauri::command]
+pub async fn catalog_search(window: WebviewWindow, query: String) -> Result<Vec<Entry>, String> {
+    if window.label() != "main" || query.len() > 256 {
+        return Ok(Vec::new());
+    }
+    read(window, move |db| search(db, &query)).await
+}
+
+#[tauri::command]
+pub async fn catalog_inspect(
+    window: WebviewWindow,
+    input: Inspection,
+) -> Result<InspectionResult, String> {
+    if input.base.as_ref().is_some_and(|name| name.len() > 180)
+        || input.rarity.len() > 30
+        || input.modifiers.len() > 60
+        || input.modifiers.iter().any(|modifier| {
+            modifier.kind.len() > 32
+                || modifier.lines.len() > 12
+                || modifier.lines.iter().any(|line| line.len() > 800)
+                || modifier.name.as_ref().is_some_and(|name| name.len() > 160)
+                || modifier
+                    .affix
+                    .as_ref()
+                    .is_some_and(|affix| !matches!(affix.as_str(), "prefix" | "suffix"))
+        })
+    {
+        return Err("The item exceeds the game catalog’s lookup limits.".into());
+    }
+    read(window, move |db| inspect(db, input)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_patch_catalog_and_matches_an_advanced_copy() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        assert!(info(&db).unwrap().records > 2000);
+        assert!(search(&db, "Divine Orb")
+            .unwrap()
+            .iter()
+            .any(|entry| entry.name == "Divine Orb"));
+        assert!(search(&db, "\" -- ").unwrap().is_empty());
+        let mods = vec![Modifier {
+            kind: "explicit".into(),
+            affix: Some("prefix".into()),
+            name: Some("Healthy".into()),
+            tier: None,
+            lines: vec!["+26 to maximum Life".into()],
+        }];
+        let result = inspect(
+            &db,
+            Inspection {
+                base: Some("Wrapped Sandals".into()),
+                level: Some(32),
+                rarity: "Rare".into(),
+                standard_equipment: true,
+                modifiers: mods,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.base.unwrap().name, "Wrapped Sandals");
+        assert_eq!(result.modifiers[0].candidates[0].id, "IncreasedLife2");
+        assert_eq!(result.modifiers[0].candidates[0].quality, Some(vec![67]));
+        assert_eq!(result.crafting.unwrap().open_prefixes, 2);
+        assert_eq!(
+            score(&["+26 to maximum Life".into()], &[vec![[21.0, 31.0]]]),
+            Some(vec![50])
+        );
+        assert!(score(&["+1 to maximum Life".into()], &[vec![[21.0, 31.0]]]).is_none());
+    }
+}
