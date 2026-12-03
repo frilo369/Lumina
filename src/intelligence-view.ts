@@ -1,33 +1,14 @@
 import type { Item } from './items'
-import { categories, convert, intel, isStale, preferences, priceCategory, type CatalogEntry, type CatalogResult, type ItemEstimate, type PobReport } from './intelligence'
+import { categories, convert, intel, isStale, preferences, priceCategory, type CatalogEntry, type CatalogResult, type PobReport } from './intelligence'
 import { action, amount, e, empty, icon, panelTitle } from './ui'
 import { desktop } from './native'
-
-export function snapshotTime(value: number) {
-  return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-}
+import { quoteLine, snapshotTime } from './item-insight-lines'
 export function poe2dbUrl(name: string) { return 'https://poe2db.tw/us/' + encodeURIComponent(name.replaceAll(' ', '_')) }
 
 export function catalogEntryDetails(entry: CatalogEntry) {
   return '<section class="catalog-detail">' + panelTitle('journal', entry.name) +
     '<p class="muted">' + e(entry.category) + '</p><ul class="mod-list">' + entry.facts.map(row => '<li>' + e(row) + '</li>').join('') + '</ul>' +
     '<div class="actions">' + (entry.kind === 'affix' ? '' : action('PoE2DB reference', 'poe2db:' + encodeURIComponent(entry.name), 'external')) + action('Back to results', 'catalog-back', 'arrow') + '</div></section>'
-}
-
-export function catalogLine(result: CatalogResult | undefined) {
-  if (!result?.base) return ''
-  return '<div class="overlay-comparison"><b>' + e(result.base.name) + '</b><small>Local catalog · PoE2 ' + e(result.patch) + '</small></div>'
-}
-
-export function quoteLine(estimate: ItemEstimate & { quantity?: number }) {
-  const { quote, snapshot } = estimate
-  const count = estimate.quantity ?? 1
-  const total = quote.price * count
-  const showStack = count > 1 && Number.isFinite(total)
-  return '<b>≈ ' + e(amount(showStack ? total : quote.price)) + ' ' + e(snapshot.primary_name) + '</b>' +
-    (showStack ? '<small>' + e(count + ' items · ' + amount(quote.price) + ' ' + snapshot.primary_name + ' each') + '</small>' : '') + '<small>' +
-    e(snapshot.league) + ' · poe.ninja estimate · ' + e(snapshotTime(snapshot.observed_at)) +
-    (isStale(snapshot) ? ' · Stale' : snapshot.needs_refresh ? ' · Saved observation' : '') + '</small>'
 }
 
 function affixRows(result: CatalogResult) {

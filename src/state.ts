@@ -26,6 +26,8 @@ export interface Session {
 }
 export interface AppState {
   inspected: string
+  inspectOnPaste: boolean
+  keepRecentItems: boolean
   gear: GearBaseline[]
   build?: Build
   campaigns: Campaign[]
@@ -49,13 +51,31 @@ export function activeCampaign(saved: AppState): Campaign {
   return saved.campaigns.find(entry => entry.id === saved.campaignId) ?? saved.campaigns[0]
 }
 
-export function addCampaign(saved: AppState, name: string, id: string) {
+function campaignName(saved: AppState, name: string, except?: string) {
   const label = name.trim()
   if (!label || label.length > 40) throw new Error('Enter a character name up to 40 characters.')
+  if (saved.campaigns.some(entry => entry.id !== except && entry.name.toLowerCase() === label.toLowerCase())) {
+    throw new Error('A checklist with that name already exists.')
+  }
+  return label
+}
+
+export function addCampaign(saved: AppState, name: string, id: string) {
   if (saved.campaigns.length >= 20) throw new Error('Lumina can keep up to 20 campaign checklists.')
-  if (saved.campaigns.some(entry => entry.name.toLowerCase() === label.toLowerCase())) throw new Error('A checklist with that name already exists.')
-  saved.campaigns.push({ id, name: label, checked: [] })
+  saved.campaigns.push({ id, name: campaignName(saved, name), checked: [] })
   saved.campaignId = id
+}
+
+export function renameCampaign(saved: AppState, name: string) {
+  const current = activeCampaign(saved)
+  current.name = campaignName(saved, name, current.id)
+}
+
+export function removeCampaign(saved: AppState) {
+  if (saved.campaigns.length <= 1) throw new Error('Keep at least one campaign checklist.')
+  const index = saved.campaigns.indexOf(activeCampaign(saved))
+  saved.campaigns.splice(index, 1)
+  saved.campaignId = saved.campaigns[Math.min(index, saved.campaigns.length - 1)].id
 }
 
 function savedThresholds(value: unknown): Guardrails {
@@ -171,6 +191,8 @@ export function decodeState(raw: string | null): AppState {
   return {
     gear: savedGear(saved), campaigns, campaignId,
     inspected: boundedText(saved.inspected, 65536) ?? initial.inspected,
+    inspectOnPaste: saved.inspectOnPaste !== false,
+    keepRecentItems: saved.keepRecentItems !== false,
     shortcut: boundedText(saved.shortcut, 35) ?? initial.shortcut,
     logPath: boundedText(saved.logPath, 32768) ?? initial.logPath,
     pinned: stringList(saved.pinned),
@@ -196,6 +218,7 @@ export function journalSession() {
 
 export const view = {
   itemDraft: state.inspected,
+  recentOpen: false,
   baselineDraft: undefined as string | undefined,
   gearClass: '',
   campaignError: '',

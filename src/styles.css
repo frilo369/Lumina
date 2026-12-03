@@ -133,6 +133,12 @@ textarea { resize: vertical; min-height: 76px; font: 13px/1.5 var(--mono); }
 .result-row small, .check-row small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
 .result-row .tile-icon { width: 29px; height: 29px; }
 .result-row > svg { color: var(--gold); }
+.recent-items { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--edge); }
+.recent-list { max-height: 230px; overflow: auto; margin-top: var(--space-2); }
+.check-setting { display: flex; align-items: flex-start; gap: var(--space-2); padding-block: var(--space-2); cursor: pointer; }
+.check-setting input { width: 17px; min-height: 17px; margin: 3px 0 0; padding: 0; flex: none; accent-color: var(--gold-light); }
+.check-setting small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+#inspect-hint kbd { padding-block: 2px; }
 .zone-callout { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
 .zone-callout button { margin-left: auto; }
 .risk-list { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
@@ -144,6 +150,7 @@ textarea { resize: vertical; min-height: 76px; font: 13px/1.5 var(--mono); }
 .campaign-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--space-3); }
 .campaign-add, .campaign-progress { display: flex; align-items: center; gap: var(--space-2); }
 .campaign-add .button { flex-shrink: 0; }
+#campaign-rename-name { width: min(100%, 290px); }
 .campaign-progress { justify-content: space-between; margin-top: var(--space-2); color: var(--muted); font-size: 13px; }
 #campaign-error:empty { display: none; }
 .guide-character { padding: 0 3px var(--space-2); color: var(--muted); font-size: 12px; }
@@ -183,6 +190,12 @@ dialog::backdrop { background: #080706c7; }
 .dialog-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); border-bottom: 1px solid var(--edge); background: var(--raised); }
 .dialog-head .search-field { flex: 1; min-width: 0; }
 .dialog-results { max-height: 52vh; overflow: auto; padding: var(--space-2); }
+.dialog-keys { margin: 0; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--edge); color: var(--muted); font-size: 12px; }
+.dialog-keys kbd { margin-right: 2px; }
+.dialog-keys kbd:not(:first-child) { margin-left: var(--space-2); }
+#confirm-dialog .actions { justify-content: flex-end; }
+#confirm-detail { margin-top: var(--space-2); }
+.map-risk-warning { border-color: var(--red); }
 .padded { padding: var(--space-3); }
 .toast {
   position: fixed;

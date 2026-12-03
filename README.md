@@ -22,6 +22,8 @@ Lumina is not affiliated with or endorsed by Grinding Gear Games.
 
 Use **Ctrl+K** to search the bundled game catalog. Copy an item with advanced details for the most reliable affix identification. Settings displays the bundled patch and can check the live patch.
 
+In **Item Workbench**, paste a complete copy into the empty field or select all and paste to replace the current copy and inspect it. **Ctrl+Enter** inspects edited text. Open **Recent inspections** or search with **Ctrl+K** to revisit saved copies. Settings controls automatic inspection on paste and recent item storage. Waystone and tablet checks use the modifiers in the copy you supplied.
+
 Import a PoB2 share code or local XML file in **Build Planner**. A selected character can be compared with copied equipment in **Item Workbench**. Calculations use the bundled PoB2 engine and work offline.
 
 The original GGG exchange view is available by default. To add poe.ninja prices, connect a Lumina economy proxy in **Settings**. See the [data integration guide](docs/intelligence.md) for setup, version pins and coverage.

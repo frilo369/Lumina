@@ -5,6 +5,7 @@ import { guideRow } from './reference-views'
 import { journalSession, state, view, type Session } from './state'
 import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText, amount } from './ui'
 import { intel, preferences } from './intelligence'
+import { recentItems } from './inspection-history'
 
 export const pages = [
   { id: 'home', label: 'Overview', icon: 'home' },
@@ -30,7 +31,8 @@ export function frame(page: Page, content: string) {
     '</strong></div><button class="quick-search" data-action="search" aria-label="Search references" aria-keyshortcuts="Control+K">' + icon('search', 17) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
     content + '</main></section><footer class="shell-footer"><div class="shell-status"><span class="status-dot' + (view.logWatching ? ' online' : '') +
     '"></span><span>' + status + '</span><small>v' + e(version) + '</small></div><small class="affiliation">Lumina is an independent companion and is not affiliated with Grinding Gear Games.</small></footer></div>' +
-    '<dialog id="search-dialog" aria-label="Search Lumina"></dialog><dialog id="preview-dialog" aria-label="Item Inspector preview"></dialog>'
+    '<dialog id="search-dialog" aria-label="Search Lumina"></dialog><dialog id="preview-dialog" aria-label="Item Inspector preview"></dialog>' +
+    '<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-detail"></dialog>'
 }
 
 function featureCard(glyph: string, name: string, detail: string, target: Page) {
@@ -132,6 +134,10 @@ export function settings() {
     '<section class="panel mt">' + panelTitle('journal', 'Game log') + '<p class="muted">Select Path of Exile 2’s Client.txt to see supported zone, level and death events. Lumina keeps relevant events on this PC and skips existing log history when connecting.</p>' +
     '<p class="callout">' + e(state.logPath ? (view.logWatching ? 'Watching · ' : 'Saved · ') + state.logPath : 'No client log selected') + '</p>' +
     '<div class="actions controls">' + action('Select Client.txt', 'select-log', 'import', true) + (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
+    '<section class="panel mt">' + panelTitle('sword', 'Item Workbench') +
+    '<label class="check-setting"><input type="checkbox" id="inspect-on-paste"' + (state.inspectOnPaste ? ' checked' : '') + '><span><b>Inspect on paste</b><small>Inspect a complete item when you paste over the field or into an empty field.</small></span></label>' +
+    '<label class="check-setting"><input type="checkbox" id="keep-recent-items"' + (state.keepRecentItems ? ' checked' : '') + '><span><b>Save recent inspections</b><small>Keep up to 15 items on this PC for the Workbench and search.</small></span></label>' +
+    (recentItems().length ? '<div class="actions controls">' + action('Clear recent inspections', 'clear-recent', 'close') + '</div>' : '') + '</section>' +
     (desktop ? '<section class="panel mt">' + panelTitle('market', 'Data sources') +
       '<p class="muted" id="catalog-source-label">' + e(intel.catalogInfo ? 'Local ExileData catalog · PoE2 ' + intel.catalogInfo.patch + ' · ' + intel.catalogInfo.records.toLocaleString() + ' records' : 'The catalog is bundled with the Windows app.') + '</p>' +
       '<div class="actions controls">' + action('Check live patch', 'catalog-live', 'refresh') +

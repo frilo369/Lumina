@@ -1,21 +1,9 @@
 import { native } from './native'
-import { catalogInput, intel, isStale, itemQuantity, preferences, priceCategory, quoteFor, readPreferences, savePreferences, type EconomySnapshot, type PobImport, type PobScenario } from './intelligence'
+import { intel, isStale, itemQuantity, preferences, priceCategory, quoteFor, savePreferences, type EconomySnapshot, type PobImport, type PobScenario } from './intelligence'
 import { safeItem, amount } from './ui'
+import { loadItem } from './item-insight'
 
 let itemRequest = 0
-
-export async function loadItem(text: string, saved = preferences) {
-  const item = safeItem(text)
-  if (!item) return undefined
-  const category = priceCategory(item)
-  const price = category && saved.proxy && saved.league
-    ? native.marketSnapshot(saved.proxy, saved.league, category, false, item.name).then(snapshot => snapshot ? quoteFor(item, snapshot) : undefined)
-    : Promise.resolve(undefined)
-  const [catalog, estimate] = await Promise.allSettled([native.catalogInspect(catalogInput(item)), price])
-  return { raw: text, catalog: catalog.status === 'fulfilled' ? catalog.value : undefined,
-    estimate: estimate.status === 'fulfilled' && estimate.value ? { ...estimate.value, quantity: itemQuantity(item) } : undefined,
-    error: catalog.status === 'rejected' ? String(catalog.reason) : undefined }
-}
 
 let inspectedKey = ''
 export async function enrichItem(raw: string, refresh: () => void) {
@@ -23,7 +11,7 @@ export async function enrichItem(raw: string, refresh: () => void) {
   if (!raw || key === inspectedKey) return
   inspectedKey = key
   const token = ++itemRequest
-  const result = await loadItem(raw)
+  const result = await loadItem(raw, preferences)
   if (token === itemRequest) {
     intel.item = result
     refresh()
@@ -31,8 +19,6 @@ export async function enrichItem(raw: string, refresh: () => void) {
 }
 
 export function invalidateItem() { inspectedKey = ''; itemRequest++; intel.item = undefined }
-
-export async function overlayItem(raw: string) { return loadItem(raw, readPreferences()) }
 
 let economyRequest = 0
 export async function loadEconomy(online: boolean, refresh: () => void, select?: string) {

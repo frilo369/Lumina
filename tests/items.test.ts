@@ -1,12 +1,64 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { comparisonProblem, itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRENT, tradeCriteria } from '../src/items'
+import { comparisonProblem, isFullItemPaste, itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRENT, tradeCriteria } from '../src/items'
 import { parseBuild } from '../src/builds'
 import { pairHistory } from '../src/market'
 import { checkUpgrade } from '../src/upgrade'
-import { activeCampaign, addCampaign, decodeState } from '../src/state'
+import { activeCampaign, addCampaign, decodeState, removeCampaign, renameCampaign } from '../src/state'
 import { matchingBaseline, saveBaseline } from '../src/gear'
 import { guidesForZone, guideMatches } from '../src/guide'
+import { decodeRecentItems, rememberItem, type RecentItem } from '../src/inspection-history'
+import { findMapRisks, isMapItem } from '../src/map-risk'
+
+test('quick paste accepts complete replacements and preserves ordinary partial edits', () => {
+  assert.equal(isFullItemPaste('', 0, 0), true)
+  assert.equal(isFullItemPaste('  ', 2, 2), true)
+  assert.equal(isFullItemPaste(SAMPLE_ITEM, 0, SAMPLE_ITEM.length), true)
+  assert.equal(isFullItemPaste(SAMPLE_ITEM, 0, SAMPLE_ITEM.length - 1), false)
+  assert.equal(isFullItemPaste(SAMPLE_ITEM, 1, SAMPLE_ITEM.length), false)
+  assert.equal(decodeState(null).inspectOnPaste, true)
+  assert.equal(decodeState('{"inspectOnPaste":false,"keepRecentItems":false}').keepRecentItems, false)
+})
+
+test('recent inspections normalize line endings, keep distinct gear rolls, and enforce both limits', () => {
+  let recent: RecentItem[] = []
+  for (let index = 0; index < 18; index++) {
+    recent = rememberItem(recent, parseItem(SAMPLE_ITEM.replace('+48', '+' + (25 + index))))
+  }
+  assert.equal(recent.length, 15)
+  assert.equal(new Set(recent.map(entry => entry.text)).size, 15)
+  const repeated = parseItem(recent[0].text.replaceAll('\n', '\r\n'))
+  assert.equal(rememberItem(recent, repeated), recent)
+  const restored = decodeRecentItems(JSON.stringify([null, 'unrelated text', recent[0].text, repeated.raw, recent[1].text]))
+  assert.deepEqual(restored, recent.slice(0, 2))
+  const large = Array.from({ length: 10 }, (_, index) => SAMPLE_ITEM + '\n' + index + 'x'.repeat(51_100))
+  assert.equal(decodeRecentItems(JSON.stringify(large)).length, 4)
+  assert.deepEqual(decodeRecentItems('broken JSON'), [])
+})
+
+test('map risks recognize copied Waystones and Tablets and retain the matching text', () => {
+  const map = parseItem('Item Class: Waystones\nRarity: Rare\nSorrow Path\nWaystone (Tier 15)\n--------\nPlayers cannot Regenerate Life or Mana\nMonsters deal 20% extra Fire Damage\n15% increased Pack Size')
+  assert.equal(isMapItem(map), true)
+  assert.equal(isMapItem({ itemClass: 'Tablet' }), true)
+  assert.equal(isMapItem(parseItem(SAMPLE_ITEM)), false)
+  assert.deepEqual(findMapRisks(map.modifiers).map(rule => [rule.id, rule.line]), [
+    ['recovery', 'Players cannot Regenerate Life or Mana'], ['damage', 'Monsters deal 20% extra Fire Damage'],
+  ])
+  assert.deepEqual(findMapRisks(['20% increased Pack Size']), [])
+})
+
+test('renaming a campaign preserves progress and deletion selects another checklist', () => {
+  const data = decodeState(null)
+  addCampaign(data, 'Storm Witch', 'witch')
+  activeCampaign(data).checked.push('beira')
+  renameCampaign(data, 'Storm Weaver')
+  assert.equal(activeCampaign(data).id, 'witch')
+  assert.deepEqual(activeCampaign(data).checked, ['beira'])
+  assert.throws(() => renameCampaign(data, 'my first character'), /already exists/)
+  removeCampaign(data)
+  assert.equal(activeCampaign(data).id, 'default')
+  assert.throws(() => removeCampaign(data), /at least one/)
+})
 
 test('item copy preserves requirements and sums all elemental modifiers', () => {
   const item = parseItem(SAMPLE_ITEM.replaceAll('\n', '\r\n'))

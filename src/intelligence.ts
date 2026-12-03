@@ -81,7 +81,8 @@ export function readPreferences() {
   try { return decodePreferences(localStorage.getItem(key)) } catch { return decodePreferences(null) }
 }
 
-export const preferences = readPreferences()
+export const preferences = typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'overlay'
+  ? decodePreferences(null) : readPreferences()
 export function savePreferences() { localStorage.setItem(key, JSON.stringify(preferences)) }
 
 export const intel = {

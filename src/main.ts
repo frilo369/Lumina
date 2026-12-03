@@ -1,41 +1,35 @@
-import '@fontsource-variable/figtree'
-import '@fontsource/cinzel/500.css'
-import '@fontsource/cinzel/600.css'
-import './styles.css'
-import { itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria } from './items'
+import { isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria, type Item } from './items'
 import { parseBuild } from './builds'
 import { guides, guideMatches, guidesForZone } from './guide'
 import { desktop, chooseFile, listenNative, native, type GameBatch } from './native'
 import { matchingBaseline, sameItemText, saveBaseline } from './gear'
-import { activeCampaign, addCampaign, journalSession, readState, state, saveState, view, type AppState, type JournalEntry } from './state'
+import { activeCampaign, addCampaign, journalSession, removeCampaign, renameCampaign, state, saveState, view, type JournalEntry } from './state'
 import { e, icon, safeItem } from './ui'
 import { frame, home, journal, journalEntries, journalSummary, journalValuation, pages, settings, type Page } from './dashboard'
-import { workbench } from './workbench'
-import { overlayBody, overlayCatalog, overlayPrice, type OverlayTab } from './overlay'
+import { recentItemRow, workbench } from './workbench'
+import { recentItems, rememberItem, saveRecentItems } from './inspection-history'
+import { overlayBody, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds } from './reference-views'
 import { choosePair, conversionResult, exchange } from './exchange-view'
 import type { MarketHistory } from './market'
 import { intel, isCategory, isStale, preferences, savePreferences, type CatalogEntry } from './intelligence'
-import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, overlayItem, priceBuild, readCharacter, runPob, simulateCharacter } from './intelligence-actions'
+import { compareCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, runPob, simulateCharacter } from './intelligence-actions'
 import { catalogEntryDetails, economyConversion, itemIntelligence, poe2dbUrl } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
+import { notify } from './toast'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
-const overlay = new URLSearchParams(location.search).get('view') === 'overlay'
-let page: Page = 'home'
+const requestedPage = new URLSearchParams(location.search).get('page')
+let page: Page = pages.find(link => link.id === requestedPage)?.id ?? 'home'
 let overlayText: string | null = null
 let overlayTab: OverlayTab = 'item'
-let overlayZone: string | null = null
-let inspectionId: number | undefined
-let overlaySaved: AppState | undefined
-let overlayIntel: Awaited<ReturnType<typeof overlayItem>>
 let lookupTimer: number | undefined
+let lookupRevision = 0
 let catalogRows: CatalogEntry[] = []
 let cacheChecked = false
 let currentSaveShortcut = false
 let watchId: number | null = null
 let pendingLog: GameBatch[] | undefined
-let toastTimer: number | undefined
 
 function persist() {
   try {
@@ -45,20 +39,8 @@ function persist() {
   }
 }
 
-function notify(message: string, success = false) {
-  const toast = document.getElementById('toast')
-  if (!toast) return
-  toast.textContent = message
-  toast.className = success ? 'toast successful' : 'toast'
-  window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => toast.className = 'toast hidden', 4500)
-}
-
 function render(resetScroll = false) {
-  if (overlay) {
-    root.innerHTML = overlayBody(overlayText, overlayTab, overlayZone, overlaySaved, overlayIntel)
-    return
-  }
+  root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
   const previous = document.querySelector('main')?.scrollTop ?? 0
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   const output = { home, items: workbench, guides: fieldGuide, builds, exchange, journal, settings }[page]()
@@ -79,9 +61,10 @@ function render(resetScroll = false) {
 
 function nav(next: Page) {
   const changed = next !== page
+  const leavingDialog = Boolean(root.querySelector('dialog[open]'))
   page = next
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
-  render(changed)
+  render(changed || leavingDialog)
   if (desktop && next === 'items') void enrichItem(state.inspected, updateItemIntelligence)
   if (desktop && changed && next === 'exchange' && preferences.proxy) void loadEconomy(false, updateExchange)
   if (desktop && next === 'settings' && !intel.catalogInfo) {
@@ -119,37 +102,45 @@ function updateItemIntelligence() {
 
 function searchResults(query: string) {
   const q = query.trim().toLowerCase()
-  const results = pages.filter(link => q && link.label.toLowerCase().includes(q)).map(link => '<button class="result-row" data-nav="' + link.id + '">' +
-    icon(link.icon) + '<span>' + e(link.label) + '</span>' + icon('arrow')).join('') +
-    guides.filter(guide => guideMatches(guide, q)).slice(0, 8).map(guideRow).join('')
-  return results
+  const tokens = q.split(/\s+/).filter(Boolean)
+  const matches = (text: string) => tokens.every(token => text.toLowerCase().includes(token))
+  const destinations = pages.filter(link => matches(link.label)).map(link => '<button class="result-row" data-nav="' + link.id + '">' +
+    icon(link.icon) + '<span>' + e(link.label) + '</span>' + icon('arrow')).join('')
+  const recent = recentItems().map((item, index) => ({ item, index })).filter(({ item }) => matches([item.name, item.base, item.itemClass].join(' ')))
+    .slice(0, q ? 5 : 3).map(({ item, index }) => recentItemRow(item, index)).join('')
+  const references = q ? guides.filter(guide => guideMatches(guide, q)).slice(0, 8).map(guideRow).join('') : ''
+  return (destinations ? '<p class="eyebrow padded">Go to</p>' + destinations : '') +
+    (recent ? '<p class="eyebrow padded">Recent inspections</p>' + recent : '') +
+    (references ? '<p class="eyebrow padded">Field Guide</p>' + references : '')
 }
 
 function searchCatalog(input: HTMLInputElement) {
   const results = document.querySelector('#search-results')
   if (!results) return
   window.clearTimeout(lookupTimer)
+  const revision = ++lookupRevision
   catalogRows = []
   const query = input.value
   const local = searchResults(query)
   const canSearch = desktop && query.trim().length >= 2
-  results.innerHTML = local || '<p class="muted padded" data-search-status>' + (canSearch ? 'Searching local catalog…' : 'No matching references.') + '</p>'
+  results.innerHTML = local + '<p class="muted padded" data-search-status role="status"' + (local && !canSearch ? ' hidden' : '') + '>' +
+    (canSearch ? 'Searching local catalog…' : local ? '' : 'No matching results.') + '</p>'
   if (!canSearch) return
+  const current = () => lookupRevision === revision && input.isConnected && input.closest('dialog')?.open && input.value === query
   lookupTimer = window.setTimeout(() => {
     void native.catalogSearch(query.slice(0, 140)).then(rows => {
-      if (!input.isConnected || !input.closest('dialog')?.open || input.value !== query) return
+      if (!current()) return
       catalogRows = rows
+      const status = results.querySelector<HTMLElement>('[data-search-status]')!
       if (rows.length) {
-        results.querySelector('[data-search-status]')?.remove()
+        status.remove()
         results.insertAdjacentHTML('beforeend', '<p class="eyebrow padded">Local game catalog</p>' + rows.map((row, index) =>
           '<button class="result-row" data-action="catalog:' + index + '">' + icon('journal', 17) +
           '<span>' + e(row.name) + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
-      } else if (!local) results.innerHTML = '<p class="muted padded">No matching references.</p>'
+      } else if (!local) status.textContent = 'No matching results.'
+      else status.hidden = true
     }).catch(() => {
-      if (input.isConnected && input.value === query && input.closest('dialog')?.open) {
-        results.querySelector('[data-search-status]')?.remove()
-        results.insertAdjacentHTML('beforeend', '<p class="muted padded">The local catalog is unavailable.</p>')
-      }
+      if (current()) results.querySelector<HTMLElement>('[data-search-status]')!.textContent = 'The local catalog is unavailable.'
     })
   }, 125)
 }
@@ -157,11 +148,23 @@ function searchCatalog(input: HTMLInputElement) {
 function openSearch() {
   const dialog = document.querySelector<HTMLDialogElement>('#search-dialog')!
   if (dialog.open) return
+  ++lookupRevision
   dialog.innerHTML = '<div class="dialog-head"><div class="search-field">' + icon('search') +
-    '<input id="global-search" type="search" maxlength="140" placeholder="Search Lumina" aria-label="Search Lumina"></div>' +
-    '<button class="icon-button" aria-label="Close search" data-action="close-search">' + icon('close') + '</button></div><div class="dialog-results" id="search-results">' + searchResults('') + '</div>'
+    '<input id="global-search" type="search" maxlength="140" placeholder="Search items, guides, or pages" aria-label="Search Lumina" aria-describedby="search-keys"></div>' +
+    '<button class="icon-button" aria-label="Close search" data-action="close-search">' + icon('close') + '</button></div><div class="dialog-results" id="search-results">' + searchResults('') +
+    '</div><p class="dialog-keys" id="search-keys"><kbd>↑ ↓</kbd> Select <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close</p>'
   dialog.showModal()
   dialog.querySelector('input')?.focus()
+}
+
+function confirmAction(title: string, detail: string, label: string) {
+  const dialog = root.querySelector<HTMLDialogElement>('#confirm-dialog')!
+  if (root.querySelector('dialog[open]')) return Promise.resolve(false)
+  dialog.innerHTML = '<form method="dialog" class="padded"><h2 id="confirm-title">' + e(title) + '</h2><p id="confirm-detail" class="muted">' + e(detail) +
+    '</p><div class="actions controls"><button class="button" value="cancel" autofocus>Cancel</button><button class="button primary" value="confirm">' + e(label) + '</button></div></form>'
+  dialog.returnValue = ''
+  dialog.showModal()
+  return new Promise<boolean>(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }))
 }
 
 function recordEvents(entries: JournalEntry[]) {
@@ -187,9 +190,9 @@ function canRefresh() {
   return !root.querySelector('dialog[open]') && !document.activeElement?.matches('input, textarea, select')
 }
 
-function acceptBuild(text: string) {
+async function acceptBuild(text: string) {
   const build = parseBuild(text)
-  if (state.build && !window.confirm('Replace the current build and checkpoints?')) return
+  if (state.build && !await confirmAction('Replace current build?', 'The new build will replace ' + state.build.name + ' and its saved checkpoints.', 'Replace build')) return
   state.build = build
   view.buildFilter = ''
   persist()
@@ -200,6 +203,17 @@ function acceptBuild(text: string) {
 function editedBaseline() {
   return state.gear.find(entry => itemClassKey(entry) === view.gearClass) ??
     matchingBaseline(state.gear, safeItem(state.inspected))
+}
+
+function selectItem(item: Item) {
+  state.inspected = view.itemDraft = item.raw
+  view.gearClass = ''
+  view.itemError = ''
+  persist()
+  if (state.keepRecentItems) {
+    try { saveRecentItems(rememberItem(recentItems(), item)) } catch { notify('Lumina could not save the recent inspection list.') }
+  }
+  nav('items')
 }
 
 function inspect(asBaseline = false) {
@@ -214,15 +228,12 @@ function inspect(asBaseline = false) {
       view.baselineDraft = undefined
       notify('Saved ' + item.name + ' for ' + item.itemClass.toLowerCase() + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
     } else {
-      state.inspected = raw
-      view.gearClass = ''
       notify('Inspected ' + item.name + '.', true)
+      return selectItem(item)
     }
-    if (asBaseline) view.baselineError = ''
-    else view.itemError = ''
+    view.baselineError = ''
     persist()
     render()
-    if (!asBaseline && desktop) void enrichItem(raw, updateItemIntelligence)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (asBaseline) view.baselineError = message
@@ -322,6 +333,23 @@ async function dispatch(id: string) {
     case 'poe2db': return native.reference(poe2dbUrl(decodeURIComponent(target)))
     case 'inspect': return inspect()
     case 'baseline': return inspect(true)
+    case 'recent-item': {
+      const index = Number(target)
+      const entry = recentItems()[index]
+      if (!entry) return
+      const reopeningFromList = document.activeElement?.closest('#recent-items')
+      selectItem(parseItem(entry.text))
+      if (reopeningFromList) {
+        const current = recentItems().findIndex(item => item.text === entry.text)
+        root.querySelector<HTMLElement>('#recent-items [data-action="recent-item:' + current + '"]')?.focus({ preventScroll: true })
+      }
+      return
+    }
+    case 'clear-recent':
+      if (!recentItems().length || !await confirmAction('Clear recent inspections?', 'This removes the saved copies from your recent list.', 'Clear list')) return
+      saveRecentItems([])
+      render()
+      return notify('Recent inspections cleared.', true)
     case 'sample':
       view.itemDraft = SAMPLE_ITEM
       view.baselineDraft = SAMPLE_CURRENT
@@ -341,7 +369,7 @@ async function dispatch(id: string) {
       return inspect(true)
     case 'clear-baseline': {
       const selected = editedBaseline()
-      if (!selected || !window.confirm('Remove the saved ' + selected.itemClass.toLowerCase() + ' baseline and its thresholds?')) return
+      if (!selected || !await confirmAction('Remove gear baseline?', selected.name + ' and its saved thresholds will be removed.', 'Remove baseline')) return
       state.gear = state.gear.filter(entry => entry !== selected)
       view.gearClass = ''
       view.baselineDraft = undefined
@@ -364,37 +392,39 @@ async function dispatch(id: string) {
       overlayText = text
       overlayTab = 'item'
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
-      dialog.innerHTML = overlayBody(text, overlayTab, view.zone)
+      dialog.innerHTML = overlayBody(text, overlayTab, view.zone, state)
       return dialog.showModal()
     }
     case 'overlay-tab':
       if (target === 'item' || target === 'field' || target === 'build') {
         overlayTab = target
-        if (overlay) render()
-        else {
-          const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
-          if (dialog?.open) {
-            dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone)
-            dialog.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + target + '"]')?.focus()
-          }
+        const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+        if (dialog?.open) {
+          dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone, state)
+          dialog.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + target + '"]')?.focus()
         }
       }
       return
     case 'overlay-page':
-      if (target === 'guides' || target === 'builds') return desktop ? native.openPanel(target) : nav(target)
+      if (target === 'guides' || target === 'builds') return nav(target)
       return
     case 'close-overlay':
-      return desktop ? native.dismiss() : document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
+      return document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
     case 'overlay-workbench':
       if (!overlayText) return
-      if (desktop) return native.workbench(overlayText)
-      state.inspected = view.itemDraft = overlayText
-      view.gearClass = ''
-      persist()
-      return nav('items')
+      return selectItem(parseItem(overlayText))
     case 'group':
       view.guideGroup = target
       return render()
+    case 'delete-campaign': {
+      if (state.campaigns.length <= 1 || !await confirmAction('Delete campaign checklist?', 'Claimed rewards for ' + activeCampaign(state).name + ' will be removed from Lumina.', 'Delete checklist')) return
+      removeCampaign(state)
+      view.campaignError = ''
+      persist()
+      render()
+      root.querySelector<HTMLElement>('#campaign-select')?.focus()
+      return
+    }
     case 'guide-check':
     case 'pin': {
       const campaign = activeCampaign(state)
@@ -419,7 +449,7 @@ async function dispatch(id: string) {
         if (/\.(?:xml|txt)$/i.test(path) || text.trimStart().startsWith('<')) {
           return runPob(() => importCharacter(text), () => { if (page === 'builds') render() })
         }
-        acceptBuild(text)
+        return acceptBuild(text)
       }
       return
     }
@@ -529,11 +559,30 @@ root.addEventListener('click', event => {
   event.preventDefault()
   if (button.dataset.nav) return nav(button.dataset.nav as Page)
   if (button.dataset.guide) {
+    if (button.closest('#search-dialog')) { view.guideQuery = ''; view.guideGroup = 'All' }
     view.guide = guides.find(entry => entry.id === button.dataset.guide)
     return nav('guides')
   }
   if (button.dataset.action) void dispatch(button.dataset.action).catch(error => notify(error instanceof Error ? error.message : String(error)))
 })
+
+root.addEventListener('paste', event => {
+  const field = event.target
+  if (!state.inspectOnPaste || !(field instanceof HTMLTextAreaElement) || field.id !== 'item-input') return
+  if (!isFullItemPaste(field.value, field.selectionStart, field.selectionEnd)) return
+  const text = event.clipboardData?.getData('text/plain')
+  const item = text && safeItem(text)
+  if (!item) return
+  event.preventDefault()
+  selectItem(item)
+  notify('Inspected ' + item.name + '.', true)
+})
+
+root.addEventListener('toggle', event => {
+  if (event.target instanceof HTMLDetailsElement && event.target.id === 'recent-items' && event.target.isConnected) {
+    view.recentOpen = event.target.open
+  }
+}, true)
 
 root.addEventListener('input', event => {
   const input = event.target as HTMLInputElement
@@ -571,6 +620,10 @@ root.addEventListener('input', event => {
 
 root.addEventListener('change', event => {
   const input = event.target as HTMLSelectElement
+  if (event.target instanceof HTMLInputElement) {
+    if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
+    if (input.id === 'keep-recent-items') { state.keepRecentItems = event.target.checked; persist() }
+  }
   if (input.id === 'gear-class') {
     view.gearClass = input.value
     view.baselineError = ''
@@ -627,8 +680,9 @@ root.addEventListener('change', event => {
 })
 
 root.addEventListener('submit', event => {
-  event.preventDefault()
   const form = event.target as HTMLFormElement
+  if (form.method === 'dialog') return
+  event.preventDefault()
   const data = new FormData(form)
   if (form.id === 'pob-form') {
     const code = String(data.get('code') ?? '')
@@ -686,9 +740,11 @@ root.addEventListener('submit', event => {
     render()
     notify('Economy proxy saved.', true)
   }
-  if (form.id === 'campaign-form') {
+  if (form.id === 'campaign-form' || form.id === 'campaign-rename') {
     try {
-      addCampaign(state, String(data.get('character') ?? ''), crypto.randomUUID())
+      const character = String(data.get('character') ?? '')
+      if (form.id === 'campaign-rename') renameCampaign(state, character)
+      else addCampaign(state, character, crypto.randomUUID())
       view.campaignError = ''
       persist()
       render()
@@ -760,69 +816,54 @@ root.addEventListener('submit', event => {
 })
 
 window.addEventListener('keydown', event => {
-  if (!overlay && event.ctrlKey && event.key.toLowerCase() === 'k') {
+  if (event.isComposing) return
+  if (event.target instanceof HTMLElement && event.ctrlKey && event.key === 'Enter' &&
+    (event.target.id === 'item-input' || event.target.id === 'baseline-input')) {
+    event.preventDefault()
+    if (!event.repeat) inspect(event.target.id === 'baseline-input')
+    return
+  }
+  const search = root.querySelector<HTMLDialogElement>('#search-dialog[open]')
+  const confirmation = root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')
+  if (confirmation && event.key === 'Escape') {
+    event.preventDefault()
+    confirmation.close('cancel')
+    return
+  }
+  if (search && event.key === 'Escape') {
+    event.preventDefault()
+    search.close()
+    return
+  }
+  if (search && event.target instanceof HTMLElement && search.contains(event.target)) {
+    const input = search.querySelector<HTMLInputElement>('#global-search')!
+    const rows = [...search.querySelectorAll<HTMLButtonElement>('#search-results .result-row')]
+    const index = rows.findIndex(row => row === event.target)
+    if (event.target === input && event.key === 'Enter' && rows.length) {
+      event.preventDefault()
+      rows[0].click()
+      return
+    }
+    if ((event.target === input || index >= 0) && rows.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      const next = event.key === 'ArrowDown' ? rows[Math.min(index + 1, rows.length - 1)] : rows[index - 1] ?? input
+      next.focus()
+      return
+    }
+  }
+  if (event.ctrlKey && event.key.toLowerCase() === 'k') {
     event.preventDefault()
     if (!root.querySelector('dialog[open]')) openSearch()
   }
 })
 
-const toast = document.createElement('div')
-toast.id = 'toast'
-toast.className = 'toast hidden'
-toast.setAttribute('role', 'status')
-document.body.append(toast)
-if (overlay) document.body.classList.add('overlay-mode')
-
-if (!overlay || !desktop) render()
-if (overlay && desktop) {
-  let pullSerial = 0
-  const pull = async () => {
-    const serial = ++pullSerial
-    const capture = await native.readInspection()
-    if (serial !== pullSerial) return
-    inspectionId = capture?.id
-    overlayText = capture?.text ?? null
-    overlayZone = capture?.zone ?? null
-    overlayTab = 'item'
-    overlayIntel = undefined
-    if (!capture) {
-      overlaySaved = undefined
-      root.replaceChildren()
-      return
-    }
-    overlaySaved = readState()
-    render()
-    await native.showInspection(capture.id)
-    if (serial === pullSerial && capture.text) {
-      const insight = await overlayItem(capture.text)
-      if (serial === pullSerial && insight) {
-        overlayIntel = insight
-        if (overlayTab === 'item') {
-          const price = document.getElementById('overlay-price')
-          const catalog = document.getElementById('overlay-catalog')
-          if (price) price.innerHTML = overlayPrice(insight)
-          if (catalog) catalog.innerHTML = overlayCatalog(insight)
-        }
-      }
-    }
-  }
-  const safePull = () => { void pull().catch(error => notify(String(error))) }
-  void Promise.all([
-    listenNative<void>('inspection-changed', safePull),
-    listenNative<string | null>('overlay-zone', zone => {
-      overlayZone = zone
-      if (inspectionId !== undefined && overlayTab === 'field') render()
-    }),
-  ]).then(safePull).catch(error => notify(String(error)))
-} else if (desktop) {
+render()
+if (desktop) {
   void Promise.all([
     listenNative<'guides' | 'builds'>('overlay-panel', panel => nav(panel)),
     listenNative<string>('workbench-item', text => {
-      if (!safeItem(text)) return
-      state.inspected = view.itemDraft = text
-      view.gearClass = ''
-      persist()
-      nav('items')
+      const item = safeItem(text)
+      if (item) selectItem(item)
     }),
     listenNative<string>('inspection-error', message => notify(message)),
     listenNative<GameBatch>('game-events', batch => {

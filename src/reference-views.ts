@@ -1,4 +1,5 @@
-import { guides, guideMatches, guidesForZone, waystoneRisks, type Guide } from './guide'
+import { guides, guideMatches, guidesForZone, type Guide } from './guide'
+import { mapRiskDetails } from './item-card'
 import { activeCampaign, state, view } from './state'
 import { icon, eyebrow, e, action, title, empty, panelTitle } from './ui'
 import { buildIntelligence } from './intelligence-view'
@@ -13,10 +14,13 @@ export function guideList() {
   const checked = activeCampaign(state).checked
   const entries = guides.filter(guide => {
     const groupMatches = view.guideGroup === 'All' || view.guideGroup === guide.group ||
+      (view.guideGroup === 'Pinned' && state.pinned.includes(guide.id)) ||
       (view.guideGroup === 'Rewards' && guide.reward) || (view.guideGroup === 'Unclaimed' && guide.reward && !checked.includes(guide.id))
     return groupMatches && guideMatches(guide, view.guideQuery)
   })
-  return entries.length ? entries.map(guideRow).join('') : empty('search', 'No matching references', 'Try a boss name, zone, or reward.')
+  return entries.length ? entries.map(guideRow).join('') : view.guideGroup === 'Pinned' && !view.guideQuery
+    ? empty('pin', 'No pinned references', 'Open a guide and pin it for quick access here and in the inspector.')
+    : empty('search', 'No matching references', 'Try a boss name, zone, or reward.')
 }
 
 function guideDetail(guide: Guide) {
@@ -29,15 +33,9 @@ function guideDetail(guide: Guide) {
 
 function riskResult() {
   if (!view.riskChecked) return ''
-  const text = view.riskDraft.trim().toLowerCase()
-  const lines = text.split('\n')
-  const matches = waystoneRisks.flatMap(rule => {
-    const line = lines.find(value => rule.patterns.some(pattern => pattern.test(value)))
-    return line ? [{ ...rule, line }] : []
-  })
+  const text = view.riskDraft.trim()
   if (!text) return '<p class="callout">Paste a modifier to check first.</p>'
-  if (!matches.length) return '<p class="callout">No supported risk patterns matched. Review the full modifiers before opening the map.</p>'
-  return '<div class="risk-list">' + matches.map(rule => '<article><strong>' + e(rule.text) + '</strong><small>' + e(rule.line) + '</small><p>' + e(rule.explanation) + '</p></article>').join('') + '</div>'
+  return mapRiskDetails(text.split(/\r?\n/))
 }
 
 function campaignPanel() {
@@ -49,7 +47,11 @@ function campaignPanel() {
     state.campaigns.map(entry => '<option value="' + e(entry.id) + '"' + (entry.id === current.id ? ' selected' : '') + '>' + e(entry.name) + '</option>').join('') +
     '</select></div><form id="campaign-form"><label class="field" for="campaign-character">New character</label><div class="campaign-add">' +
     '<input id="campaign-character" name="character" maxlength="40" required placeholder="Character name"><button type="submit" class="button">' + icon('plus', 16) +
-    'Add checklist</button></div></form></div><p class="error" id="campaign-error" role="alert">' + e(view.campaignError) + '</p>' +
+    'Add checklist</button></div></form></div>' +
+    '<details class="mt"><summary>Manage selected checklist</summary><form id="campaign-rename"><label class="field" for="campaign-rename-name">Character name</label><div class="actions">' +
+    '<input id="campaign-rename-name" name="character" maxlength="40" required value="' + e(current.name) + '"><button type="submit" class="button">Rename</button>' +
+    (state.campaigns.length > 1 ? action('Delete checklist', 'delete-campaign', 'close') : '') + '</div></form></details>' +
+    '<p class="error" id="campaign-error" role="alert">' + e(view.campaignError) + '</p>' +
     '<div class="campaign-progress"><span>' + claimed + ' / ' + offered.length + ' listed rewards claimed</span>' +
     action('Show unclaimed', 'group:Unclaimed', 'bolt') + '</div></section>'
 }
@@ -59,7 +61,7 @@ export function fieldGuide() {
   return title('Field Guide', 'Selected campaign and endgame references for Early Access 0.5.') + campaignPanel() +
     '<div class="guide-layout"><section class="panel guide-index"><div class="search-field">' + icon('search') +
     '<input id="guide-search" type="search" placeholder="Find a boss, zone, or reward" aria-label="Find a reference" value="' + e(view.guideQuery) + '"></div>' +
-    '<div class="chips" role="group" aria-label="Reference filters">' + ['All', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Endgame', 'Rewards', 'Unclaimed'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '" aria-pressed="' + (view.guideGroup === group) + '">' + e(group) + '</button>').join('') +
+    '<div class="chips" role="group" aria-label="Reference filters">' + ['All', 'Pinned', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Endgame', 'Rewards', 'Unclaimed'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '" aria-pressed="' + (view.guideGroup === group) + '">' + e(group) + '</button>').join('') +
     '</div><div id="guide-list">' + guideList() + '</div></section><div>' +
     (current.length ? '<div class="callout zone-callout">' + icon('crosshair') + '<span>In ' + e(view.zone) + '</span>' + current.map(guide => '<button class="text-button" data-guide="' + e(guide.id) + '">' + e(guide.name) + '</button>').join('') + '</div>' : '') +
     (view.guide ? guideDetail(view.guide) : '<section class="panel">' + empty('compass', 'Choose a reference', 'Select a boss, zone, or reward to see the details.') + '</section>') + '</div></div>' +

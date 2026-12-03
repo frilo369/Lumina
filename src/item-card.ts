@@ -1,0 +1,43 @@
+import { comparisonProblem, itemDifference, type Item } from './items'
+import type { AppState } from './state'
+import { matchingBaseline, sameItemText } from './gear'
+import { checkUpgrade } from './upgrade'
+import { e, empty, eyebrow, safeItem } from './ui'
+import { findMapRisks, isMapItem } from './map-risk'
+
+export function itemCard(item: Item, compact = false) {
+  const props = Object.entries(item.properties).slice(0, compact ? 5 : 16)
+  const requirements = Object.entries(item.requirements).map(([key, value]) => e(key) + ' ' + e(value)).join(' · ')
+  return '<article class="item-card"><div class="item-title ' + e(item.rarity.toLowerCase()) + '">' + eyebrow(item.rarity + ' · ' + item.itemClass) + '<h2>' +
+    e(item.name) + '</h2>' + (item.name !== item.base ? '<p>' + e(item.base) + '</p>' : '') + '</div>' +
+    (item.itemLevel || item.flags.length ? '<div class="item-meta">' + (item.itemLevel ? '<span>Item level ' + e(item.itemLevel) + '</span>' : '') + item.flags.map(flag => '<span class="tag">' + e(flag) + '</span>').join('') + '</div>' : '') +
+    (props.length || item.weaponDps ? '<div class="item-props">' + props.map(([key, value]) => '<div><span>' + e(key) + '</span><b>' + e(value) + '</b></div>').join('') + (item.weaponDps ? '<div><span>' + (item.properties['Reload Time'] ? 'Weapon DPS before reload' : 'Weapon DPS') + '</span><b>' + e(Number(item.weaponDps.toFixed(2))) + '</b></div>' : '') + '</div>' : '') +
+    (item.modifiers.length ? '<ul class="mod-list">' + item.modifiers.slice(0, compact ? 10 : 40).map(modifier => '<li>' + e(modifier) + '</li>').join('') + '</ul>' : '') +
+    (requirements && !compact ? '<div class="item-meta"><span>Requires ' + requirements + '</span></div>' : '') + '</article>'
+}
+
+export function mapRiskDetails(lines: string[]) {
+  const risks = findMapRisks(lines)
+  return risks.length ? '<div class="risk-list">' + risks.map(rule => '<article><strong>' + e(rule.text) + '</strong><small>' +
+    e(rule.line) + '</small><p>' + e(rule.explanation) + '</p></article>').join('') + '</div>' :
+    '<p class="callout">No supported risk patterns matched. Review the full modifiers before opening the map.</p>'
+}
+
+export function itemInspection(text: string | null, saved: AppState) {
+  const item = text ? safeItem(text) : undefined
+  if (!item) return { valid: false, body: empty('crosshair', 'Copy an item first', 'Hover an item and press Ctrl+C in PoE2. Use the Lumina shortcut again.') }
+  const risks = isMapItem(item) ? findMapRisks(item.modifiers) : undefined
+  const warning = risks?.length ? '<div class="overlay-comparison map-risk-warning"><b>Map risks</b>' +
+    risks.map(risk => '<small>' + e(risk.text) + '</small>').join('') + '</div>' : ''
+  return { valid: true, body: warning + itemCard(item, true) + overlayComparison(item, saved) }
+}
+
+function overlayComparison(item: Item, saved: AppState) {
+  const match = matchingBaseline(saved.gear, item)
+  const baseline = match && safeItem(match.text)
+  if (!baseline || comparisonProblem(item, baseline) || sameItemText(baseline.raw, item.raw)) return ''
+  const gaps = checkUpgrade(item, baseline, match?.thresholds ?? {}).filter(row => row.gap === undefined || row.gap > 0 || (row.equipGap ?? 0) > 0)
+  const differences = itemDifference(item, baseline).filter(row => row.delta !== 0).slice(0, 3)
+  const lines = gaps.length ? gaps.slice(0, 3).map(row => row.key + (row.equipGap ? ' · equip short ' + row.equipGap : row.gap === undefined ? ' · uncertain' : ' · short ' + row.gap + row.unit)) : differences.map(row => row.key + ' · ' + (row.delta > 0 ? '+' : '') + Number(row.delta.toFixed(2)) + row.unit)
+  return lines.length ? '<div class="overlay-comparison"><b>' + (gaps.length ? 'Review build thresholds' : 'Compared with ' + e(baseline.name)) + '</b>' + lines.map(line => '<small>' + e(line) + '</small>').join('') + '</div>' : ''
+}

@@ -1,8 +1,8 @@
 import { guides, guidesForZone, type Guide } from './guide'
 import { activeCampaign, readState } from './state'
 import { icon, logo, eyebrow, action, empty, e } from './ui'
-import { itemInspection } from './workbench'
-import { catalogLine, quoteLine } from './intelligence-view'
+import { itemInspection } from './item-card'
+import { catalogLine, quoteLine } from './item-insight-lines'
 import type { CatalogResult, ItemEstimate } from './intelligence'
 
 export type OverlayTab = 'item' | 'field' | 'build'

@@ -143,7 +143,7 @@ export function itemIdentity(raw: string) {
   if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
   const [first] = raw.trim().split(sectionDivider, 1)
   const { itemClass, names } = parseHeader(first.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
-  return { itemClass, name: names[0] }
+  return { itemClass, name: names[0], base: names[1] }
 }
 
 export function parseItem(raw: string): Item {
@@ -191,6 +191,10 @@ export function parseItem(raw: string): Item {
 
 export function itemClassKey(item: Pick<Item, 'itemClass'>) {
   return item.itemClass.toLowerCase()
+}
+
+export function isFullItemPaste(value: string, start: number, end: number) {
+  return !value.trim() || (start === 0 && end === value.length)
 }
 
 export function comparisonProblem(next: Item, current: Item) {
