@@ -58,7 +58,6 @@ export function statRows(report: PobReport, comparison = false) {
 }
 
 function comparisonReason(report: PobReport, item: Item) {
-  if (report.unsupported?.length) return 'Partial comparison. PoB2 could not calculate every candidate modifier.'
   const after = report.replacement ?? {}
   const before = report.comparison_base ?? report.stats
   const requirements: [string, string][] = [['Str', 'Strength'], ['Dex', 'Dexterity'], ['Int', 'Intelligence']]
@@ -70,6 +69,7 @@ function comparisonReason(report: PobReport, item: Item) {
     Number.isFinite(after[key]) && Number.isFinite(after['Req' + key]) && after[key] < after['Req' + key] ? [label] : [])
   if (report.level && (item.requirements.Level ?? 0) > report.level) gaps.unshift('character level')
   if (gaps.length) return 'Review equipment requirements · ' + gaps.join(', ') + '.'
+  if (report.unsupported?.length) return 'Partial comparison. PoB2 could not calculate every candidate modifier.'
   const losses = ['Fire', 'Cold', 'Lightning', 'Chaos'].filter(element => after[element + 'Resist'] < before[element + 'Resist'])
   const dps = ['FullDPS', 'CombinedDPS', 'TotalDPS'].find(key => Number.isFinite(after[key]) && Number.isFinite(before[key]) && Math.max(after[key], before[key]) > 0)
   const damage = dps ? after[dps] - before[dps] : 0
@@ -79,6 +79,12 @@ function comparisonReason(report: PobReport, item: Item) {
   if (damage > 0 || defence > 0) return 'Potential upgrade for this configuration · ' + [damage > 0 ? 'more damage' : '', defence > 0 ? 'more effective hit pool' : ''].filter(Boolean).join(' and ') + '.'
   if (damage < 0 || defence < 0) return 'Lowers ' + [damage < 0 ? 'damage' : '', defence < 0 ? 'effective hit pool' : ''].filter(Boolean).join(' and ') + ' under the imported assumptions.'
   return 'No difference in reported damage or effective hit pool. Review the individual stats below.'
+}
+
+export function gearComparisonSummary(report: PobReport, item: Item) {
+  return '<p class="callout">' + e(comparisonReason(report, item)) + '</p>' +
+    (report.unsupported?.length ? '<details class="mt"><summary>Unsupported modifiers</summary><ul class="mod-list">' +
+      report.unsupported.map(line => '<li>' + e(line) + '</li>').join('') + '</ul></details>' : '')
 }
 
 export function itemIntelligence(item: Item) {
@@ -125,9 +131,7 @@ export function itemIntelligence(item: Item) {
         '<div class="actions controls">' + action(intel.characterBusy ? 'Calculating…' : 'Compare with selected build', 'pob-compare', 'pulse', true) + '</div>' :
         action(intel.characterBusy ? 'Calculating…' : 'Load selected build', 'pob-load', 'build')) +
       (intel.characterError ? '<p class="error" role="alert">' + e(intel.characterError) + '</p>' : '') +
-      (compared ? '<p class="callout">' + e(comparisonReason(compared.data, item)) + '</p>' +
-        (compared.data.unsupported?.length ? '<details class="mt"><summary>Unsupported modifiers</summary><ul class="mod-list">' +
-          compared.data.unsupported.map(line => '<li>' + e(line) + '</li>').join('') + '</ul></details>' : '') +
+      (compared ? gearComparisonSummary(compared.data, item) +
         statRows(compared.data, true) : '') :
       empty('build', 'Select a character build', 'Import a PoB2 build to calculate a replacement in its selected equipment slot.', '<button class="button" data-nav="builds">Open Build Planner</button>')) +
     '</section></div>'

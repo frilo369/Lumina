@@ -1,7 +1,7 @@
 import { intel, preferences, type PobReport, type PobSet, type PobSetting } from './intelligence'
-import { action, amount, e, empty, icon } from './ui'
+import { action, amount, e, empty, icon, safeItem } from './ui'
 import { desktop } from './native'
-import { statRows } from './intelligence-view'
+import { gearComparisonSummary, statRows } from './intelligence-view'
 import { passiveExplorer, resetPobTree } from './pob-tree'
 
 const tabs = [
@@ -241,8 +241,10 @@ function scenarioResult() {
   const result = intel.scenario
   if (!result || result.id !== preferences.character) return ''
   const build = preferences.characters.find(row => row.id === result.id)
+  const candidate = result.change.kind === 'gear' ? safeItem(result.change.item) : undefined
   return '<section class="pob-card pob-comparison-result" id="pob-what-if" aria-live="polite"><div class="pob-card-head"><h3 tabindex="-1">What-if result</h3>' +
-    action('Clear preview', 'pob-clear', 'close') + '</div>' + statRows(result.data, true) +
+    action('Clear preview', 'pob-clear', 'close') + '</div>' +
+    (candidate ? gearComparisonSummary(result.data, candidate) : '') + statRows(result.data, true) +
     '<form id="pob-variant-form" class="pob-inline"><div><label class="field" for="pob-variant-name">Variant name</label>' +
     '<input id="pob-variant-name" name="name" maxlength="80" value="' + e(((build?.name ?? 'Build') + ' · Variant').slice(0, 80)) + '" required></div>' +
     submit('Save as a copy', 'plus') + '</form></section>'

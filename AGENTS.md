@@ -4,6 +4,7 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 
 - `pnpm install`, `pnpm check`, `pnpm test`, `pnpm tauri dev`, `pnpm setup`.
 - `pwsh -File scripts/check.ps1` runs local TypeScript and Rust checks without building an installer.
+- `pwsh -File scripts/check-inspector-focus.ps1 -Seconds 60` observes a running Lumina during manual inspection. It counts native shows, hides and foreground activations. Verify movement and frame times separately in both game display modes.
 - `cargo test --manifest-path src-tauri/Cargo.toml` and `cargo fmt --manifest-path src-tauri/Cargo.toml --check`.
 - `python scripts/prepare-art.py --help` lists the Pillow commands for rebuilding the committed artwork and Windows icon.
 - `python scripts/build-currency-icons.py --help` rebuilds the offline Currency tab and shared icon atlas from PoE2DB. Use a fresh source cache for each patch.
@@ -39,3 +40,5 @@ The PoB2 workspace uses real upstream calculations for previews and saves varian
 0.1.11 adds the Game Database, Crafting Bench, Atlas Desk and Loot Filter Workshop. Refresh the pinned game data and curated Atlas and campaign content separately when PoE2 1.0 ships. Generate the loot preview and export from the same rules. Keep imported filter rules after Lumina’s overrides and preserve the original file. Preserve exchange IDs, league and observation hour in the watchlist and price lookup. Manual craft prices retain their original denomination, including after quantity edits. Check live exchange names against the sprite atlas when refreshing currency artwork.
 
 Save to PoE2 writes only `Lumina-*.filter` files into an existing Documents\My Games\Path of Exile 2 folder and never overwrites the imported source name. Exports with an imported filter end their overrides with a marker line, so re-importing a Lumina export keeps one copy of the overrides. Keep that marker text stable. `.claude/launch.json` starts the browser preview through `corepack pnpm dev` when pnpm is not on PATH.
+
+Show and hide the inspector host with `SWP_NOACTIVATE`. Showing the WebView or host separately briefly activated the inspector in a Windows fixture and triggered its own dismissal. Workbench and Planner gear previews share the pre-equip check. The Witch boot variant matched standalone PoB2 at 413 life, 30 Intelligence, −40% cold resistance and 10.2 Arc hit DPS, with a 2 Intelligence shortfall before equipping. Keep all-unpriced craft totals distinct from an explicit zero, and preserve source-filter whitespace after the override separator.

@@ -47,10 +47,11 @@ export function craftSummary() {
   const prices = budgetPrices(craft, view.market)
   const subtotal = prices.reduce((sum, row, i) => sum + (row ? row.unit * craft.materials[i].count : 0), 0)
   const incomplete = prices.filter(row => !row).length
-  const total = (value: number) => '<strong>' + amount(value) + '</strong> ' + currencyLabel(craft.currency, true)
+  const total = (value: number) => incomplete > 0 && incomplete === prices.length ? '<strong>Price unavailable</strong>' :
+    '<strong>' + amount(value) + '</strong> ' + currencyLabel(craft.currency, true)
   return '<div class="craft-summary"><article><span>' + (incomplete ? 'Known cost per attempt' : 'Cost per attempt') + '</span><div>' +
     total(subtotal) + '</div></article><article><span>' + (incomplete ? 'Known cost for ' : 'Cost for ') + craft.attempts.toLocaleString() +
-    ' attempts</span><div>' + total(subtotal * craft.attempts) + '</div></article></div>' +
+    (craft.attempts === 1 ? ' attempt' : ' attempts') + '</span><div>' + total(subtotal * craft.attempts) + '</div></article></div>' +
     (incomplete ? '<p class="callout">Price missing for ' + incomplete + ' material ' + (incomplete === 1 ? 'line' : 'lines') +
       '. Pick a league with a direct Exchange pair or enter a unit price.</p>' : '') +
     (!view.market && view.marketError ? '<p class="callout error" role="alert">' + e(view.marketError) + '</p>' : '') +
