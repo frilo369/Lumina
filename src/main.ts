@@ -7,9 +7,9 @@ import { parseBuild } from './builds'
 import { guides, guideMatches, guidesForZone } from './guide'
 import { desktop, chooseFile, listenNative, native, type GameBatch } from './native'
 import { matchingBaseline, sameItemText, saveBaseline } from './gear'
-import { activeCampaign, addCampaign, readState, state, saveState, view, type AppState, type JournalEntry } from './state'
+import { activeCampaign, addCampaign, journalSession, readState, state, saveState, view, type AppState, type JournalEntry } from './state'
 import { e, icon, safeItem } from './ui'
-import { frame, home, journal, pages, settings, type Page } from './dashboard'
+import { frame, home, journal, journalEntries, journalSummary, journalValuation, pages, settings, type Page } from './dashboard'
 import { workbench } from './workbench'
 import { overlayBody, overlayCatalog, overlayPrice, type OverlayTab } from './overlay'
 import { fieldGuide, guideList, guideRow, builds } from './reference-views'
@@ -164,14 +164,19 @@ function openSearch() {
   dialog.querySelector('input')?.focus()
 }
 
-function recordEvents(entries: JournalEntry[], fromLog = false) {
+function recordEvents(entries: JournalEntry[]) {
   const session = state.session
-  if (!session || session.finishedAt) return
+  if (!session || session.finishedAt) return false
   const current = entries.filter(entry => entry.at >= session.startedAt)
-  if (!current.length) return
+  if (!current.length) return false
   session.entries = [...session.entries, ...current].slice(-1000)
   persist()
-  if (page === 'journal' && (!fromLog || canRefresh())) render()
+  if (page === 'journal' && journalSession() === session) {
+    document.getElementById('journal-summary')!.innerHTML = journalSummary(session)
+    document.getElementById('journal-valuation')!.innerHTML = journalValuation(session)
+    document.getElementById('journal-entries')!.innerHTML = journalEntries(session)
+  }
+  return true
 }
 
 function addEvent(kind: JournalEntry['kind'], text: string) {
@@ -227,7 +232,7 @@ function inspect(asBaseline = false) {
 }
 
 function exportJournal() {
-  const session = view.archiveIndex >= 0 ? state.journalArchive[view.archiveIndex] : state.session
+  const session = journalSession()
   if (!session) return
   const literal = (value: string) => '"' + (/^\s*[=+@-]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"'
   const rows = session.entries.map(entry => [new Date(entry.at).toISOString(), entry.kind, entry.text, entry.value?.league ?? '',
@@ -734,7 +739,7 @@ root.addEventListener('submit', event => {
   }
   if (form.id === 'journal-form') {
     const text = String(data.get('note') ?? '').trim()
-    if (text) addEvent('note', text)
+    if (text && recordEvents([{ kind: 'note', text, at: Date.now() }])) form.reset()
   }
   if (form.id === 'shortcut-form') {
     const next = String(data.get('shortcut') ?? '').trim()
@@ -868,6 +873,6 @@ function acceptLog(batch: GameBatch) {
     if (event.kind === 'level') return { kind: 'level', text: 'Level ' + event.level, at: event.at }
     return { kind: 'death', text: 'Death observed in Client.txt', at: event.at }
   })
-  recordEvents(entries, true)
+  recordEvents(entries)
   if (page === 'guides' && canRefresh() && (batch.reset || entries.some(entry => entry.kind === 'zone'))) render()
 }

@@ -1,13 +1,7 @@
 use serde::Serialize;
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
-    thread,
-};
+use std::{cmp::Reverse, sync::Mutex, thread};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow,
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow,
     WebviewWindowBuilder,
 };
 use windows_sys::Win32::{
@@ -27,13 +21,14 @@ pub const MAX_ITEM_BYTES: usize = 64 * 1024;
 #[derive(Default)]
 pub struct Overlay {
     state: Mutex<PanelState>,
-    reading: AtomicBool,
 }
 
 #[derive(Default)]
 struct PanelState {
     revision: u64,
-    request: Option<Request>,
+    inspection: Option<Inspection>,
+    owner: Option<isize>,
+    reading: bool,
     creating: bool,
 }
 
@@ -44,9 +39,26 @@ pub struct Inspection {
     zone: Option<String>,
 }
 
-struct Request {
-    inspection: Inspection,
-    owner: Option<isize>,
+impl PanelState {
+    fn begin_capture(&mut self, owner: isize) -> Option<u64> {
+        if self.reading || self.owner.is_some() || self.inspection.is_some() {
+            return None;
+        }
+        self.reading = true;
+        self.owner = Some(owner);
+        Some(self.revision)
+    }
+
+    fn finish_capture(&mut self, revision: u64, owner: isize) -> bool {
+        self.reading = false;
+        self.revision == revision && self.owner == Some(owner)
+    }
+
+    fn dismiss(&mut self) -> bool {
+        self.revision = self.revision.wrapping_add(1);
+        self.owner = None;
+        self.inspection.take().is_some()
+    }
 }
 
 fn is_game_window(window: HWND) -> bool {
@@ -107,6 +119,16 @@ struct Bounds {
 }
 
 impl Bounds {
+    fn from_monitor(monitor: &Monitor) -> Self {
+        let work = monitor.work_area();
+        Self {
+            left: work.position.x,
+            top: work.position.y,
+            right: work.position.x + work.size.width as i32,
+            bottom: work.position.y + work.size.height as i32,
+        }
+    }
+
     fn contains(self, x: i32, y: i32) -> bool {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
@@ -119,6 +141,21 @@ impl Bounds {
             bottom: self.bottom.min(rhs.bottom),
         };
         (area.left < area.right && area.top < area.bottom).then_some(area)
+    }
+
+    fn monitor_priority(self, owner: Option<Self>, (x, y): (i32, i32)) -> (u64, Reverse<i64>) {
+        let overlap = owner
+            .and_then(|owner| self.intersect(owner))
+            .map_or(0, |bounds| {
+                u64::from(bounds.left.abs_diff(bounds.right))
+                    * u64::from(bounds.top.abs_diff(bounds.bottom))
+            });
+        let horizontal = x.abs_diff(x.clamp(self.left, self.right));
+        let vertical = y.abs_diff(y.clamp(self.top, self.bottom));
+        (
+            overlap,
+            Reverse(i64::from(horizontal) + i64::from(vertical)),
+        )
     }
 }
 
@@ -181,17 +218,22 @@ fn place(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String> {
 
     let monitor = window
         .monitor_from_point(f64::from(anchor.0), f64::from(anchor.1))
-        .or_else(|_| window.current_monitor())
-        .map_err(|error| error.to_string())?
+        .ok()
+        .flatten()
+        .or_else(|| {
+            // A window can span displays whose combined center falls in a desktop gap.
+            window
+                .available_monitors()
+                .ok()?
+                .into_iter()
+                .max_by_key(|monitor| {
+                    Bounds::from_monitor(monitor).monitor_priority(owner_bounds, anchor)
+                })
+        })
+        .or_else(|| window.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten())
         .ok_or("No desktop display is available.")?;
-    let work = monitor.work_area();
-    let work_area = Bounds {
-        left: work.position.x,
-        top: work.position.y,
-        right: work.position.x + work.size.width as i32,
-        bottom: work.position.y + work.size.height as i32,
-    };
+    let work_area = Bounds::from_monitor(&monitor);
     let area = owner_bounds
         .and_then(|bounds| bounds.intersect(work_area))
         .unwrap_or(work_area);
@@ -222,15 +264,14 @@ fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Resul
         .lock()
         .map_err(|_| "The inspector is unavailable.")?;
     state.revision = state.revision.wrapping_add(1);
-    state.request = Some(Request {
-        inspection: Inspection {
-            id: state.revision,
-            text,
-            zone: None,
-        },
-        owner,
+    state.owner = owner;
+    state.inspection = Some(Inspection {
+        id: state.revision,
+        text,
+        zone: None,
     });
     if app.get_webview_window(LABEL).is_some() {
+        drop(state);
         return app
             .emit_to(LABEL, "inspection-changed", ())
             .map_err(|error| error.to_string());
@@ -255,14 +296,16 @@ fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Resul
                     .and_then(WebviewWindowBuilder::build)
                     .map_err(|error| error.to_string())
             });
-        let manager = app.state::<Overlay>();
-        if let Ok(mut state) = manager.state.lock() {
-            state.creating = false;
-            if let Err(error) = result {
-                state.request = None;
-                let _ = app.emit_to("main", "inspection-error", error);
+        let ui = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(mut state) = ui.state::<Overlay>().state.lock() {
+                state.creating = false;
             }
-        };
+            if let Err(error) = result {
+                dismiss(&ui);
+                let _ = ui.emit_to("main", "inspection-error", error);
+            }
+        });
     });
     Ok(())
 }
@@ -272,13 +315,29 @@ pub fn hotkey(app: &AppHandle) {
     if manager
         .state
         .lock()
-        .is_ok_and(|state| state.request.is_some())
+        .is_ok_and(|state| state.inspection.is_some() || state.owner.is_some())
     {
         dismiss(app);
         return;
     }
     let owner = foreground();
-    if !is_game_window(owner as HWND) || manager.reading.swap(true, Ordering::AcqRel) {
+    if !is_game_window(owner as HWND) {
+        return;
+    }
+    let Some(revision) = manager
+        .state
+        .lock()
+        .ok()
+        .and_then(|mut state| state.begin_capture(owner))
+    else {
+        return;
+    };
+    if let Err(error) = crate::focus::start(app) {
+        if let Ok(mut state) = manager.state.lock() {
+            state.finish_capture(revision, owner);
+        }
+        dismiss(app);
+        let _ = app.emit_to("main", "inspection-error", error);
         return;
     }
     let app = app.clone();
@@ -296,36 +355,42 @@ pub fn hotkey(app: &AppHandle) {
         let ui = app.clone();
         if app
             .run_on_main_thread(move || {
-                ui.state::<Overlay>()
-                    .reading
-                    .store(false, Ordering::Release);
-                if foreground() == owner
-                    && ui
-                        .state::<Overlay>()
-                        .state
-                        .lock()
-                        .is_ok_and(|state| state.request.is_none())
-                {
-                    let _ = request(&ui, text, Some(owner));
+                let current = ui
+                    .state::<Overlay>()
+                    .state
+                    .lock()
+                    .is_ok_and(|mut state| state.finish_capture(revision, owner));
+                if current {
+                    if foreground() != owner {
+                        dismiss(&ui);
+                    } else if let Err(error) = request(&ui, text, Some(owner)) {
+                        dismiss(&ui);
+                        let _ = ui.emit_to("main", "inspection-error", error);
+                    }
                 }
             })
             .is_err()
         {
-            app.state::<Overlay>()
-                .reading
-                .store(false, Ordering::Release);
+            if let Ok(mut state) = app.state::<Overlay>().state.lock() {
+                state.finish_capture(revision, owner);
+            }
         }
     });
 }
 
 pub fn dismiss(app: &AppHandle) {
-    if let Ok(mut state) = app.state::<Overlay>().state.lock() {
-        state.request = None;
-    }
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.as_ref().hide();
-        let _ = window.hide();
-        let _ = app.emit_to(LABEL, "inspection-changed", ());
+    let was_open = app
+        .state::<Overlay>()
+        .state
+        .lock()
+        .is_ok_and(|mut state| state.dismiss());
+    crate::focus::stop();
+    if was_open {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            let _ = window.as_ref().hide();
+            let _ = window.hide();
+            let _ = app.emit_to(LABEL, "inspection-changed", ());
+        }
     }
 }
 
@@ -333,17 +398,17 @@ pub fn has_request(app: &AppHandle) -> bool {
     app.state::<Overlay>()
         .state
         .lock()
-        .is_ok_and(|state| state.request.is_some())
+        .is_ok_and(|state| state.inspection.is_some())
 }
 
-pub fn foreground_changed(app: &AppHandle) {
+pub fn foreground_changed(app: &AppHandle, foreground: isize) {
     let owner = app
         .state::<Overlay>()
         .state
         .lock()
         .ok()
-        .and_then(|state| state.request.as_ref().and_then(|request| request.owner));
-    if owner.is_some_and(|owner| owner != foreground()) {
+        .and_then(|state| state.owner);
+    if owner.is_some_and(|owner| owner != foreground) {
         dismiss(app);
     }
 }
@@ -353,11 +418,16 @@ pub fn preview_overlay(window: WebviewWindow, text: Option<String>) -> Result<()
     if window.label() != "main" {
         return Err("Inspector preview is available from the dashboard.".into());
     }
-    request(
+    crate::focus::stop();
+    let result = request(
         window.app_handle(),
         text.filter(|text| text.len() <= MAX_ITEM_BYTES),
         None,
-    )
+    );
+    if result.is_err() {
+        dismiss(window.app_handle());
+    }
+    result
 }
 
 #[tauri::command]
@@ -370,9 +440,8 @@ pub fn read_inspection(window: WebviewWindow) -> Result<Option<Inspection>, Stri
         .state
         .lock()
         .map_err(|_| "The inspector is unavailable.")?
-        .request
-        .as_ref()
-        .map(|request| request.inspection.clone());
+        .inspection
+        .clone();
     if let Some(inspection) = &mut inspection {
         inspection.zone = crate::logs::current_zone(window.app_handle());
     }
@@ -389,14 +458,14 @@ pub fn show_inspection(window: WebviewWindow, id: u64) -> Result<(), String> {
         .state
         .lock()
         .map_err(|_| "The inspector is unavailable.")?;
-    let Some(request) = state
-        .request
+    if state
+        .inspection
         .as_ref()
-        .filter(|request| request.inspection.id == id)
-    else {
+        .is_none_or(|inspection| inspection.id != id)
+    {
         return Ok(());
-    };
-    let owner = request.owner;
+    }
+    let owner = state.owner;
     drop(state);
     if owner.is_some_and(|owner| owner != foreground()) {
         dismiss(window.app_handle());
@@ -425,6 +494,18 @@ pub fn dismiss_overlay(window: WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dismiss_invalidates_in_flight_clipboard_reads() {
+        let mut state = PanelState::default();
+        let first = state.begin_capture(42).unwrap();
+        assert!(!state.dismiss());
+        assert!(state.begin_capture(42).is_none());
+        assert!(!state.finish_capture(first, 42));
+        let next = state.begin_capture(42).unwrap();
+        assert_ne!(first, next);
+        assert!(state.finish_capture(next, 42));
+    }
 
     #[test]
     fn places_panel_left_of_cursor_on_negative_coordinates() {
@@ -461,5 +542,34 @@ mod tests {
         );
         assert_eq!(position, PhysicalPosition::new(1600, 700));
         assert_eq!(size, PhysicalSize::new(320, 340));
+    }
+
+    #[test]
+    fn selects_the_display_with_game_overlap_when_anchor_is_in_a_gap() {
+        let left = Bounds {
+            left: -1920,
+            top: 0,
+            right: -640,
+            bottom: 900,
+        };
+        let right = Bounds {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let game = Bounds {
+            left: -1000,
+            top: 30,
+            right: 180,
+            bottom: 700,
+        };
+        let anchor = (-410, 365);
+        assert!(
+            left.monitor_priority(Some(game), anchor) > right.monitor_priority(Some(game), anchor)
+        );
+        assert!(
+            right.monitor_priority(None, (-100, 365)) > left.monitor_priority(None, (-100, 365))
+        );
     }
 }

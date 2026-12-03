@@ -145,7 +145,7 @@ main { min-width: 0; overflow: auto; padding: var(--space-5) var(--gutter) var(-
   color: var(--text);
   background-color: var(--surface);
 }
-.feature-card:hover, .activity-card:hover { border-color: var(--gold); background-color: var(--warm-surface); }
+.feature-card:hover, button.activity-card:hover { border-color: var(--gold); background-color: var(--warm-surface); }
 .feature-card {
   display: flex;
   flex-direction: column;

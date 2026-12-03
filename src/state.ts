@@ -190,6 +190,10 @@ export function saveState() {
   localStorage.setItem(storageKey, JSON.stringify(state))
 }
 
+export function journalSession() {
+  return state.journalArchive[view.archiveIndex] ?? state.session
+}
+
 export const view = {
   itemDraft: state.inspected,
   baselineDraft: undefined as string | undefined,

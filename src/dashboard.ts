@@ -2,7 +2,7 @@ import { version } from '../package.json'
 import { guides } from './guide'
 import { desktop } from './native'
 import { guideRow } from './reference-views'
-import { state, view } from './state'
+import { journalSession, state, view, type Session } from './state'
 import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText, amount } from './ui'
 import { intel, preferences } from './intelligence'
 
@@ -63,14 +63,21 @@ export function home() {
     '</div>' + (pinned.length ? '<div class="section-header"><h2>Pinned references</h2></div><div class="panel">' + pinned.map(guideRow).join('') + '</div>' : '')
 }
 
-export function journal() {
-  const session = state.session
-  const timeline = view.archiveIndex >= 0 ? state.journalArchive[view.archiveIndex] ?? session : session
-  const entries = session?.entries ?? []
-  const total = entries.filter(entry => entry.kind === 'map').length
-  const deaths = entries.filter(entry => entry.kind === 'death').length
+export function journalSummary(session: Session) {
+  const total = session.entries.filter(entry => entry.kind === 'map').length
+  const deaths = session.entries.filter(entry => entry.kind === 'death').length
+  const status = session !== state.session ? 'Archived session' : session.finishedAt ? 'Last session' : 'Active session'
+  const metric = (glyph: string, label: string, heading: string, detail: string) =>
+    '<div class="activity-card"><span class="tile-icon">' + icon(glyph, 18) + '</span><span>' + eyebrow(label) +
+    '<strong>' + e(heading) + '</strong><small>' + e(detail) + '</small></span></div>'
+  return metric('clock', status, session.name, timeText(session.startedAt) +
+    (session.finishedAt ? ' – ' + timeText(session.finishedAt) : '')) +
+    metric('map', 'Map attempts', String(total), 'Manually recorded') + metric('shield', 'Deaths', String(deaths), 'Manually recorded or observed')
+}
+
+export function journalValuation(session: Session) {
   const valuation = new Map<string, { loot: number; expense: number; count: number; league: string; currency: string }>()
-  for (const entry of timeline?.entries ?? []) {
+  for (const entry of session.entries) {
     if (!entry.value) continue
     const { league, currency, amount: value } = entry.value
     const key = JSON.stringify([league, currency])
@@ -79,32 +86,40 @@ export function journal() {
     if (entry.kind === 'expense') group.expense += value
     valuation.set(key, group)
   }
+  return valuation.size ? '<div class="stat-list timeline">' + [...valuation.values()].map(row => '<div><span>' +
+    e(row.league + ' · ' + row.currency + ' · ' + row.count + ' priced entries') +
+    '<small>' + e(amount(row.loot) + ' loot − ' + amount(row.expense) + ' costs ≈ ' + amount(row.loot - row.expense)) + '</small></div>').join('') + '</div>' :
+    '<p class="fine">' + (session.finishedAt ? 'This session has no recorded valuations.' : 'Record a priced item from Item Workbench to start.') + '</p>'
+}
+
+export function journalEntries(session: Session) {
+  return session.entries.length ? '<div class="stat-list timeline">' + session.entries.slice(-75).reverse().map(entry => '<div><span>' + e(entry.text +
+    (entry.value ? ' · ' + amount(entry.value.amount) + ' ' + entry.value.currency : '')) + '</span><small>' + e(timeText(entry.at)) + '</small></div>').join('') +
+    '</div>' : empty('journal', 'No events yet', session.finishedAt ? 'This session has no recorded events.' : 'Add a note or connect Client.txt in Settings to record supported game events.')
+}
+
+export function journal() {
+  const session = state.session
+  const timeline = journalSession()
   const expenseContext = intel.economy?.league === preferences.league && intel.economy?.category === 'Currency' ? intel.economy : undefined
   return title('Session Journal', 'Track map attempts, deaths and observations while you play.', session && !session.finishedAt ? action('End session', 'end-session', 'clock') : '') +
-    (session ? '<div class="metric-grid">' + activity('clock', session.finishedAt ? 'Last session' : 'Active session', session.name, timeText(session.startedAt) +
-      (session.finishedAt ? ' – ' + timeText(session.finishedAt) : ''), 'journal') +
-      activity('map', 'Map attempts', String(total), 'Manually recorded', 'journal') + activity('shield', 'Deaths', String(deaths), 'Manually recorded or observed', 'journal') + '</div>' : '') +
-    '<section class="panel mt">' + (session && !session.finishedAt ? panelTitle('plus', 'Record an event') + '<form id="journal-form"><label class="field" for="journal-note">Note</label>' +
+    (timeline ? '<div class="metric-grid" id="journal-summary">' + journalSummary(timeline) + '</div>' : '') +
+    '<section class="panel mt">' + (session && !session.finishedAt ? panelTitle('plus', timeline === session ? 'Record an event' : 'Record in active session · ' + session.name) + '<form id="journal-form"><label class="field" for="journal-note">Note</label>' +
       '<input id="journal-note" name="note" maxlength="240" placeholder="Stronger sustain after changing flasks"><div class="actions controls"><button type="submit" class="button primary">' + icon('plus') +
       'Add note</button>' + action('Map attempt', 'map-event', 'map') + action('Death', 'death-event', 'shield') + '</div></form>' :
       panelTitle('clock', 'Start a session') + '<form id="session-form"><label class="field" for="session-name">Session name</label><input id="session-name" name="name" maxlength="80" placeholder="Evening maps"><div class="actions controls"><button class="button primary" type="submit">' + icon('pulse') + 'Start session</button></div></form>' +
       (session ? '<p class="fine">Lumina keeps up to ten previous sessions on this PC.</p>' : '')) + '</section>' +
-    (session ? '<section class="panel mt">' + panelTitle('market', 'Session valuation') +
+    (timeline ? '<section class="panel mt">' + panelTitle('market', 'Session valuation') +
       '<p class="muted">Loot estimates use the saved quote at the time of recording. The subtotal covers recorded items and costs.</p>' +
-      (valuation.size ? '<div class="stat-list timeline">' + [...valuation.values()].map(row => '<div><span>' +
-        e(row.league + ' · ' + row.currency + ' · ' + row.count + ' priced entries') +
-        '<small>' + e(amount(row.loot) + ' loot − ' + amount(row.expense) + ' costs ≈ ' + amount(row.loot - row.expense)) + '</small></div>').join('') + '</div>' :
-        '<p class="fine">Record a priced item from Item Workbench to start.</p>') +
-      (!session.finishedAt && expenseContext ? '<form id="expense-form" class="mt"><div class="campaign-controls"><div><label class="field" for="expense-note">Expense</label><input id="expense-note" name="expense" required maxlength="100" placeholder="Waystone or crafting cost"></div>' +
+      '<div id="journal-valuation">' + journalValuation(timeline) + '</div>' +
+      (timeline === session && !session.finishedAt && expenseContext ? '<form id="expense-form" class="mt"><div class="campaign-controls"><div><label class="field" for="expense-note">Expense</label><input id="expense-note" name="expense" required maxlength="100" placeholder="Waystone or crafting cost"></div>' +
         '<div><label class="field" for="expense-amount">Amount in ' + e(expenseContext.primary_name) + '</label><input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></div></div>' +
         '<div class="actions controls"><button class="button" type="submit">' + icon('plus', 16) + 'Record cost</button></div></form>' : '') + '</section>' : '') +
     (timeline ? '<section class="panel mt">' + panelTitle('journal', 'Timeline', action('Export CSV', 'export-journal', 'import')) +
       (state.journalArchive.length ? '<label class="field" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +
         state.journalArchive.map((past, index) => '<option value="' + index + '"' + (view.archiveIndex === index ? ' selected' : '') + '>' + e(past.name) + ' · ' +
           e(new Date(past.startedAt).toLocaleString()) + '</option>').join('') + '</select>' : '') +
-      (timeline.entries.length ? '<div class="stat-list timeline">' + [...timeline.entries].reverse().slice(0, 75).map(entry => '<div><span>' + e(entry.text +
-        (entry.value ? ' · ' + amount(entry.value.amount) + ' ' + entry.value.currency : '')) + '</span><small>' + e(timeText(entry.at)) + '</small></div>').join('') +
-      '</div>' : empty('journal', 'No events yet', 'Add a note or connect Client.txt in Settings to record supported game events.')) + '</section>' : '')
+      '<div id="journal-entries">' + journalEntries(timeline) + '</div></section>' : '')
 }
 
 export function settings() {

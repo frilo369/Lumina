@@ -11,6 +11,9 @@ use windows_sys::Win32::{
 static FOREGROUND: Mutex<Option<(isize, AppHandle)>> = Mutex::new(None);
 
 pub fn start(app: &AppHandle) -> Result<(), &'static str> {
+    let mut active = FOREGROUND
+        .lock()
+        .map_err(|_| "Windows foreground notifications are unavailable.")?;
     // Windows posts out-of-context events to this thread. No code runs in the game.
     let hook = unsafe {
         SetWinEventHook(
@@ -26,10 +29,7 @@ pub fn start(app: &AppHandle) -> Result<(), &'static str> {
     if hook.is_null() {
         return Err("Windows foreground notifications are unavailable.");
     }
-    *FOREGROUND
-        .lock()
-        .map_err(|_| "Windows foreground notifications are unavailable.")? =
-        Some((hook as isize, app.clone()));
+    *active = Some((hook as isize, app.clone()));
     Ok(())
 }
 
@@ -42,19 +42,21 @@ pub fn stop() {
 }
 
 unsafe extern "system" fn changed(
-    _hook: HWINEVENTHOOK,
+    hook: HWINEVENTHOOK,
     _event: u32,
-    _window: HWND,
+    window: HWND,
     _object: i32,
     _child: i32,
     _thread: u32,
     _time: u32,
 ) {
-    let app = FOREGROUND
-        .lock()
-        .ok()
-        .and_then(|state| state.as_ref().map(|(_, app)| app.clone()));
+    let app = FOREGROUND.lock().ok().and_then(|state| {
+        state
+            .as_ref()
+            .filter(|(active, _)| *active == hook as isize)
+            .map(|(_, app)| app.clone())
+    });
     if let Some(app) = app {
-        crate::overlay::foreground_changed(&app);
+        crate::overlay::foreground_changed(&app, window as isize);
     }
 }

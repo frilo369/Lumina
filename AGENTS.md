@@ -20,3 +20,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.4 bundles a read-only PoE2 catalog and a local PoB2 worker. Run `pnpm catalog` and `pnpm pob:stage` before direct Cargo builds on a fresh checkout. The economy proxy is optional and hosted separately. Keep quotes scoped to the configured proxy, league and category. See `docs/intelligence.md` for pins, settings and verification.
 
 0.1.5 uses PoB2’s calculator baseline for gear swaps and checks attributes with the replaced slot empty. Keep empty active slots available for simulations. Market freshness uses observation time and provider warnings. HTTP cache expiry determines when a refresh revalidates the snapshot. Keep the legacy economy cache readable when its origin and scope match.
+
+0.1.6 listens for Windows foreground changes only during in-game captures and while their inspector is open. Keep hook registration and cleanup on the Windows event-loop thread. Journal events update the current session’s rendered totals and timeline without replacing editable controls.

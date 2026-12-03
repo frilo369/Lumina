@@ -254,7 +254,6 @@ fn main() {
             pob::calculate_pob
         ])
         .setup(|app| {
-            focus::start(app.handle())?;
             let show = MenuItem::with_id(app, "show", "Open Lumina", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Lumina", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -283,11 +282,13 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if matches!(window.label(), "main" | "overlay") {
                     api.prevent_close();
                     overlay::dismiss(window.app_handle());
-                    let _ = window.hide();
+                    if window.label() == "main" {
+                        let _ = window.hide();
+                    }
                 }
             }
         })

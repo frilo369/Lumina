@@ -30,6 +30,7 @@ pub struct LogState {
 struct Observation {
     id: u64,
     zone: Option<String>,
+    tail: Tail,
 }
 
 #[derive(Clone, Serialize, Debug, PartialEq, Eq)]
@@ -261,21 +262,19 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
         .parent()
         .ok_or("The log folder is unavailable.")?
         .to_owned();
-    let mut tail = File::open(&path)
-        .and_then(|mut file| Tail::attach(&mut file))
-        .map_err(|_| "Lumina could not open Client.txt.")?;
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let event_app = app.clone();
+    let log_path = path.clone();
     let mut watcher =
         notify::recommended_watcher(move |notification: notify::Result<notify::Event>| {
             let Ok(notification) = notification else {
                 return;
             };
-            if !notification
-                .paths
-                .iter()
-                .any(|candidate| candidate.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
-            {
+            if !notification.paths.iter().any(|candidate| {
+                candidate
+                    .as_os_str()
+                    .eq_ignore_ascii_case(log_path.as_os_str())
+            }) {
                 return;
             }
             let state = event_app.state::<LogState>();
@@ -289,7 +288,7 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
-            let Ok((reset, events)) = tail.pump(&path, timestamp) else {
+            let Ok((reset, events)) = observation.tail.pump(&log_path, timestamp) else {
                 return;
             };
             if reset {
@@ -320,7 +319,15 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
         watcher
             .watch(&parent, RecursiveMode::NonRecursive)
             .map_err(|_| "Windows could not watch this log folder.")?;
-        *observation = Observation { id, zone: None };
+        // Register before taking the starting offset so an append cannot fall between them.
+        let tail = File::open(&path)
+            .and_then(|mut file| Tail::attach(&mut file))
+            .map_err(|_| "Lumina could not open Client.txt.")?;
+        *observation = Observation {
+            id,
+            zone: None,
+            tail,
+        };
     }
     *current = Some(watcher);
     let _ = app.emit_to("overlay", "overlay-zone", None::<String>);
