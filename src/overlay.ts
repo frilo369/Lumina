@@ -1,5 +1,5 @@
-import { guides, type Guide } from './guide'
-import { readState } from './state'
+import { guides, guidesForZone, type Guide } from './guide'
+import { activeCampaign, readState } from './state'
 import { icon, logo, eyebrow, action, empty, e } from './ui'
 import { itemInspection } from './workbench'
 
@@ -12,12 +12,15 @@ const tabs = [
 ] as const
 
 export function overlayBody(text: string | null, tab: OverlayTab, zone: string | null, saved = readState()) {
-  const current = zone ? guides.find(guide => guide.zone.toLowerCase() === zone.toLowerCase()) : undefined
-  const pinned = guides.filter(guide => saved.pinned.includes(guide.id) && guide !== current)
-  const active = saved.build?.goals.filter(goal => !goal.done).slice(0, 4) ?? []
-  const field = () => current || pinned.length ?
-    (current ? guideCard(current) : '') + pinned.slice(0, 3).map(guideCard).join('') :
-    empty('compass', 'No area reference', zone ? 'There is no curated card for ' + zone + '. Pin a guide to keep it here.' : 'Pin a guide in the dashboard or select Client.txt for area hints.')
+  const campaign = activeCampaign(saved)
+  const field = () => {
+    const current = guidesForZone(zone ?? '')
+    const pinned = guides.filter(guide => saved.pinned.includes(guide.id) && !current.includes(guide))
+    const relevant = [...current, ...pinned].slice(0, 4)
+    if (!relevant.length) return empty('compass', 'No area reference', zone ? 'There is no curated card for ' + zone + '. Pin a guide to keep it here.' : 'Pin a guide in the dashboard or select Client.txt for area hints.')
+    return '<div class="guide-character">' + e(campaign.name) + '</div>' + relevant.map(guide => guideCard(guide, campaign.checked.includes(guide.id))).join('')
+  }
+  const active = tab === 'build' ? saved.build?.goals.filter(goal => !goal.done).slice(0, 4) ?? [] : []
   const build = () => active.length ?
     '<article class="panel peek"><h2>' + e(saved.build?.name) + '</h2>' + active.map(goal => '<div class="peek-row">' + icon('build', 15) +
       '<div><b>' + e(goal.label) + '</b><small>' + e(goal.category) + (goal.level ? ' · Level ' + e(goal.level) : '') + '</small></div></div>').join('') + '</article>' :
@@ -33,7 +36,7 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
     '</div><div class="overlay-scroll">' + content + '</div><footer>' + footer + '</footer></div>'
 }
 
-function guideCard(guide: Guide) {
+function guideCard(guide: Guide, claimed: boolean) {
   return '<article class="panel peek">' + eyebrow(guide.group + ' · ' + guide.zone) + '<h2>' + e(guide.name) + '</h2><p>' + e(guide.summary) +
-    '</p>' + (guide.reward ? '<p class="peek-reward">' + e(guide.reward) + '</p>' : '') + '</article>'
+    '</p>' + (guide.reward ? '<p class="peek-reward">' + e(guide.reward) + ' · ' + (claimed ? 'Claimed' : 'Unclaimed') + '</p>' : '') + '</article>'
 }

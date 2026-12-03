@@ -1,6 +1,8 @@
 import type { Build } from './builds'
 import type { Guide } from './guide'
 import type { MarketHistory } from './market'
+import { readBaseline, type GearBaseline } from './gear'
+import { itemClassKey } from './items'
 import { guardrailStats, type Guardrails } from './upgrade'
 
 export interface JournalEntry {
@@ -16,18 +18,88 @@ export interface Session {
 }
 export interface AppState {
   inspected: string
-  baseline: string
+  gear: GearBaseline[]
   build?: Build
-  checked: string[]
+  campaigns: Campaign[]
+  campaignId: string
   pinned: string[]
   shortcut: string
   logPath: string
-  guardrails: Guardrails
   session?: Session
   journalArchive: Session[]
 }
 const storageKey = 'lumina.v1'
-const initial: AppState = { inspected: '', baseline: '', checked: [], pinned: [], shortcut: 'Ctrl+Shift+D', logPath: '', guardrails: {}, journalArchive: [] }
+const initial = { inspected: '', shortcut: 'Ctrl+Shift+D', logPath: '' }
+
+export interface Campaign {
+  id: string
+  name: string
+  checked: string[]
+}
+
+export function activeCampaign(saved: AppState): Campaign {
+  return saved.campaigns.find(entry => entry.id === saved.campaignId) ?? saved.campaigns[0]
+}
+
+export function addCampaign(saved: AppState, name: string, id: string) {
+  const label = name.trim()
+  if (!label || label.length > 40) throw new Error('Enter a character name up to 40 characters.')
+  if (saved.campaigns.length >= 20) throw new Error('Lumina can keep up to 20 campaign checklists.')
+  if (saved.campaigns.some(entry => entry.name.toLowerCase() === label.toLowerCase())) throw new Error('A checklist with that name already exists.')
+  saved.campaigns.push({ id, name: label, checked: [] })
+  saved.campaignId = id
+}
+
+function savedThresholds(value: unknown): Guardrails {
+  const guardrails: Guardrails = {}
+  const input = object(value)
+  for (const key of guardrailStats) {
+    const { current, minimum } = object(input[key])
+    if (typeof current === 'number' && typeof minimum === 'number' &&
+      Number.isInteger(current) && Number.isInteger(minimum) && current >= -1000 && minimum >= -1000 && current <= 5000 && minimum <= 5000) {
+      guardrails[key] = { current, minimum }
+    }
+  }
+  return guardrails
+}
+
+function savedGear(saved: Record<string, unknown>): GearBaseline[] {
+  const candidates = Array.isArray(saved.gear)
+    ? saved.gear.slice(0, 48)
+    : [{ text: saved.baseline, thresholds: saved.guardrails }]
+  const gear: GearBaseline[] = []
+  const classes = new Set<string>()
+  for (const value of candidates) {
+    const row = object(value)
+    const text = boundedText(row.text, 65536)
+    const entry = text && readBaseline(text, savedThresholds(row.thresholds))
+    if (!entry || classes.has(itemClassKey(entry))) continue
+    classes.add(itemClassKey(entry))
+    gear.push(entry)
+  }
+  return gear.sort((left, right) => left.itemClass.localeCompare(right.itemClass))
+}
+
+function savedCampaigns(saved: Record<string, unknown>): Campaign[] {
+  const candidates: unknown[] = Array.isArray(saved.campaigns) ? saved.campaigns.slice(0, 20) : []
+  const campaigns: Campaign[] = []
+  const ids = new Set<string>()
+  const names = new Set<string>()
+  for (const value of candidates) {
+    const row = object(value)
+    const id = boundedText(row.id, 100)
+    const name = boundedText(row.name, 40)?.trim()
+    if (!id || !name || ids.has(id) || names.has(name.toLowerCase())) continue
+    ids.add(id)
+    names.add(name.toLowerCase())
+    campaigns.push({ id, name, checked: stringList(row.checked) })
+  }
+  return campaigns.length ? campaigns : [{ id: 'default', name: 'My first character', checked: stringList(saved.checked) }]
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.slice(0, 200).filter((item): item is string => typeof item === 'string' && item.length < 100))] : []
+}
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -75,24 +147,17 @@ function savedBuild(value: unknown): Build | undefined {
 
 export function decodeState(raw: string | null): AppState {
   let saved: Record<string, unknown> = {}
-  if (raw && raw.length <= 2 * 1024 * 1024) {
+  if (raw && raw.length <= 3 * 1024 * 1024) {
     try { saved = object(JSON.parse(raw)) } catch { /* Use clean defaults. */ }
   }
-  const list = (value: unknown) => Array.isArray(value) ? value.slice(0, 200).filter((item): item is string => typeof item === 'string' && item.length < 100) : []
-  const guardrails: Guardrails = {}
-  const baseline = boundedText(saved.baseline, 65536) ?? initial.baseline
-  for (const key of guardrailStats) {
-    const { current, minimum } = object(object(saved.guardrails)[key])
-    if (baseline && typeof current === 'number' && typeof minimum === 'number' &&
-      Number.isInteger(current) && Number.isInteger(minimum) && current >= -1000 && minimum >= -1000 && current <= 5000 && minimum <= 5000) {
-      guardrails[key] = { current, minimum }
-    }
-  }
+  const campaigns = savedCampaigns(saved)
+  const campaignId = campaigns.find(entry => entry.id === saved.campaignId)?.id ?? campaigns[0].id
   return {
-    baseline, inspected: boundedText(saved.inspected, 65536) ?? initial.inspected,
+    gear: savedGear(saved), campaigns, campaignId,
+    inspected: boundedText(saved.inspected, 65536) ?? initial.inspected,
     shortcut: boundedText(saved.shortcut, 35) ?? initial.shortcut,
     logPath: boundedText(saved.logPath, 32768) ?? initial.logPath,
-    checked: list(saved.checked), pinned: list(saved.pinned), guardrails,
+    pinned: stringList(saved.pinned),
     build: savedBuild(saved.build), session: savedSession(saved.session),
     journalArchive: Array.isArray(saved.journalArchive) ? saved.journalArchive.slice(0, 10).flatMap(entry => savedSession(entry) ?? []) : [],
   }
@@ -111,8 +176,11 @@ export function saveState() {
 
 export const view = {
   itemDraft: state.inspected,
-  baselineDraft: state.baseline,
+  baselineDraft: undefined as string | undefined,
+  gearClass: '',
+  campaignError: '',
   itemError: '',
+  baselineError: '',
   guide: undefined as Guide | undefined,
   guideGroup: 'All',
   guideQuery: '',

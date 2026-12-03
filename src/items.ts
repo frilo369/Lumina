@@ -123,10 +123,9 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
   return { stats, uncertainStats, weaponDps }
 }
 
-export function parseItem(raw: string): Item {
-  if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
-  const sections = raw.trim().split(/^[\t ]*-{5,}[\t ]*\r?$/m).map(section => section.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
-  const header = sections[0]
+const sectionDivider = /^[\t ]*-{5,}[\t ]*\r?$/m
+
+function parseHeader(header: string[]) {
   const itemClass = header[0]?.match(/^Item Class:\s+(.+)$/)?.[1].trim()
   const rarity = header[1]?.match(/^Rarity:\s+(.+)$/)?.[1].trim()
   const names = header.slice(2)
@@ -134,6 +133,20 @@ export function parseItem(raw: string): Item {
     names.some(line => /^(?:Item Class|Rarity):/.test(line))) {
     throw new Error('Copy one item from Path of Exile 2 in English.')
   }
+  return { itemClass, rarity, names }
+}
+
+export function itemIdentity(raw: string) {
+  if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
+  const [first] = raw.trim().split(sectionDivider, 1)
+  const { itemClass, names } = parseHeader(first.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
+  return { itemClass, name: names[0] }
+}
+
+export function parseItem(raw: string): Item {
+  if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
+  const sections = raw.trim().split(sectionDivider).map(section => section.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
+  const { itemClass, rarity, names } = parseHeader(sections[0])
 
   const properties: Item['properties'] = {}
   const requirements: Item['requirements'] = {}
@@ -170,9 +183,13 @@ export function parseItem(raw: string): Item {
   }
 }
 
+export function itemClassKey(item: Pick<Item, 'itemClass'>) {
+  return item.itemClass.toLowerCase()
+}
+
 export function comparisonProblem(next: Item, current: Item) {
   if ([next, current].some(item => item.flags.includes('Unidentified'))) return 'Identify both items before comparing modifiers.'
-  if (next.itemClass.toLowerCase() !== current.itemClass.toLowerCase() || !gearClasses.has(next.itemClass.toLowerCase())) {
+  if (itemClassKey(next) !== itemClassKey(current) || !gearClasses.has(itemClassKey(next))) {
     return 'Choose two pieces of gear from the same item class and equipment slot.'
   }
   return undefined

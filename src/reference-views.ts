@@ -1,15 +1,20 @@
-import { guides, guideMatches, waystoneRisks, type Guide } from './guide'
-import { state, view } from './state'
+import { guides, guideMatches, guidesForZone, waystoneRisks, type Guide } from './guide'
+import { activeCampaign, state, view } from './state'
 import { icon, eyebrow, e, action, title, empty, panelTitle } from './ui'
 
 export function guideRow(guide: Guide) {
   return '<button class="result-row' + (view.guide?.id === guide.id ? ' selected' : '') + '" data-guide="' + guide.id + '"><span class="tile-icon">' +
     icon(guide.reward ? 'bolt' : 'compass', 16) + '</span><span><b>' + e(guide.name) + '</b><small>' + e(guide.zone) + ' · ' + e(guide.group) + '</small></span>' +
-    (state.checked.includes(guide.id) ? '<span class="positive">' + icon('check', 15) + '</span>' : icon('chevron', 15)) + '</button>'
+    (activeCampaign(state).checked.includes(guide.id) ? '<span class="positive">' + icon('check', 15) + '</span>' : icon('chevron', 15)) + '</button>'
 }
 
 export function guideList() {
-  const entries = guides.filter(guide => (view.guideGroup === 'All' || view.guideGroup === guide.group || (view.guideGroup === 'Rewards' && guide.reward)) && guideMatches(guide, view.guideQuery))
+  const checked = activeCampaign(state).checked
+  const entries = guides.filter(guide => {
+    const groupMatches = view.guideGroup === 'All' || view.guideGroup === guide.group ||
+      (view.guideGroup === 'Rewards' && guide.reward) || (view.guideGroup === 'Unclaimed' && guide.reward && !checked.includes(guide.id))
+    return groupMatches && guideMatches(guide, view.guideQuery)
+  })
   return entries.length ? entries.map(guideRow).join('') : empty('search', 'No matching references', 'Try a boss name, zone, or reward.')
 }
 
@@ -17,8 +22,8 @@ function guideDetail(guide: Guide) {
   return '<article class="panel guide-detail">' + eyebrow(guide.group + ' · ' + guide.zone) + '<h2>' + e(guide.name) + '</h2><p>' + e(guide.summary) + '</p>' +
     '<ul class="guide-tips">' + guide.tips.map(tip => '<li>' + e(tip) + '</li>').join('') + '</ul>' +
     (guide.reward ? '<div class="reward">' + icon('bolt') + '<span><b>' + e(guide.reward) + '</b><small>Campaign reward</small></span></div>' : '') +
-    '<div class="actions controls">' + (guide.reward ? action(state.checked.includes(guide.id) ? 'Mark unclaimed' : 'Mark claimed', 'guide-check:' + guide.id, 'check', true) : '') +
-    action(state.pinned.includes(guide.id) ? 'Unpin' : 'Pin', 'pin:' + guide.id, 'pin') + action('Wiki reference', 'wiki:' + guide.id, 'external') + '</div></article>'
+    '<div class="actions controls">' + (guide.reward ? action(activeCampaign(state).checked.includes(guide.id) ? 'Mark unclaimed' : 'Mark claimed', 'guide-check:' + guide.id, 'check', true) : '') +
+    action(state.pinned.includes(guide.id) ? 'Unpin' : 'Pin', 'pin:' + guide.id, 'pin') + action('Open reference', 'wiki:' + guide.id, 'external') + '</div></article>'
 }
 
 function riskResult() {
@@ -34,14 +39,28 @@ function riskResult() {
   return '<div class="risk-list">' + matches.map(rule => '<article><strong>' + e(rule.text) + '</strong><small>' + e(rule.line) + '</small><p>' + e(rule.explanation) + '</p></article>').join('') + '</div>'
 }
 
+function campaignPanel() {
+  const current = activeCampaign(state)
+  const offered = guides.filter(guide => guide.reward)
+  const claimed = offered.filter(guide => current.checked.includes(guide.id)).length
+  return '<section class="panel campaign-panel">' + panelTitle('journal', 'Campaign rewards') +
+    '<div class="campaign-controls"><div><label class="field" for="campaign-select">Character checklist</label><select id="campaign-select">' +
+    state.campaigns.map(entry => '<option value="' + e(entry.id) + '"' + (entry.id === current.id ? ' selected' : '') + '>' + e(entry.name) + '</option>').join('') +
+    '</select></div><form id="campaign-form"><label class="field" for="campaign-character">New character</label><div class="campaign-add">' +
+    '<input id="campaign-character" name="character" maxlength="40" required placeholder="Character name"><button type="submit" class="button">' + icon('plus', 16) +
+    'Add checklist</button></div></form></div><p class="error" id="campaign-error" role="alert">' + e(view.campaignError) + '</p>' +
+    '<div class="campaign-progress"><span>' + claimed + ' / ' + offered.length + ' listed rewards claimed</span>' +
+    action('Show unclaimed', 'group:Unclaimed', 'bolt') + '</div></section>'
+}
+
 export function fieldGuide() {
-  const current = view.zone ? guides.find(guide => guide.zone.toLowerCase() === view.zone.toLowerCase()) : undefined
-  return title('Field Guide', 'Selected campaign and endgame references for Early Access 0.5.') +
+  const current = guidesForZone(view.zone)
+  return title('Field Guide', 'Selected campaign and endgame references for Early Access 0.5.') + campaignPanel() +
     '<div class="guide-layout"><section class="panel guide-index"><div class="search-field">' + icon('search') +
     '<input id="guide-search" type="search" placeholder="Find a boss, zone, or reward" aria-label="Find a reference" value="' + e(view.guideQuery) + '"></div>' +
-    '<div class="chips">' + ['All', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Endgame', 'Rewards'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '">' + e(group) + '</button>').join('') +
+    '<div class="chips">' + ['All', 'Act 1', 'Act 2', 'Act 3', 'Act 4', 'Endgame', 'Rewards', 'Unclaimed'].map(group => '<button class="chip' + (view.guideGroup === group ? ' active' : '') + '" data-action="group:' + e(group) + '">' + e(group) + '</button>').join('') +
     '</div><div id="guide-list">' + guideList() + '</div></section><div>' +
-    (current ? '<div class="callout zone-callout">' + icon('crosshair') + '<span>In ' + e(view.zone) + '</span><button class="text-button" data-guide="' + current.id + '">Open area guide</button></div>' : '') +
+    (current.length ? '<div class="callout zone-callout">' + icon('crosshair') + '<span>In ' + e(view.zone) + '</span>' + current.map(guide => '<button class="text-button" data-guide="' + e(guide.id) + '">' + e(guide.name) + '</button>').join('') + '</div>' : '') +
     (view.guide ? guideDetail(view.guide) : '<section class="panel">' + empty('compass', 'Choose a reference', 'Select a boss, zone, or reward to see the details.') + '</section>') + '</div></div>' +
     '<section class="panel mt">' + panelTitle('shield', 'Waystone risk check') + '<p class="muted">Paste Waystone or tablet text to flag common risks.</p>' +
     '<textarea id="risk-input" aria-label="Waystone and tablet text" rows="3" maxlength="65536" placeholder="Paste modifiers here.">' + e(view.riskDraft) + '</textarea><div class="actions controls">' +

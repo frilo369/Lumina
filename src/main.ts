@@ -2,11 +2,12 @@ import '@fontsource-variable/figtree'
 import '@fontsource/cinzel/500.css'
 import '@fontsource/cinzel/600.css'
 import './styles.css'
-import { parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria } from './items'
+import { itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria } from './items'
 import { parseBuild } from './builds'
-import { guides, guideMatches } from './guide'
+import { guides, guideMatches, guidesForZone } from './guide'
 import { desktop, chooseFile, listenNative, native, type GameBatch } from './native'
-import { readState, state, saveState, view, type AppState, type JournalEntry } from './state'
+import { matchingBaseline, sameItemText, saveBaseline } from './gear'
+import { activeCampaign, addCampaign, readState, state, saveState, view, type AppState, type JournalEntry } from './state'
 import { e, icon, safeItem } from './ui'
 import { frame, home, journal, pages, settings, type Page } from './dashboard'
 import { workbench } from './workbench'
@@ -73,7 +74,7 @@ function render(resetScroll = false) {
 function nav(next: Page) {
   const changed = next !== page
   page = next
-  if (page === 'guides' && !view.guide && view.zone) view.guide = guides.find(guide => guide.zone.toLowerCase() === view.zone.toLowerCase())
+  if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed)
   if (next === 'exchange' && desktop && !cacheChecked) {
     cacheChecked = true
@@ -131,21 +132,35 @@ function acceptBuild(text: string) {
   notify('Imported ' + build.name + '.', true)
 }
 
+function editedBaseline() {
+  return state.gear.find(entry => itemClassKey(entry) === view.gearClass) ??
+    matchingBaseline(state.gear, safeItem(state.inspected))
+}
+
 function inspect(asBaseline = false) {
   try {
-    const raw = asBaseline ? view.baselineDraft : view.itemDraft
+    const raw = asBaseline ? (view.baselineDraft ?? editedBaseline()?.text ?? '') : view.itemDraft
     const item = parseItem(raw)
-    const resetThresholds = asBaseline && state.baseline !== raw && Object.keys(state.guardrails).length > 0
     if (asBaseline) {
-      state.baseline = raw
-      if (resetThresholds) state.guardrails = {}
-    } else state.inspected = raw
-    view.itemError = ''
+      const previous = matchingBaseline(state.gear, item)
+      const resetThresholds = previous && !sameItemText(previous.text, raw) && Object.keys(previous.thresholds).length > 0
+      state.gear = saveBaseline(state.gear, item)
+      view.gearClass = itemClassKey(item)
+      view.baselineDraft = undefined
+      notify('Saved ' + item.name + ' for ' + item.itemClass.toLowerCase() + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
+    } else {
+      state.inspected = raw
+      view.gearClass = ''
+      notify('Inspected ' + item.name + '.', true)
+    }
+    if (asBaseline) view.baselineError = ''
+    else view.itemError = ''
     persist()
     render()
-    notify(asBaseline ? 'Baseline set to ' + item.name + '.' + (resetThresholds ? ' Set new build thresholds for this baseline.' : '') : 'Inspected ' + item.name + '.', true)
   } catch (error) {
-    view.itemError = error instanceof Error ? error.message : String(error)
+    const message = error instanceof Error ? error.message : String(error)
+    if (asBaseline) view.baselineError = message
+    else view.itemError = message
     render()
   }
 }
@@ -198,6 +213,10 @@ async function refreshMarket() {
   }
 }
 
+function toggleEntry(entries: string[], id: string) {
+  return entries.includes(id) ? entries.filter(entry => entry !== id) : [...entries, id]
+}
+
 async function dispatch(id: string) {
   const [name, target] = id.split(':')
   switch (name) {
@@ -209,10 +228,11 @@ async function dispatch(id: string) {
     case 'sample':
       view.itemDraft = SAMPLE_ITEM
       view.baselineDraft = SAMPLE_CURRENT
-      view.itemError = ''
-      if (!state.inspected && !state.baseline) {
+      view.itemError = view.baselineError = ''
+      if (!state.inspected && !state.gear.length) {
         state.inspected = SAMPLE_ITEM
-        state.baseline = SAMPLE_CURRENT
+        state.gear = saveBaseline(state.gear, parseItem(SAMPLE_CURRENT))
+        view.baselineDraft = undefined
         persist()
       }
       return render()
@@ -220,11 +240,15 @@ async function dispatch(id: string) {
       if (!state.inspected) throw new Error('Inspect an item first.')
       view.baselineDraft = state.inspected
       return inspect(true)
-    case 'clear-baseline':
-      state.baseline = view.baselineDraft = ''
-      state.guardrails = {}
+    case 'clear-baseline': {
+      const selected = editedBaseline()
+      if (!selected || !window.confirm('Remove the saved ' + selected.itemClass.toLowerCase() + ' baseline and its thresholds?')) return
+      state.gear = state.gear.filter(entry => entry !== selected)
+      view.gearClass = ''
+      view.baselineDraft = undefined
       persist()
       return render()
+    }
     case 'criteria': {
       const item = safeItem(state.inspected)
       if (item) {
@@ -263,6 +287,7 @@ async function dispatch(id: string) {
       if (!overlayText) return
       if (desktop) return native.workbench(overlayText)
       state.inspected = view.itemDraft = overlayText
+      view.gearClass = ''
       persist()
       return nav('items')
     case 'group':
@@ -270,14 +295,15 @@ async function dispatch(id: string) {
       return render()
     case 'guide-check':
     case 'pin': {
-      const key = name === 'pin' ? 'pinned' : 'checked'
-      state[key] = state[key].includes(target) ? state[key].filter(entry => entry !== target) : [...state[key], target]
+      const campaign = activeCampaign(state)
+      if (name === 'pin') state.pinned = toggleEntry(state.pinned, target)
+      else if (guides.some(guide => guide.id === target && guide.reward)) campaign.checked = toggleEntry(campaign.checked, target)
       persist()
       return render()
     }
     case 'wiki': {
       const entry = guides.find(guide => guide.id === target)
-      if (entry) return native.reference('https://www.poe2wiki.net/wiki/' + encodeURIComponent(entry.wiki))
+      if (entry) return native.reference(entry.source ?? 'https://www.poe2wiki.net/wiki/' + encodeURIComponent(entry.wiki))
       return
     }
     case 'risk':
@@ -367,6 +393,18 @@ root.addEventListener('input', event => {
 
 root.addEventListener('change', event => {
   const input = event.target as HTMLSelectElement
+  if (input.id === 'gear-class') {
+    view.gearClass = input.value
+    view.baselineError = ''
+    view.baselineDraft = undefined
+    render()
+  }
+  if (input.id === 'campaign-select' && state.campaigns.some(entry => entry.id === input.value)) {
+    state.campaignId = input.value
+    view.campaignError = ''
+    persist()
+    render()
+  }
   if (input.id === 'league') { view.league = input.value; choosePair(); render() }
   if (input.id === 'spend') { view.spend = input.value; render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
@@ -377,6 +415,19 @@ root.addEventListener('submit', event => {
   event.preventDefault()
   const form = event.target as HTMLFormElement
   const data = new FormData(form)
+  if (form.id === 'campaign-form') {
+    try {
+      addCampaign(state, String(data.get('character') ?? ''), crypto.randomUUID())
+      view.campaignError = ''
+      persist()
+      render()
+      root.querySelector<HTMLElement>('#campaign-select')?.focus()
+    } catch (error) {
+      view.campaignError = error instanceof Error ? error.message : String(error)
+      const message = document.getElementById('campaign-error')
+      if (message) message.textContent = view.campaignError
+    }
+  }
   if (form.id === 'guardrail-form') {
     const next: Guardrails = {}
     for (const key of guardrailStats) {
@@ -384,7 +435,9 @@ root.addEventListener('submit', event => {
       const minimum = String(data.get(key + '-minimum') ?? '')
       if (current) next[key] = { current: Number(current), minimum: minimum ? Number(minimum) : key.endsWith('Resistance') ? 75 : 0 }
     }
-    state.guardrails = next
+    const baseline = matchingBaseline(state.gear, safeItem(state.inspected))
+    if (!baseline) return
+    baseline.thresholds = next
     persist()
     render()
     notify('Build thresholds saved.', true)
@@ -483,6 +536,7 @@ if (overlay && desktop) {
     listenNative<string>('workbench-item', text => {
       if (!safeItem(text)) return
       state.inspected = view.itemDraft = text
+      view.gearClass = ''
       persist()
       nav('items')
     }),

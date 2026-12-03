@@ -6,11 +6,13 @@ An independent Windows companion for Path of Exile 2.
 
 Run Lumina, then select **Preview overlay** on the Overview page. In Path of Exile 2, use windowed or borderless mode. Hover a drop, press **Ctrl+C** in the game, then press **Ctrl+Shift+D** to inspect it. Use the overlay tabs to view pinned guides, area hints and unfinished build checkpoints. Press the Lumina shortcut again to close the panel. Use Settings to rebind or disable it. Exclusive fullscreen may cover Lumina. Use borderless or windowed mode if the panel does not appear.
 
-- **Item Workbench** compares visible gear stats against a saved baseline, checks custom resistance and attribute thresholds, and prepares criteria for the official trade site.
-- **Field Guide** contains selected Act 1–4 and endgame cards. Pin references, mark rewards manually, and check copied Waystone and tablet modifiers for common risks.
+- **Item Workbench** compares visible gear stats against one saved baseline per item class, checks custom resistance and attribute thresholds, and prepares criteria for the official trade site.
+- **Field Guide** contains selected Act 1–4 and endgame cards. Pin references, keep a separate checklist for each character, and check copied Waystone and tablet modifiers for common risks.
 - **Build Planner** imports GGG’s .build file format and supports manual checkpoints. Import uses the information present in the guide, and checkpoint completion is manual.
 - **Currency Exchange** uses public GGG historical digests for selected orb pairs. Rates describe completed-hour aggregate activity for the selected league. Previously fetched snapshots are available offline and carry their original timestamps.
 - **Session Journal** records notes, map attempts and deaths, keeps recent sessions and exports CSV. To include supported zone, level and death events, select your PoE2 logs/Client.txt in Settings. The watcher starts at the end of the file. Quit Lumina from Settings or the Windows tray to stop watching the log.
+
+On upgrade from 0.1.1, Lumina imports your saved baseline and its thresholds. Previous reward checkmarks appear under My first character. Campaign checklists are manually selected.
 
 The Windows release targets English item copy and keyboard/mouse. Data stays in local app storage. The guide is curated and the new 1.0 campaign content needs live verification. Item comparison is limited to supported English item text and unconditional stats. Treat build thresholds as estimates from the uncapped totals you entered.
 

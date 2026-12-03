@@ -277,3 +277,13 @@ dialog::backdrop { background: #080705b5; }
 .peek-reward { color: var(--gold-light); padding-top: 5px; }
 .peek-row { display: flex; gap: 8px; align-items: center; padding-top: 7px; color: var(--sand); }
 .peek-row small { display: block; margin-top: 2px; color: var(--muted); }
+
+.campaign-panel { margin-bottom: 14px; }
+.campaign-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px }
+.campaign-add, .campaign-progress { display: flex; align-items: center; gap: 8px }
+.campaign-add .button { flex-shrink: 0 }
+.campaign-progress { justify-content: space-between; margin-top: 8px; color: var(--muted); font-size: 13px }
+#campaign-error:empty { display: none }
+.zone-callout { flex-wrap: wrap }
+.guide-character { padding: 0 3px 7px; color: var(--muted); font-size: 12px }
+@media(max-width: 760px) { .campaign-controls { grid-template-columns: minmax(0, 1fr) } }

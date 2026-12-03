@@ -4,7 +4,9 @@ import { comparisonProblem, itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRE
 import { parseBuild } from '../src/builds'
 import { pairHistory } from '../src/market'
 import { checkUpgrade } from '../src/upgrade'
-import { decodeState } from '../src/state'
+import { activeCampaign, addCampaign, decodeState } from '../src/state'
+import { matchingBaseline, saveBaseline } from '../src/gear'
+import { guidesForZone, guideMatches } from '../src/guide'
 
 test('item copy preserves requirements and sums all elemental modifiers', () => {
   const item = parseItem(SAMPLE_ITEM.replaceAll('\n', '\r\n'))
@@ -109,10 +111,51 @@ test('repairs individual malformed saved fields without dropping compatible loca
     session: { name: 'Practice', startedAt: 7, entries: [{ at: 8, text: 'Map', kind: 'map' }, { at: -1, kind: 'note', text: 'Broken' }] },
   }))
   assert.equal(state.inspected, '')
-  assert.equal(state.baseline, SAMPLE_CURRENT)
+  assert.equal(state.gear[0].text, SAMPLE_CURRENT)
   assert.deepEqual(state.pinned, ['clearfell'])
   assert.equal(state.shortcut, '')
   assert.equal(state.session?.entries.length, 1)
-  assert.deepEqual(state.guardrails.Dexterity, { current: 16, minimum: 12 })
+  assert.deepEqual(state.gear[0].thresholds.Dexterity, { current: 16, minimum: 12 })
   assert.deepEqual(decodeState('{broken').pinned, [])
+})
+
+test('gear baselines select the same class and preserve unrelated thresholds', () => {
+  const state = decodeState(JSON.stringify({
+    baseline: SAMPLE_CURRENT, guardrails: { Dexterity: { current: 36, minimum: 25 } },
+  }))
+  const gloves = parseItem(SAMPLE_ITEM.replace('Item Class: Boots', 'Item Class: Gloves'))
+  state.gear = saveBaseline(state.gear, gloves)
+  assert.equal(matchingBaseline(state.gear, gloves)?.name, gloves.name)
+  const boots = parseItem(SAMPLE_ITEM)
+  assert.equal(matchingBaseline(state.gear, boots)?.name, 'Ash Walk')
+  const copiedWithWindowsNewlines = parseItem(SAMPLE_CURRENT.replaceAll('\n', '\r\n') + '\r\n')
+  assert.equal(saveBaseline(state.gear, copiedWithWindowsNewlines), state.gear)
+  assert.deepEqual(matchingBaseline(state.gear, boots)?.thresholds.Dexterity, { current: 36, minimum: 25 })
+  state.gear = saveBaseline(state.gear, boots)
+  assert.equal(state.gear.length, 2)
+  assert.deepEqual(matchingBaseline(state.gear, boots)?.thresholds, {})
+  assert.equal(matchingBaseline(decodeState(JSON.stringify(state)).gear, gloves)?.text, gloves.raw)
+})
+
+test('campaign migration keeps old marks and separates new characters after reload', () => {
+  const state = decodeState(JSON.stringify({ checked: ['clearfell'], pinned: ['clearfell'] }))
+  assert.deepEqual(activeCampaign(state).checked, ['clearfell'])
+  addCampaign(state, 'Storm', 'new')
+  assert.deepEqual(activeCampaign(state).checked, [])
+  activeCampaign(state).checked.push('kabala')
+  assert.throws(() => addCampaign(state, '  storm  ', 'duplicate'), /already exists/)
+  const restored = decodeState(JSON.stringify(state))
+  assert.equal(activeCampaign(restored).name, 'Storm')
+  assert.deepEqual(activeCampaign(restored).checked, ['kabala'])
+  restored.campaignId = 'default'
+  assert.deepEqual(activeCampaign(restored).checked, ['clearfell'])
+  assert.deepEqual(restored.pinned, ['clearfell'])
+})
+
+test('zone lookups and search accept game-log punctuation variants', () => {
+  assert.equal(guidesForZone('  Dreadnought  ')[0]?.id, 'jamanra')
+  assert.equal(guidesForZone("Jiquani's Machinarium")[0]?.id, 'blackjaw')
+  assert.equal(guidesForZone('Aggorat (Past)')[0]?.id, 'sacrificial-heart')
+  assert.ok(guideMatches(guidesForZone('Deshar')[0], "Tradition's toll"))
+  assert.deepEqual(guidesForZone(''), [])
 })

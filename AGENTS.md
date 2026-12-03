@@ -12,3 +12,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 - Update version in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json before handing over a new installer. Publishing requires explicit approval.
 
 0.1.1 audit verified per-user install, 0.1.0 upgrade, normal quit, uninstall, and the loaded official exchange feed plus disk cache. Confirm windowed/borderless focus and game frame times on a live client before claiming gameplay coverage. Target-specific dependency audits may report non-Windows crates present in Cargo.lock.
+
+0.1.2 keeps a gear baseline and thresholds per item class, and manual campaign checkmarks per character. Preserve migration from the shared lumina.v1 storage key. The Field Guide remains curated Early Access content until PoE2 1.0 data can be checked.

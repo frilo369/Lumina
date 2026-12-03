@@ -7,6 +7,7 @@ export interface Guide {
   summary: string
   tips: string[]
   wiki: string
+  source?: string
   reward?: string
 }
 
@@ -18,11 +19,15 @@ export const guides: Guide[] = [
   { id: 'crowbell', name: 'The Crowbell', group: 'Act 1', zone: 'Hunting Grounds', tags: ['Permanent reward', 'Boss'],
     summary: 'Follow the Crowbell between arenas when it retreats, then finish the encounter.',
     tips: ['Give its bell swings room and watch for the delayed slam.', 'Check your inventory for the Book of Specialisation afterward.'],
-    reward: 'Passive skill points', wiki: 'The_Crowbell' },
+    reward: '+2 Weapon Set Passive Skill Points', wiki: 'The_Crowbell' },
   { id: 'king', name: 'The King in the Mists', group: 'Act 1', zone: 'Freythorn', tags: ['Permanent reward', 'Spirit'],
     summary: 'Complete the rituals in Freythorn to reach the King in the Mists.',
     tips: ['Read the movement instructions during the fight. One curse requires standing still and another requires moving.', 'Use the reward consumable to gain permanent Spirit.'],
     reward: '+30 Spirit in the campaign encounter', wiki: 'The_King_in_the_Mists' },
+  { id: 'lost-lute', name: 'The Lost Lute', group: 'Act 1', zone: 'Ogham Farmlands', tags: ['Permanent reward', 'Quest'],
+    summary: 'Look for Una’s hut in the farmlands and return the lute to her in Clearfell Encampment.',
+    tips: ['Use the reward book after turning in the lute.'],
+    reward: '+2 Weapon Set Passive Skill Points', wiki: 'The_Lost_Lute', source: 'https://poe2db.tw/us/Act_1' },
   { id: 'lachlann', name: 'Lachlann of Endless Lament', group: 'Act 1', zone: 'Cemetery of the Eternals', tags: ['Campaign', 'Boss'],
     summary: 'Find the two memorial keys in the side crypts, then return to Lachlann at the gate.',
     tips: ['Move out of the impact area when Lachlann raises his weapon.', 'Collect the quest item before returning to town.'],
@@ -34,23 +39,39 @@ export const guides: Guide[] = [
   { id: 'kabala', name: 'Kabala, Constrictor Queen', group: 'Act 2', zone: 'Keth', tags: ['Permanent reward', 'Poison'],
     summary: 'Look for Kabala in Keth and claim the Book of Specialisation after the fight.',
     tips: ['Leave room to move when poison clouds cut off the arena.', 'Use the book before moving on to the next area.'],
-    reward: 'Passive skill points', wiki: 'Kabala,_Constrictor_Queen' },
+    reward: '+2 Weapon Set Passive Skill Points', wiki: 'Kabala,_Constrictor_Queen' },
+  { id: 'final-letter', name: 'Tradition’s Toll', group: 'Act 2', zone: 'Deshar', tags: ['Permanent reward', 'Quest'],
+    summary: 'Pick up the Final Letter from the Fallen Dekhara and bring it to Shambrin on the Ardura Caravan.',
+    tips: ['Claim the book in town before marking this reward as complete.'],
+    reward: '+2 Weapon Set Passive Skill Points', wiki: "Tradition's_Toll", source: 'https://poe2db.tw/us/Act_2' },
   { id: 'garukhan', name: 'Sisters of Garukhan', group: 'Act 2', zone: 'The Spires of Deshar', tags: ['Permanent reward', 'Lightning'],
     summary: 'Look for the Sisters of Garukhan shrine in the Spires of Deshar for the permanent lightning resistance reward.',
     tips: ['Check the area map for the shrine icon before leaving the zone.', 'The checklist can be updated manually once you claim it.'],
     reward: '+10% to Lightning Resistance from the shrine', wiki: 'The_Spires_of_Deshar' },
-  { id: 'jamanra', name: 'Jamanra, the Abomination', group: 'Act 2', zone: 'Dreadnought Vanguard', tags: ['Act boss', 'Lightning'],
+  { id: 'jamanra', name: 'Jamanra, the Abomination', group: 'Act 2', zone: 'The Dreadnought', tags: ['Act boss', 'Lightning'],
     summary: 'Bring lightning resistance and leave enough space to cross the arena between attacks.',
     tips: ['Shelter behind Asala during the sandstorm sequence.', 'Track the moving hazards while repositioning.'],
     wiki: 'Jamanra,_the_Abomination' },
+  { id: 'silverfist', name: 'Mighty Silverfist', group: 'Act 3', zone: 'Jungle Ruins', tags: ['Permanent reward', 'Boss'],
+    summary: 'Defeat the large ape in Jungle Ruins to claim the passive reward.',
+    tips: ['Save a dodge for its committed overhead attacks.'],
+    reward: '+2 Weapon Set Passive Skill Points', wiki: 'Mighty_Silverfist', source: 'https://poe2db.tw/us/Act_3' },
+  { id: 'blackjaw', name: 'Blackjaw, the Remnant', group: 'Act 3', zone: 'Jiquani’s Machinarium', tags: ['Permanent reward', 'Fire'],
+    summary: 'Open the optional boss chamber with a Small Soul Core and defeat Blackjaw.',
+    tips: ['Consume the Flame Core to apply the reward.'],
+    reward: '+10% to Fire Resistance', wiki: 'Blackjaw,_the_Remnant', source: 'https://poe2db.tw/us/Act_3' },
   { id: 'ignagduk', name: 'Ignagduk, the Bog Witch', group: 'Act 3', zone: 'The Azak Bog', tags: ['Permanent reward', 'Spirit'],
     summary: 'Find Ignagduk in the Azak Bog and collect her permanent Spirit reward.',
     tips: ['Watch the ground effects before committing to long attacks.', 'Remember to use the reward consumable.'],
-    reward: 'Permanent Spirit', wiki: 'Ignagduk,_the_Bog_Witch' },
+    reward: '+30 Spirit', wiki: 'Ignagduk,_the_Bog_Witch' },
   { id: 'venom', name: 'The Slithering Dead', group: 'Act 3', zone: 'Venom Crypts', tags: ['Permanent reward', 'Quest'],
     summary: 'Find the Corpse-snake Venom and return it to Servi. Compare the permanent reward choices for your build before selecting one.',
     tips: ['Pick the option that supports the character you plan to play.', 'Check the current quest reward text in-game before committing.'],
     reward: 'Choice of permanent character bonus', wiki: 'The_Slithering_Dead' },
+  { id: 'sacrificial-heart', name: 'Sacrificial Heart', group: 'Act 3', zone: 'Aggorat', tags: ['Permanent reward', 'Utzaal'],
+    summary: 'Bring the Sacrificial Heart to the dais in Aggorat and use the knife found beside the altar.',
+    tips: ['If you still need the heart, look for it while clearing Utzaal or Aggorat.'],
+    reward: '+2 Weapon Set Passive Skill Points', wiki: 'Sacrificial_Heart', source: 'https://poe2db.tw/us/Act_3' },
   { id: 'doryani', name: 'Doryani', group: 'Act 3', zone: 'The Black Chambers', tags: ['Act boss', 'Mechanics'],
     summary: 'Watch Doryani’s wind-ups and leave room to reposition during the second phase.',
     tips: ['Move away from telegraphed beam paths.', 'Save movement options for the larger arena attacks.'],
@@ -63,6 +84,10 @@ export const guides: Guide[] = [
     summary: 'Defeat Yama and bring the Silver Coin to Navali for the Tattoo of Hinekora.',
     tips: ['Use the tattoo to claim the reward.', 'The other tests in this area offer a choice of attribute or resistance tattoos.'],
     reward: 'Two Weapon Set Passive Skill Points', wiki: 'Yama_The_White_(boss)' },
+  { id: 'dark-mists', name: 'Dark Mists', group: 'Act 4', zone: 'Kedge Bay', tags: ['Permanent reward', 'Quest', 'Kingsmarch'],
+    summary: 'Start Dark Mists at Kedge Bay and follow it through to the Mist-shrouded Tome reward.',
+    tips: ['Use the tome and then mark this entry as claimed.'],
+    reward: '+2 Weapon Set Passive Skill Points', wiki: 'Dark_Mists', source: 'https://poe2db.tw/us/Dark_Mists' },
   { id: 'prison', name: 'Goddess of Justice', group: 'Act 4', zone: 'Abandoned Prison', tags: ['Permanent reward', 'Flasks'],
     summary: 'Find the Goddess of Justice in the Abandoned Prison to choose a permanent flask recovery bonus.',
     tips: ['Choose Life or Mana based on the recovery your build depends on.'],
@@ -77,9 +102,19 @@ export const guides: Guide[] = [
     wiki: 'Arbiter_of_Ash' },
 ]
 
+function normalizedReference(value: string) {
+  return value.trim().toLowerCase().replaceAll('’', "'").replace(/[\s_]+/g, ' ')
+}
+
+export function guidesForZone(zone: string) {
+  const key = normalizedReference(zone).replace(/^the /, '').replace(/ \(past\)$/, '')
+  return key ? guides.filter(guide => normalizedReference(guide.zone).replace(/^the /, '') === key) : []
+}
+
 export function guideMatches(guide: Guide, query: string): boolean {
-  const haystack = [guide.name, guide.group, guide.zone, guide.summary, guide.reward ?? '', ...guide.tags].join(' ').toLowerCase()
-  return query.trim().toLowerCase().split(/\s+/).every(token => haystack.includes(token))
+  const haystack = [guide.name, guide.group, guide.zone, guide.summary, guide.reward ?? '', ...guide.tags].join(' ')
+  const searchable = normalizedReference(haystack)
+  return normalizedReference(query).split(/\s+/).every(token => searchable.includes(token))
 }
 
 export const waystoneRisks = [
