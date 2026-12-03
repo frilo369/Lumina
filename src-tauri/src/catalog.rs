@@ -151,7 +151,7 @@ fn open(path: PathBuf) -> Result<Connection, String> {
     let version: i32 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|_| UNAVAILABLE)?;
-    if version != 3 {
+    if version != 4 {
         return Err("This game catalog needs a compatible Lumina version.".into());
     }
     Ok(db)
@@ -711,6 +711,35 @@ pub async fn catalog_inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_currency_records_include_socket_effects_by_target() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        let core = base_for(&db, Some("Jiquani's Soul Core of Quaking"))
+            .unwrap()
+            .unwrap()
+            .entry;
+        assert_eq!(core.kind, "currency");
+        assert!(core.facts.iter().any(|line| line == "Required level · 50"));
+        assert!(core.facts.iter().any(|line| line == "Limit · 1"));
+        assert!(core
+            .facts
+            .iter()
+            .any(|line| line == "Martial Or Caster Weapon · +1 to Level of all Slam Skill Gems"));
+        let core = base_for(&db, Some("Soul Core of Jiquani"))
+            .unwrap()
+            .unwrap()
+            .entry;
+        assert!(core
+            .facts
+            .iter()
+            .any(|line| line.starts_with("Body Armour · ")));
+        assert!(core
+            .facts
+            .iter()
+            .any(|line| line.starts_with("Martial Weapon · ")));
+    }
 
     #[test]
     fn paginates_exact_names_and_constrains_natural_affixes_by_level_and_side() {

@@ -1,5 +1,7 @@
 import type { Item } from './items'
 import type { ModGroup } from './modifiers'
+import marketNames from './currency-markets.json'
+import { currencyKey } from './currency-catalog'
 
 export interface CatalogEntry { id: string; kind: string; name: string; category: string; facts: string[] }
 export interface CatalogPage { rows: CatalogEntry[]; total: number }
@@ -165,12 +167,25 @@ const currencyClasses = new Map<string, Category>([
   ['soul cores', 'SoulCores'], ['catalysts', 'Breach'], ['idols', 'Idols'],
 ])
 
+// Match the provider's spelling and bucket before falling back to class hints for new drops.
+const namedMarkets = new Map<string, { category: Category; name: string } | null>()
+for (const [category, names] of Object.entries(marketNames.groups)) {
+  if (!isCategory(category)) continue
+  for (const name of names) {
+    const key = currencyKey(name)
+    namedMarkets.set(key, namedMarkets.has(key) ? null : { category, name })
+  }
+}
+
 export function priceCategory(item: Pick<Item, 'rarity' | 'name' | 'itemClass' | 'flags'>): Category | undefined {
   if (item.flags.includes('Unidentified')) return undefined
   if (item.rarity === 'Unique') return aliases.get(item.itemClass)
   if (!['Currency', 'Normal', 'Gem'].includes(item.rarity)) return undefined
   const group = item.itemClass.toLowerCase()
   if (/^Uncut (?:Skill|Support|Spirit) Gem\b/i.test(item.name)) return 'UncutGems'
+  const observed = namedMarkets.get(currencyKey(item.name))
+  if (observed) return observed.category
+  if (observed === null) return undefined
   if (item.rarity === 'Gem') return /^(?:lineage |lineage support |support )gems?$/.test(group) ? 'LineageSupportGems' : undefined
   if (item.rarity === 'Normal' && /^(?:precursor )?tablets?$/.test(group) && /\bPrecursor Tablet$/i.test(item.name)) return 'PrecursorTablets'
   const known = currencyClasses.get(group)
@@ -187,7 +202,10 @@ export function priceCategory(item: Pick<Item, 'rarity' | 'name' | 'itemClass' |
 export function priceLookup(item: Item): { category?: Category; name?: string } {
   const category = priceCategory(item)
   if (!category) return {}
-  if (category !== 'UncutGems') return { category, name: item.name }
+  if (category !== 'UncutGems') {
+    const observed = namedMarkets.get(currencyKey(item.name))
+    return { category, name: observed?.category === category ? observed.name : item.name }
+  }
   const match = /^(Uncut (?:Skill|Support|Spirit) Gem)(?: \(Level (\d{1,2})\))?$/i.exec(item.name)
   const copiedLevel = /^(\d{1,2})(?:\s|$)/.exec(item.properties.Level ?? '')?.[1]
   if (!match || (match[2] && copiedLevel && Number(match[2]) !== Number(copiedLevel))) return { category }

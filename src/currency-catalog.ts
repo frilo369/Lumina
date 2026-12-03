@@ -3,7 +3,9 @@ import data from './currency-data.json'
 export const currencyAtlas = { columns: data.columns, rows: data.rows }
 export const currencyGroups = Object.entries(data.groups) as [string, [string, number][]][]
 
-function currencyKey(name: string) {
+export const currencyPatch = data.patch
+
+export function currencyKey(name: string) {
   return name.trim().toLowerCase().replaceAll('’', "'").replace(/\s+/g, ' ')
 }
 

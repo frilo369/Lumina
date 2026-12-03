@@ -113,3 +113,7 @@
 @media (max-width: 480px) {
   .filter-currency-grid, .filter-samples { grid-template-columns: minmax(0, 1fr); }
 }
+.exchange-tabs { margin-bottom: var(--space-3); }
+.exchange-tabs .button[aria-pressed="true"] { border-color: var(--bronze); color: var(--gold-light); }
+#directory-item { width: 100%; height: auto; background-image: none; }
+#directory-item option { padding: 4px 8px; }

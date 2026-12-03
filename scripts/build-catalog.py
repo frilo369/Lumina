@@ -119,6 +119,7 @@ def build(db, source, pin):
         db.executemany("INSERT INTO pool VALUES (?, ?)", ((pool, item) for item in sorted(ids)))
         pools.update(dict.fromkeys(pool_data["bases"], pool))
     essences = rows("essences")
+    augments = rows("augments")
     for ident, item in bases.items():
         item_class = item["item_class"]
         if item.get("release_state") != "released" or item_class in SKIP_CLASSES or "Skill Gem" in item_class:
@@ -129,12 +130,17 @@ def build(db, source, pin):
         facts = fields(item, ("drop_level",)) + fields(item.get("requirements", {}), ("level", "strength", "dexterity", "intelligence"))
         facts += fields(props, ("armour", "evasion", "evasion_rating", "energy_shield", "physical_damage", "critical_strike_chance", "attack_time", "socket_limit", "stack_size", "description", "directions"))
         facts += ["Implicit · " + text for text in implicit]
+        augment = augments.get(ident)
+        if augment:
+            facts += fields(augment, ("required_level", "limit"))
+            for slot, effect in augment.get("categories", {}).items():
+                facts.extend(slot + " · " + line for line in strings(effect.get("stat_text", [])))
         if essence := essences.get(ident):
             for rule in essence.get("mods", []):
                 targets = ", ".join(rule.get("item_classes", []))
                 if targets:
                     facts.append("Applies to " + targets + (" · " + rule["mod"] if rule.get("mod") else ""))
-        kind = "currency" if ident.startswith("Metadata/Items/Currency/") else "base"
+        kind = "currency" if augment or ident.startswith("Metadata/Items/Currency/") else "base"
         entry(kind, ident, item.get("name"), category, facts)
         if kind == "base":
             db.execute("INSERT INTO base VALUES (?, ?, ?, ?)", (
@@ -210,7 +216,7 @@ def build(db, source, pin):
         db.executemany("INSERT OR IGNORE INTO affix_shape VALUES (?, ?)", ((shape(line), ident) for line in lines))
         entry("affix", ident, name, label(kind or domain), lines + [f"Minimum item level · {min_level}"] * bool(min_level), " ".join(groups))
     db.execute("INSERT INTO search(search) VALUES ('optimize')")
-    db.execute("PRAGMA user_version = 3")
+    db.execute("PRAGMA user_version = 4")
     if db.execute("SELECT count(*) FROM entry").fetchone()[0] < 1000:
         raise ValueError("Catalog is unexpectedly incomplete")
 
@@ -227,7 +233,7 @@ def main():
         try:
             with closing(sqlite3.connect(target.as_uri() + "?mode=ro", uri=True)) as existing:
                 info = existing.execute("SELECT patch, archive_sha FROM info WHERE game='poe2'").fetchone()
-                if (info == (pin["patch"], pin["sha256"]) and existing.execute("PRAGMA user_version").fetchone() == (3,)
+                if (info == (pin["patch"], pin["sha256"]) and existing.execute("PRAGMA user_version").fetchone() == (4,)
                         and existing.execute("PRAGMA quick_check").fetchone() == ("ok",)):
                     return
         except sqlite3.Error:

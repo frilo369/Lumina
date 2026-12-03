@@ -51,11 +51,14 @@ export function updateMaterial(material: Material, count: number, price: string,
 export function budgetPrices(plan: CraftBudget, history?: MarketHistory) {
   const to = marketIdByName(history, plan.league, plan.currency)
   return plan.materials.map(material => {
-    if (material.price?.currency === plan.currency) return { unit: material.price.amount, source: 'manual' as const }
-    if (material.name.trim().toLowerCase() === plan.currency.toLowerCase()) return { unit: 1, source: 'same' as const }
-    const from = marketIdByName(history, plan.league, material.name)
+    const manual = material.price
+    if (manual && (manual.currency === plan.currency || manual.amount === 0)) return { unit: manual.amount, source: 'manual' as const }
+    if (!manual && material.name.trim().toLowerCase() === plan.currency.toLowerCase()) return { unit: 1, source: 'same' as const }
+    const from = marketIdByName(history, plan.league, manual?.currency ?? material.name)
     const observation = from && to && history ? pairHistory(history.markets, plan.league, from, to).at(-1) : undefined
-    if (observation) return { unit: observation.rate, source: 'exchange' as const, hour: observation.hour }
+    if (observation) {
+      return { unit: (manual?.amount ?? 1) * observation.rate, source: manual ? 'manual-exchange' as const : 'exchange' as const, hour: observation.hour }
+    }
     return undefined
   })
 }
