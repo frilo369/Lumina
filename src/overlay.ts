@@ -30,8 +30,8 @@ export function overlayBody(text: string | null, tab: OverlayTab, zone: string |
   const footer = tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
     tab === 'build' ? action('Open Build Planner', 'overlay-page:builds', 'arrow', true) :
     inspection?.valid ? action('Open Workbench', 'overlay-workbench', 'arrow', true) : action('Dismiss', 'close-overlay', 'close')
-  return '<div class="overlay-panel"><header>' + logo + '<span>Lumina</span><button class="icon-button" aria-label="Close inspector" data-action="close-overlay">' +
-    icon('close') + '</button></header><div class="overlay-tabs" aria-label="Overlay panels">' + tabs.map(link => '<button class="chip' + (tab === link.id ? ' active' : '') +
+  return '<div class="overlay-panel"><header>' + logo + '<div class="overlay-brand"><strong>Lumina</strong><small>Inspector</small></div><button class="icon-button" aria-label="Close inspector" data-action="close-overlay">' +
+    icon('close') + '</button></header><div class="overlay-tabs" role="group" aria-label="Overlay panels">' + tabs.map(link => '<button class="chip' + (tab === link.id ? ' active' : '') +
     '" data-action="overlay-tab:' + link.id + '" aria-pressed="' + (tab === link.id) + '">' + icon(link.glyph, 14) + e(link.label) + '</button>').join('') +
     '</div><div class="overlay-scroll">' + content + '</div><footer>' + footer + '</footer></div>'
 }

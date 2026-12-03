@@ -5,7 +5,7 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 - `pnpm install`, `pnpm check`, `pnpm test`, `pnpm tauri dev`, `pnpm setup`.
 - `pwsh -File scripts/check.ps1` runs local TypeScript and Rust checks without building an installer.
 - `cargo test --manifest-path src-tauri/Cargo.toml` and `cargo fmt --manifest-path src-tauri/Cargo.toml --check`.
-- `python scripts/prepare-art.py <source image>` rebuilds the WebP and Windows icon with Pillow. Assets are committed.
+- `python scripts/prepare-art.py --help` lists the Pillow commands for rebuilding the committed artwork and Windows icon.
 - Use only player-provided inputs, disclosed log reads, and supported data integrations. Keep game input manual and game internals untouched. Preserve observed vs inferred data throughout the UI.
 - The inspector is created on first use. Keep its windows non-activating, clipboard reads one per manual shortcut, and log reads event-driven. No overlay data should be needed at startup.
 - Keep the app responsive offline. Keep any currency estimate league-specific, timestamped and clearly historical. First release targets Windows keyboard/mouse and English item copy.
@@ -14,3 +14,5 @@ Windows Path of Exile 2 companion. Tauri 2 and Rust handle native windows, the e
 0.1.1 audit verified per-user install, 0.1.0 upgrade, normal quit, uninstall, and the loaded official exchange feed plus disk cache. Confirm windowed/borderless focus and game frame times on a live client before claiming gameplay coverage. Target-specific dependency audits may report non-Windows crates present in Cargo.lock.
 
 0.1.2 keeps a gear baseline and thresholds per item class, and manual campaign checkmarks per character. Preserve migration from the shared lumina.v1 storage key. The Field Guide remains curated Early Access content until PoE2 1.0 data can be checked.
+
+0.1.3 puts shared tokens in `src/theme.css`, the illustrated dashboard shell in `src/shell.css` and shared tool and inspector components in `src/styles.css`. Keep dashboard illustrations scoped to their elements so the inspector loads none of the large WebP assets. Check the compact rail at 680 px and the inspector at 428 px after layout changes.

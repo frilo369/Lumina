@@ -1,4 +1,4 @@
-import mark from './assets/lumina.png'
+import mark from './assets/emblem.svg'
 import { parseItem } from './items'
 import Home from 'lucide/icons/house.svg?raw'
 import Sword from 'lucide/icons/swords.svg?raw'
@@ -46,7 +46,8 @@ export function action(label: string, id: string, glyph = '', primary = false) {
   return '<button type="button" class="button' + (primary ? ' primary' : '') + '" data-action="' + e(id) + '">' + (glyph ? icon(glyph, 16) : '') + e(label) + '</button>'
 }
 export function title(label: string, detail: string, controls = '') {
-  return '<div class="page-heading"><div><h1>' + e(label) + '</h1><p>' + e(detail) + '</p></div><div class="actions">' + controls + '</div></div>'
+  return '<div class="page-heading"><div><h1>' + e(label) + '</h1><p>' + e(detail) + '</p></div>' +
+    (controls ? '<div class="actions">' + controls + '</div>' : '') + '</div>'
 }
 export function panelTitle(glyph: string, label: string, controls = '') {
   return '<div class="panel-title">' + icon(glyph) + '<h2>' + e(label) + '</h2>' + controls + '</div>'

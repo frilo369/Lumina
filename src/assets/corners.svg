@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <g id="corner">
+      <path d="M2 31V13A11 11 0 0 1 13 2h18M4 24C5 16 10 6 24 4M6 15c5-2 7-4 9-9" stroke="#b18a56" stroke-width=".9"/>
+      <path d="m6 6 2 1-1 2-2-1Z" fill="#dfc28a"/>
+    </g>
+  </defs>
+  <use href="#corner"/>
+  <use href="#corner" transform="translate(64 0) scale(-1 1)"/>
+  <use href="#corner" transform="translate(0 64) scale(1 -1)"/>
+  <use href="#corner" transform="translate(64 64) scale(-1)"/>
+</svg>

@@ -39,4 +39,9 @@ The original hero artwork was made with built-in Codex imagegen and optimized to
 
 > Wide cinematic backdrop artwork for the home page of a premium dark fantasy Windows companion named Lumina. Original photorealistic concept painting. Seen from within ruined black gothic stone arches, view onto a desolate foggy mountain valley and a towering weathered cathedral fortress in the right third, thin muted pale gold shaft of light breaking through cold charcoal clouds at the right, faint ember orange near the fortress. Left half extremely dark low contrast and mostly empty to hold white interface typography on top. Restrained near-black and slate with warm desaturated bronze accents, medieval gothic realism, fine film grain. Wide horizontal composition, visual focus on far right, no people, no writing, no symbols, no logos, no UI. 3:1 banner composition.
 
-To update the artwork, run python scripts/prepare-art.py <source image> with Pillow installed.
+The 0.1.3 artwork uses the supplied Lumina mockup as its visual reference. The [bundled assets](src/assets) include separate WebP illustrations and a shared SVG emblem.
+
+- **Shrine artwork prompt.** A hooded saint in weathered charcoal stone with a spoked antique brass halo, a worn crimson mantle and a few candles. Place the sculpture in the lower half of a tall cathedral niche and leave the upper half dark for the navigation. Photorealistic stone and restrained warmth, with no lettering or interface.
+- **Tool artwork prompt.** Four dark medieval still lifes in a 2×2 grid. Use a battered steel helmet and sword hilt for Workbench, a parchment map and compass for Field Guide, a brass orrery for Build Planner and worn bronze coins for Exchange. Place each subject to the right and keep the left in shadow for readable text.
+
+With Pillow installed, run `python scripts/prepare-art.py --sidebar shrine.png --cards still-lifes.png` to prepare the sidebar, tools and stone texture. Pass a hero image as the positional argument or use `--icon` with a transparent 256 px PNG render of `src/assets/emblem.svg` to regenerate the Windows icon.

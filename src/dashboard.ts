@@ -19,19 +19,22 @@ export type Page = typeof pages[number]['id']
 export function frame(page: Page, content: string) {
   const status = !desktop ? 'Browser preview' : view.logWatching ? 'Log connected' : 'Ready to inspect'
   const navButton = (link: typeof pages[number]) =>
-    '<button class="nav-button' + (page === link.id ? ' active' : '') + '" data-nav="' + link.id + '"' + (page === link.id ? ' aria-current="page"' : '') + ' title="' + e(link.label) + '">' + icon(link.icon) + '<span>' + link.label + '</span></button>'
+    '<button class="nav-button' + (page === link.id ? ' active' : '') + '" data-nav="' + link.id + '"' +
+    (page === link.id ? ' aria-current="page"' : '') + ' aria-label="' + e(link.label) + '">' +
+    icon(link.icon, 20) + '<span>' + link.label + '</span></button>'
   return '<div class="shell"><aside class="sidebar"><a class="brand" href="#home" data-nav="home" aria-label="Lumina overview">' + logo +
-    '<span>LUMINA<small>PATH OF EXILE II</small></span></a><nav class="side-nav" aria-label="Workspace">' + pages.slice(0, -1).map(navButton).join('') +
-    '</nav><div class="side-bottom">' + navButton(pages[6]) + '<div class="sidebar-footer"><span class="status-dot ' + (view.logWatching ? 'online' : '') + '"></span><span>' + status + '</span><small>v' + e(version) + '</small></div></div></aside>' +
-    '<section class="surface"><header class="topbar"><div><span>Lumina</span>' + icon('chevron', 13) + '<strong>' + e(pages.find(link => link.id === page)?.label) +
-    '</strong></div><button class="quick-search" data-action="search" aria-label="Search references">' + icon('search', 16) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
-    content + '</main><footer class="shell-footer">Lumina is an independent companion and is not affiliated with Grinding Gear Games.</footer></section></div>' +
+    '<span>Lumina<small>Path of Exile 2</small></span></a><nav class="side-nav" aria-label="Workspace">' + pages.slice(0, -1).map(navButton).join('') +
+    '</nav><div class="side-bottom">' + navButton(pages[6]) + '</div></aside>' +
+    '<section class="surface"><header class="topbar"><div class="breadcrumb"><span>Lumina</span>' + icon('chevron', 13) + '<strong>' + e(pages.find(link => link.id === page)?.label) +
+    '</strong></div><button class="quick-search" data-action="search" aria-label="Search references" aria-keyshortcuts="Control+K">' + icon('search', 17) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
+    content + '</main></section><footer class="shell-footer"><div class="shell-status"><span class="status-dot' + (view.logWatching ? ' online' : '') +
+    '"></span><span>' + status + '</span><small>v' + e(version) + '</small></div><small class="affiliation">Lumina is an independent companion and is not affiliated with Grinding Gear Games.</small></footer></div>' +
     '<dialog id="search-dialog" aria-label="Search Lumina"></dialog><dialog id="preview-dialog" aria-label="Item Inspector preview"></dialog>'
 }
 
 function featureCard(glyph: string, name: string, detail: string, target: Page) {
-  return '<button class="feature-card" data-nav="' + target + '"><span class="tile-icon">' + icon(glyph, 21) + '</span><strong>' +
-    e(name) + '</strong><p>' + e(detail) + '</p>' + icon('arrow', 17) + '</button>'
+  return '<button class="feature-card" data-nav="' + target + '"><span class="tile-icon crest">' + icon(glyph, 24) + '</span><strong>' +
+    e(name) + '</strong><span class="feature-description">' + e(detail) + '</span>' + icon('arrow', 18) + '</button>'
 }
 
 function activity(glyph: string, label: string, heading: string, detail: string, target: Page) {

@@ -274,7 +274,10 @@ async function dispatch(id: string) {
         if (overlay) render()
         else {
           const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
-          if (dialog?.open) dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone)
+          if (dialog?.open) {
+            dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone)
+            dialog.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + target + '"]')?.focus()
+          }
         }
       }
       return

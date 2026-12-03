@@ -1,24 +1,59 @@
-"""Prepare the hero WebP and a multi-resolution application icon using Pillow."""
+"""Prepare bundled WebP artwork and a multi-resolution application icon."""
+import argparse
 from pathlib import Path
-import sys
-from PIL import Image, ImageDraw
+from PIL import Image, ImageOps
 
 root = Path(__file__).resolve().parents[1]
-if len(sys.argv) != 2:
-    raise SystemExit("Usage: python scripts/prepare-art.py <source image>")
-with Image.open(sys.argv[1]) as source:
-    source.thumbnail((1600, 650), Image.Resampling.LANCZOS)
-    target = root / "src" / "assets" / "citadel.webp"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    source.convert("RGB").save(target, quality=87, method=6)
+assets = root / "src" / "assets"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("hero", nargs="?", type=Path, help="Citadel illustration")
+parser.add_argument("--sidebar", type=Path, help="Tall shrine illustration")
+parser.add_argument("--cards", type=Path, help="2×2 atlas, in order: workbench, guide, builds, exchange")
+parser.add_argument("--icon", type=Path, help="Transparent PNG render of src/assets/emblem.svg")
+args = parser.parse_args()
+if not (args.hero or args.sidebar or args.cards or args.icon):
+    parser.error("provide at least one source image")
 
-icon = Image.new("RGBA", (512, 512))
-draw = ImageDraw.Draw(icon)
-draw.rounded_rectangle((30, 30, 482, 482), radius=85, fill="#151413", outline="#4b4030", width=11)
-draw.polygon([(256, 76), (302, 208), (430, 256), (302, 304), (256, 436), (209, 304), (82, 256), (209, 208)], fill="#d0aa68")
-draw.polygon([(256, 149), (284, 228), (361, 256), (284, 284), (256, 363), (228, 284), (151, 256), (228, 228)], fill="#292117")
-draw.ellipse((236, 236, 276, 276), fill="#f1d7a1")
-icons = root / "src-tauri" / "icons"
-icons.mkdir(parents=True, exist_ok=True)
-icon.save(icons / "icon.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
-icon.resize((128, 128), Image.Resampling.LANCZOS).save(root / "src" / "assets" / "lumina.png")
+
+def save_webp(source, name, bounds, quality):
+    image = source.convert("RGB")
+    image.thumbnail(bounds, Image.Resampling.LANCZOS)
+    image.save(assets / f"{name}.webp", quality=quality, method=6)
+
+
+if args.hero:
+    with Image.open(args.hero) as source:
+        save_webp(source, "citadel", (1600, 650), 87)
+
+if args.icon:
+    with Image.open(args.icon) as icon:
+        sizes = [(n, n) for n in (16, 24, 32, 48, 64, 128, 256)]
+        icon.convert("RGBA").save(root / "src-tauri" / "icons" / "icon.ico", sizes=sizes)
+
+if args.sidebar:
+    with Image.open(args.sidebar) as source:
+        save_webp(source, "shrine", (480, 1440), 82)
+
+if args.cards:
+    with Image.open(args.cards) as source:
+        x, y = source.width // 2, source.height // 2
+        quadrants = {
+            "workbench": (0, 0, x, y),
+            "guide": (x, 0, source.width, y),
+            "planner": (0, y, x, source.height),
+            "exchange": (x, y, source.width, source.height),
+        }
+        for name, (left, top, right, bottom) in quadrants.items():
+            crop = source.crop((left + 3, top + 3, right - 3, bottom - 3))
+            save_webp(crop, name, (600, 340), 80)
+
+        # Mirror an unillustrated patch of stone so the repeat has matching edges.
+        patch = source.crop((int(x * 1.20), int(y * 1.65), int(x * 1.39), int(y * 1.99)))
+        patch = patch.convert("L").resize((128, 128), Image.Resampling.LANCZOS)
+        patch = ImageOps.colorize(ImageOps.autocontrast(patch, cutoff=2), "#10100f", "#231f19")
+        tile = Image.new("RGB", (256, 256))
+        tile.paste(patch, (0, 0))
+        tile.paste(ImageOps.mirror(patch), (128, 0))
+        tile.paste(ImageOps.flip(patch), (0, 128))
+        tile.paste(ImageOps.flip(ImageOps.mirror(patch)), (128, 128))
+        save_webp(tile, "stone", (256, 256), 72)
