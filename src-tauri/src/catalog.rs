@@ -151,7 +151,7 @@ fn open(path: PathBuf) -> Result<Connection, String> {
     let version: i32 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|_| UNAVAILABLE)?;
-    if version != 4 {
+    if version != 5 {
         return Err("This game catalog needs a compatible Lumina version.".into());
     }
     Ok(db)
@@ -774,6 +774,14 @@ mod tests {
         let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
             .unwrap();
         assert!(info(&db).unwrap().records > 2000);
+        let placeholders: u32 = db
+            .query_row(
+                "SELECT count(*) FROM entry WHERE lower(ltrim(name)) LIKE '[dnt%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(placeholders, 0);
         assert!(search(&db, "Divine Orb")
             .unwrap()
             .iter()

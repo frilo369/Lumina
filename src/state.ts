@@ -263,6 +263,7 @@ export const view = {
   marketBusy: false,
   marketError: '',
   exchangeQuery: '',
+  exchangeTarget: '',
   league: '',
   spend: 'CurrencyModValues',
   receive: 'CurrencyAddModToRare',

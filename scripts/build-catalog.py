@@ -16,6 +16,7 @@ AGENT = "Lumina catalog builder (https://github.com/frilo369)"
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "scripts" / "catalog-source.json"
 TARGET = ROOT / "src-tauri" / "resources" / "catalog.sqlite3"
+SCHEMA_VERSION = 5
 LINK = re.compile(r"\[([^][|]+)(?:\|([^][]+))?\]")
 RANGE = re.compile(r"\((-?\d+(?:\.\d+)?)[-–](-?\d+(?:\.\d+)?)\)")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -88,12 +89,13 @@ def build(db, source, pin):
         return json.loads(binary)
 
     def entry(kind, ident, name, category, facts, keywords=""):
-        if not name or len(name) > 200:
+        if not name or len(name) > 200 or name.lstrip().casefold().startswith("[dnt"):
             return
         facts = [fact[:600] for fact in facts if fact][:60]
         rid = kind + ":" + str(ident)
         db.execute("INSERT INTO entry VALUES (?, ?, ?, ?, ?)", (rid, kind, name, category, json.dumps(facts, ensure_ascii=False)))
         db.execute("INSERT INTO search VALUES (?, ?, ?, ?)", (rid, name, category, " ".join([keywords, *facts[:12]])))
+        return rid
     db.executescript("""
         CREATE TABLE info (game TEXT, patch TEXT, generated TEXT, archive_sha TEXT);
         CREATE TABLE entry (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
@@ -141,10 +143,10 @@ def build(db, source, pin):
                 if targets:
                     facts.append("Applies to " + targets + (" · " + rule["mod"] if rule.get("mod") else ""))
         kind = "currency" if augment or ident.startswith("Metadata/Items/Currency/") else "base"
-        entry(kind, ident, item.get("name"), category, facts)
-        if kind == "base":
+        rid = entry(kind, ident, item.get("name"), category, facts)
+        if kind == "base" and rid:
             db.execute("INSERT INTO base VALUES (?, ?, ?, ?)", (
-                "base:" + ident, pools.get(ident), json.dumps(item.get("implicits", [])), json.dumps(item.get("tags", []))))
+                rid, pools.get(ident), json.dumps(item.get("implicits", [])), json.dumps(item.get("tags", []))))
     for ident, unique in rows("unique_details").items():
         name = unique.get("name")
         if name:
@@ -216,7 +218,7 @@ def build(db, source, pin):
         db.executemany("INSERT OR IGNORE INTO affix_shape VALUES (?, ?)", ((shape(line), ident) for line in lines))
         entry("affix", ident, name, label(kind or domain), lines + [f"Minimum item level · {min_level}"] * bool(min_level), " ".join(groups))
     db.execute("INSERT INTO search(search) VALUES ('optimize')")
-    db.execute("PRAGMA user_version = 4")
+    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     if db.execute("SELECT count(*) FROM entry").fetchone()[0] < 1000:
         raise ValueError("Catalog is unexpectedly incomplete")
 
@@ -233,7 +235,7 @@ def main():
         try:
             with closing(sqlite3.connect(target.as_uri() + "?mode=ro", uri=True)) as existing:
                 info = existing.execute("SELECT patch, archive_sha FROM info WHERE game='poe2'").fetchone()
-                if (info == (pin["patch"], pin["sha256"]) and existing.execute("PRAGMA user_version").fetchone() == (4,)
+                if (info == (pin["patch"], pin["sha256"]) and existing.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
                         and existing.execute("PRAGMA quick_check").fetchone() == ("ok",)):
                     return
         except sqlite3.Error:

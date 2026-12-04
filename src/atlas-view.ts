@@ -41,7 +41,7 @@ export function atlasPage() {
       selected.items.map(name => '<button type="button" class="button" data-action="database-find:' + e(encodeURIComponent(name)) + '">' +
         currencyLabel(name, true) + '</button>').join('') + '</div></div>' : '') +
     '<div class="actions controls">' + referenceAction('Return of the Ancients', 'https://pathofexile2.com/ancients') +
-    referenceAction('0.5.5 patch notes', 'https://poe2db.tw/us/Version_0.5.5') + '</div></section></div>' +
+    referenceAction('0.5.5 patch notes', 'https://www.pathofexile.com/forum/view-thread/4000864') + '</div></section></div>' +
     '<div class="tool-columns mt"><section class="panel">' + panelTitle('shield', 'Map readiness') +
     '<form id="atlas-risk-form"><label class="field" for="atlas-copy">Waystone, Tablet, or modifier text</label><textarea id="atlas-copy" name="map" rows="4" maxlength="16000" placeholder="Paste the text copied from PoE2">' +
     e(atlasView.copy) + '</textarea><div class="actions controls"><button type="submit" class="button">' + icon('shield', 16) + 'Check modifiers</button>' +

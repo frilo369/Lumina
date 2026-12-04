@@ -110,9 +110,10 @@ export function filterPreview(rules: Rule[], item: Sample, area: number) {
 }
 
 const header = '# Lumina · Path of Exile 2'
+const settingsPrefix = '# Lumina settings v1 '
+const overlayLabel = '# Priority overrides precede your source filter.'
 const overridesEnd = '# End of Lumina overrides. Your original filter follows.'
 
-// Re-importing an earlier Lumina export keeps only the player's original rules, so overrides never stack.
 export function originalFilter(text: string) {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
   if (source.split(/\r?\n/, 1)[0] !== header) return source
@@ -120,7 +121,7 @@ export function originalFilter(text: string) {
   return marker ? source.slice(marker.index + marker[0].length) : source
 }
 
-export function filterSource(config: FilterConfig, existing = '') {
+function writeFilter(config: FilterConfig, existing: string, includeSettings: boolean) {
   const palette = filterPalettes[config.palette]
   const output = filterRules(config, Boolean(existing)).map(rule => {
     const lines = [rule.visible ? 'Show' : 'Hide', ...rule.conditions.map(condition => '    ' + condition.syntax)]
@@ -132,7 +133,45 @@ export function filterSource(config: FilterConfig, existing = '') {
     }
     return '# ' + rule.label + '\r\n' + lines.join('\r\n')
   })
-  return header + '\r\n' + (existing ? '# Priority overrides precede your source filter.\r\n' :
-    '# ' + filterPresets[config.preset].label + '\r\n') + '\r\n' + output.join('\r\n\r\n') + '\r\n' +
-    (existing ? '\r\n' + overridesEnd + '\r\n\r\n' + originalFilter(existing) : '')
+  const label = existing ? overlayLabel : '# ' + filterPresets[config.preset].label
+  const { preset, palette: paletteName, font, sound } = config
+  return header + '\r\n' + label + '\r\n' +
+    (includeSettings ? settingsPrefix + JSON.stringify({ preset, palette: paletteName, font, sound }) + '\r\n' : '') +
+    '\r\n' + output.join('\r\n\r\n') + '\r\n' +
+    (existing ? '\r\n' + overridesEnd + '\r\n\r\n' + existing : '')
+}
+
+export function filterSource(config: FilterConfig, existing = '') {
+  return writeFilter(config, readFilterImport(existing).existing, true)
+}
+
+function legacySettings(generated: string, label: string, overlay: boolean) {
+  const preset = Object.entries(filterPresets).find(([, entry]) => label === '# ' + entry.label)?.[0]
+  if (!preset && (!overlay || label !== overlayLabel)) return
+  const style = generated.split('\n\n').find(block => /^# (Priority drops|Pinnacle keys and fragments)\n/.test(block))
+  const palette = Object.entries(filterPalettes).find(([, entry]) => style?.includes('    SetTextColor ' + entry.text + ' 255\n'))?.[0]
+  const font = style ? Number(/^    SetFontSize (\d+)$/m.exec(style)?.[1]) : undefined
+  const sound = style ? Number(/^    PlayAlertSound (\d+) 150$/m.exec(style)?.[1] ?? 0) : undefined
+  return readFilterConfig(JSON.stringify({ preset, palette, font, sound }))
+}
+
+export function readFilterImport(text: string): { existing: string; config?: FilterConfig } {
+  const source = text.replace(/^\uFEFF/, '')
+  const [first, label, settings] = source.split(/\r?\n/, 3)
+  if (first !== header) return { existing: source }
+
+  const original = label === overlayLabel ? originalFilter(source) : source
+  const existing = original === source ? '' : original
+  const generated = (existing ? source.slice(0, -existing.length) : source).replaceAll('\r\n', '\n')
+  const hasSettings = settings?.startsWith(settingsPrefix) ?? false
+  const restored = hasSettings ? readFilterConfig(settings.slice(settingsPrefix.length)) : legacySettings(generated, label, Boolean(existing))
+  if (!restored) return { existing: source }
+  const priority = [...generated.matchAll(/^    BaseType == (.+)$/gm)].flatMap(([, line]) =>
+    [...line.matchAll(/"([^"]+)"/g)].map(([, name]) => name))
+  const config = readFilterConfig(JSON.stringify({ ...restored, priority }))
+
+  // Preserve hand edits. Restore editable settings only when the generated rules match the export format.
+  const expected = writeFilter(config, existing, hasSettings)
+  const prefix = (existing ? expected.slice(0, -existing.length) : expected).replaceAll('\r\n', '\n')
+  return generated === prefix ? { existing, config } : { existing: source }
 }

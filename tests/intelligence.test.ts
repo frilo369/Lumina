@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { currencyAtlas, currencyGroups, currencySprite } from '../src/currency-catalog'
 import { currencyNames, marketIdByName, marketPairKey, pairHistory, parseMarketWatch, type MarketHistory } from '../src/market'
 import { budgetPrices, decodeCraftBudget, updateMaterial } from '../src/craft-budget'
-import { filterPreview, filterRules, filterSamples, filterSource, originalFilter, readFilterConfig } from '../src/loot-filter'
+import { filterPreview, filterRules, filterSamples, filterSource, originalFilter, readFilterConfig, readFilterImport } from '../src/loot-filter'
 import { parseItem } from '../src/items'
 import { catalogInput, convert, isStale, itemQuantity, priceCategory, priceLookup, quoteFor, type EconomySnapshot } from '../src/intelligence'
 import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from '../src/references'
@@ -111,11 +111,32 @@ test('re-importing a Lumina export keeps one copy of the overrides and the origi
   const second = filterSource(config, originalFilter(first))
   assert.equal(second, first)
   assert.equal(filterSource(config, originalFilter(second)), first)
+  assert.equal(filterSource(config, first), first)
+  assert.deepEqual(readFilterImport(first), { config, existing: original })
   assert.equal(second.match(/BaseType == "Divine Orb"/g)?.length, 1)
   assert.equal(originalFilter(original), original)
   // An export without the end marker cannot be split safely, so it is kept whole.
   const unmarked = ['# Lumina · Path of Exile 2', 'Show', ''].join(crlf)
   assert.equal(originalFilter(unmarked), unmarked)
+})
+
+test('standalone exports reopen as editable presets, including older exports', () => {
+  const config = readFilterConfig(JSON.stringify({
+    preset: 'strict', palette: 'ice', font: 39, sound: 0,
+    priority: ['Divine Orb', "Jiquani's Soul Core of Quaking"],
+  }))
+  const exported = filterSource(config)
+  const legacy = exported.replace(/^# Lumina settings v1 .+\r\n/m, '')
+  assert.deepEqual(readFilterImport(exported), { config, existing: '' })
+  assert.deepEqual(readFilterImport(legacy.replaceAll('\r\n', '\n')), { config, existing: '' })
+  assert.deepEqual(readFilterImport(filterSource({ ...config, priority: [] })), { config: { ...config, priority: [] }, existing: '' })
+  const edited = exported.replace('ItemLevel < 82', 'ItemLevel < 78')
+  assert.deepEqual(readFilterImport(edited), { existing: edited })
+  assert.ok(filterSource(config, edited).endsWith(edited))
+  const reopened = readFilterImport(exported)
+  const changed = filterSource({ ...reopened.config!, priority: ['Chaos Orb'] }, reopened.existing)
+  assert.equal(changed.match(/BaseType == "Chaos Orb"/g)?.length, 1)
+  assert.ok(!changed.includes('BaseType == "Divine Orb"'))
 })
 
 test('updating a craft quantity keeps a manual price saved in another currency', () => {

@@ -31,6 +31,7 @@ import { atlasMilestone, atlasRoutes } from './atlas'
 import { clearFilterImport, filterCurrencyResults, filterPage, filterPreviewPanel, filterView, importFilter, saveFilterToGame, selectFilterPreset, toggleFilterCurrency, updateFilterSetting, workshopExport } from './filter-view'
 import { isMapItem } from './map-risk'
 import { addCraftMaterial, craft, craftMaterialMatches, craftPage, craftView, removeCraftMaterial, saveCraftSettings, setCraftMaterial } from './craft-view'
+import { isBudgetCurrency } from './craft-budget'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
 const requestedPage = new URLSearchParams(location.search).get('page')
@@ -313,20 +314,18 @@ function downloadText(name: string, content: string, type = 'text/plain;charset=
   window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
-let exchangeRequested = ''
-
 function selectMarketItem(name: string) {
-  view.spend = marketIdByName(view.market, view.league, name) ?? view.spend
-  choosePair()
+  view.spend = marketIdByName(view.market, view.league, name) ?? ''
+  if (view.spend) choosePair()
+  else view.receive = ''
 }
 
 function installMarket(data: MarketHistory) {
   view.market = data
   const names = [...new Set(data.markets.map(row => row.league))]
   if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
-  if (exchangeRequested) selectMarketItem(exchangeRequested)
+  if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
   else choosePair()
-  exchangeRequested = ''
 }
 
 function updateExchange() {
@@ -415,7 +414,7 @@ async function dispatch(id: string) {
       const pair = directoryPair(decodeURIComponent(target))
       if (!pair) return
       directory.open = false
-      Object.assign(view, { spend: pair.from, receive: pair.to, quantity: directory.quantity, exchangeQuery: '' })
+      Object.assign(view, { spend: pair.from, receive: pair.to, quantity: directory.quantity, exchangeQuery: '', exchangeTarget: '' })
       render()
       return document.getElementById('quantity')?.focus({ preventScroll: true })
     }
@@ -436,8 +435,8 @@ async function dispatch(id: string) {
       }
       directory.open = false
       view.exchangeQuery = name
+      view.exchangeTarget = name
       if (view.market) selectMarketItem(name)
-      else exchangeRequested = name
       nav('exchange')
       if (!view.market && desktop) void refreshMarket()
       return
@@ -451,7 +450,7 @@ async function dispatch(id: string) {
     case 'exchange-watch-open': {
       const pair = exchangeWatch[Number(target)]
       if (!pair) return
-      Object.assign(view, { league: pair.league, spend: pair.from, receive: pair.to, exchangeQuery: '' })
+      Object.assign(view, { league: pair.league, spend: pair.from, receive: pair.to, exchangeQuery: '', exchangeTarget: '' })
       choosePair()
       return updateExchange()
     }
@@ -851,6 +850,7 @@ async function dispatch(id: string) {
     }
     case 'market': return refreshMarket()
     case 'swap':
+      view.exchangeTarget = ''
       ;[view.spend, view.receive] = [view.receive, view.spend]
       return render()
     case 'end-session':
@@ -1011,9 +1011,10 @@ root.addEventListener('input', event => {
       break
     }
     case 'official-currency-search':
-      exchangeRequested = ''
+      view.exchangeTarget = ''
       view.exchangeQuery = input.value
       document.getElementById('spend')!.innerHTML = officialSpendOptions()
+      if (!view.spend) document.getElementById('market-estimate')!.innerHTML = conversionResult()
       break
     case 'ninja-quantity':
       intel.conversionQuantity = input.value
@@ -1084,15 +1085,21 @@ root.addEventListener('change', event => {
     persist()
     render()
   }
-  if (input.id === 'league') { view.league = input.value; choosePair(); render() }
+  if (input.id === 'league') {
+    view.league = input.value
+    if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
+    else choosePair()
+    render()
+  }
   if (input.id === 'directory-group') { directory.group = input.value; updateDirectory(true) }
   if (input.id === 'directory-item') { directory.selected = input.value; updateDirectory(false) }
   if (input.id === 'directory-league') {
     view.league = input.value
-    choosePair()
+    if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
+    else choosePair()
     document.getElementById('directory-value')!.innerHTML = stackValue()
   }
-  if (input.id === 'spend') { view.spend = input.value; choosePair(); render() }
+  if (input.id === 'spend') { view.exchangeTarget = ''; view.spend = input.value; choosePair(); render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
   if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }
   if (input.id === 'pob-character') {
@@ -1215,16 +1222,18 @@ root.addEventListener('submit', event => {
     })
   }
   if (form.id === 'expense-form') {
-    const snapshot = intel.economy
     const value = Number(data.get('amount'))
     const label = String(data.get('expense') ?? '').trim()
-    if (!snapshot || snapshot.league !== preferences.league || snapshot.category !== 'Currency' ||
-      !label || !Number.isFinite(value) || value <= 0 || value > 1e15) return
-    if (!state.session || state.session.finishedAt) return
+    const league = String(data.get('league') ?? '').trim()
+    const currency = data.get('currency')
+    if (!label || label.length > 100 || !league || league.length > 80 || !isBudgetCurrency(currency) ||
+      !Number.isFinite(value) || value < 0.000001 || value > 1e9) return notify('Enter a league, currency, expense, and valid amount.')
     const at = Date.now()
-    recordEvents([{ at, kind: 'expense', text: label,
-      value: { league: snapshot.league, currency: snapshot.primary_name, amount: value, observedAt: at } }])
-    form.reset()
+    if (recordEvents([{ at, kind: 'expense', text: label, value: { league, currency, amount: value, observedAt: at } }])) {
+      form.querySelector<HTMLInputElement>('#expense-note')!.value = ''
+      form.querySelector<HTMLInputElement>('#expense-amount')!.value = ''
+      form.querySelector<HTMLInputElement>('#expense-note')!.focus()
+    }
   }
   if (form.id === 'proxy-form') {
     let next = String(data.get('proxy') ?? '').trim()
