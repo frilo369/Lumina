@@ -1,5 +1,5 @@
 import { currencyLabel } from './currency-view'
-import { filterCurrencyNames, filterPalettes, filterPresets, filterPreview, filterRules, filterSamples, filterSource, originalFilter, readFilterConfig } from './loot-filter'
+import { filterCurrencyNames, filterPalettes, filterPresets, filterPreview, filterRules, filterSamples, filterSource, readFilterConfig, readFilterImport } from './loot-filter'
 import { desktop, native } from './native'
 import { action, e, icon, panelTitle, referenceAction } from './ui'
 
@@ -45,12 +45,18 @@ export async function importFilter(file: File) {
   if (!/\.filter$/i.test(file.name) || file.size === 0 || file.size > 2_000_000) {
     throw new Error('Choose a .filter file up to 2 MB.')
   }
-  const text = originalFilter(await file.text())
+  const text = await file.text()
   if (revision !== readRevision) return
   if (/\0|\uFFFD/.test(text) || !/^\s*(?:Show|Hide|Import)\b/im.test(text)) throw new Error('This file does not appear to contain UTF-8 item-filter rules.')
-  filterView.existing = text
+  const { existing, config: restored } = readFilterImport(text)
+  if (restored) {
+    localStorage.setItem(storageKey, JSON.stringify(restored))
+    Object.assign(config, restored)
+    filterView.area = presetArea(config.preset)
+  }
+  filterView.existing = existing
   filterView.filename = file.name
-  filterView.status = ''
+  filterView.status = restored ? 'Restored settings from ' + file.name + '.' : ''
 }
 
 export function clearFilterImport() {

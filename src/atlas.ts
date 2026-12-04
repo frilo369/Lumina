@@ -30,7 +30,7 @@ export const atlasRoutes: Route[] = [
       'Defeat the King in the Mists and bring his key to Caer Tarth.',
       'Plan and complete the five-map Rite of the Nameless. Enemies carry forward across maps.',
       'Collect the Rite’s key pieces and attempt the Ritual pinnacle encounter.',
-    ], items: ['An Audience with the King', 'The Head of the King', 'Sacred Bloom'] },
+    ], items: ['An Audience with the King', 'Head of the King', 'Sacred Bloom'] },
   { id: 'delirium', name: 'Delirium', glyph: 'pulse', start: 'Start southwest at The Withered Willow.',
     steps: [
       'Reach The Withered Willow and clear nearby Delirium maps.',
@@ -55,10 +55,10 @@ export const atlasRoutes: Route[] = [
   { id: 'expedition', name: 'Expedition', glyph: 'map', start: 'Expedition returned to core in 0.5.5, including on Standard.',
     steps: [
       'Finish The Runeseeker in Act 4 to unlock the Verisium Anvil outside Runes of Aldur.',
-      'Use the Atlas to run an Expedition. Inspect Remnants before committing to an explosive chain.',
+      'Use the Atlas to run an Expedition. Expedition Tablets drop in Standard and Forbidden Rites in 0.5.5. Inspect Remnants before placing explosives.',
       'Open a Grand Expedition with a Logbook and explore the revealed islands.',
       'Find and defeat a faction leader in the Grand Expedition.',
-    ], items: ['Expedition Logbook', 'Expedition Precursor Tablet'] },
+    ], items: ['Expedition Logbook', 'Expedition Tablet'] },
   { id: 'vaal', name: 'Fate of the Vaal', glyph: 'map', start: 'Find Lira Vaal northeast of the Atlas start.',
     steps: [
       'Activate Vaal Beacons and collect Energised Crystals.',

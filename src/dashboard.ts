@@ -7,6 +7,7 @@ import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, tim
 import { intel, preferences } from './intelligence'
 import { recentItems } from './inspection-history'
 import { currencyLabel } from './currency-view'
+import { budgetCurrencies, isBudgetCurrency } from './craft-budget'
 
 export const pages = [
   { id: 'home', label: 'Overview', icon: 'home' },
@@ -115,10 +116,25 @@ export function journalEntries(session: Session) {
     '</div>' : empty('journal', 'No events yet', session.finishedAt ? 'This session has no recorded events.' : 'Add a note or connect Client.txt in Settings to record supported game events.')
 }
 
+function expenseForm(session: Session) {
+  const last = session.entries.findLast(row => row.kind === 'expense')?.value
+  const league = last?.league ?? (view.market ? view.league : preferences.league)
+  const currency = last?.currency ?? (intel.economy?.league === league && intel.economy.category === 'Currency' ? intel.economy.primary_name : undefined)
+  const selected = isBudgetCurrency(currency) ? currency : budgetCurrencies[0]
+  const leagues = [...new Set([league, 'Standard', ...intel.leagues.map(row => row.name), ...(view.market?.markets.map(row => row.league) ?? [])])]
+    .filter(Boolean).sort()
+  return '<form id="expense-form" class="tool-controls mt"><label>Expense<input id="expense-note" name="expense" required maxlength="100" placeholder="Waystone or crafting cost"></label>' +
+    '<label>League<input id="expense-league" name="league" list="expense-leagues" maxlength="80" required value="' + e(league) + '"></label>' +
+    '<datalist id="expense-leagues">' + leagues.map(name => '<option value="' + e(name) + '"></option>').join('') + '</datalist>' +
+    '<label>Currency<select name="currency">' + budgetCurrencies.map(name => '<option' +
+      (name === selected ? ' selected' : '') + '>' + e(name) + '</option>').join('') + '</select></label>' +
+    '<label>Amount<input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></label>' +
+    '<button class="button" type="submit">' + icon('plus', 16) + 'Record cost</button></form>'
+}
+
 export function journal() {
   const session = state.session
   const timeline = journalSession()
-  const expenseContext = intel.economy?.league === preferences.league && intel.economy?.category === 'Currency' ? intel.economy : undefined
   return title('Session Journal', 'Track map attempts, deaths and observations while you play.', session && !session.finishedAt ? action('End session', 'end-session', 'clock') : '') +
     (timeline ? '<div class="metric-grid" id="journal-summary">' + journalSummary(timeline) + '</div>' : '') +
     '<section class="panel mt">' + (session && !session.finishedAt ? panelTitle('plus', timeline === session ? 'Record an event' : 'Record in active session · ' + session.name) + '<form id="journal-form"><label class="field" for="journal-note">Note</label>' +
@@ -129,9 +145,7 @@ export function journal() {
     (timeline ? '<section class="panel mt">' + panelTitle('market', 'Session valuation') +
       '<p class="muted">Loot estimates use the saved quote at the time of recording. The subtotal covers recorded items and costs.</p>' +
       '<div id="journal-valuation">' + journalValuation(timeline) + '</div>' +
-      (timeline === session && !session.finishedAt && expenseContext ? '<form id="expense-form" class="mt"><div class="campaign-controls"><div><label class="field" for="expense-note">Expense</label><input id="expense-note" name="expense" required maxlength="100" placeholder="Waystone or crafting cost"></div>' +
-        '<div><label class="field" for="expense-amount">Amount in ' + currencyLabel(expenseContext.primary_name, true) + '</label><input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></div></div>' +
-        '<div class="actions controls"><button class="button" type="submit">' + icon('plus', 16) + 'Record cost</button></div></form>' : '') + '</section>' : '') +
+      (timeline === session && !session.finishedAt ? expenseForm(session) : '') + '</section>' : '') +
     (timeline ? '<section class="panel mt">' + panelTitle('journal', 'Timeline', action('Export CSV', 'export-journal', 'import')) +
       (state.journalArchive.length ? '<label class="field" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +
         state.journalArchive.map((past, index) => '<option value="' + index + '"' + (view.archiveIndex === index ? ' selected' : '') + '>' + e(past.name) + ' · ' +

@@ -66,10 +66,13 @@ export function officialSpendOptions() {
   const tokens = view.exchangeQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const items = optionsFor(view.league)
   const shown = items.filter(row => row.id === view.spend || tokens.every(token => row.name.toLowerCase().includes(token)))
-  return selectedCurrencyContent + shown.map(row => currencyOption(row.id, row.name, view.spend, '', true)).join('')
+  return selectedCurrencyContent + (!view.spend ? '<option value="" selected disabled>Choose an observed item</option>' : '') +
+    shown.map(row => currencyOption(row.id, row.name, view.spend, '', true)).join('')
 }
 
 export function conversionResult() {
+  if (!view.spend) return '<span>' + (view.exchangeTarget ? 'No Exchange observation for ' + e(view.exchangeTarget) +
+    ' in ' + e(view.league) + '.' : 'Choose an item observed in this league.') + '</span>'
   const rate = pairHistory(view.market?.markets ?? [], view.league, view.spend, view.receive).at(-1)?.rate
   const quantity = view.quantity ? Number(view.quantity) : NaN
   if (rate === undefined) return '<span>Rate unavailable for this pair.</span>'
@@ -101,8 +104,9 @@ export function exchange() {
       '<label class="field" for="official-currency-search">Find a currency or traded item</label><input id="official-currency-search" type="search" value="' + e(view.exchangeQuery) +
       '" placeholder="Orb, essence, key, rune…"><p class="fine">' + optionsFor(league).length + ' items observed in this league</p>' +
       '<div class="conversion-pair"><div><label class="field" for="spend">From</label><select id="spend" class="currency-select">' + officialSpendOptions() + '</select></div>' +
-      '<button class="icon-button" data-action="swap" aria-label="Swap currencies">' + icon('market') + '</button><div><label class="field" for="receive">To</label>' +
-      '<select id="receive" class="currency-select">' + targets + '</select></div></div>' +
+      '<button class="icon-button" data-action="swap" aria-label="Swap currencies"' + (!view.spend || !view.receive ? ' disabled' : '') + '>' +
+      icon('market') + '</button><div><label class="field" for="receive">To</label>' +
+      '<select id="receive" class="currency-select"' + (!view.spend ? ' disabled' : '') + '>' + targets + '</select></div></div>' +
       '<label class="field" for="quantity">Amount</label><input id="quantity" type="number" min="0" step="any" value="' + e(view.quantity) + '">' +
       '<div class="market-estimate" id="market-estimate">' + conversionResult() + '</div></section>' +
       '<section class="panel">' + panelTitle('pulse', 'Completed hours') +
