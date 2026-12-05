@@ -27,11 +27,28 @@ import Bolt from 'lucide/icons/zap.svg?raw'
 import Copy from 'lucide/icons/copy.svg?raw'
 import Refresh from 'lucide/icons/refresh-cw.svg?raw'
 import Coins from 'lucide/icons/coins.svg?raw'
+import Star from 'lucide/icons/star.svg?raw'
+import Pencil from 'lucide/icons/pencil.svg?raw'
+import Book from 'lucide/icons/book-open.svg?raw'
+import Sparkles from 'lucide/icons/sparkles.svg?raw'
+import Trash from 'lucide/icons/trash-2.svg?raw'
+import Target from 'lucide/icons/target.svg?raw'
+import More from 'lucide/icons/ellipsis.svg?raw'
+import Undo from 'lucide/icons/undo-2.svg?raw'
+import Redo from 'lucide/icons/redo-2.svg?raw'
+import Notes from 'lucide/icons/notebook-pen.svg?raw'
+import History from 'lucide/icons/history.svg?raw'
+import Compare from 'lucide/icons/git-compare.svg?raw'
+import Keyboard from 'lucide/icons/keyboard.svg?raw'
+import Share from 'lucide/icons/share-2.svg?raw'
+import Command from 'lucide/icons/command.svg?raw'
 
 const icons: Record<string, string> = { home: Home, sword: Sword, map: MapIcon, build: Tree, market: Exchange,
   journal: Journal, settings: Settings, arrow: Arrow, chevron: Chevron, search: Search, crosshair: Crosshair,
   compass: Compass, shield: Shield, flask: Flask, monitor: Monitor, pulse: Pulse, clock: Clock, import: Import,
-  plus: Plus, external: External, check: Check, close: Close, pin: Pin, bolt: Bolt, copy: Copy, refresh: Refresh, coins: Coins }
+  plus: Plus, external: External, check: Check, close: Close, pin: Pin, bolt: Bolt, copy: Copy, refresh: Refresh, coins: Coins,
+  star: Star, edit: Pencil, book: Book, sparkle: Sparkles, trash: Trash, target: Target,
+  more: More, undo: Undo, redo: Redo, notes: Notes, history: History, compare: Compare, keyboard: Keyboard, share: Share, command: Command }
 
 export function e(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, character => ({

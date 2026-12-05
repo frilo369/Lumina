@@ -549,6 +549,27 @@ pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported,
     .map_err(|_| "PoB2 import was interrupted.")?
 }
 
+/// Calculates a pasted build code, XML or pobb.in link for comparison without saving it.
+#[tauri::command]
+pub async fn compare_pob(window: WebviewWindow, text: String) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Compare builds from Build Planner.".into());
+    }
+    let text = import_text(text).await?;
+    spawn_blocking(move || {
+        child(Calculation {
+            xml: xml_text(&text)?,
+            item: None,
+            slot: None,
+            scenario: None,
+            save: false,
+            new_character: None,
+        })
+    })
+    .await
+    .map_err(|_| "PoB2 comparison was interrupted.")?
+}
+
 #[tauri::command]
 pub async fn calculate_pob(
     window: WebviewWindow,

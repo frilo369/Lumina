@@ -7,6 +7,15 @@ import { activeGems, percentChange, supportTable, validGemNumbers, weaponSet } f
 import { editableNode, frontier, nodeKindLabel, powerTable, powerValue, previewDeltas, searchTree, sumLines } from '../src/planner/tree-model'
 import { decodePlannerSettings, fmt, settingsClasses, signedFmt } from '../src/planner/settings'
 import { sidebarSections } from '../src/planner/sidebar'
+import { bestTier, fitsSlot, seriesChoices, sizedAffixes, stashRows, tierLabel, withItemClass } from '../src/planner/items-model'
+import type { CraftResult, CraftSeries, PlannerItem } from '../src/planner/api'
+import { configRows, configSections, parseSetting, settingChanged, settingText } from '../src/planner/config-model'
+import type { PobSetting } from '../src/intelligence'
+import { calcsBaseline, cellDelta, filterSections, leadingNumber, localNumbers, rowCount } from '../src/planner/calcs-model'
+import type { CalcSection } from '../src/planner/api'
+import { compareGear, comparePassives, compareSkills, compareStatRows } from '../src/planner/compare-model'
+import { noteSegments, notesPreviewHtml } from '../src/planner/notes'
+import { commandRows, matchCommands, plannerCommands, shortcutSheetHtml } from '../src/planner/commands'
 
 const v1 = 'a'.repeat(64)
 const v2 = 'b'.repeat(32)
@@ -23,7 +32,7 @@ const report = {
   sets: { skills: { active: 1, choices: [] }, gear: { active: 1, choices: [] }, tree: { active: 1, choices: [] }, config: { active: 1, choices: [] } },
   calculations: {}, minion: {}, slots: [],
   points: { used: 1, available: 53, quest: 8, extra: 0, ascendancy: 0, ascendancy_max: 8, secondary: 0, sockets: 0, weapon_set_1: 0, weapon_set_2: 0, weapon_set_max: 0 },
-  allocated: [42], main_group: 1,
+  allocated: [42], main_group: 1, items: [], jewels: [], toggles: [], weapon_set: 1, item_slots: [],
   history: { undo: ['Allocate Heavy Ammunition'], redo: [], original: { FullDPS: 16, Life: 452, EnergyShield: 0, TotalEHP: 380 } },
 } satisfies PlannerReport
 
@@ -179,4 +188,155 @@ test('skill groups map weapon slots to sets and gem inputs follow PoB2 limits', 
   const library = [{ id: '1', name: 'Arc', support: false }, { id: '2', name: 'Arcane Surge', support: true }, { id: '3', name: 'Spark', support: false }]
   assert.deepEqual(activeGems(library, 'ar').map(gem => gem.id), ['1', '3'])
   assert.deepEqual(activeGems(library, '').map(gem => gem.id), ['1', '3'])
+})
+
+const stashItem = (over: Partial<PlannerItem>): PlannerItem => ({
+  id: 1, name: 'Item', base: 'Base', rarity: 'RARE', type: 'Ring', sub: '', slots: [], other_sets: 0, corrupted: false, crafted: false,
+  anointable: false, text: '', ...over,
+} as PlannerItem)
+
+test('the stash filters, searches and sorts by slot', () => {
+  const items = [
+    stashItem({ id: 1, name: 'Spare', type: 'Ring' }),
+    stashItem({ id: 2, name: 'Bow', type: 'Bow', slots: ['Weapon 1'] }),
+    stashItem({ id: 3, name: 'Loop', type: 'Ring', slots: ['Ring 2'] }),
+    stashItem({ id: 4, name: 'Other set', type: 'Ring', other_sets: 1 }),
+  ]
+  assert.deepEqual(stashRows(items, 'all', 'slot', '').map(item => item.id), [2, 3, 4, 1])
+  assert.deepEqual(stashRows(items, 'unused', 'name', '').map(item => item.id), [1])
+  assert.deepEqual(stashRows(items, 'equipped', 'slot', 'ring').map(item => item.id), [3])
+})
+
+test('slot fit follows item types, off-hands and sockets', () => {
+  assert.ok(fitsSlot({ type: 'Ring', sub: '' }, 'Ring 2'))
+  assert.ok(fitsSlot({ type: 'Quiver', sub: '' }, 'Weapon 2 Swap'))
+  assert.ok(!fitsSlot({ type: 'Quiver', sub: '' }, 'Weapon 1'))
+  assert.ok(fitsSlot({ type: 'Jewel', sub: '' }, 'Jewel 26725'))
+  assert.ok(!fitsSlot({ type: 'Ring', sub: '' }, 'Amulet'))
+})
+
+const series = (label: string, group: string, levels: number[]): CraftSeries => ({
+  label, group, tiers: levels.map((level, index) => ({ id: group + index, tier: index + 1, level, affix: '', text: label, weight: 1, group })),
+} as CraftSeries)
+
+test('craft choices hide groups used by other affixes and respect item level', () => {
+  const life = series('+# to maximum Life', 'IncreasedLife', [80, 60, 1])
+  const mana = series('+# to maximum Mana', 'IncreasedMana', [70, 1])
+  const result = { prefixes: [life, mana], suffixes: [] } as unknown as CraftResult
+  const spec = { prefixes: [{ id: 'IncreasedLife0', range: 0.5 }, { id: '', range: 0.5 }], suffixes: [] } as never
+  assert.deepEqual(seriesChoices(result, 'prefixes', 1, spec).map(row => row.group), ['IncreasedMana'])
+  assert.deepEqual(seriesChoices(result, 'prefixes', 0, spec).map(row => row.group), ['IncreasedLife', 'IncreasedMana'])
+  assert.equal(bestTier(life, 75).tier, 2)
+  assert.equal(bestTier(life, 85).tier, 1)
+  assert.equal(sizedAffixes([{ id: 'a', range: 1 }], 3).length, 3)
+  assert.equal(tierLabel({ type: 'S', tier: 4, of: 9, approximate: true }), '≈S4')
+})
+
+test('PoB2 item text gains an Item Class line for trade and parsing', () => {
+  const text = withItemClass({ type: 'Ring', text: 'Rarity: RARE\nGale Loop\nRuby Ring' })
+  assert.match(text, /^Item Class: Rings\nRarity: Rare\n/)
+  assert.equal(withItemClass({ type: 'Ring', text }), text)
+})
+
+const setting = (over: Partial<PobSetting>): PobSetting => ({ key: 'k', label: 'Option', section: 'General', kind: 'check', ...over })
+
+test('configuration options count as changed only when they differ from PoB2', () => {
+  assert.equal(settingChanged(setting({ value: undefined, default: false })), false)
+  assert.equal(settingChanged(setting({ value: false, default: undefined })), false)
+  assert.equal(settingChanged(setting({ value: true, default: false })), true)
+  assert.equal(settingChanged(setting({ kind: 'list', value: 'Pinnacle', default: 'Pinnacle' })), false)
+  assert.equal(settingChanged(setting({ kind: 'text', value: '  ', default: '' })), false)
+  const rows = [setting({ key: 'a', value: true, default: false }), setting({ key: 'b', section: 'Enemy Stats', label: 'Enemy Level', kind: 'count' })]
+  assert.deepEqual(configSections(rows), [{ name: 'General', count: 1, changed: 1 }, { name: 'Enemy Stats', count: 1, changed: 0 }])
+  assert.deepEqual(configRows(rows, { section: '', query: 'enemy', changedOnly: false }).map(row => row.key), ['b'])
+  assert.deepEqual(configRows(rows, { section: '', query: '', changedOnly: true }).map(row => row.key), ['a'])
+})
+
+test('configuration values are validated as PoB2 does', () => {
+  assert.deepEqual(parseSetting(setting({ kind: 'count' }), ''), { value: undefined })
+  assert.deepEqual(parseSetting(setting({ kind: 'count' }), '12'), { value: 12 })
+  assert.equal(typeof parseSetting(setting({ kind: 'count' }), '0'), 'string')
+  assert.equal(typeof parseSetting(setting({ kind: 'integer' }), '1.5'), 'string')
+  assert.deepEqual(parseSetting(setting({ kind: 'integer' }), '-20'), { value: -20 })
+  const list = setting({ kind: 'list', choices: [{ value: 'None', label: 'No' }, { value: 1, label: 'One' }] })
+  assert.deepEqual(parseSetting(list, '1'), { value: 1 })
+  assert.equal(typeof parseSetting(list, '"Other"'), 'string')
+  assert.equal(settingText(list, 1), 'One')
+  assert.equal(settingText(setting({}), true), 'on')
+})
+
+test('calcs filter keeps header rows, counts values and reads leading numbers', () => {
+  const sections: CalcSection[] = [{ id: 'SkillHitDamage', group: 1, width: 3, groups: [
+    { label: 'Damage', rows: [{ header: true, cells: [{ text: 'Physical' }] }, { label: 'Added Min', cells: [{ text: '0' }] }, { label: 'Average Hit', cells: [{ text: '25.4' }] }] },
+    { label: 'Crits', rows: [{ label: 'Crit Chance', cells: [{ text: '3.5%' }] }] },
+  ] }]
+  assert.equal(rowCount(sections), 3)
+  assert.equal(filterSections(sections, '').length, 1)
+  const hit = filterSections(sections, 'average')
+  assert.deepEqual(hit[0].groups.map(group => group.rows.map(row => row.label ?? 'header')), [['header', 'Average Hit']])
+  assert.equal(filterSections(sections, 'crits')[0].groups[0].rows.length, 1)
+  assert.equal(filterSections(sections, 'skill hit')[0].groups.length, 2)
+  assert.deepEqual(filterSections(sections, 'nothing'), [])
+  assert.equal(leadingNumber('1,234.5 (capped)'), 1234.5)
+  assert.equal(leadingNumber('-12%'), -12)
+  assert.equal(leadingNumber('x 0.25'), undefined)
+})
+
+test('calcs deltas compare against the baseline and numbers follow the format', () => {
+  calcsBaseline.cells = new Map([['a', '10'], ['b', '75%'], ['c', 'Yes']])
+  assert.equal(cellDelta('a', '12.5'), 2.5)
+  assert.equal(cellDelta('b', '75%'), undefined)
+  assert.equal(cellDelta('c', 'No'), undefined)
+  assert.equal(cellDelta(undefined, '1'), undefined)
+  calcsBaseline.cells = new Map()
+  assert.equal(localNumbers('1,234.5 and 0.99', 'en'), '1,234.5 and 0.99')
+  assert.equal(localNumbers('1,234.5 and 0.99', 'de'), '1.234,5 and 0,99')
+  assert.equal(localNumbers('12345', 'fr'), '12 345')
+  assert.equal(localNumbers('Level 6', 'de'), 'Level 6')
+})
+
+test('compare lists stat differences, passives by importance, gear by slot and skill groups', () => {
+  const stats = compareStatRows({ FullDPS: 20, Life: 452, Mana: 0, FireResist: 75, EffectiveMovementSpeedMod: 1.1 },
+    { FullDPS: 25, Life: 400, Mana: 0, FireResist: 75, EffectiveMovementSpeedMod: 1.05 })
+  assert.deepEqual(stats.map(row => row.key), ['FullDPS', 'Life', 'FireResist', 'EffectiveMovementSpeedMod'])
+  assert.equal(stats[0].delta, 5); assert.equal(stats[0].better, true)
+  assert.equal(stats[1].better, false)
+  assert.equal(stats[2].delta, undefined)
+  assert.ok(Math.abs(stats[3].here! - 10) < 1e-9 && Math.abs(stats[3].delta! + 5) < 1e-9)
+  const node = (id: number, name: string, kind?: string) => ({ id: String(id), name, kind })
+  const here = { ...report, nodes: [node(1, 'Start', 'ClassStart'), node(2, 'Small'), node(3, 'Shared', 'Notable')],
+    equipment: [{ slot: 'Ring 1', name: 'Gale Loop', base: 'Ruby Ring', rarity: 'RARE', corrupted: false, text: 'a' }], slots: ['Ring 1', 'Ring 2'] }
+  const there = { ...report, nodes: [node(1, 'Start', 'ClassStart'), node(3, 'Shared', 'Notable'), node(4, 'Strength'), node(5, 'Point Blank', 'Keystone')],
+    equipment: [{ slot: 'Ring 1', name: 'Storm Loop', base: 'Ruby Ring', rarity: 'RARE', corrupted: false, text: 'b' },
+      { slot: 'Ring 2', name: 'Ring', base: 'Iron Ring', rarity: 'NORMAL', corrupted: false, text: 'c' }],
+    gems: [{ group: 1, index: 1, name: 'Lightning Arrow', level: 10, quality: 0, enabled: true }] }
+  const passives = comparePassives(here, there)
+  assert.equal(passives.shared, 1)
+  assert.deepEqual(passives.onlyHere.map(row => row.name), ['Small'])
+  assert.deepEqual(passives.onlyThere.map(row => row.name), ['Point Blank', 'Strength'])
+  const gear = compareGear(here, there)
+  assert.deepEqual(gear.map(row => [row.slot, row.same]), [['Ring 1', false], ['Ring 2', false]])
+  assert.equal(gear[1].here, undefined)
+  const skills = compareSkills(report, there)
+  assert.deepEqual(skills.map(row => [row.name, row.same, row.there]), [['Lightning Arrow', false, ['Lightning Arrow 10']]])
+})
+
+test('note colour codes split into coloured segments and escape HTML', () => {
+  assert.deepEqual(noteSegments('Plan ^xB97123fire^7 done ^1red'), [
+    { text: 'Plan ', colour: undefined }, { text: 'fire', colour: '#b97123' }, { text: ' done ', colour: undefined }, { text: 'red', colour: '#ff0000' }])
+  assert.match(notesPreviewHtml('^xFF0000<b>'), /<span style="color:#ff0000">&lt;b&gt;<\/span>/)
+  assert.match(notesPreviewHtml('   '), /Nothing written yet/)
+})
+
+test('planner commands match every search word and list their shortcuts', () => {
+  const tabs = [['tree', 'Tree', 'map', 'Passive tree'], ['calculations', 'Calcs', 'pulse', 'Calculations']] as const
+  const commands = plannerCommands(tabs, false)
+  assert.ok(!commands.some(row => row.action === 'pob-save'))
+  assert.equal(plannerCommands(tabs, true)[0].action, 'pob-save')
+  assert.equal(commands.find(row => row.action === 'pob-tab:calculations')?.keys, 'Alt+2')
+  assert.deepEqual(matchCommands(commands, 'calculations').map(row => row.action), ['pob-tab:calculations'])
+  assert.deepEqual(matchCommands(commands, 'power report').map(row => row.action), ['planner-tree-power'])
+  assert.equal(matchCommands(commands, '').length, 6)
+  assert.match(commandRows(matchCommands(commands, 'shortcuts')), /data-action="planner-command:planner-shortcuts".*<kbd>\?<\/kbd>/)
+  assert.match(shortcutSheetHtml(), /id="shortcut-title"/)
 })

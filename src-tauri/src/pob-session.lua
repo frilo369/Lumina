@@ -200,6 +200,12 @@ local function mutate(change)
         build.spec:SelectClass(id)
     elseif change.kind == "spec" then
         spec_change(change)
+    elseif change.kind == "notes" then
+        -- PoB2 keeps notes as one text buffer with ^ colour codes; control characters other than
+        -- tab and newline are dropped, as its edit field does.
+        local text = tostring(change.text or ""):gsub("\r\n?", "\n"):gsub("%c", function(c) return (c == "\n" or c == "\t") and c or "" end)
+        if #text > 60000 then error("Scenario: notes are limited to 60,000 characters") end
+        build.notesTab.controls.edit:SetText(text)
     else
         return LuminaItems.mutate(change)
     end
@@ -392,7 +398,10 @@ local function geometry()
             nodes[#nodes + 1] = {id = id, name = node.dn or node.name or tostring(id), x = node.x, y = node.y, kind = node.type,
                 group = node.g, orbit = node.o, ascendancy = node.ascendancyName, edges = edges,
                 lines = type(node.sd) == "table" and node.sd or nil, attribute = not not node.isAttribute,
-                choice = not not node.isMultipleChoiceOption, start = node.classesStart}
+                choice = not not node.isMultipleChoiceOption, start = node.classesStart,
+                icon = node.icon, effect = node.activeEffectImage, frames = node.overlay and {node.overlay.unalloc, node.overlay.path, node.overlay.alloc} or nil,
+                size = node.targetSize and node.targetSize.width or nil,
+                frame = node.targetSize and node.targetSize.overlay and node.targetSize.overlay.width or nil}
         end
     end
     local arcs = {}
@@ -413,7 +422,21 @@ local function geometry()
         end
     end
     local classes = {}
-    for name, id in pairs(tree.classNameMap or {}) do classes[#classes + 1] = {name = name, id = id} end
+    for name, id in pairs(tree.classNameMap or {}) do
+        local class = tree.classes[id] or {}
+        local bg = class.background
+        local ascendancies = {}
+        for _, asc in ipairs(class.classes or {}) do
+            local abg = asc.background
+            if abg and abg.image then
+                ascendancies[#ascendancies + 1] = {name = asc.name, image = abg.image, x = abg.x * tree.scaleImage, y = abg.y * tree.scaleImage,
+                    size = abg.width}
+            end
+        end
+        classes[#classes + 1] = {name = name, id = id, start = class.startNodeId, ascendancies = ascendancies,
+            background = bg and bg.image and {image = bg.image, x = bg.x * tree.scaleImage, y = bg.y * tree.scaleImage, size = bg.width,
+                ring = bg.bg and bg.bg.width or nil, active = bg.active and bg.active.width or nil} or nil}
+    end
     table.sort(classes, function(a, b) return a.id < b.id end)
     return {version = build.spec.treeVersion or "", nodes = nodes, arcs = arcs, classes = classes}
 end
@@ -506,10 +529,12 @@ local handlers = {
     node_power = function(request) return node_power(request.metric) end,
     gem_power = function(request) return gem_power(tonumber(request.group), request.metric or "FullDPS") end,
     geometry = geometry,
+    notes = function() return {text = build.notesTab.controls.edit.buf or ""} end,
     -- Heap size in KiB, for diagnostics; the worker limit is 440 MiB.
     ping = function() return {ok = true, memory = math.floor(collectgarbage("count"))} end,
 }
 for name, handler in pairs(LuminaItems.handlers) do handlers[name] = handler end
+for name, handler in pairs(LuminaCalcs.handlers) do handlers[name] = handler end
 
 function lumina_session(text)
     B.start()

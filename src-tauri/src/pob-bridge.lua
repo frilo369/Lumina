@@ -69,6 +69,11 @@ local function config_definitions()
     return configDefinitions
 end
 
+local function primitive(value)
+    local kind = type(value)
+    if kind == "string" or kind == "number" or kind == "boolean" then return value end
+end
+
 local function settings()
     local rows, seen, section = {}, {}, "General"
     for _, def in ipairs(config_definitions()) do
@@ -87,8 +92,10 @@ local function settings()
                     end
                 end
             end
-            rows[#rows + 1] = {key = def.var, label = plain(def.label):gsub(":%s*$", ""), section = section, kind = def.type,
-                value = value, tip = type(def.tooltip) == "string" and plain(def.tooltip):sub(1, 1400) or nil, choices = choices}
+            local label = plain(def.label):gsub(":%s*$", "")
+            rows[#rows + 1] = {key = def.var, label = label ~= "" and label or section, section = section, kind = def.type,
+                value = primitive(value), tip = type(def.tooltip) == "string" and plain(def.tooltip):sub(1, 1400) or nil, choices = choices,
+                default = primitive(build.configTab.defaultState[def.var]), placeholder = primitive(build.configTab.placeholder[def.var])}
         end
     end
     return rows
@@ -102,6 +109,8 @@ local function edit_settings(changes)
         end
         if not def then error("Scenario: unknown configuration option") end
         local value = edit.value
+        -- PoB2 always holds a choice for a list; resetting one restores its default.
+        if value == nil and def.type == "list" then value = build.configTab.defaultState[def.var] end
         if value ~= nil then
             local valid = (def.type == "check" and type(value) == "boolean") or (def.type == "text" and type(value) == "string")
             if def.type == "list" then
@@ -263,7 +272,9 @@ local function passive_nodes(all)
         table.insert(result, {id = tostring(id), name = node.dn or node.name or tostring(id),
             x = type(node.x) == "number" and node.x or nil, y = type(node.y) == "number" and node.y or nil, edges = edges,
             kind = node.type, allocated = not not node.alloc, reachable = node.path ~= nil,
-            lines = type(node.sd) == "table" and node.sd or nil})
+            lines = type(node.sd) == "table" and node.sd or nil,
+            -- A chosen attribute node shows its Strength, Dexterity or Intelligence icon.
+            icon = node.isAttribute and node.alloc and node.icon or nil})
     end
     table.sort(result, function(a, b) return a.id < b.id end)
     return result

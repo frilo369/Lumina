@@ -2,7 +2,8 @@ import { guides, guideMatches, guidesForZone, type Guide } from './guide'
 import { mapRiskDetails } from './item-card'
 import { activeCampaign, state, view } from './state'
 import { icon, eyebrow, e, action, title, empty, panelTitle, referenceAction } from './ui'
-import { buildIntelligence } from './pob-view'
+import { buildIntelligence, currentPobReport } from './pob-view'
+import { isPlannerReport } from './planner/store'
 import { poe2dbIndexes } from './references'
 
 export const guideFilter = { unclaimedOnly: false }
@@ -115,8 +116,10 @@ export function builds() {
   const done = build?.goals.filter(goal => goal.done).length ?? 0
   const next = build?.goals.find(goal => !goal.done)
   const shown = build?.goals.filter(goal => !view.buildFilter || goal.category === view.buildFilter) ?? []
-  return title('Build Planner', 'Plan a character, compare changes and track your next upgrades.', action('Open build file', 'import-build', 'import')) +
-    buildIntelligence() + '<section class="pob-checkpoints" aria-label="Campaign checkpoints"><h2>Build checkpoints</h2>' +
+  // An open planner build gets the whole page; the heading stays for screen readers and focus.
+  const heading = isPlannerReport(currentPobReport()) ? '<h1 class="sr-only">Build Planner</h1>' :
+    title('Build Planner', 'Plan a character, compare changes and track your next upgrades.', action('Open build file', 'import-build', 'import'))
+  return heading + buildIntelligence() + '<section class="pob-checkpoints" aria-label="Campaign checkpoints"><h2>Build checkpoints</h2>' +
     '<div class="two-cols"><section class="panel">' + panelTitle('build', build?.name ?? 'Your build') +
     (build ? '<p class="muted">' + e([build.author, build.ascendancy].filter(Boolean).join(' · ') || 'Local build checkpoints') + '</p><div class="progress-track"><i style="width:' +
       (total ? (done / total) * 100 : 0) + '%"></i></div><p class="fine">' + done + ' / ' + total + ' complete</p>' +

@@ -57,6 +57,7 @@ export const native = {
   importPob: (text: string) => invoke<PobImport>('import_pob', { text }),
   newPob: (characterClass: string, level: number) => invoke<PobImport>('new_pob', { class: characterClass, level }),
   calculatePob: (id: string, item?: string, slot?: string) => invoke<PobReport>('calculate_pob', { id, item, slot }),
+  comparePob: (text: string) => invoke<PobReport>('compare_pob', { text }),
   simulatePob: (id: string, scenario: PobScenario) => invoke<PobReport>('calculate_pob', { id, scenario }),
   savePobVariant: (id: string, scenario: PobScenario) => invoke<PobImport>('save_pob_variant', { id, scenario }),
   exportPob: (id: string, shareCode: boolean) => invoke<string>('export_pob', { id, shareCode }),

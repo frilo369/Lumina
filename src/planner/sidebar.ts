@@ -78,9 +78,10 @@ function rowHtml(row: Row, preview?: Record<string, number>) {
   const shown = fmt(row.value, row.digits) + (row.suffix ?? '')
   const extra = finite(row.required) && row.required! > 0 ? '<small>/ ' + e(fmt(row.required, 0)) + '</small>' :
     finite(row.cap) ? '<small>/ ' + e(fmt(row.cap, 0)) + '%</small>' : ''
-  return '<div class="planner-stat' + tone(row) + '"' + (row.title ? ' title="' + e(row.title) + '"' : '') + '><span>' + e(row.label) + '</span>' +
+  return '<button type="button" class="planner-stat' + tone(row) + '" data-action="planner-stat:' + e(row.key) + '" title="' +
+    e((row.title ? row.title + ' · ' : '') + 'Show the PoB2 breakdown') + '"><span>' + e(row.label) + '</span>' +
     '<b>' + e(shown) + extra + '</b>' +
-    (delta !== undefined ? '<i class="planner-delta ' + (delta > 0 ? 'is-up' : 'is-down') + '">' + e(signedFmt(delta, row.digits)) + '</i>' : '') + '</div>'
+    (delta !== undefined ? '<i class="planner-delta ' + (delta > 0 ? 'is-up' : 'is-down') + '">' + e(signedFmt(delta, row.digits)) + '</i>' : '') + '</button>'
 }
 
 /** Left stats column: main skill, then grouped PoB2 stats, with the previewed change when there is one. */
