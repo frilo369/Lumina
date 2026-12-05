@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
 
+$hasPnpm = [bool](Get-Command pnpm -ErrorAction SilentlyContinue)
+
 function Invoke-Check([string]$Command, [string[]]$Arguments) {
-    & $Command @Arguments
+    if ($Command -eq 'pnpm' -and -not $hasPnpm) {
+        & corepack pnpm @Arguments
+    } else {
+        & $Command @Arguments
+    }
     if ($LASTEXITCODE -ne 0) { throw "$Command $Arguments failed with exit code $LASTEXITCODE." }
 }
 

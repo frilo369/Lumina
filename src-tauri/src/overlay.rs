@@ -11,8 +11,11 @@ use windows_sys::Win32::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::WindowsAndMessaging::{
-        GetClientRect, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, SetWindowPos,
-        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        GetAncestor, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
+        GetWindowThreadProcessId, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GA_ROOT,
+        GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
     },
 };
 
@@ -24,6 +27,33 @@ pub struct Overlay {
     state: Mutex<PanelState>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlaySize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+}
+
+impl OverlaySize {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "small" => Ok(Self::Small),
+            "medium" => Ok(Self::Medium),
+            "large" => Ok(Self::Large),
+            _ => Err("Choose small, medium, or large for the overlay size.".into()),
+        }
+    }
+
+    pub fn dimensions(self) -> (f64, f64) {
+        match self {
+            Self::Small => (960.0, 640.0),
+            Self::Medium => (1120.0, 740.0),
+            Self::Large => (1280.0, 840.0),
+        }
+    }
+}
+
 #[derive(Default)]
 struct PanelState {
     revision: u64,
@@ -31,6 +61,10 @@ struct PanelState {
     owner: Option<isize>,
     reading: bool,
     creating: bool,
+    overlay_focused: bool,
+    active_tab: Option<&'static str>,
+    pending_tab: Option<&'static str>,
+    size: OverlaySize,
 }
 
 #[derive(Clone, Serialize)]
@@ -38,6 +72,18 @@ pub struct Inspection {
     id: u64,
     text: Option<String>,
     zone: crate::logs::ZoneUpdate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tab: Option<&'static str>,
+}
+
+pub fn validate_tab(tab: &str) -> Result<&'static str, String> {
+    match tab.trim() {
+        "item" => Ok("item"),
+        "currency" => Ok("currency"),
+        "field" => Ok("field"),
+        "build" => Ok("build"),
+        _ => Err("Choose a valid overlay tab: item, currency, field, or build.".into()),
+    }
 }
 
 impl PanelState {
@@ -47,6 +93,9 @@ impl PanelState {
         }
         self.reading = true;
         self.owner = Some(owner);
+        self.overlay_focused = false;
+        self.active_tab = None;
+        self.pending_tab = None;
         Some(self.revision)
     }
 
@@ -55,10 +104,40 @@ impl PanelState {
         self.revision == revision && self.owner == Some(owner)
     }
 
-    fn dismiss(&mut self) -> bool {
+    fn handle_foreground_change(&mut self, foreground: isize, overlay: Option<isize>) -> bool {
+        let Some(owner) = self.owner else {
+            return false;
+        };
+        if overlay.is_some_and(|hwnd| hwnd != 0 && hwnd == foreground) {
+            self.overlay_focused = true;
+            return false;
+        }
+        if foreground == owner {
+            return self.overlay_focused;
+        }
+        true
+    }
+
+    fn focus_for_input(&mut self) -> bool {
+        if self.inspection.is_none() {
+            return false;
+        }
+        self.overlay_focused = true;
+        true
+    }
+
+    fn dismiss(&mut self) -> (bool, Option<isize>) {
+        let restore_owner = if self.overlay_focused {
+            self.owner
+        } else {
+            None
+        };
         self.revision = self.revision.wrapping_add(1);
         self.owner = None;
-        self.inspection.take().is_some()
+        self.overlay_focused = false;
+        self.active_tab = None;
+        self.pending_tab = None;
+        (self.inspection.take().is_some(), restore_owner)
     }
 }
 
@@ -68,19 +147,30 @@ fn is_game_window(window: HWND) -> bool {
     }
     let mut title = [0u16; 64];
     let size = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
-    if size <= 0
-        || !String::from_utf16_lossy(&title[..size as usize])
-            .trim()
-            .eq_ignore_ascii_case("Path of Exile 2")
+    if size <= 0 {
+        return false;
+    }
+    let heading = String::from_utf16_lossy(&title[..size as usize]);
+    let heading = heading.trim();
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(window, &mut pid);
+    }
+    if heading == "Lumina Smoke Test Window"
+        && std::env::var("LUMINA_TEST_OWNER_PID")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|expected| expected != 0 && expected == pid)
     {
+        return true;
+    }
+    if !heading.eq_ignore_ascii_case("Path of Exile 2") {
         return false;
     }
     // This asks Windows for executable identity. It never reads process memory.
-    let mut pid = 0;
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
     unsafe {
-        GetWindowThreadProcessId(window, &mut pid);
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return false;
@@ -100,15 +190,48 @@ fn is_game_window(window: HWND) -> bool {
                 | "pathofexile_x64.exe"
                 | "pathofexile_x64steam.exe"
                 | "pathofexileeg.com.exe"
+                | "pathofexileegs.exe"
+                | "pathofexile_x64egs.exe"
                 | "pathofexileepic.exe"
                 | "pathofexile2.exe"
+                | "pathofexile2_x64.exe"
                 | "pathofexile2steam.exe"
+                | "pathofexile2_x64steam.exe"
         )
     )
 }
 
 fn foreground() -> isize {
     unsafe { GetForegroundWindow() as isize }
+}
+
+fn is_same_top_level(candidate: isize, target: isize) -> bool {
+    if candidate == 0 || target == 0 {
+        return false;
+    }
+    if candidate == target {
+        return true;
+    }
+    let root = unsafe { GetAncestor(candidate as HWND, GA_ROOT) } as isize;
+    root == target
+}
+
+fn desired_overlay_ex_style(current: isize) -> isize {
+    let required = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize;
+    (current | required) & !(WS_EX_APPWINDOW as isize)
+}
+
+fn ensure_overlay_styles(hwnd: HWND) -> bool {
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let desired = desired_overlay_ex_style(current);
+    if desired != current {
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+        true
+    } else {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,10 +251,6 @@ impl Bounds {
             right: work.position.x + work.size.width as i32,
             bottom: work.position.y + work.size.height as i32,
         }
-    }
-
-    fn contains(self, x: i32, y: i32) -> bool {
-        x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
 
     fn intersect(self, rhs: Self) -> Option<Self> {
@@ -160,25 +279,15 @@ impl Bounds {
     }
 }
 
-fn placement(
-    area: Bounds,
-    anchor: (i32, i32),
-    size: (i32, i32),
-    gap: i32,
-) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
-    let (x, y) = anchor;
-    let width = size.0.min(area.right - area.left).max(1);
-    let height = size.1.min(area.bottom - area.top).max(1);
-    let side = if x + gap + width <= area.right {
-        x + gap
-    } else {
-        x - gap - width
-    };
+fn placement(area: Bounds, size: (i32, i32)) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let available_w = (area.right - area.left).max(1);
+    let available_h = (area.bottom - area.top).max(1);
+    let width = size.0.min(available_w).max(1);
+    let height = size.1.min(available_h).max(1);
+    let x = area.left + (available_w - width) / 2;
+    let y = area.top + (available_h - height) / 2;
     (
-        PhysicalPosition::new(
-            side.clamp(area.left, area.right - width),
-            (y - gap).clamp(area.top, area.bottom - height),
-        ),
+        PhysicalPosition::new(x, y),
         PhysicalSize::new(width as u32, height as u32),
     )
 }
@@ -203,19 +312,30 @@ fn client_bounds(owner: isize) -> Option<Bounds> {
 }
 
 fn show_panel(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String> {
-    let cursor = window
-        .cursor_position()
-        .map_err(|error| error.to_string())?;
     let owner_bounds = owner.and_then(client_bounds);
-    let mut anchor = (cursor.x.round() as i32, cursor.y.round() as i32);
-    if let Some(bounds) = owner_bounds {
-        if !bounds.contains(anchor.0, anchor.1) {
-            anchor = (
+    let anchor = owner_bounds
+        .map(|bounds| {
+            (
                 bounds.left + (bounds.right - bounds.left) / 2,
                 bounds.top + (bounds.bottom - bounds.top) / 2,
-            );
-        }
-    }
+            )
+        })
+        .or_else(|| {
+            window
+                .cursor_position()
+                .ok()
+                .map(|cursor| (cursor.x.round() as i32, cursor.y.round() as i32))
+        })
+        .or_else(|| {
+            window.primary_monitor().ok().flatten().map(|monitor| {
+                let area = Bounds::from_monitor(&monitor);
+                (
+                    area.left + (area.right - area.left) / 2,
+                    area.top + (area.bottom - area.top) / 2,
+                )
+            })
+        })
+        .unwrap_or((0, 0));
 
     let monitor = window
         .monitor_from_point(f64::from(anchor.0), f64::from(anchor.1))
@@ -238,32 +358,37 @@ fn show_panel(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String
     let area = owner_bounds
         .and_then(|bounds| bounds.intersect(work_area))
         .unwrap_or(work_area);
-    let config = window
-        .app_handle()
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|entry| entry.label == LABEL)
-        .ok_or("Inspector window configuration is missing.")?;
+    let panel_size = window
+        .state::<Overlay>()
+        .state
+        .lock()
+        .map_or(OverlaySize::Small, |state| state.size);
+    let (logical_w, logical_h) = panel_size.dimensions();
     let scale = monitor.scale_factor();
     let dimensions = (
-        (config.width * scale).round() as i32,
-        (config.height * scale).round() as i32,
+        (logical_w * scale).round() as i32,
+        (logical_h * scale).round() as i32,
     );
-    let (position, size) = placement(area, anchor, dimensions, (16.0 * scale).round() as i32);
+    let (position, size) = placement(area, dimensions);
     // Showing the WebView or its host with SW_SHOW can briefly take keyboard focus.
-    // Keep the child visible inside its host and present only the host without activation.
+    // Enforce non-activating tool-window styles and re-assert HWND_TOPMOST on every show so the
+    // overlay stays cleanly above DX12 borderless/fullscreen-optimized gameplay without stealing focus.
+    let _ = window.set_focusable(false);
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let style_changed = ensure_overlay_styles(hwnd.0);
+    let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    if style_changed {
+        flags |= SWP_FRAMECHANGED;
+    }
     let shown = unsafe {
         SetWindowPos(
             hwnd.0,
-            std::ptr::null_mut(),
+            HWND_TOPMOST,
             position.x,
             position.y,
             size.width as i32,
             size.height as i32,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            flags,
         )
     };
     if shown == 0 {
@@ -273,6 +398,15 @@ fn show_panel(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String
 }
 
 fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Result<(), String> {
+    request_with_tab(app, text, owner, None)
+}
+
+fn request_with_tab(
+    app: &AppHandle,
+    text: Option<String>,
+    owner: Option<isize>,
+    tab: Option<&'static str>,
+) -> Result<(), String> {
     let manager = app.state::<Overlay>();
     let mut state = manager
         .state
@@ -280,10 +414,14 @@ fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Resul
         .map_err(|_| "The inspector is unavailable.")?;
     state.revision = state.revision.wrapping_add(1);
     state.owner = owner;
+    state.overlay_focused = false;
+    state.active_tab = tab;
+    state.pending_tab = tab;
     state.inspection = Some(Inspection {
         id: state.revision,
         text,
         zone: Default::default(),
+        tab,
     });
     if app.get_webview_window(LABEL).is_some() {
         drop(state);
@@ -393,16 +531,73 @@ pub fn hotkey(app: &AppHandle) {
     });
 }
 
+pub fn economy_hotkey(app: &AppHandle) {
+    let manager = app.state::<Overlay>();
+    let existing = manager.state.lock().ok().and_then(|mut state| {
+        if state.reading {
+            return Some((true, None));
+        }
+        if state.inspection.is_some() {
+            if state.active_tab == Some("currency") {
+                return Some((true, None));
+            }
+            state.active_tab = Some("currency");
+            if app.get_webview_window(LABEL).is_none() {
+                state.pending_tab = Some("currency");
+            }
+            return Some((false, state.owner));
+        }
+        if state.owner.is_some() {
+            return Some((true, None));
+        }
+        None
+    });
+    if let Some((should_dismiss, owner)) = existing {
+        if should_dismiss {
+            dismiss(app);
+            return;
+        }
+        if let Some(window) = app.get_webview_window(LABEL) {
+            if let Err(error) = show_panel(&window, owner) {
+                dismiss(app);
+                let _ = app.emit_to("main", "inspection-error", error);
+                return;
+            }
+            let _ = app.emit_to(LABEL, "overlay-open-tab", "currency");
+        }
+        return;
+    }
+
+    let owner = foreground();
+    if !is_game_window(owner as HWND) {
+        return;
+    }
+    if let Err(error) = crate::focus::start(app) {
+        dismiss(app);
+        let _ = app.emit_to("main", "inspection-error", error);
+        return;
+    }
+    if let Err(error) = request_with_tab(app, None, Some(owner), Some("currency")) {
+        dismiss(app);
+        let _ = app.emit_to("main", "inspection-error", error);
+    }
+}
+
 pub fn dismiss(app: &AppHandle) {
-    let was_open = app
+    let (was_open, restore_owner) = app
         .state::<Overlay>()
         .state
         .lock()
-        .is_ok_and(|mut state| state.dismiss());
+        .map_or((false, None), |mut state| state.dismiss());
     crate::focus::stop();
     if was_open {
         if let Some(window) = app.get_webview_window(LABEL) {
+            let mut overlay_was_fg = false;
             if let Ok(hwnd) = window.hwnd() {
+                let fg = foreground();
+                overlay_was_fg = is_same_top_level(fg, hwnd.0 as isize);
+                let _ = window.set_focusable(false);
+                ensure_overlay_styles(hwnd.0);
                 unsafe {
                     SetWindowPos(
                         hwnd.0,
@@ -414,6 +609,13 @@ pub fn dismiss(app: &AppHandle) {
                         SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
                     )
                 };
+            }
+            if overlay_was_fg {
+                if let Some(owner) = restore_owner.filter(|hwnd| *hwnd != 0) {
+                    unsafe {
+                        SetForegroundWindow(owner as HWND);
+                    }
+                }
             }
             let _ = app.emit_to(LABEL, "inspection-changed", ());
         }
@@ -428,15 +630,92 @@ pub fn has_request(app: &AppHandle) -> bool {
 }
 
 pub fn foreground_changed(app: &AppHandle, foreground: isize) {
-    let owner = app
+    let overlay_hwnd = app
+        .get_webview_window(LABEL)
+        .and_then(|window| window.hwnd().ok())
+        .map(|hwnd| hwnd.0 as isize);
+    let normalized = match overlay_hwnd {
+        Some(target) if is_same_top_level(foreground, target) => target,
+        _ => foreground,
+    };
+    let should_dismiss = app
         .state::<Overlay>()
         .state
         .lock()
-        .ok()
-        .and_then(|state| state.owner);
-    if owner.is_some_and(|owner| owner != foreground) {
+        .is_ok_and(|mut state| state.handle_foreground_change(normalized, overlay_hwnd));
+    if should_dismiss {
         dismiss(app);
     }
+}
+
+#[tauri::command]
+pub fn open_overlay_tab(window: WebviewWindow, tab: String) -> Result<(), String> {
+    if !matches!(window.label(), "main" | LABEL) {
+        return Err("Open the overlay from Lumina.".into());
+    }
+    let valid_tab = validate_tab(&tab)?;
+    let app = window.app_handle();
+    if window.label() == LABEL {
+        // The inspector already switched tabs itself; record it so the economy hotkey toggles correctly.
+        if let Ok(mut state) = app.state::<Overlay>().state.lock() {
+            if state.inspection.is_some() {
+                state.active_tab = Some(valid_tab);
+                state.pending_tab = None;
+            }
+        }
+        return Ok(());
+    }
+
+    crate::focus::stop();
+    let already_desktop_open = app.state::<Overlay>().state.lock().is_ok_and(|mut state| {
+        if state.inspection.is_some()
+            && state.owner.is_none()
+            && app.get_webview_window(LABEL).is_some()
+        {
+            state.active_tab = Some(valid_tab);
+            state.pending_tab = None;
+            true
+        } else {
+            false
+        }
+    });
+    if already_desktop_open {
+        if let Some(overlay) = app.get_webview_window(LABEL) {
+            show_panel(&overlay, None)?;
+        }
+        return app
+            .emit_to(LABEL, "overlay-open-tab", valid_tab)
+            .map_err(|error| error.to_string());
+    }
+    let result = request_with_tab(app, None, None, Some(valid_tab));
+    if result.is_err() {
+        dismiss(app);
+    }
+    result
+}
+
+#[tauri::command]
+pub fn set_overlay_size(window: WebviewWindow, size: String) -> Result<(), String> {
+    if !matches!(window.label(), "main" | LABEL) {
+        return Err("Configure overlay size from Lumina.".into());
+    }
+    let parsed = OverlaySize::parse(&size)?;
+    let app = window.app_handle();
+    let manager = app.state::<Overlay>();
+    let (is_open, owner) = {
+        let mut state = manager
+            .state
+            .lock()
+            .map_err(|_| "The inspector is unavailable.")?;
+        state.size = parsed;
+        (state.inspection.is_some(), state.owner)
+    };
+    if is_open {
+        if let Some(overlay) = app.get_webview_window(LABEL) {
+            let _ = show_panel(&overlay, owner);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -480,20 +759,24 @@ pub fn show_inspection(window: WebviewWindow, id: u64) -> Result<(), String> {
         return Err("This request belongs to the inspector.".into());
     }
     let manager = window.state::<Overlay>();
-    let state = manager
-        .state
-        .lock()
-        .map_err(|_| "The inspector is unavailable.")?;
-    if state
-        .inspection
-        .as_ref()
-        .is_none_or(|inspection| inspection.id != id)
-    {
-        return Ok(());
-    }
-    let owner = state.owner;
-    drop(state);
-    if owner.is_some_and(|owner| owner != foreground()) {
+    let (owner, pending_tab) = {
+        let mut state = manager
+            .state
+            .lock()
+            .map_err(|_| "The inspector is unavailable.")?;
+        if state
+            .inspection
+            .as_ref()
+            .is_none_or(|inspection| inspection.id != id)
+        {
+            return Ok(());
+        }
+        (state.owner, state.pending_tab.take())
+    };
+    let overlay_hwnd = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
+    let fg = foreground();
+    let fg_is_overlay = overlay_hwnd.is_some_and(|target| is_same_top_level(fg, target));
+    if owner.is_some_and(|owner| owner != fg && !fg_is_overlay) {
         dismiss(window.app_handle());
         return Ok(());
     }
@@ -501,6 +784,46 @@ pub fn show_inspection(window: WebviewWindow, id: u64) -> Result<(), String> {
         dismiss(window.app_handle());
         return Err(error);
     }
+    if let Some(tab) = pending_tab {
+        let _ = window.app_handle().emit_to(LABEL, "overlay-open-tab", tab);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_overlay_input(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("This request belongs to the inspector.".into());
+    }
+    let should_focus = window
+        .state::<Overlay>()
+        .state
+        .lock()
+        .map_err(|_| "The inspector is unavailable.")?
+        .focus_for_input();
+    if !should_focus {
+        return Ok(());
+    }
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let _ = window.set_focusable(true);
+    unsafe {
+        let current = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
+        let interactive = current & !(WS_EX_NOACTIVATE as isize);
+        if interactive != current {
+            SetWindowLongPtrW(hwnd.0, GWL_EXSTYLE, interactive);
+            SetWindowPos(
+                hwnd.0,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        SetForegroundWindow(hwnd.0);
+    }
+    let _ = window.set_focus();
     Ok(())
 }
 
@@ -519,7 +842,7 @@ mod tests {
     fn dismiss_invalidates_in_flight_clipboard_reads() {
         let mut state = PanelState::default();
         let first = state.begin_capture(42).unwrap();
-        assert!(!state.dismiss());
+        assert_eq!(state.dismiss(), (false, None));
         assert!(state.begin_capture(42).is_none());
         assert!(!state.finish_capture(first, 42));
         let next = state.begin_capture(42).unwrap();
@@ -528,16 +851,16 @@ mod tests {
     }
 
     #[test]
-    fn places_panel_left_of_cursor_on_negative_coordinates() {
+    fn centers_panel_on_negative_coordinate_monitors() {
         let area = Bounds {
             left: -1440,
             top: -20,
             right: 0,
             bottom: 980,
         };
-        let (position, size) = placement(area, (-10, 970), (642, 720), 24);
-        assert_eq!(position, PhysicalPosition::new(-676, 260));
-        assert_eq!(size, PhysicalSize::new(642, 720));
+        let (position, size) = placement(area, (960, 640));
+        assert_eq!(position, PhysicalPosition::new(-1200, 160));
+        assert_eq!(size, PhysicalSize::new(960, 640));
     }
 
     #[test]
@@ -554,12 +877,7 @@ mod tests {
             right: 2050,
             bottom: 1200,
         };
-        let (position, size) = placement(
-            display.intersect(game).unwrap(),
-            (1790, 840),
-            (428, 480),
-            16,
-        );
+        let (position, size) = placement(display.intersect(game).unwrap(), (860, 600));
         assert_eq!(position, PhysicalPosition::new(1600, 700));
         assert_eq!(size, PhysicalSize::new(320, 340));
     }
@@ -591,5 +909,127 @@ mod tests {
         assert!(
             right.monitor_priority(None, (-100, 365)) > left.monitor_priority(None, (-100, 365))
         );
+    }
+
+    #[test]
+    fn scales_dimensions_across_dpi_factors_and_secondary_monitors() {
+        for (scale, expected_w, expected_h) in [
+            (1.0_f64, 960, 640),
+            (1.25, 1200, 800),
+            (1.5, 1440, 960),
+            (2.0, 1920, 1280),
+        ] {
+            let secondary = Bounds {
+                left: 1920,
+                top: 0,
+                right: 1920 + 2560,
+                bottom: 1400,
+            };
+            let dims = (
+                (960.0 * scale).round() as i32,
+                (640.0 * scale).round() as i32,
+            );
+            let (pos, size) = placement(secondary, dims);
+            assert_eq!(size, PhysicalSize::new(expected_w, expected_h));
+            assert_eq!(
+                pos.x,
+                secondary.left + ((secondary.right - secondary.left) - expected_w as i32) / 2
+            );
+            assert_eq!(
+                pos.y,
+                secondary.top + ((secondary.bottom - secondary.top) - expected_h as i32) / 2
+            );
+        }
+    }
+
+    #[test]
+    fn validates_overlay_tabs_strictly() {
+        assert_eq!(validate_tab("item").unwrap(), "item");
+        assert_eq!(validate_tab("currency").unwrap(), "currency");
+        assert_eq!(validate_tab(" field ").unwrap(), "field");
+        assert_eq!(validate_tab("build").unwrap(), "build");
+        assert!(validate_tab("").is_err());
+        assert!(validate_tab("settings").is_err());
+        assert!(validate_tab("Currency").is_err());
+    }
+
+    #[test]
+    fn foreground_change_supports_interactive_overlay_search_without_self_dismissing() {
+        let mut state = PanelState::default();
+        let game = 1001_isize;
+        let overlay = 2002_isize;
+        let third_party = 3003_isize;
+
+        let rev = state.begin_capture(game).unwrap();
+        assert!(state.finish_capture(rev, game));
+
+        // Game staying foreground keeps overlay open.
+        assert!(!state.handle_foreground_change(game, Some(overlay)));
+        assert!(!state.overlay_focused);
+
+        // Clicking into the overlay search input focuses the overlay without dismissing it.
+        assert!(!state.handle_foreground_change(overlay, Some(overlay)));
+        assert!(state.overlay_focused);
+
+        // Duplicate overlay foreground events keep it open.
+        assert!(!state.handle_foreground_change(overlay, Some(overlay)));
+
+        // Clicking back into the game after searching dismisses cleanly.
+        assert!(state.handle_foreground_change(game, Some(overlay)));
+
+        // Third-party window always dismisses whether overlay was focused or not.
+        state.dismiss();
+        let rev2 = state.begin_capture(game).unwrap();
+        assert!(state.finish_capture(rev2, game));
+        assert!(state.handle_foreground_change(third_party, Some(overlay)));
+
+        state.dismiss();
+        let rev3 = state.begin_capture(game).unwrap();
+        assert!(state.finish_capture(rev3, game));
+        assert!(!state.handle_foreground_change(overlay, Some(overlay)));
+        assert!(state.handle_foreground_change(third_party, Some(overlay)));
+    }
+
+    #[test]
+    fn overlay_extended_style_sets_noactivate_and_toolwindow_without_appwindow() {
+        let initial = WS_EX_APPWINDOW as isize;
+        let updated = desired_overlay_ex_style(initial);
+        assert_ne!(updated & (WS_EX_NOACTIVATE as isize), 0);
+        assert_ne!(updated & (WS_EX_TOOLWINDOW as isize), 0);
+        assert_eq!(updated & (WS_EX_APPWINDOW as isize), 0);
+        assert_eq!(desired_overlay_ex_style(updated), updated);
+    }
+
+    #[test]
+    fn focus_for_input_restores_game_owner_on_dismiss() {
+        let mut state = PanelState::default();
+        assert!(!state.focus_for_input());
+        state.owner = Some(1001);
+        state.inspection = Some(Inspection {
+            id: 1,
+            text: None,
+            zone: Default::default(),
+            tab: Some("currency"),
+        });
+        assert!(state.focus_for_input());
+        assert!(state.overlay_focused);
+        assert_eq!(state.dismiss(), (true, Some(1001)));
+    }
+
+    #[test]
+    fn overlay_size_presets_parse_and_scale_dimensions() {
+        assert_eq!(
+            OverlaySize::parse("small").unwrap().dimensions(),
+            (960.0, 640.0)
+        );
+        assert_eq!(
+            OverlaySize::parse("medium").unwrap().dimensions(),
+            (1120.0, 740.0)
+        );
+        assert_eq!(
+            OverlaySize::parse("LARGE").unwrap().dimensions(),
+            (1280.0, 840.0)
+        );
+        assert!(OverlaySize::parse("huge").is_err());
     }
 }

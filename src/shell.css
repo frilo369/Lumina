@@ -140,12 +140,15 @@ main { min-width: 0; overflow: auto; padding: var(--space-5) var(--gutter) var(-
   padding: clamp(11px, 1.35vw, 24px);
   border: 1px solid var(--bronze-subtle);
   border-radius: var(--card-radius);
-  box-shadow: inset 0 0 0 2px #0b090750;
+  box-shadow: var(--shadow-card);
   text-align: left;
   color: var(--text);
   background-color: var(--surface);
 }
-.feature-card:hover, button.activity-card:hover { border-color: var(--gold); background-color: var(--warm-surface); }
+.feature-card:hover, button.activity-card:hover { border-color: var(--gold); background-color: var(--warm-surface); box-shadow: var(--shadow-lift); transform: translateY(-1px); }
+.feature-card:active, button.activity-card:active { transform: translateY(0); }
+.feature-card:hover > svg { transform: translateX(2px); }
+.feature-card > svg { transition: transform var(--fast); }
 .feature-card {
   display: flex;
   flex-direction: column;
@@ -171,6 +174,64 @@ main { min-width: 0; overflow: auto; padding: var(--space-5) var(--gutter) var(-
 .activity-card strong { font-size: clamp(14px, 1.25vw, 20px); }
 .activity-card small { display: block; margin-top: var(--space-1); color: var(--muted); font-size: clamp(11px, .85vw, 14px); line-height: 1.34; }
 
+.live-session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: 13px var(--space-4);
+  border: 1px solid var(--bronze);
+  border-left: 3px solid var(--green);
+  border-radius: var(--card-radius);
+  background: linear-gradient(100deg, var(--good-bg), var(--raised) 54%, var(--surface));
+  box-shadow: var(--shadow-card);
+}
+.live-session-meta { display: grid; gap: 6px; min-width: 0; flex: 1 1 240px; }
+.live-session-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.live-session-head strong { color: var(--text); font: 600 17px/1.2 var(--serif); overflow-wrap: anywhere; }
+.live-session-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px #b0c48f2e; }
+.live-session-meta .pill-row { margin: 0; }
+.live-session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); flex: none; }
+
+.quickstart-panel {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--bronze);
+  border-radius: var(--card-radius);
+  background: linear-gradient(155deg, #241c14, var(--surface) 70%);
+  box-shadow: var(--shadow-card);
+}
+.quickstart-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin-bottom: var(--space-3); }
+.quickstart-head h2 { color: var(--gold-light); font-size: 16px; letter-spacing: .06em; }
+.quickstart-head p { color: var(--muted); font-size: 13px; }
+.quickstart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.quickstart-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--bronze-subtle);
+  border-radius: var(--radius);
+  background: linear-gradient(165deg, var(--raised), var(--ink));
+  color: var(--text);
+  text-align: left;
+  box-shadow: inset 0 1px #dfc28a14;
+}
+.quickstart-card:hover {
+  border-color: var(--gold);
+  background: linear-gradient(165deg, var(--warm-surface), var(--surface));
+  box-shadow: var(--shadow-lift);
+  transform: translateY(-1px);
+}
+.quickstart-card:active { transform: translateY(0); }
+.quickstart-card > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.quickstart-card strong { display: block; color: var(--gold-light); font: 600 15px/1.25 var(--serif); }
+.quickstart-card small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.38; }
+.quickstart-card > svg { flex: none; margin-top: 2px; color: var(--gold); }
+
 @media (max-width: 1150px) {
   .feature-card { padding: var(--space-3); }
   .activity-card { gap: var(--space-2); }
@@ -178,6 +239,7 @@ main { min-width: 0; overflow: auto; padding: var(--space-5) var(--gutter) var(-
 @media (max-width: 1050px) {
   .shell { --rail-width: 180px; }
   .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quickstart-grid { grid-template-columns: minmax(0, 1fr); }
   .hero-shortcut { position: static; justify-self: start; margin: -12px 0 var(--space-4) 26px; }
 }
 @media (max-width: 800px) {

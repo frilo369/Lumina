@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="30" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="0_5" classId="2" classInternalId="2" ascendClassId="0" nodes="50459"/>
+  </Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1">
+        <Gem nameSpec="Lightning Arrow" gemId="Metadata/Items/Gems/SkillGemLightningArrow" level="6" quality="0" enabled="true"/>
+        <Gem nameSpec="Elemental Focus" gemId="Metadata/Items/Gems/SkillGemElementalFocusSupport" level="5" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">Rarity: Rare
+Storm String
+Recurve Bow
+Item Level: 24
+25% increased Physical Damage
+Adds 4 to 8 Physical Damage</Item>
+    <Item id="2">Rarity: Rare
+Gale Loop
+Ruby Ring
+Item Level: 22
+Implicits: 1
++24% to Fire Resistance
++20 to maximum Life
++20 to Dexterity</Item>
+    <Item id="3">Rarity: Rare
+Dusk Band
+Sapphire Ring
+Item Level: 24
+Implicits: 1
++22% to Cold Resistance
++10 to Dexterity</Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1" active="true"/>
+      <Slot name="Ring 1" itemId="2" active="true"/>
+      <Slot name="Ring 2" itemId="3" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config/>
+</PathOfBuilding2>

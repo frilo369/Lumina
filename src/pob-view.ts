@@ -1,16 +1,31 @@
-import { intel, preferences, type PobReport, type PobSet, type PobSetting } from './intelligence'
+import { intel, preferences, type PobGear, type PobReport, type PobSet, type PobSetting } from './intelligence'
 import { action, amount, e, empty, icon, safeItem } from './ui'
 import { desktop } from './native'
 import { gearComparisonSummary, statRows } from './intelligence-view'
 import { passiveExplorer, resetPobTree } from './pob-tree'
+import { pobDiagnostics } from './pob-diagnostics'
+import { state } from './state'
 
 const tabs = [
   ['overview', 'Overview', 'home'], ['skills', 'Skills', 'bolt'], ['gear', 'Gear', 'sword'],
   ['tree', 'Passive tree', 'map'], ['config', 'Configuration', 'settings'], ['calculations', 'Calculations', 'pulse'],
 ] as const
 
+export const calcCategories = [
+  ['all', 'All'],
+  ['damage', 'Damage'],
+  ['defence', 'Defence'],
+  ['resistances', 'Resistances'],
+  ['crit-speed', 'Crit & Speed'],
+  ['recovery', 'Recovery'],
+  ['attributes', 'Attributes'],
+] as const
+
+export type PobCalcCategory = typeof calcCategories[number][0]
+
 export const pobView = {
   tab: 'overview' as typeof tabs[number][0],
+  calcCategory: 'all' as PobCalcCategory,
   library: false,
   newBuild: false,
   creation: { class: 'Witch', level: '1', name: '' },
@@ -27,6 +42,7 @@ export const pobView = {
 
 export function resetPobView() {
   pobView.tab = 'overview'
+  pobView.calcCategory = 'all'
   pobView.gearText = pobView.gearSlot = pobView.setting = pobView.settingQuery = pobView.statQuery = pobView.gemQuery = ''
   pobView.minion = false
   resetPobTree()
@@ -39,6 +55,11 @@ export function currentPobReport() {
 export function choosePobTab(value: string) {
   const tab = tabs.find(row => row[0] === value)
   if (tab) pobView.tab = tab[0]
+}
+
+export function choosePobCalcCategory(value: string) {
+  const match = calcCategories.find(row => row[0] === value)
+  if (match) pobView.calcCategory = match[0]
 }
 
 const disabled = () => intel.characterBusy ? ' disabled' : ''
@@ -57,7 +78,12 @@ function library() {
     action('New build', 'pob-library:new', 'plus') +
     (selected ? action('Copy share code', 'pob-share', 'copy') + action('Export XML', 'pob-export', 'import') : '') +
     '<button type="button" class="button" data-action="pob-editor"' + (pobView.editorBusy ? ' disabled' : '') + '>' +
-    icon('external', 16) + 'Full PoB2 editor</button></div><p id="pob-editor-status" class="fine" role="status">' +
+    icon('external', 16) + 'Full PoB2 editor</button></div>' +
+    (selected ? '<details class="mt"><summary>Manage saved build</summary><form id="pob-rename-form" class="pob-inline mt"><div><label class="field" for="pob-rename-name">Build name</label>' +
+      '<input id="pob-rename-name" name="name" maxlength="80" required value="' + e(selected.name) + '"></div>' +
+      '<div class="actions"><button type="submit" class="button"' + disabled() + '>Rename</button>' +
+      action('Delete build', 'pob-delete', 'close') + '</div></form></details>' : '') +
+    '<p id="pob-editor-status" class="fine" role="status">' +
     e(pobView.editorStatus) + '</p></div>' +
     (pobView.newBuild ? '<form class="pob-entry" id="pob-new-form"><div><label class="field" for="pob-new-class">Class</label>' +
       '<select id="pob-new-class" name="class">' + ['Witch', 'Sorceress', 'Ranger', 'Huntress', 'Monk', 'Mercenary', 'Warrior', 'Druid']
@@ -73,19 +99,211 @@ function library() {
       '<div class="actions controls">' + submit('Import PoB2 build', 'import') + action('Open file', 'import-build', 'import') + '</div></div></form>' : '')
 }
 
-function statTile(label: string, value: number | undefined, glyph: string, detail = '') {
-  return '<div class="pob-stat"><span>' + icon(glyph, 17) + e(label) + '</span><strong>' +
+function statTile(label: string, value: number | undefined, glyph: string, detail = '', tone = '') {
+  return '<div class="pob-stat' + (tone ? ' ' + tone : '') + '"><span>' + icon(glyph, 16) + e(label) + '</span><strong>' +
     (value === undefined || !Number.isFinite(value) ? '—' : e(amount(value))) + '</strong>' +
     (detail ? '<small>' + e(detail) + '</small>' : '') + '</div>'
+}
+
+function primaryDps(stats: Record<string, number>) {
+  if (Number.isFinite(stats.FullDPS) && stats.FullDPS > 0) return { label: 'Full DPS', value: stats.FullDPS }
+  if (Number.isFinite(stats.CombinedDPS)) return { label: 'Skill DPS', value: stats.CombinedDPS }
+  return { label: 'Skill DPS', value: stats.TotalDPS }
 }
 
 function summary(report: PobReport) {
   const stats = report.stats
   const skill = report.skill_groups.find(group => group.active)
-  const damage = stats.FullDPS > 0 ? stats.FullDPS : stats.CombinedDPS ?? stats.TotalDPS
-  const label = stats.FullDPS > 0 ? 'Full DPS' : 'Skill DPS'
-  return '<div class="pob-metrics">' + statTile(label, damage, 'bolt', skill?.name) + statTile('Effective hit pool', stats.TotalEHP, 'shield') +
-    statTile('Life', stats.Life, 'pulse') + statTile('Energy Shield', stats.EnergyShield, 'flask') + '</div>'
+  const dps = primaryDps(stats)
+  return '<div class="pob-metrics" aria-label="Build hero vitals">' +
+    statTile(dps.label, dps.value, 'bolt', skill?.name ?? 'Active skill', 'is-featured') +
+    statTile('Effective hit pool', stats.TotalEHP, 'shield', 'Overall survivability', 'is-featured') +
+    statTile('Life', stats.Life, 'pulse', '', 'tone-life') +
+    statTile('Energy Shield', stats.EnergyShield, 'flask', '', 'tone-es') +
+    statTile('Mana', stats.Mana, 'coins', '', 'tone-mana') +
+    statTile('Spirit', stats.Spirit, 'compass', '', 'tone-spirit') +
+    '</div>'
+}
+
+function resistanceGauges(report: PobReport) {
+  const elements = [
+    ['Fire', 'fire'],
+    ['Cold', 'cold'],
+    ['Lightning', 'lightning'],
+    ['Chaos', 'chaos'],
+  ] as const
+  let cappedCount = 0
+  const rows = elements.map(([name, key]) => {
+    const val = report.stats[name + 'Resist']
+    const rawCap = report.calculations?.[name + 'ResistMax']
+    const cap = Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap) : 75
+    const rawOver = report.stats[name + 'ResistOverCap'] ?? report.calculations?.[name + 'ResistOverCap'] ?? 0
+    const over = Number.isFinite(rawOver) ? Math.round(rawOver) : 0
+    if (!Number.isFinite(val)) {
+      return '<div class="pob-gauge-row"><div class="pob-gauge-head"><span class="pob-gauge-label"><i class="pob-dot dot-' + key + '"></i>' +
+        e(name) + '</span><span class="pob-gauge-vals"><b>—</b><small>/ ' + cap + '%</small></span>' +
+        '<span class="pill is-muted">Unavailable</span></div><div class="progress-bar pob-gauge-bar"><span class="progress-fill" style="width:0%"></span></div></div>'
+    }
+    const rounded = Math.round(val)
+    const gap = Math.round(cap - val)
+    let tone: 'is-good' | 'is-warn' | 'is-danger' = 'is-good'
+    let badge = over > 0 ? 'Capped (+' + over + ' over)' : 'Capped'
+    if (val >= cap) {
+      cappedCount++
+    } else if (gap <= 15) {
+      tone = 'is-warn'
+      badge = 'Near cap (-' + gap + '%)'
+    } else {
+      tone = 'is-danger'
+      badge = 'Short ' + gap + '%'
+    }
+    const pct = Math.max(0, Math.min(100, (val / cap) * 100))
+    return '<div class="pob-gauge-row"><div class="pob-gauge-head"><span class="pob-gauge-label"><i class="pob-dot dot-' + key + '"></i>' +
+      e(name) + '</span><span class="pob-gauge-vals"><b>' + e(rounded + '%') + '</b><small>/ ' + cap + '%</small></span>' +
+      '<span class="pill ' + tone + '">' + e(badge) + '</span></div>' +
+      '<div class="progress-bar pob-gauge-bar"><span class="progress-fill ' + tone + '" style="width:' + pct.toFixed(1) + '%"></span></div></div>'
+  }).join('')
+  const headerPill = cappedCount === 4
+    ? '<span class="pill is-good">4/4 capped</span>'
+    : '<span class="pill ' + (cappedCount >= 3 ? 'is-warn' : 'is-danger') + '">' + cappedCount + '/4 capped</span>'
+  return '<section class="pob-card"><div class="pob-card-head"><h3>Resistance readiness</h3>' + headerPill + '</div>' +
+    '<div class="pob-gauge-list">' + rows + '</div></section>'
+}
+
+function attributeGauges(report: PobReport) {
+  const attrs = [
+    ['Str', 'Strength', 'str'],
+    ['Dex', 'Dexterity', 'dex'],
+    ['Int', 'Intelligence', 'int'],
+  ] as const
+  let shortfalls = 0
+  const rows = attrs.map(([key, name, cls]) => {
+    const cur = report.stats[key]
+    const req = report.stats['Req' + key]
+    if (!Number.isFinite(cur)) {
+      return '<div class="pob-gauge-row"><div class="pob-gauge-head"><span class="pob-gauge-label"><i class="pob-attr-tag tag-' + cls + '">' +
+        e(key.toUpperCase()) + '</i>' + e(name) + '</span><span class="pob-gauge-vals"><b>—</b></span>' +
+        '<span class="pill is-muted">Unavailable</span></div><div class="progress-bar pob-gauge-bar"><span class="progress-fill" style="width:0%"></span></div></div>'
+    }
+    const required = Number.isFinite(req) && req > 0 ? Math.round(req) : 0
+    const current = Math.round(cur)
+    const diff = current - required
+    const short = diff < 0
+    if (short) shortfalls++
+    const tone = short ? 'is-danger' : 'is-good'
+    const badge = short ? 'Short ' + amount(Math.abs(diff)) : '+' + amount(diff) + ' spare'
+    const pct = required > 0 ? Math.max(0, Math.min(100, (cur / required) * 100)) : (cur > 0 ? 100 : 0)
+    return '<div class="pob-gauge-row"><div class="pob-gauge-head"><span class="pob-gauge-label"><i class="pob-attr-tag tag-' + cls + '">' +
+      e(key.toUpperCase()) + '</i>' + e(name) + '</span><span class="pob-gauge-vals"><b>' + e(amount(current)) +
+      '</b><small>/ ' + e(amount(required)) + ' req</small></span>' +
+      '<span class="pill ' + tone + '">' + e(badge) + '</span></div>' +
+      '<div class="progress-bar pob-gauge-bar"><span class="progress-fill ' + tone + '" style="width:' + pct.toFixed(1) + '%"></span></div></div>'
+  }).join('')
+  const headerPill = shortfalls === 0
+    ? '<span class="pill is-good">All met</span>'
+    : '<span class="pill is-danger">' + shortfalls + (shortfalls === 1 ? ' shortfall' : ' shortfalls') + '</span>'
+  return '<section class="pob-card"><div class="pob-card-head"><h3>Attribute readiness</h3>' + headerPill + '</div>' +
+    '<div class="pob-gauge-list">' + rows + '</div></section>'
+}
+
+function maxHitStrip(report: PobReport) {
+  const types = [
+    ['PhysicalMaximumHitTaken', 'Physical', 'phys'],
+    ['FireMaximumHitTaken', 'Fire', 'fire'],
+    ['ColdMaximumHitTaken', 'Cold', 'cold'],
+    ['LightningMaximumHitTaken', 'Lightning', 'lightning'],
+    ['ChaosMaximumHitTaken', 'Chaos', 'chaos'],
+  ] as const
+  const values = types.map(([key]) => report.stats[key]).filter(v => Number.isFinite(v) && v >= 0)
+  const minVal = values.length >= 2 ? Math.min(...values) : undefined
+  const maxVal = values.length >= 2 ? Math.max(...values) : undefined
+  const showWeakest = minVal !== undefined && maxVal !== undefined && minVal < maxVal
+  const weakestNames = showWeakest
+    ? types.filter(([key]) => report.stats[key] === minVal).map(([, label]) => label)
+    : []
+  return '<section class="pob-card mt"><div class="pob-card-head"><h3>Max hit survivability</h3>' +
+    (weakestNames.length ? '<span class="pill is-danger">Weakest: ' + e(weakestNames.join(' / ')) + '</span>' :
+      '<small>Single-hit damage threshold</small>') + '</div>' +
+    '<div class="pob-maxhit-grid">' + types.map(([key, label, tone]) => {
+      const value = report.stats[key]
+      const isWeakest = showWeakest && Number.isFinite(value) && value === minVal
+      return '<div class="pob-maxhit-card' + (isWeakest ? ' is-weakest' : '') + '">' +
+        '<span class="pob-maxhit-label"><i class="pob-dot dot-' + tone + '"></i>' + e(label) + '</span>' +
+        '<strong>' + (Number.isFinite(value) ? e(amount(Math.round(value))) : '—') + '</strong>' +
+        (isWeakest ? '<span class="pill is-danger">Weakest link</span>' : '<small>Max hit taken</small>') +
+        '</div>'
+    }).join('') + '</div></section>'
+}
+
+function diagnosticsBanner(report: PobReport) {
+  const issues = pobDiagnostics(report)
+  if (!issues.length) {
+    return '<div class="verdict-banner is-good mt" role="status">' + icon('shield', 16) +
+      '<div><strong>Build checks look solid</strong><p>Elemental resistances are capped, attributes are met, and core equipment slots are filled (from current PoB2 calculations).</p></div></div>'
+  }
+  const top = issues[0]
+  const rest = issues.slice(1)
+  return '<div class="verdict-banner ' + top.tone + ' mt" role="status">' + icon(top.tone === 'is-danger' ? 'bolt' : 'shield', 16) +
+    '<div><strong>' + e(top.title) + (rest.length ? ' · +' + rest.length + ' more' : '') + '</strong><p>' +
+    e(top.detail) + (rest.length ? ' ' + rest.map(item => e(item.title)).join(' · ') + '.' : '') + '</p></div></div>'
+}
+
+function combatVitalsStrip(report: PobReport) {
+  const c = report.calculations ?? {}
+  const tiles: { label: string; value: string; detail: string }[] = []
+  if (Number.isFinite(c.Speed) && c.Speed > 0) {
+    tiles.push({ label: 'Action rate', value: c.Speed.toFixed(2) + '/s', detail: 'Main skill speed' })
+  }
+  if (Number.isFinite(c.HitChance) && c.HitChance > 0) {
+    tiles.push({ label: 'Hit chance', value: Math.round(c.HitChance) + '%', detail: 'Accuracy vs enemy' })
+  }
+  if (Number.isFinite(c.CritChance) && c.CritChance > 0) {
+    const mult = Number.isFinite(c.CritMultiplier) && c.CritMultiplier > 0 ? Math.round(c.CritMultiplier * 100) + '% mult' : 'Critical hit rate'
+    tiles.push({ label: 'Crit chance', value: c.CritChance.toFixed(1) + '%', detail: mult })
+  }
+  if (Number.isFinite(c.EffectiveMovementSpeedMod) && c.EffectiveMovementSpeedMod > 0) {
+    const ms = Math.round((c.EffectiveMovementSpeedMod - 1) * 100)
+    tiles.push({ label: 'Movement speed', value: (ms >= 0 ? '+' : '') + ms + '%', detail: 'Effective modifier' })
+  }
+  if (Number.isFinite(c.Armour) && c.Armour > 0) {
+    const pdr = Number.isFinite(c.PhysicalDamageReduction) ? Math.round(c.PhysicalDamageReduction) + '% PDR' : 'Armour rating'
+    tiles.push({ label: 'Armour', value: amount(Math.round(c.Armour)), detail: pdr })
+  }
+  if (Number.isFinite(c.Evasion) && c.Evasion > 0) {
+    const evade = Number.isFinite(c.EvadeChance) && c.EvadeChance > 0 ? Math.round(c.EvadeChance) + '% evade' : 'Evasion rating'
+    tiles.push({ label: 'Evasion', value: amount(Math.round(c.Evasion)), detail: evade })
+  }
+  if (Number.isFinite(c.EffectiveBlockChance) && c.EffectiveBlockChance > 0) {
+    tiles.push({ label: 'Block chance', value: Math.round(c.EffectiveBlockChance) + '%', detail: 'Effective block' })
+  }
+  if (Number.isFinite(c.NetLifeRegen) && Math.abs(c.NetLifeRegen) >= 0.1) {
+    tiles.push({ label: 'Net life recovery', value: (c.NetLifeRegen > 0 ? '+' : '') + c.NetLifeRegen.toFixed(1) + '/s', detail: 'Regen minus degen' })
+  }
+  if (Number.isFinite(c.SpiritUnreserved) && Number.isFinite(report.stats.Spirit) && c.SpiritUnreserved < report.stats.Spirit) {
+    tiles.push({ label: 'Unreserved Spirit', value: amount(Math.round(c.SpiritUnreserved)), detail: 'of ' + amount(Math.round(report.stats.Spirit)) + ' total' })
+  }
+  if (!tiles.length) return ''
+  return '<section class="pob-card mt"><div class="pob-card-head"><h3>Combat & defence vitals</h3><small>From PoB2 calculations</small></div>' +
+    '<div class="pob-maxhit-grid">' + tiles.slice(0, 10).map(tile =>
+      '<div class="pob-maxhit-card"><span class="pob-maxhit-label">' + e(tile.label) + '</span><strong>' + e(tile.value) + '</strong><small>' + e(tile.detail) + '</small></div>'
+    ).join('') + '</div></section>'
+}
+
+function overviewPanel(report: PobReport) {
+  return diagnosticsBanner(report) +
+    '<div class="pob-readiness-grid mt">' + resistanceGauges(report) + attributeGauges(report) + '</div>' +
+    maxHitStrip(report) +
+    combatVitalsStrip(report) +
+    '<div class="pob-config-grid mt"><section class="pob-card"><h3>Level & ascendancy preview</h3>' +
+    '<form class="pob-scenario pob-inline mt">' + hidden('kind', 'level') +
+    '<div><label class="field" for="pob-level">Preview a level</label><input id="pob-level" name="level" type="number" min="1" max="100" value="' +
+    e(intel.scenarioDrafts.level?.level ?? report.level) + '" required></div>' + submit('Compare level') + '</form>' +
+    (report.ascendancies.choices.length > 1 ? '<form class="pob-scenario pob-inline mt">' + hidden('kind', 'ascendancy') +
+      '<div><label class="field" for="pob-ascendancy">Ascendancy</label><select id="pob-ascendancy" name="ascendancy">' +
+      report.ascendancies.choices.map(row => option(row.id, row.name, intel.scenarioDrafts.ascendancy?.id ?? report.ascendancies.active)).join('') +
+      '</select></div>' + submit('Compare ascendancy') + '</form>' : '') + '</section>' +
+    '<section class="pob-card"><h3>Character statistics</h3>' + statRows(report) + '</section></div>' +
+    buildComparisonCard(report)
 }
 
 function setForm(report: PobReport, section: PobSet, label: string) {
@@ -109,74 +327,161 @@ export function gemOptions(report: PobReport) {
 
 function addGemForm(report: PobReport) {
   const draft = intel.scenarioDrafts.add_gem
-  return '<form class="pob-scenario pob-card"><h3>Add an active skill or support</h3>' + hidden('kind', 'add_gem') +
+  return '<details class="pob-card pob-disclosure"><summary>' + icon('plus', 15) + '<span>Add an active skill or support gem</span></summary>' +
+    '<form class="pob-scenario mt">' + hidden('kind', 'add_gem') +
     '<label class="field" for="pob-gem-search">Find a gem</label><input id="pob-gem-search" type="search" placeholder="For example, Arc or Controlled Destruction" value="' +
     e(pobView.gemQuery) + '"><label class="field" for="pob-add-gem">Gem</label><select id="pob-add-gem" name="gem-id" required>' + gemOptions(report) +
-    '</select><div class="pob-inline"><div><label class="field" for="pob-add-group">Skill group</label>' +
+    '</select><div class="pob-inline mt"><div><label class="field" for="pob-add-group">Skill group</label>' +
     '<select id="pob-add-group" name="group">' + option('', 'New group for an active skill', draft?.group ?? '') +
     report.skill_groups.filter(group => group.editable).map(group => option(group.id, group.name, draft?.group)).join('') + '</select></div>' +
     '<div><label class="field" for="pob-add-level">Level</label><input id="pob-add-level" name="level" type="number" min="1" max="40" value="' +
     e(draft?.level ?? 1) + '" required></div><div><label class="field" for="pob-add-quality">Quality %</label>' +
     '<input id="pob-add-quality" name="quality" type="number" min="0" max="100" value="' + e(draft?.quality ?? 0) + '" required></div>' +
-    submit('Preview addition') + '</div></form>'
+    submit('Preview addition') + '</div></form></details>'
 }
 
 function skillPanel(report: PobReport) {
-  const group = intel.scenarioDrafts.skill
-  const selected = group?.kind === 'skill' ? group.group : report.skill_groups.find(row => row.active)?.id
   const draft = intel.scenarioDrafts.gem
-  const gem = (draft?.kind === 'gem' && report.gems.find(gem => gem.group === draft.group && gem.index === draft.index)) || report.gems[0]
-  return setForm(report, 'skills', 'Skill set') +
-    (report.skill_groups.length ? '<form class="pob-scenario pob-inline">' + hidden('kind', 'skill') +
-      '<div><label class="field" for="pob-active-skill">Main skill group</label><select id="pob-active-skill" name="group">' +
-      report.skill_groups.map(row => option(row.id, row.name + (row.enabled ? '' : ' · Disabled'), selected)).join('') +
-      '</select></div>' + submit('Compare skill') + '</form>' : '') +
-    '<div class="pob-skill-grid">' + report.skill_groups.map(row => '<section class="pob-card"><div class="pob-card-head"><h3>' + e(row.name) + '</h3>' +
-      '<small>' + e([row.active ? 'Main skill' : '', row.full_dps ? 'Full DPS' : '', !row.enabled ? 'Disabled' : ''].filter(Boolean).join(' · ')) +
-      '</small></div><ul class="pob-list">' + report.gems.filter(gem => gem.group === row.id).map(gem => '<li><span>' +
-        e(gem.name) + '</span><small>' + e('Lv. ' + gem.level + ' · ' + gem.quality + '%' + (gem.enabled ? '' : ' · Disabled')) +
-        '</small></li>').join('') + '</ul></section>').join('') + '</div>' +
-    addGemForm(report) +
-    (gem ? '<form class="pob-scenario pob-card"><h3>Preview a gem change</h3>' + hidden('kind', 'gem') +
+  const gem = (draft?.kind === 'gem' && report.gems.find(entry => entry.group === draft.group && entry.index === draft.index)) || report.gems[0]
+  const groupsHtml = report.skill_groups.length
+    ? '<div class="pob-skill-grid">' + report.skill_groups.map(row => {
+      const gems = report.gems.filter(entry => entry.group === row.id)
+      const badges = [
+        row.active ? '<span class="pill is-accent">' + icon('bolt', 12) + 'Main skill</span>' : '',
+        row.full_dps ? '<span class="pill is-good">Full DPS</span>' : '',
+        !row.enabled ? '<span class="pill is-muted">Disabled</span>' : '',
+      ].filter(Boolean).join('')
+      const setMainButton = !row.active && gems.length
+        ? '<form class="pob-scenario pob-inline-action">' + hidden('kind', 'skill') + hidden('group', String(row.id)) +
+          '<button class="button pob-btn-compact" type="submit"' + disabled() + '>' + icon('bolt', 13) + 'Set main skill</button></form>'
+        : ''
+      return '<section class="pob-card pob-skill-card' + (row.active ? ' is-main-skill' : '') + (!row.enabled ? ' is-disabled' : '') + '">' +
+        '<div class="pob-card-head"><div class="pob-skill-title"><h3>' + e(row.name) + '</h3>' +
+        (badges ? '<div class="pill-row">' + badges + '</div>' : '') + '</div>' + setMainButton + '</div>' +
+        (gems.length
+          ? '<div class="pob-gem-pills">' + gems.map((entry, idx) =>
+            '<div class="pob-gem-chip' + (idx === 0 ? ' is-lead' : '') + (!entry.enabled ? ' is-off' : '') + '">' +
+            '<span class="pob-gem-name">' + e(entry.name) + '</span>' +
+            '<span class="pob-gem-meta"><span class="pill is-muted">Lv ' + e(entry.level) + '</span>' +
+            (entry.quality > 0 ? '<span class="pill is-accent">' + e(entry.quality) + '% Q</span>' : '') +
+            (!entry.enabled ? '<span class="pill is-danger">Off</span>' : '') + '</span></div>'
+          ).join('') + '</div>'
+          : '<p class="fine">No gems socketed in this group.</p>') +
+        '</section>'
+    }).join('') + '</div>'
+    : '<section class="pob-card"><p class="muted">No skill groups imported yet. Add a skill gem below to start calculating DPS.</p></section>'
+  const editGemForm = gem
+    ? '<details class="pob-card pob-disclosure"><summary>' + icon('settings', 15) + '<span>Edit gem level, quality, or toggle</span></summary>' +
+      '<form class="pob-scenario mt">' + hidden('kind', 'gem') +
       '<label class="field" for="scenario-gem">Gem</label><select id="scenario-gem" name="gem">' +
       report.gems.map(row => option(row.group + ':' + row.index, row.name + ' · Group ' + row.group, gem.group + ':' + gem.index)).join('') +
-      '</select><div class="pob-inline"><div><label class="field" for="scenario-level">Level</label>' +
+      '</select><div class="pob-inline mt"><div><label class="field" for="scenario-level">Level</label>' +
       '<input id="scenario-level" name="level" type="number" min="1" max="40" value="' + e(draft?.level ?? gem.level) + '" required></div>' +
       '<div><label class="field" for="scenario-quality">Quality %</label><input id="scenario-quality" name="quality" type="number" min="0" max="100" value="' +
       e(draft?.quality ?? gem.quality) + '" required></div><label class="toggle-field"><input id="pob-gem-enabled" name="enabled" type="checkbox"' +
-      ((draft?.enabled ?? gem.enabled) ? ' checked' : '') + '>Enabled</label>' + submit('Compare gem') + '</div></form>' :
-      '')
+      ((draft?.enabled ?? gem.enabled) ? ' checked' : '') + '>Enabled</label>' + submit('Compare gem') + '</div></form></details>'
+    : ''
+  return setForm(report, 'skills', 'Skill set') + groupsHtml + '<div class="pob-skill-tools">' + addGemForm(report) + editGemForm + '</div>'
+}
+
+type GearSectionId = 'weapons' | 'armour' | 'accessories' | 'flasks' | 'other'
+
+function classifyGearSlot(slot: string): GearSectionId {
+  if (/^(?:Weapon\b|Offhand|Shield|Quiver|Focus)/i.test(slot)) return 'weapons'
+  if (/^(?:Helmet|Body Armour|Gloves|Boots)$/i.test(slot)) return 'armour'
+  if (/^(?:Amulet|Ring\b|Belt)/i.test(slot)) return 'accessories'
+  if (/^(?:Flask|Charm|Life Flask|Mana Flask)/i.test(slot)) return 'flasks'
+  return 'other'
+}
+
+function rarityClass(rarity: string | undefined) {
+  const lower = (rarity ?? '').trim().toLowerCase()
+  if (lower === 'unique' || lower === 'rare' || lower === 'magic' || lower === 'normal') return lower
+  return 'normal'
+}
+
+function gearSlotCard(slot: string, item: PobGear | undefined) {
+  const rarity = item ? rarityClass(item.rarity) : 'empty'
+  const picked = pobView.gearSlot === slot
+  const title = item ? (item.name || item.base || 'Equipped item') : 'Empty slot'
+  const subtitle = item && item.name && item.base && item.name !== item.base ? item.base : ''
+  const badges = item
+    ? '<span class="pob-slot-badges">' +
+      (item.corrupted ? '<span class="pill is-danger">Corrupted</span>' : '') +
+      '</span>'
+    : ''
+  return '<article class="pob-card pob-gear-slot rarity-' + rarity + (picked ? ' is-picked' : '') + '">' +
+    '<div class="pob-gear-slot-head"><small class="pob-slot-label">' + e(slot) + '</small>' +
+    '<button type="button" class="pob-slot-pick" data-action="pob-slot-pick:' + e(encodeURIComponent(slot)) + '">' +
+    icon('crosshair', 13) + 'Test upgrade</button></div>' +
+    '<div class="pob-gear-slot-title"><b class="' + (item ? 'pob-rarity-' + rarity : 'muted') + '">' + e(title) + '</b>' +
+    (subtitle ? '<small class="pob-slot-base">' + e(subtitle) + '</small>' : '') + badges + '</div>' +
+    (item?.text ? '<details class="pob-gear-mods"><summary>Inspect item</summary><div class="actions controls">' +
+      '<button type="button" class="button overlay-mini-btn" data-action="pob-copy-gear:' + e(encodeURIComponent(slot)) + '">' + icon('copy', 12) + 'Copy text</button>' +
+      '<button type="button" class="button overlay-mini-btn" data-action="pob-gear-baseline:' + e(encodeURIComponent(slot)) + '">' + icon('pin', 12) + 'Save as Workbench baseline</button>' +
+      '</div><pre>' + e(item.text) + '</pre></details>' : '') +
+    '</article>'
 }
 
 function gearPanel(report: PobReport) {
   const equipped = new Map(report.equipment.map(item => [item.slot, item]))
+  const sections: [GearSectionId, string, string][] = [
+    ['weapons', 'Weapons & Offhand', 'sword'],
+    ['armour', 'Armour', 'shield'],
+    ['accessories', 'Accessories', 'coins'],
+    ['flasks', 'Flasks & Charms', 'flask'],
+    ['other', 'Other slots', 'settings'],
+  ]
+  const grouped = new Map<GearSectionId, string[]>(sections.map(([id]) => [id, []]))
+  for (const slot of report.slots) grouped.get(classifyGearSlot(slot))!.push(slot)
+  const dollHtml = sections.flatMap(([id, label, glyph]) => {
+    const slots = grouped.get(id) ?? []
+    if (!slots.length) return []
+    return ['<section class="pob-gear-section"><h3 class="pob-section-title">' + icon(glyph, 15) + e(label) +
+      '<small>' + slots.filter(slot => equipped.has(slot)).length + '/' + slots.length + '</small></h3>' +
+      '<div class="pob-gear-grid">' + slots.map(slot => gearSlotCard(slot, equipped.get(slot))).join('') + '</div></section>']
+  }).join('')
   return setForm(report, 'gear', 'Equipment set') +
-    '<div class="pob-gear-grid">' + report.slots.map(slot => {
-      const item = equipped.get(slot)
-      return item?.text ? '<details class="pob-card pob-gear-slot"><summary><small>' + e(slot) + '</small><b class="pob-rarity-' +
-        e(item.rarity.toLowerCase()) + '">' + e(item.name || item.base) + '</b></summary><pre>' + e(item.text) + '</pre></details>' :
-        '<div class="pob-card pob-gear-slot"><small>' + e(slot) + '</small><b>' + e(item?.name || item?.base || 'Empty') + '</b></div>'
-    }).join('') + '</div>' +
-    '<form class="pob-scenario pob-card"><h3>Test replacement gear</h3>' + hidden('kind', 'gear') +
+    '<div class="pob-paperdoll">' + dollHtml + '</div>' +
+    '<form class="pob-scenario pob-card mt"><h3>Test replacement gear</h3>' + hidden('kind', 'gear') +
     '<div class="pob-inline"><div><label class="field" for="pob-preview-slot">Equipment slot</label><select id="pob-preview-slot" name="slot" required>' +
     option('', 'Choose a slot', pobView.gearSlot) + report.slots.map(slot => option(slot, slot, pobView.gearSlot)).join('') +
     '</select></div></div><label class="field" for="pob-preview-item">Copied item</label><textarea id="pob-preview-item" name="item" rows="3" ' +
     'maxlength="65536" required placeholder="Paste an identified item copied in PoE2">' + e(pobView.gearText) + '</textarea>' +
-    '<div class="actions controls">' + submit('Compare gear') + action('Estimate priced gear', 'pob-cost', 'market') +
+    '<div class="actions controls">' + submit('Compare gear') +
+    (state.inspected ? action('Use inspected item', 'pob-gear-last', 'crosshair') : '') +
+    action('Estimate priced gear', 'pob-cost', 'market') +
     '</div><p id="pob-cost-result" role="status"></p></form>'
 }
 
 function configQuick(report: PobReport) {
   const draft = intel.scenarioDrafts.config
-  const enemy = draft?.enemy ?? report.config.enemyIsBoss
-  const charges = [['power', 'Power', 'usePowerCharges'], ['frenzy', 'Frenzy', 'useFrenzyCharges'], ['endurance', 'Endurance', 'useEnduranceCharges']] as const
+  const rawEnemy = draft?.enemy ?? report.config.enemyIsBoss
+  const currentEnemy = typeof rawEnemy === 'string' && ['None', 'Boss', 'Pinnacle', 'Uber'].includes(rawEnemy) ? rawEnemy : 'Pinnacle'
+  const presets = [
+    ['None', 'Normal', 'Mapping & rare packs'],
+    ['Boss', 'Standard Boss', 'Campaign & map bosses'],
+    ['Pinnacle', 'Pinnacle Boss', 'Endgame pinnacle fights'],
+    ['Uber', 'Uber Pinnacle', 'Maximum boss defences'],
+  ] as const
+  const charges = [
+    ['power', 'Power charges', 'usePowerCharges', 'tone-power'],
+    ['frenzy', 'Frenzy charges', 'useFrenzyCharges', 'tone-frenzy'],
+    ['endurance', 'Endurance charges', 'useEnduranceCharges', 'tone-endurance'],
+  ] as const
   return '<form class="pob-scenario pob-card"><h3>Encounter assumptions</h3>' + hidden('kind', 'config') +
-    '<label class="field" for="scenario-enemy">Enemy</label><select id="scenario-enemy" name="enemy">' +
-    [['None', 'Normal enemy'], ['Boss', 'Standard boss'], ['Pinnacle', 'Pinnacle boss'], ['Uber', 'Uber pinnacle boss']]
-      .map(([value, label]) => option(value, label, typeof enemy === 'string' ? enemy : 'Pinnacle')).join('') + '</select>' +
-    '<div class="pob-inline">' + charges.map(([id, label, key]) => '<label class="toggle-field"><input type="checkbox" name="' + id + '"' +
-      ((draft?.[id] ?? report.config[key] === true) ? ' checked' : '') + '>' + label + ' charges</label>').join('') + submit('Compare assumptions') +
-    '</div></form>'
+    '<p class="fine">Choose the enemy tier and active charges for DPS and survivability calculations.</p>' +
+    '<div class="pob-preset-grid" role="radiogroup" aria-label="Encounter enemy preset">' +
+    presets.map(([value, label, hint]) =>
+      '<label class="pob-preset-card"><input type="radio" name="enemy" value="' + value + '"' +
+      (currentEnemy === value ? ' checked' : '') + '><span><strong>' + e(label) + '</strong><small>' + e(hint) + '</small></span></label>'
+    ).join('') + '</div>' +
+    '<div class="pob-charge-row">' +
+    charges.map(([id, label, key, tone]) =>
+      '<label class="pob-toggle-pill ' + tone + '"><input type="checkbox" name="' + id + '"' +
+      ((draft?.[id] ?? report.config[key] === true) ? ' checked' : '') + '><span>' + e(label) + '</span></label>'
+    ).join('') + '</div>' +
+    '<div class="actions controls">' + submit('Compare assumptions') + '</div></form>'
 }
 
 export function settingResults(report: PobReport) {
@@ -207,34 +512,135 @@ export function settingEditor(report: PobReport) {
 }
 
 function configuration(report: PobReport) {
-  return setForm(report, 'config', 'Configuration set') + '<div class="pob-config-grid">' + configQuick(report) +
-    '<form class="pob-scenario pob-card"><h3>PoB2 configuration options</h3>' + hidden('kind', 'settings') +
+  return setForm(report, 'config', 'Configuration set') + configQuick(report) +
+    '<details class="pob-card pob-disclosure mt"' + (pobView.settingQuery || pobView.setting ? ' open' : '') + '>' +
+    '<summary>' + icon('settings', 15) + '<span>All PoB2 configuration options · ' + report.settings.length + '</span></summary>' +
+    '<form class="pob-scenario mt">' + hidden('kind', 'settings') +
     '<label class="field" for="pob-setting-search">Find an option</label><input id="pob-setting-search" type="search" placeholder="Enemy resistance, charges, buffs…" value="' +
     e(pobView.settingQuery) + '"><label class="field" for="pob-setting">Option</label><select id="pob-setting" name="setting" required>' +
-    settingResults(report) + '</select><div id="pob-setting-editor">' + settingEditor(report) + '</div></form></div>' +
-    '<details class="pob-card"><summary>Imported settings · ' + Object.keys(report.config).length + '</summary><ul class="pob-list">' +
+    settingResults(report) + '</select><div id="pob-setting-editor">' + settingEditor(report) + '</div></form></details>' +
+    '<details class="pob-card pob-disclosure mt"><summary>Imported settings · ' + Object.keys(report.config).length + '</summary><ul class="pob-list">' +
     Object.entries(report.config).sort(([left], [right]) => left.localeCompare(right)).map(([key, value]) => '<li><span>' +
-    e(report.settings.find(setting => setting.key === key)?.label ?? key) + '</span><b>' + e(value) + '</b></li>').join('') + '</ul></details>'
+      e(report.settings.find(setting => setting.key === key)?.label ?? key) + '</span><b>' + e(value) + '</b></li>').join('') + '</ul></details>'
 }
 
 function readableStat(key: string) {
   return key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
 }
 
+function matchesCalcCategory(key: string, category: PobCalcCategory) {
+  if (category === 'all') return true
+  if (category === 'resistances') return /resist/i.test(key)
+  if (category === 'damage') return /dps|damage|dot|bleed|ignite|poison|impale|shock|chill|freeze|electrocute|averagehit|totalhit|minhit|maxhit|penetration|exposure|cull|ailment/i.test(key)
+  if (category === 'defence') return /ehp|armour|evasion|energyshield|block|ward|suppression|dodge|mitigation|maximumhittaken|effectivehealth|deflect|stunthreshold|^(?:life|mana|spirit)$/i.test(key)
+  if (category === 'crit-speed') return /crit|speed|casttime|attacktime|rate|cooldown|duration|accuracy|hitchance|action|reload/i.test(key)
+  if (category === 'recovery') return /regen|leech|recoup|recharge|recovery|gainon|flask|lifesteal|degen/i.test(key)
+  if (category === 'attributes') return /^(?:req)?(?:str|dex|int)(?:$|[^a-z])|strength|dexterity|intelligence|attribute|devotion|omni|requirement/i.test(key)
+  return true
+}
+
 export function calculationRows(report: PobReport) {
   const tokens = pobView.statQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const metrics = Object.entries(pobView.minion ? report.minion : report.calculations).sort(([a], [b]) => a.localeCompare(b))
-  const matched = metrics.filter(([key]) => tokens.every(token => readableStat(key).toLowerCase().includes(token)))
+  const matched = metrics.filter(([key]) =>
+    matchesCalcCategory(key, pobView.calcCategory) &&
+    tokens.every(token => readableStat(key).toLowerCase().includes(token)))
   return matched.length ? '<ul class="pob-list pob-calcs-list">' + matched.map(([key, value]) => '<li><span>' +
-    e(readableStat(key)) + '</span><b>' + e(amount(value)) + '</b></li>').join('') + '</ul>' : '<p class="muted">No matching calculations.</p>'
+    e(readableStat(key)) + '</span><b>' + e(amount(value)) + '</b></li>').join('') + '</ul>' :
+    '<p class="muted">No matching calculations in this category.</p>'
 }
 
 function calculations(report: PobReport) {
+  const source = Object.keys(pobView.minion ? report.minion : report.calculations)
   return '<section class="pob-card"><div class="pob-card-head"><h3>Engine output</h3>' +
     (Object.keys(report.minion).length ? '<div class="actions">' + action('Player', 'pob-calcs:player', 'shield', !pobView.minion) +
       action('Minion', 'pob-calcs:minion', 'bolt', pobView.minion) + '</div>' : '') + '</div>' +
+    '<div class="quick-chips pob-calc-chips" role="group" aria-label="Calculation categories">' +
+    calcCategories.map(([id, label]) => {
+      const count = id === 'all' ? source.length : source.filter(key => matchesCalcCategory(key, id)).length
+      const active = pobView.calcCategory === id
+      return '<button type="button" data-action="pob-calc-cat:' + id + '" class="' + (active ? 'active' : '') +
+        '" aria-pressed="' + active + '">' + e(label) + '<small>' + count + '</small></button>'
+    }).join('') + '</div>' +
     '<label class="field" for="pob-stat-search">Find a statistic</label><input id="pob-stat-search" type="search" value="' + e(pobView.statQuery) +
     '" placeholder="Damage, hit chance, reservation…"><div id="pob-calculation-rows">' + calculationRows(report) + '</div></section>'
+}
+
+function formatPctDelta(before: number | undefined, after: number | undefined, suffix: string) {
+  if (!Number.isFinite(before) || !Number.isFinite(after) || before === after) return undefined
+  const diff = after! - before!
+  if (Math.abs(before!) > 0.0001) {
+    const pct = (diff / Math.abs(before!)) * 100
+    if (Math.abs(pct) < 0.05) return undefined
+    return { positive: diff > 0, text: (pct > 0 ? '+' : '') + pct.toFixed(1) + '% ' + suffix }
+  }
+  return { positive: diff > 0, text: (diff > 0 ? '+' : '') + amount(diff) + ' ' + suffix }
+}
+
+function scenarioVerdictBanner(report: PobReport) {
+  const after = report.replacement ?? {}
+  const before = report.comparison_base ?? report.stats
+  const dpsKey = ['FullDPS', 'CombinedDPS', 'TotalDPS'].find(key =>
+    Number.isFinite(after[key]) && Number.isFinite(before[key]) && Math.max(after[key], before[key]) > 0)
+  const dpsDelta = dpsKey ? formatPctDelta(before[dpsKey], after[dpsKey], 'DPS') : undefined
+  const ehpDelta = formatPctDelta(before.TotalEHP, after.TotalEHP, 'EHP')
+
+  const resChanges = (['Fire', 'Cold', 'Lightning', 'Chaos'] as const).flatMap(el => {
+    const b = before[el + 'Resist']
+    const a = after[el + 'Resist']
+    if (!Number.isFinite(b) || !Number.isFinite(a) || Math.round(a - b) === 0) return []
+    const d = Math.round(a - b)
+    return [{ el, delta: d, text: (d > 0 ? '+' : '') + d + '% ' + el }]
+  })
+  const resLoss = resChanges.some(row => row.delta < 0)
+
+  const preShortfalls = report.pre_equip_shortfalls
+    ? ([['Str', 'Str'], ['Dex', 'Dex'], ['Int', 'Int']] as const).flatMap(([key, label]) =>
+      report.pre_equip_shortfalls?.[key] ? [report.pre_equip_shortfalls[key] + ' ' + label] : [])
+    : []
+  const postShortfalls = ([['Str', 'Str'], ['Dex', 'Dex'], ['Int', 'Int']] as const).flatMap(([key, label]) =>
+    Number.isFinite(after[key]) && Number.isFinite(after['Req' + key]) && after[key] < after['Req' + key]
+      ? [Math.ceil(after['Req' + key] - after[key]) + ' ' + label]
+      : [])
+
+  let tone = ''
+  let headline = 'What-if impact'
+  let glyph = 'pulse'
+  if (preShortfalls.length || postShortfalls.length) {
+    tone = 'is-danger'
+    headline = preShortfalls.length ? 'Pre-equip attribute shortfall' : 'Attribute requirement shortfall'
+    glyph = 'shield'
+  } else if (dpsDelta && ehpDelta && dpsDelta.positive !== ehpDelta.positive) {
+    tone = 'is-warn'
+    headline = 'Damage vs survivability trade-off'
+    glyph = 'bolt'
+  } else if (resLoss && (dpsDelta?.positive || ehpDelta?.positive)) {
+    tone = 'is-warn'
+    headline = 'Upgrade with resistance loss'
+    glyph = 'shield'
+  } else if (dpsDelta?.positive || ehpDelta?.positive) {
+    tone = 'is-good'
+    headline = 'Net upgrade under current config'
+    glyph = 'check'
+  } else if (dpsDelta?.positive === false || ehpDelta?.positive === false || resLoss) {
+    tone = 'is-danger'
+    headline = 'Lowers build output or defences'
+    glyph = 'close'
+  }
+
+  const pills = [
+    dpsDelta ? '<span class="pill ' + (dpsDelta.positive ? 'is-good' : 'is-danger') + '">' + e(dpsDelta.text) + '</span>' : '',
+    ehpDelta ? '<span class="pill ' + (ehpDelta.positive ? 'is-good' : 'is-danger') + '">' + e(ehpDelta.text) + '</span>' : '',
+    ...resChanges.map(row => '<span class="pill ' + (row.delta > 0 ? 'is-good' : 'is-warn') + '">' + e(row.text + ' res') + '</span>'),
+    ...preShortfalls.map(item => '<span class="pill is-danger">Needs +' + e(item) + ' before equipping</span>'),
+    ...(!preShortfalls.length ? postShortfalls.map(item => '<span class="pill is-danger">Short ' + e(item) + '</span>') : []),
+  ].filter(Boolean).join('')
+
+  return '<div class="verdict-banner ' + tone + '">' + icon(glyph, 17) +
+    '<div><strong>' + e(headline) + '</strong>' +
+    (pills ? '<div class="pill-row pob-verdict-pills">' + pills + '</div>' :
+      '<small>No change in headline DPS, EHP, or resistances. Check detailed stats below.</small>') +
+    '</div></div>'
 }
 
 function scenarioResult() {
@@ -244,10 +650,31 @@ function scenarioResult() {
   const candidate = result.change.kind === 'gear' ? safeItem(result.change.item) : undefined
   return '<section class="pob-card pob-comparison-result" id="pob-what-if" aria-live="polite"><div class="pob-card-head"><h3 tabindex="-1">What-if result</h3>' +
     action('Clear preview', 'pob-clear', 'close') + '</div>' +
+    scenarioVerdictBanner(result.data) +
     (candidate ? gearComparisonSummary(result.data, candidate) : '') + statRows(result.data, true) +
-    '<form id="pob-variant-form" class="pob-inline"><div><label class="field" for="pob-variant-name">Variant name</label>' +
+    '<form id="pob-variant-form" class="pob-inline mt"><div><label class="field" for="pob-variant-name">Variant name</label>' +
     '<input id="pob-variant-name" name="name" maxlength="80" value="' + e(((build?.name ?? 'Build') + ' · Variant').slice(0, 80)) + '" required></div>' +
     submit('Save as a copy', 'plus') + '</form></section>'
+}
+
+function buildComparisonCard(report: PobReport) {
+  const others = preferences.characters.filter(row => row.id !== preferences.character)
+  if (!others.length) return ''
+  const chosenId = others.some(row => row.id === intel.compareBuildId) ? intel.compareBuildId : others[0].id
+  const currentName = preferences.characters.find(row => row.id === preferences.character)?.name ?? 'Current build'
+  const compared = intel.compareBuild && intel.compareBuild.id === preferences.character && intel.compareBuild.otherId === chosenId
+    ? intel.compareBuild : undefined
+  const otherName = others.find(row => row.id === chosenId)?.name ?? 'Other build'
+  const other = compared?.data
+  return '<section class="pob-card mt"><div class="pob-card-head"><h3>Compare with another saved build</h3>' +
+    (compared ? action('Clear comparison', 'pob-compare-build-clear', 'close') : '') + '</div>' +
+    '<div class="pob-inline"><div><label class="field" for="pob-compare-build">Saved build</label><select id="pob-compare-build"' + disabled() + '>' +
+    others.map(row => option(row.id, row.name, chosenId)).join('') + '</select></div>' +
+    '<div class="actions"><button type="button" class="button primary" data-action="pob-compare-build"' + disabled() + '>' +
+    icon('pulse', 16) + 'Compare builds</button></div></div>' +
+    (other ? '<p class="muted comparison-caption mt">' + e(currentName + ' → ' + otherName) + ' · ' +
+      e(['Lv. ' + other.level, other.class, other.ascendancy === 'None' ? '' : other.ascendancy].filter(Boolean).join(' · ')) + '</p>' +
+      statRows({ ...other, comparison_base: report.stats, replacement: other.stats }, true) : '') + '</section>'
 }
 
 function reportContent(report: PobReport) {
@@ -257,14 +684,7 @@ function reportContent(report: PobReport) {
     case 'tree': return setForm(report, 'tree', 'Passive tree set') + passiveExplorer(report, intel.characterBusy)
     case 'config': return configuration(report)
     case 'calculations': return calculations(report)
-    default: return '<div class="pob-config-grid"><section class="pob-card"><h3>Character statistics</h3>' + statRows(report) +
-      '</section><section class="pob-card"><h3>Character level</h3><form class="pob-scenario pob-inline">' + hidden('kind', 'level') +
-      '<div><label class="field" for="pob-level">Preview a level</label><input id="pob-level" name="level" type="number" min="1" max="100" value="' +
-      e(intel.scenarioDrafts.level?.level ?? report.level) + '" required></div>' + submit('Compare level') + '</form>' +
-      (report.ascendancies.choices.length > 1 ? '<form class="pob-scenario pob-inline">' + hidden('kind', 'ascendancy') +
-        '<div><label class="field" for="pob-ascendancy">Ascendancy</label><select id="pob-ascendancy" name="ascendancy">' +
-        report.ascendancies.choices.map(row => option(row.id, row.name, intel.scenarioDrafts.ascendancy?.id ?? report.ascendancies.active)).join('') +
-        '</select></div>' + submit('Compare ascendancy') + '</form>' : '') + '</section></div>'
+    default: return overviewPanel(report)
   }
 }
 

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { comparisonProblem, isFullItemPaste, itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRENT, tradeCriteria } from '../src/items'
+import { register } from 'node:module'
+import { comparisonProblem, isFullItemPaste, itemDifference, parseItem, SAMPLE_ITEM, SAMPLE_CURRENT, suggestedPobSlot, tradeCriteria } from '../src/items'
 import { parseBuild } from '../src/builds'
 import { pairHistory } from '../src/market'
 import { checkUpgrade } from '../src/upgrade'
@@ -8,7 +9,15 @@ import { activeCampaign, addCampaign, decodeState, preferredBaseline, removeCamp
 import { baselineKey, matchingBaseline, matchingBaselines, saveBaseline } from '../src/gear'
 import { guidesForZone, guideMatches } from '../src/guide'
 import { decodeRecentItems, rememberItem, type RecentItem } from '../src/inspection-history'
-import { findMapRisks, isMapItem } from '../src/map-risk'
+import { buildStashRegex, findMapRisks, isMapItem, mapRiskRules, summarizeMapRisks } from '../src/map-risk'
+import { buildSmartTradeSearch, extractTradeCandidates, smartRange } from '../src/trade-search'
+
+register('data:text/javascript,' + encodeURIComponent(
+  'export async function load(url, context, nextLoad) {' +
+  '  if (/\\.svg(?:\\?.*)?$/i.test(url)) return { format: "module", shortCircuit: true, source: "export default \\"\\"" };' +
+  '  return nextLoad(url, context);' +
+  '}'
+))
 
 test('quick paste accepts complete replacements and preserves ordinary partial edits', () => {
   assert.equal(isFullItemPaste('', 0, 0), true)
@@ -272,4 +281,357 @@ test('zone lookups and search accept game-log punctuation variants', () => {
   assert.equal(guidesForZone('Aggorat (Past)')[0]?.id, 'sacrificial-heart')
   assert.ok(guideMatches(guidesForZone('Deshar')[0], "Tradition's toll"))
   assert.deepEqual(guidesForZone(''), [])
+})
+
+test('weapon DPS breakdown, total elemental resistance, all resistances, and PoB2 slot suggestions', () => {
+  const bow = parseItem([
+    'Item Class: Bows', 'Rarity: Rare', 'Storm String', 'Dualstring Bow', '--------',
+    'Physical Damage: 50-100', 'Elemental Damage: 20-40 Fire, 10-30 Cold', 'Chaos Damage: 10-20',
+    'Attacks per Second: 1.50', '--------',
+    '+10% to all Resistances', '+20% to Fire Resistance',
+  ].join('\n'))
+  assert.equal(bow.physicalDps, 112.5)
+  assert.equal(bow.elementalDps, 75)
+  assert.equal(bow.chaosDps, 22.5)
+  assert.equal(bow.weaponDps, 210)
+  assert.equal(bow.stats['Chaos Resistance'], 10)
+  assert.equal(bow.totalElementalResistance, 50)
+  const criteria = tradeCriteria(bow)
+  assert.match(criteria, /Physical DPS: 112\.5/)
+  assert.match(criteria, /Elemental DPS: 75/)
+  assert.match(criteria, /Total Elemental Resistance: 50%/)
+
+  const slots = ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Belt']
+  assert.equal(suggestedPobSlot(bow, slots), 'Weapon 1')
+  assert.equal(suggestedPobSlot({ itemClass: 'Boots' }, slots), 'Boots')
+  assert.equal(suggestedPobSlot({ itemClass: 'Quivers' }, slots), 'Weapon 2')
+  assert.equal(suggestedPobSlot({ itemClass: 'Rings' }, slots), 'Ring 1')
+  assert.equal(suggestedPobSlot({ itemClass: 'Stackable Currency' }, slots), '')
+})
+
+test('map risk check keeps every matching line per risk group and catches PoE2 danger and caution mods', () => {
+  const risks = findMapRisks([
+    '{ Prefix Modifier "of Burning" (Tier: 1) }',
+    'Monsters have 80% increased Critical Hit Chance',
+    '+45% to Monster Critical Damage Bonus',
+    'Monsters fire 2 additional Projectiles',
+    'Area has patches of Burning Ground',
+    'Players are Cursed with Temporal Chains',
+  ])
+  const crit = risks.find(r => r.id === 'crit')
+  assert.equal(crit?.severity, 'high')
+  assert.equal(crit?.lines.length, 2)
+  assert.equal(risks[0].severity, 'high')
+  assert.ok(risks.some(r => r.id === 'speed' && r.severity === 'caution'))
+  assert.ok(risks.some(r => r.id === 'ground' && r.severity === 'caution' && r.lines.length === 1))
+  assert.ok(risks.some(r => r.id === 'curses' && r.severity === 'caution'))
+})
+
+test('expanded PoE2 map risks cover penetration, max res, recovery, extra damage, curses, ground, and ailments', () => {
+  const lethalLines = [
+    '-12% maximum Player Resistances',
+    'Monster Damage Penetrates 25% Elemental Resistances',
+    'Monsters gain 30% of Damage as Extra Chaos Damage',
+    'Players have 60% less Recovery Rate of Life and Energy Shield',
+    'Players are Cursed with Elemental Weakness',
+    'Players are Cursed with Vulnerability',
+    'Area has patches of Chilled Ground',
+    'Area has patches of Shocked Ground',
+    'Monsters have 25% increased Attack, Cast and Movement Speed',
+    'Monsters have 100% increased Stun Buildup',
+    'Monsters have +40% to Elemental Resistances',
+  ]
+  const summary = summarizeMapRisks(lethalLines)
+  assert.equal(summary.level, 'high')
+  assert.equal(summary.verdict, 'High risk')
+  assert.equal(summary.highCount, 4)
+  assert.equal(summary.cautionCount, 5)
+  assert.equal(summary.matchedLines, 11)
+  assert.deepEqual(summary.risks.filter(r => r.severity === 'high').map(r => r.id), [
+    'max-resist', 'penetration', 'recovery', 'damage',
+  ])
+  assert.equal(summary.risks.find(r => r.id === 'curses')?.lines.length, 2)
+  assert.equal(summary.risks.find(r => r.id === 'ground')?.lines.length, 2)
+  assert.ok(summary.risks.some(r => r.id === 'ailments'))
+  assert.ok(summary.risks.some(r => r.id === 'tanky'))
+  // Monster resistances should not falsely trigger player max-resist or penetration.
+  assert.deepEqual(findMapRisks(['Monsters have +40% to Elemental Resistances']).map(r => r.id), ['tanky'])
+  // ES recharge/recovery penalties should only match recovery, not reduced player defences.
+  assert.deepEqual(findMapRisks(['Players have 40% less Energy Shield Recharge Rate']).map(r => r.id), ['recovery'])
+  assert.deepEqual(findMapRisks(['Players have 40% less Energy Shield Recovery Rate']).map(r => r.id), ['recovery'])
+  assert.deepEqual(findMapRisks(['Players have 30% less Maximum Energy Shield']).map(r => r.id), ['buff'])
+
+  const cautionOnly = summarizeMapRisks([
+    'Area has patches of Shocked Ground',
+    'Players are Cursed with Vulnerability',
+  ])
+  assert.equal(cautionOnly.level, 'caution')
+  assert.equal(cautionOnly.verdict, 'Watch out')
+  assert.equal(cautionOnly.highCount, 0)
+  assert.equal(cautionOnly.cautionCount, 2)
+  // summarizeMapRisks also accepts precomputed risk matches.
+  assert.equal(summarizeMapRisks(cautionOnly.risks).verdict, 'Watch out')
+
+  const safe = summarizeMapRisks(['25% increased Pack Size', '40% increased Waystone Drop Chance'])
+  assert.equal(safe.level, 'safe')
+  assert.equal(safe.verdict, 'Safe')
+  assert.equal(safe.risks.length, 0)
+})
+
+test('trade criteria includes weapon DPS floor, key totals, clean explicit lines, and starting-point note', () => {
+  const bow = parseItem([
+    'Item Class: Bows', 'Rarity: Rare', 'Storm String', 'Dualstring Bow', '--------',
+    'Physical Damage: 50-100', 'Elemental Damage: 20-40 Fire, 10-30 Cold',
+    'Attacks per Second: 1.50', '--------', 'Item Level: 82', '--------',
+    '{ Prefix Modifier "Flaring" (Tier: 1) }', 'Adds 20(18-24) to 40(36-45) Fire Damage',
+    '{ Suffix Modifier "of the Tempest" (Tier: 2) }', '+28(25-30)% to Lightning Resistance',
+    '+45 to Spirit', '+62 to maximum Life',
+  ].join('\n'))
+  const criteria = tradeCriteria(bow)
+  assert.match(criteria, /Item class: Bows/)
+  assert.match(criteria, /Base: Dualstring Bow/)
+  assert.match(criteria, /Item level: 82/)
+  assert.match(criteria, /Weapon DPS: 187\.5 \(suggested min ~159\)/)
+  assert.match(criteria, /Maximum Life: 62/)
+  assert.match(criteria, /Spirit: 45/)
+  assert.match(criteria, /Top explicit modifiers:/)
+  assert.match(criteria, /- Adds 20 to 40 Fire Damage/)
+  assert.match(criteria, /- \+28% to Lightning Resistance/)
+  assert.match(criteria, /starting points/i)
+
+  const bootsCriteria = tradeCriteria(parseItem(SAMPLE_ITEM))
+  assert.match(bootsCriteria, /Total Elemental Resistance: 45%/)
+  assert.match(bootsCriteria, /Maximum Life: 48/)
+  assert.match(bootsCriteria, /Movement Speed: 20%/)
+  assert.match(bootsCriteria, /- 20% increased Movement Speed/)
+  assert.match(bootsCriteria, /starting points/i)
+
+  const currency = parseItem('Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nRight click this item then left click a magic, rare or unique item to apply it.')
+  assert.doesNotMatch(tradeCriteria(currency), /Top explicit modifiers:/)
+})
+
+test('build map-risk profiles mute ignored risks and build compact PoE2 stash regexes', () => {
+  const mods = ['Players cannot Regenerate Life, Mana or Energy Shield', 'Area has patches of Burning Ground']
+  const full = summarizeMapRisks(mods)
+  assert.equal(full.level, 'high')
+  assert.equal(full.risks.length, 2)
+
+  const muted = summarizeMapRisks(mods, ['recovery'])
+  assert.equal(muted.level, 'caution')
+  assert.deepEqual(muted.risks.map(r => r.id), ['ground'])
+  assert.deepEqual(muted.ignoredRisks.map(r => r.id), ['recovery'])
+
+  const allMuted = summarizeMapRisks(mods, ['recovery', 'ground'])
+  assert.equal(allMuted.level, 'safe')
+  assert.match(allMuted.detail, /2 ignored for your build/)
+
+  const avoid = buildStashRegex(['max-resist', 'recovery', 'crit'], 'avoid')
+  assert.equal(avoid.regex, '!"max.*res|recov|regen|leech|critical"')
+  assert.equal(avoid.overLimit, false)
+  const match = buildStashRegex(['max-resist', 'crit'], 'match')
+  assert.equal(match.regex, '"max.*res|critical"')
+  const allRules = buildStashRegex(mapRiskRules.map(r => r.id), 'avoid')
+  assert.equal(allRules.overLimit, false, 'all built-in rules fit within PoE2 250-char stash search limit')
+})
+
+test('smart PoE2 trade search builds fair stat ranges, verified IDs, and overlaySize persists cleanly', () => {
+  assert.deepEqual(smartRange(25, 'resist'), { min: 21, max: 29 })
+  assert.deepEqual(smartRange(81, 'flat'), { min: 70, max: 92 })
+  assert.deepEqual(smartRange(30, 'move'), { min: 25, max: 35 })
+  assert.deepEqual(smartRange(2, 'level'), { min: 2 })
+
+  const gloves = parseItem(`Item Class: Gloves
+Rarity: Rare
+Blight Talons
+Opulent Gloves
+--------
+Quality: +20% (augmented)
+Energy Shield: 108 (augmented)
+--------
+Item Level: 83
+--------
++81 to maximum Life
++25% to Fire Resistance
++2 to Level of all Projectile Skills
+14% increased Attack Speed`)
+  const search = buildSmartTradeSearch(gloves, 'Forbidden Rites')
+  assert.match(search.url, /^https:\/\/www\.pathofexile\.com\/trade2\/search\/poe2\/Forbidden%20Rites\?q=/)
+  const decoded = JSON.parse(decodeURIComponent(search.url.split('?q=')[1]))
+  assert.equal(decoded.query.status.option, 'available')
+  assert.equal(decoded.query.filters.type_filters.filters.category.option, 'armour.gloves')
+  assert.deepEqual(decoded.query.filters.equipment_filters.filters.es, { min: 95, max: 121 })
+  const statFilters = decoded.query.stats[0].filters as { id: string; value: { min: number; max?: number } }[]
+  assert.deepEqual(statFilters.find(f => f.id === 'explicit.stat_1202301673')?.value, { min: 2 })
+  assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 21, max: 29 })
+  assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_life')?.value, { min: 70, max: 92 })
+  assert.match(search.summary, /Fire Resistance: 21%–29%/)
+
+  assert.equal(decodeState(null).overlaySize, 'small')
+  assert.equal(decodeState('{"overlaySize":"medium"}').overlaySize, 'medium')
+  assert.equal(decodeState('{"overlaySize":"large"}').overlaySize, 'large')
+  assert.equal(decodeState('{"overlaySize":"invalid"}').overlaySize, 'small')
+})
+
+test('extractTradeCandidates supports Tight/Fair/Wide tolerances, Ctrl+Alt+C groups, and selective trade tuning', () => {
+  assert.deepEqual(smartRange(25, 'resist', 'tight'), { min: 22, max: 28 })
+  assert.deepEqual(smartRange(25, 'resist', 'fair'), { min: 21, max: 29 })
+  assert.deepEqual(smartRange(25, 'resist', 'wide'), { min: 19, max: 31 })
+  assert.deepEqual(smartRange(81, 'flat', 'tight'), { min: 73, max: 89 })
+  assert.deepEqual(smartRange(81, 'flat', 'wide'), { min: 61, max: 101 })
+  assert.deepEqual(smartRange(108, 'defense', 'tight'), { min: 99, max: 117 })
+  assert.deepEqual(smartRange(108, 'defense', 'wide'), { min: 81, max: 135 })
+  assert.deepEqual(smartRange(2, 'level', 'wide'), { min: 2 })
+
+  const advancedGloves = parseItem([
+    'Item Class: Gloves', 'Rarity: Rare', 'Blight Talons', 'Opulent Gloves', '--------',
+    'Energy Shield: 108 (augmented)', '--------', 'Item Level: 83', '--------',
+    '{ Implicit Modifier }', '10% increased Attack Speed', '--------',
+    '{ Fractured Prefix Modifier "Vigorous" (Tier: 2) }', '+81(70-84) to maximum Life',
+    '{ Prefix Modifier "Flaring" (Tier: 1) }', 'Adds 14(12-16) to 26(22-30) Fire Damage to Attacks',
+    '{ Suffix Modifier "of the Tempest" (Tier: 2) }', '+25(21-29)% to Fire Resistance',
+    '{ Desecrated Suffix Modifier "of Skill" (Tier: 1) }', '+2(2-2) to Level of all Projectile Skills',
+    '{ Crafted Suffix Modifier "of Mastery" }', '14(14-16)% increased Attack Speed',
+  ].join('\n'))
+
+  const tight = extractTradeCandidates(advancedGloves, 'tight')
+  const fair = extractTradeCandidates(advancedGloves, 'fair')
+  const wide = extractTradeCandidates(advancedGloves, 'wide')
+
+  assert.equal(fair.category, 'armour.gloves')
+  assert.equal(fair.base, 'Opulent Gloves')
+  assert.deepEqual(fair.defense, { id: 'es', label: 'Energy Shield', value: { min: 95, max: 121 } })
+  assert.deepEqual(tight.defense?.value, { min: 99, max: 117 })
+  assert.deepEqual(wide.defense?.value, { min: 81, max: 135 })
+  assert.equal(fair.dps, undefined)
+
+  // Implicit Attack Speed (10%) is excluded; Crafted Attack Speed (14%) is extracted.
+  assert.deepEqual(fair.stats.find(s => s.id === 'explicit.stat_681332047')?.value, { min: 12, max: 16 })
+  assert.deepEqual(tight.stats.find(s => s.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 22, max: 28 })
+  assert.deepEqual(wide.stats.find(s => s.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 19, max: 31 })
+  assert.deepEqual(fair.stats.find(s => s.id === 'explicit.stat_1202301673')?.value, { min: 2 })
+  assert.deepEqual(fair.stats.find(s => s.id === 'explicit.stat_1573130764')?.value, { min: 17, max: 23 })
+
+  // Selective stat toggling, exact base matching, defense suppression, and corrupted filter
+  const tuned = buildSmartTradeSearch(advancedGloves, 'Standard', {
+    tolerance: 'wide',
+    selectedIds: ['explicit.stat_1202301673', 'pseudo.pseudo_total_fire_resistance'],
+    includeDefense: false,
+    matchBase: true,
+    corrupted: 'no',
+  })
+  const decoded = JSON.parse(decodeURIComponent(tuned.url.split('?q=')[1]))
+  assert.equal(decoded.query.type, 'Opulent Gloves')
+  assert.equal(decoded.query.filters.type_filters.filters.category, undefined)
+  assert.equal(decoded.query.filters.type_filters.filters.rarity.option, 'nonunique')
+  assert.equal(decoded.query.filters.equipment_filters, undefined)
+  assert.equal(decoded.query.filters.misc_filters.filters.corrupted.option, 'false')
+  assert.deepEqual(decoded.query.stats[0].filters, [
+    { id: 'explicit.stat_1202301673', value: { min: 2 } },
+    { id: 'pseudo.pseudo_total_fire_resistance', value: { min: 19, max: 31 } },
+  ])
+  assert.match(tuned.summary, /Base: Opulent Gloves/)
+  assert.match(tuned.summary, /Corrupted: No/)
+  assert.match(tuned.summary, /Fire Resistance: 19%–31%/)
+
+  // Empty selectedIds omits stats cleanly while honoring DPS toggle on weapons
+  const bow = parseItem([
+    'Item Class: Bows', 'Rarity: Rare', 'Storm String', 'Dualstring Bow', '--------',
+    'Physical Damage: 50-100', 'Attacks per Second: 1.50', '--------',
+    '+25% to Fire Resistance',
+  ].join('\n'))
+  assert.equal(extractTradeCandidates(bow).dps?.label, 'Weapon DPS')
+  const noDpsNoStats = buildSmartTradeSearch(bow, 'Standard', { selectedIds: [], includeDps: false })
+  const decodedBow = JSON.parse(decodeURIComponent(noDpsNoStats.url.split('?q=')[1]))
+  assert.equal(decodedBow.query.stats, undefined)
+  assert.equal(decodedBow.query.filters.equipment_filters, undefined)
+})
+
+test('openAffixSummary reports observed prefix/suffix slots only for tagged rares and highlights roll tiers', async () => {
+  const { itemCard, openAffixSummary } = await import('../src/item-card')
+  // Plain Ctrl+C rare without P/S metadata must return undefined (never guess)
+  const plainRare = parseItem(SAMPLE_ITEM)
+  assert.equal(openAffixSummary(plainRare), undefined)
+
+  // Magic item with tags must return undefined
+  const taggedMagic = parseItem([
+    'Item Class: Boots', 'Rarity: Magic', 'Swift Wrapped Sandals', '--------',
+    '{ Prefix Modifier "Swift" (Tier: 1) }', '25(25-30)% increased Movement Speed',
+  ].join('\n'))
+  assert.equal(openAffixSummary(taggedMagic), undefined)
+
+  // Tagged rare with 2 prefixes, 3 suffixes, plus implicit & rune (which must not count as P/S)
+  const openPrefixRare = parseItem([
+    'Item Class: Gloves', 'Rarity: Rare', 'Blight Talons', 'Opulent Gloves', '--------',
+    '{ Implicit Modifier }', '+10 to maximum Energy Shield', '--------',
+    '{ Rune Modifier }', '+12% to Cold Resistance', '--------',
+    '{ Fractured Prefix Modifier "Vigorous" (Tier: 1) }', '+83(70-84) to maximum Life',
+    '{ Prefix Modifier "Glimmering" (Tier: 2) }', '+40(35-45) to maximum Energy Shield',
+    '{ Suffix Modifier "of the Hearth" (Tier: 2) }', '+25(21-29)% to Fire Resistance',
+    '{ Suffix Modifier "of the Tempest" (Tier: 3) }', '+14(14-16)% to Lightning Resistance',
+    '{ Suffix Modifier "of Skill" (Tier: 1) }', '+2(2-2) to Level of all Projectile Skills',
+  ].join('\n'))
+  assert.deepEqual(openAffixSummary(openPrefixRare), {
+    prefixes: 2,
+    suffixes: 3,
+    openPrefixes: 1,
+    openSuffixes: 0,
+  })
+  const openCardHtml = itemCard(openPrefixRare, true)
+  assert.match(openCardHtml, /2P\/3S · 1 open P/)
+  // Roll-tier classes on .mod-num spans: 83/70-84 (93% -> high), 40/35-45 (50% -> mid), 14/14-16 (0% -> low)
+  assert.match(openCardHtml, /<span class="mod-num is-roll-high">\+83<\/span><span class="mod-range">\(70-84\)<\/span>/)
+  assert.match(openCardHtml, /<span class="mod-num is-roll-mid">\+40<\/span><span class="mod-range">\(35-45\)<\/span>/)
+  assert.match(openCardHtml, /<span class="mod-num is-roll-low">\+14<\/span><span class="mod-range">\(14-16\)<\/span>%/)
+  assert.match(openCardHtml, /<span class="mod-num is-roll-high">\+2<\/span><span class="mod-range">\(2-2\)<\/span>/)
+
+  // Full 3P/3S rare shows Full 3P/3S pill
+  const fullRare = parseItem(openPrefixRare.raw + '\n{ Prefix Modifier "Flaring" (Tier: 1) }\nAdds 10 to 20 Fire Damage to Attacks')
+  assert.deepEqual(openAffixSummary(fullRare), { prefixes: 3, suffixes: 3, openPrefixes: 0, openSuffixes: 0 })
+  assert.match(itemCard(fullRare, true), /Full 3P\/3S/)
+
+  // Rare Jewel caps at 2P/2S
+  const fullJewel = parseItem([
+    'Item Class: Jewels', 'Rarity: Rare', 'Blight Eye', 'Sapphire', '--------',
+    '{ Prefix Modifier "A" (Tier: 1) }', '12% increased Cold Damage',
+    '{ Prefix Modifier "B" (Tier: 1) }', '10% increased Maximum Energy Shield',
+    '{ Suffix Modifier "C" (Tier: 1) }', '8% increased Cast Speed',
+    '{ Suffix Modifier "D" (Tier: 1) }', '+12% to Cold Resistance',
+  ].join('\n'))
+  assert.deepEqual(openAffixSummary(fullJewel), { prefixes: 2, suffixes: 2, openPrefixes: 0, openSuffixes: 0 })
+})
+
+test('itemStatHighlights surfaces Waystone Tier, Item Rarity, Waystone Drop, Pack Size, and Revives honestly', async () => {
+  const { itemStatHighlights } = await import('../src/item-card')
+  const fullWaystone = parseItem([
+    'Item Class: Waystones', 'Rarity: Rare', 'Sorrow Path', 'Waystone (Tier 15)', '--------',
+    'Waystone Tier: 15',
+    'Revives Available: 1',
+    'Monster Pack Size: +24% (augmented)',
+    'Item Rarity: +85% (augmented)',
+    'Waystone Drop Chance: +210% (augmented)',
+    '--------',
+    'Item Level: 79',
+    '--------',
+    '15% increased Pack Size',
+    '60% increased Rarity of Items found in this Area',
+    '120% increased Waystone Drop Chance',
+  ].join('\n'))
+  assert.deepEqual(itemStatHighlights(fullWaystone), [
+    { label: 'Waystone Tier', value: 'T15', glyph: 'bolt' },
+    { label: 'Item Rarity', value: '+85%', glyph: 'coins' },
+    { label: 'Waystone Drop', value: '+210%', glyph: 'coins' },
+  ])
+
+  const packAndRevivesWaystone = parseItem([
+    'Item Class: Waystones', 'Rarity: Rare', 'Dread Keep', 'Waystone (Tier 14)', '--------',
+    'Revives Available: 2',
+    '--------',
+    '18(15-20)% increased Pack Size',
+    'Monsters deal 20% extra Fire Damage',
+  ].join('\n'))
+  assert.deepEqual(itemStatHighlights(packAndRevivesWaystone), [
+    { label: 'Waystone Tier', value: 'T14', glyph: 'bolt' },
+    { label: 'Pack Size', value: '+18%', glyph: 'pulse' },
+    { label: 'Revives', value: '2', glyph: 'shield' },
+  ])
 })

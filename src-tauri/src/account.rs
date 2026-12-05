@@ -59,6 +59,16 @@ pub struct Status {
     configured: bool,
     pending: bool,
     scopes: Vec<String>,
+    client_id: Option<String>,
+    callback_port: u16,
+    redirect_uri: String,
+    from_env: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedOAuthConfig {
+    client_id: String,
+    port: u16,
 }
 
 #[derive(Clone, Serialize)]
@@ -114,16 +124,35 @@ fn guard(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
-fn config() -> Option<(String, u16)> {
+fn valid_client_id(client: &str) -> bool {
+    !client.is_empty()
+        && client.len() <= 100
+        && client
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn saved_config_path(window: &WebviewWindow) -> Option<std::path::PathBuf> {
+    crate::data_dir(window)
+        .ok()
+        .map(|dir| dir.join("account-oauth.json"))
+}
+
+fn read_saved_config(window: &WebviewWindow) -> Option<(String, u16)> {
+    let path = saved_config_path(window)?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: SavedOAuthConfig = serde_json::from_str(&raw).ok()?;
+    if !valid_client_id(&parsed.client_id) || parsed.port < 1024 {
+        return None;
+    }
+    Some((parsed.client_id, parsed.port))
+}
+
+fn env_config() -> Option<(String, u16)> {
     let client = std::env::var("LUMINA_GGG_CLIENT_ID")
         .ok()
         .or_else(|| option_env!("LUMINA_GGG_CLIENT_ID").map(str::to_owned))?;
-    if client.is_empty()
-        || client.len() > 100
-        || !client
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    {
+    if !valid_client_id(&client) {
         return None;
     }
     let port = std::env::var("LUMINA_GGG_CALLBACK_PORT")
@@ -136,7 +165,17 @@ fn config() -> Option<(String, u16)> {
     Some((client, port))
 }
 
-fn connection_status(state: &mut Connection) -> Status {
+fn config(window: &WebviewWindow) -> (Option<(String, u16)>, bool) {
+    if let Some(saved) = read_saved_config(window) {
+        return (Some(saved), false);
+    }
+    if let Some(env) = env_config() {
+        return (Some(env), true);
+    }
+    (None, false)
+}
+
+fn connection_status(window: &WebviewWindow, state: &mut Connection) -> Status {
     if state
         .session
         .as_ref()
@@ -144,14 +183,21 @@ fn connection_status(state: &mut Connection) -> Status {
     {
         state.session = None;
     }
+    let (cfg, from_env) = config(window);
+    let callback_port = cfg.as_ref().map_or(17691, |(_, port)| *port);
+    let client_id = cfg.as_ref().map(|(id, _)| id.clone());
     Status {
-        configured: config().is_some(),
+        configured: cfg.is_some(),
         pending: state.pending,
         scopes: state
             .session
             .as_ref()
             .map(|session| session.scopes.clone())
             .unwrap_or_default(),
+        client_id,
+        callback_port,
+        redirect_uri: oauth::redirect(callback_port),
+        from_env,
     }
 }
 
@@ -214,7 +260,45 @@ pub async fn account_status(window: WebviewWindow) -> Result<Status, String> {
     guard(&window)?;
     let state = window.state::<AccountState>();
     let mut connection = state.connection.lock().await;
-    Ok(connection_status(&mut connection))
+    Ok(connection_status(&window, &mut connection))
+}
+
+#[tauri::command]
+pub async fn account_save_config(
+    window: WebviewWindow,
+    client_id: String,
+    port: Option<u16>,
+) -> Result<Status, String> {
+    guard(&window)?;
+    let clean_id = client_id.trim().to_owned();
+    let port = port.unwrap_or(17691);
+    if port < 1024 {
+        return Err("Choose a callback port between 1024 and 65535 (default 17691).".into());
+    }
+    let path = saved_config_path(&window).ok_or("Lumina’s local data folder is unavailable.")?;
+    if clean_id.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    } else {
+        if !valid_client_id(&clean_id) {
+            return Err(
+                "Enter a valid GGG public OAuth client_id (letters, digits, '.', '-', '_').".into(),
+            );
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|_| "Could not create Lumina’s settings folder.")?;
+        }
+        let encoded = serde_json::to_vec(&SavedOAuthConfig {
+            client_id: clean_id,
+            port,
+        })
+        .map_err(|_| "Could not encode OAuth settings.")?;
+        std::fs::write(&path, encoded)
+            .map_err(|_| "Windows could not save Lumina’s OAuth settings.")?;
+    }
+    let state = window.state::<AccountState>();
+    let mut connection = state.connection.lock().await;
+    Ok(connection_status(&window, &mut connection))
 }
 
 #[tauri::command]
@@ -231,11 +315,17 @@ pub async fn account_disconnect(window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Status, String> {
     guard(&window)?;
-    let (id, port) = config().ok_or("Lumina needs a registered GGG public OAuth client.")?;
+    let (id, port) = config(&window)
+        .0
+        .ok_or("Enter your registered GGG public OAuth Client ID first.")?;
     let state = window.state::<AccountState>();
     let mut connection = state.connection.lock().await;
     check_limits(&connection)?;
-    if connection.pending || !connection_status(&mut connection).scopes.is_empty() {
+    if connection.pending
+        || !connection_status(&window, &mut connection)
+            .scopes
+            .is_empty()
+    {
         return Err("Disconnect the current account or finish signing in first.".into());
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|_| {
@@ -323,7 +413,7 @@ pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Sta
     }
     connection.pending = false;
     connection.session = Some(result?);
-    Ok(connection_status(&mut connection))
+    Ok(connection_status(&window, &mut connection))
 }
 
 pub fn stop(app: &tauri::AppHandle) {
@@ -385,7 +475,7 @@ pub async fn account_read(
     let state = window.state::<AccountState>();
     let ticket = state.generation.load(Ordering::Acquire);
     let mut connection = state.connection.lock().await;
-    connection_status(&mut connection);
+    connection_status(&window, &mut connection);
     let session = connection
         .session
         .as_ref()

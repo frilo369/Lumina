@@ -58,3 +58,10 @@ export function ninjaReference(league?: string, category?: Category, quote?: Pic
     ? { url: url + '/' + id, label: 'View item on poe.ninja' }
     : { url, label: 'View category on poe.ninja' }
 }
+
+export function tradeSiteReference(league?: string) {
+  const clean = (league ?? '').trim()
+  return clean
+    ? 'https://www.pathofexile.com/trade2/search/poe2/' + encodeURIComponent(clean)
+    : 'https://www.pathofexile.com/trade2'
+}

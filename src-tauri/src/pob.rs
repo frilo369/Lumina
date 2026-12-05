@@ -15,7 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{async_runtime::spawn_blocking, Manager, WebviewWindow};
+use tauri::{async_runtime::spawn_blocking, WebviewWindow};
 
 const REVISION: &str = "7d6f530cbdab20389ff8bc6ba97a37ac27f74e41";
 const MAX_XML: usize = 2 * 1024 * 1024;
@@ -368,9 +368,7 @@ pub fn worker() {
 }
 
 fn builds(window: &WebviewWindow) -> Result<PathBuf, String> {
-    window
-        .path()
-        .app_local_data_dir()
+    crate::data_dir(window)
         .map(|dir| dir.join("pob-builds-v1"))
         .map_err(|_| "Local build storage is unavailable.".into())
 }
@@ -598,6 +596,22 @@ pub async fn save_pob_variant(
 }
 
 #[tauri::command]
+pub async fn delete_pob(window: WebviewWindow, id: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Manage builds from Build Planner.".into());
+    }
+    let folder = builds(&window)?;
+    let path = build_path(&folder, &id)?;
+    spawn_blocking(move || match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Windows could not remove this saved build file.".to_owned()),
+    })
+    .await
+    .map_err(|_| "Removing the PoB2 build was interrupted.".to_owned())?
+}
+
+#[tauri::command]
 pub async fn export_pob(
     window: WebviewWindow,
     id: String,
@@ -664,6 +678,19 @@ mod tests {
             "https://pobb.in/id%2fprivate",
         ] {
             assert!(raw_share_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn validates_saved_build_identifiers_before_disk_operations() {
+        let dir = Path::new("C:\\temp\\builds");
+        let valid = "a".repeat(64);
+        assert_eq!(
+            build_path(dir, &valid).unwrap(),
+            dir.join(format!("{valid}.xml"))
+        );
+        for bad in ["", "short", "../escape", &"z".repeat(64)] {
+            assert!(build_path(dir, bad).is_err(), "{bad}");
         }
     }
 }

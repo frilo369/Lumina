@@ -1,11 +1,48 @@
-import type { Item } from './items'
-import { categories, convert, intel, isStale, preferences, priceLookup, type CatalogEntry, type CatalogResult, type EconomySnapshot, type PobReport } from './intelligence'
+import { suggestedPobSlot, type Item } from './items'
+import { categories, convert, intel, isStale, preferences, priceLookup, type CatalogEntry, type CatalogResult, type EconomySnapshot, type PobReport, type Quote } from './intelligence'
 import { action, amount, e, empty, icon, panelTitle, referenceAction } from './ui'
 import { desktop } from './native'
 import { marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
 import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from './references'
 import { currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
 import { directoryName } from './currency-directory'
+import { view } from './state'
+import { TRADE_CURRENCIES, formatTriRate, lookupCurrencyValuation, sparklineSvg, type TradeCurrency } from './market-valuation'
+
+const triShort: Record<TradeCurrency, string> = {
+  'Exalted Orb': 'Exalted',
+  'Chaos Orb': 'Chaos',
+  'Divine Orb': 'Divine',
+}
+
+function triBreakdownMarkup(quote: Quote, snapshot: EconomySnapshot, quantity = 1) {
+  const focusedSnapshot: EconomySnapshot = snapshot.category === 'Currency'
+    ? {
+        ...snapshot,
+        quotes: [
+          quote,
+          ...snapshot.quotes.filter(q => q.id !== quote.id && TRADE_CURRENCIES.includes(q.name as TradeCurrency)),
+        ],
+      }
+    : { ...snapshot, quotes: [quote] }
+  const snapshots: EconomySnapshot[] = [
+    focusedSnapshot,
+    ...intel.overlaySnapshots.filter(s => !(s.league === snapshot.league && s.category === snapshot.category)),
+    ...(intel.economy && !(intel.economy.league === snapshot.league && intel.economy.category === snapshot.category) ? [intel.economy] : []),
+    snapshot,
+  ]
+  const valuation = lookupCurrencyValuation(quote.name, view.market, snapshots, snapshot.league)
+  if (valuation.source === 'none') return ''
+  const pills = TRADE_CURRENCIES.map(tc => {
+    const rate = valuation.rates[tc]
+    const primary = tc === preferences.defaultCurrency
+    const cls = primary ? 'is-accent' : rate === undefined ? 'is-muted' : ''
+    return '<span class="pill' + (cls ? ' ' + cls : '') + '">' + e(triShort[tc] + ': ' + formatTriRate(rate, quantity)) + '</span>'
+  }).join('')
+  const spark = sparklineSvg(quote.trend, 92, 24)
+  return '<div class="pill-row tri-inline-strip" aria-label="Tri-currency breakdown">' + pills +
+    (spark ? '<span class="tri-inline-spark">' + spark + '</span>' : '') + '</div>'
+}
 
 export function catalogEntryDetails(entry: CatalogEntry) {
   return '<section class="catalog-detail"><div class="panel-title">' + icon('journal') + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div>' +
@@ -93,19 +130,22 @@ export function itemIntelligence(item: Item) {
   const current = intel.item?.raw === item.raw ? intel.item : undefined
   const result = current?.catalog
   const selected = preferences.characters.find(row => row.id === preferences.character)
-  const compared = intel.compare?.raw === item.raw && intel.compare.id === preferences.character &&
-    intel.compare.slot === intel.comparisonSlot ? intel.compare : undefined
   const report = intel.report?.id === preferences.character ? intel.report?.data : undefined
   const equipment = new Map(report?.equipment.map(row => [row.slot, row.name]))
-  const slots = report?.slots.map(slot => '<option value="' + e(slot) + '"' + (intel.comparisonSlot === slot ? ' selected' : '') + '>' +
+  const selectedSlot = intel.comparisonSlot && report?.slots.includes(intel.comparisonSlot)
+    ? intel.comparisonSlot
+    : report ? suggestedPobSlot(item, report.slots) : ''
+  const compared = intel.compare?.raw === item.raw && intel.compare.id === preferences.character &&
+    intel.compare.slot === selectedSlot ? intel.compare : undefined
+  const slots = report?.slots.map(slot => '<option value="' + e(slot) + '"' + (selectedSlot === slot ? ' selected' : '') + '>' +
     e(slot + ' · ' + (equipment.get(slot) || 'Empty')) + '</option>').join('')
   const market = current?.market
   const estimate = market?.estimate
   const lookup = priceLookup(item)
   const link = ninjaReference(market?.league || preferences.league, lookup.category, estimate?.quote)
-  const checkPrice = Boolean(preferences.proxy && lookup.name)
+  const checkPrice = Boolean(lookup.name)
   return '<div class="two-cols mt" id="item-intelligence"><section class="panel">' + panelTitle('market', 'Market estimate') +
-    (estimate ? '<div class="overlay-comparison">' + quoteLine(estimate) + '</div>' :
+    (estimate ? '<div class="overlay-comparison">' + quoteLine(estimate) + triBreakdownMarkup(estimate.quote, estimate.snapshot, estimate.quantity) + '</div>' :
       '<p class="muted" role="status">' + e(market ? marketMessage(market) : 'Checking saved prices…') + '</p>') +
     (market?.warning || estimate?.snapshot.warning ? '<p class="fine">' + e(market?.warning || estimate?.snapshot.warning) + '</p>' : '') +
     '<div class="actions controls">' +
@@ -172,22 +212,23 @@ export function economyPanel() {
   const options = loaded?.category === 'Currency' ? loaded.quotes.map(row => currencyOption(row.id, row.name, intel.conversionTo, '', true)).join('') : ''
   const link = ninjaReference(preferences.league, preferences.category, quote)
   return '<section class="panel mt">' + panelTitle('market', 'poe.ninja estimates') +
-    (preferences.proxy ? '<div class="campaign-controls"><div><label class="field" for="ninja-league">Economy league</label><select id="ninja-league"><option value="">Detect active league</option>' +
+    '<div class="campaign-controls"><div><label class="field" for="ninja-league">Economy league</label><select id="ninja-league"><option value="">Detect active league</option>' +
       leagues
         .map(row => '<option value="' + e(row.id) + '"' + (row.id === preferences.league ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') +
       '</select></div><div><label class="field" for="ninja-category">Category</label><select id="ninja-category">' +
       Object.entries(categories).map(([value, label]) => '<option value="' + e(value) + '"' + (value === preferences.category ? ' selected' : '') + '>' + e(label) + '</option>').join('') +
       '</select></div></div><div class="actions controls">' + action(intel.economyBusy ? 'Loading…' : 'Load market estimates', 'ninja-refresh', 'refresh', true) + referenceAction(link.label, link.url) +
-      (intel.economyError ? '<p class="error" role="alert">' + e(intel.economyError) + '</p>' : '') + '</div>' :
-      '<p class="muted">Set the URL of your poe.ninja proxy in Settings to load estimates.</p><div class="actions controls"><button class="button" data-nav="settings">Open Settings</button>' + referenceAction(link.label, link.url) + '</div>') +
+      (intel.economyError ? '<p class="error" role="alert">' + e(intel.economyError) + '</p>' : '') + '</div>' +
     (loaded ? '<p class="callout">' + e(loaded.league + ' · Checked ' + snapshotTime(loaded.observed_at) + (isStale(loaded) ? ' · Stale data' : loaded.needs_refresh ? ' · Saved observation' : '') +
       (loaded.warning ? ' · ' + loaded.warning : '')) + '</p><p class="fine">Market estimates can differ from an actual sale.</p>' +
       '<div class="two-cols mt"><div><label class="field" for="ninja-filter">Filter prices</label><input id="ninja-filter" type="search" value="' + e(intel.priceQuery) + '">' +
       '<label class="field" for="ninja-quote">Price estimate</label><select id="ninja-quote" class="currency-select">' + economyQuoteOptions(loaded) + '</select>' +
-      (quote ? '<div class="overlay-comparison">' + quoteLine({ quote, snapshot: loaded }) + '</div><div class="actions controls">' +
+      (quote ? '<div class="overlay-comparison">' + quoteLine({ quote, snapshot: loaded }) + triBreakdownMarkup(quote, loaded, 1) + '</div><div class="actions controls">' +
         action(watching ? 'Unwatch price' : 'Watch price', 'ninja-watch', 'pin') + '</div>' : '') + '</div>' +
       '<div>' + (quote?.trend.some(value => value !== null) ? '<h3>Recent trend</h3><p class="fine">Relative change' +
-        (quote.trend_pair ? ' vs ' + currencyLabel(quote.trend_pair, true) : '') + '</p><ol class="price-trend">' + quote.trend.map(value =>
+        (quote.trend_pair ? ' vs ' + currencyLabel(quote.trend_pair, true) : '') + '</p>' +
+        (sparklineSvg(quote.trend, 160, 34) ? '<div class="mt tri-trend-box">' + sparklineSvg(quote.trend, 160, 34) + '</div>' : '') +
+        '<ol class="price-trend">' + quote.trend.map(value =>
         '<li class="' + (value === null ? 'muted' : value >= 0 ? 'positive' : 'negative') + '">' + e(value === null ? '—' : (value > 0 ? '+' : '') + amount(value) + '%') + '</li>').join('') + '</ol>' : '') +
       (loaded.category === 'Currency' ? '<label class="field" for="ninja-to">Convert selected currency to</label><select id="ninja-to" class="currency-select">' + selectedCurrencyContent + '<option value="">Choose currency</option>' +
         options + '</select><label class="field" for="ninja-quantity">Amount to convert</label><input id="ninja-quantity" type="number" min="0" step="any" value="' + e(intel.conversionQuantity) +

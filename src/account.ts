@@ -1,6 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
 
-type Status = { configured: boolean; pending: boolean; scopes: string[] }
+type Status = {
+  configured: boolean
+  pending: boolean
+  scopes: string[]
+  client_id?: string | null
+  callback_port?: number
+  redirect_uri?: string
+  from_env?: boolean
+}
 interface Character { id: string; name: string; class: string; league?: string; level: number; current?: boolean; deleted?: boolean; expired?: boolean }
 interface Property { name: string; values: [string, number][]; displayMode?: number }
 interface AccountItem {
@@ -39,6 +47,14 @@ export async function readAccountStatus() {
   if (token !== revision) return
   account.status = status
   if (!status.scopes.length && !status.pending) clearAccountData()
+}
+
+export async function saveAccountConfig(clientId: string, port?: number) {
+  const token = revision
+  const status = await invoke<Status>('account_save_config', { clientId, port })
+  if (token !== revision) return
+  account.status = status
+  account.error = ''
 }
 
 function clearAccountData() {

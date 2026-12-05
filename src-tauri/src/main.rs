@@ -24,8 +24,160 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const MAX_BUILD_SIZE: u64 = 2 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShortcutAction {
+    Capture,
+    Economy,
+}
+
 #[derive(Default)]
-struct Binding(Mutex<Option<Shortcut>>);
+struct ShortcutBindings {
+    capture: Option<Shortcut>,
+    economy: Option<Shortcut>,
+}
+
+#[derive(Default)]
+struct Binding(Mutex<ShortcutBindings>);
+
+fn normalize_shortcut_token(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "ctrl" | "control" => "Ctrl".into(),
+        "alt" | "option" => "Alt".into(),
+        "shift" => "Shift".into(),
+        "win" | "windows" | "meta" | "cmd" | "command" | "super" => "Super".into(),
+        "space" | "spacebar" => "Space".into(),
+        "esc" | "escape" => "Escape".into(),
+        "tab" => "Tab".into(),
+        "enter" | "return" => "Enter".into(),
+        "backspace" => "Backspace".into(),
+        "delete" | "del" => "Delete".into(),
+        "insert" | "ins" => "Insert".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" | "pgup" => "PageUp".into(),
+        "pagedown" | "pgdn" => "PageDown".into(),
+        "up" | "arrowup" => "ArrowUp".into(),
+        "down" | "arrowdown" => "ArrowDown".into(),
+        "left" | "arrowleft" => "ArrowLeft".into(),
+        "right" | "arrowright" => "ArrowRight".into(),
+        lower
+            if lower.len() >= 2
+                && lower.starts_with('f')
+                && lower[1..].chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            lower.to_ascii_uppercase()
+        }
+        lower if lower.len() == 1 && lower.chars().all(|ch| ch.is_ascii_alphanumeric()) => {
+            lower.to_ascii_uppercase()
+        }
+        _ => trimmed.to_owned(),
+    }
+}
+
+fn parse_shortcut(value: &str) -> Result<Option<Shortcut>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let tokens: Vec<String> = value
+        .split('+')
+        .map(normalize_shortcut_token)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if tokens.len() < 2
+        || !tokens
+            .iter()
+            .any(|part| matches!(part.as_str(), "Ctrl" | "Alt" | "Shift" | "Super"))
+    {
+        return Err(
+            "Choose a modifier and a key, such as Ctrl+Shift+D, Win+F1, or Alt+Space.".into(),
+        );
+    }
+    let normalized = tokens.join("+");
+    normalized
+        .parse()
+        .map(Some)
+        .map_err(|_| "Use a shortcut such as Ctrl+Shift+D, Win+F1, or Win+Space.".into())
+}
+
+impl ShortcutBindings {
+    fn validate_update(
+        &self,
+        action: ShortcutAction,
+        next: Option<Shortcut>,
+    ) -> Result<(Option<Shortcut>, bool), String> {
+        let (current, other) = match action {
+            ShortcutAction::Capture => (self.capture, self.economy),
+            ShortcutAction::Economy => (self.economy, self.capture),
+        };
+        if current == next {
+            return Ok((current, false));
+        }
+        if next.is_some() && next == other {
+            return Err(
+                "This shortcut is already used by another Lumina overlay action. Choose a different combination."
+                    .into(),
+            );
+        }
+        Ok((current, true))
+    }
+
+    fn set(&mut self, action: ShortcutAction, next: Option<Shortcut>) {
+        match action {
+            ShortcutAction::Capture => self.capture = next,
+            ShortcutAction::Economy => self.economy = next,
+        }
+    }
+
+    fn action_for(&self, shortcut: &Shortcut) -> Option<ShortcutAction> {
+        if self.capture.as_ref() == Some(shortcut) {
+            Some(ShortcutAction::Capture)
+        } else if self.economy.as_ref() == Some(shortcut) {
+            Some(ShortcutAction::Economy)
+        } else {
+            None
+        }
+    }
+}
+
+fn update_shortcut(
+    window: WebviewWindow,
+    binding: tauri::State<Binding>,
+    action: ShortcutAction,
+    raw: String,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Configure shortcuts in the dashboard.".into());
+    }
+    let app = window.app_handle();
+    let shortcut = parse_shortcut(&raw)?;
+    let mut active = binding
+        .0
+        .lock()
+        .map_err(|_| "The shortcut is unavailable.")?;
+    let (previous, changed) = active.validate_update(action, shortcut)?;
+    if !changed {
+        return Ok(());
+    }
+
+    let global = app.global_shortcut();
+    if let Some(next) = shortcut {
+        global.register(next).map_err(|_| {
+            "Windows could not register this shortcut (it may be reserved by Windows or another app). Try another key like Win+F1, Ctrl+Shift+E, or Alt+Space."
+        })?;
+    }
+    if let Some(previous) = previous {
+        if global.unregister(previous).is_err() {
+            if let Some(next) = shortcut {
+                let _ = global.unregister(next);
+            }
+            return Err("Windows could not release the previous shortcut.".into());
+        }
+    }
+    active.set(action, shortcut);
+    Ok(())
+}
 
 #[derive(Clone, serde::Serialize)]
 struct WorkbenchSelection {
@@ -47,7 +199,10 @@ fn open_panel(window: WebviewWindow, panel: String) -> Result<(), String> {
         return Err("This request belongs to the inspector.".into());
     }
     let app = window.app_handle();
-    if !matches!(panel.as_str(), "guides" | "builds" | "exchange") {
+    if !matches!(
+        panel.as_str(),
+        "guides" | "builds" | "exchange" | "settings"
+    ) {
         return Err("Unknown panel.".into());
     }
     overlay::dismiss(app);
@@ -79,53 +234,16 @@ fn set_capture_shortcut(
     binding: tauri::State<Binding>,
     value: String,
 ) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("Configure shortcuts in the dashboard.".into());
-    }
-    let app = window.app_handle();
-    let value = value.trim();
-    let shortcut: Option<Shortcut> = if value.is_empty() {
-        None
-    } else {
-        if !value.split('+').any(|part| {
-            matches!(
-                part.trim().to_ascii_lowercase().as_str(),
-                "ctrl" | "control" | "alt" | "shift" | "super"
-            )
-        }) {
-            return Err("Choose a modifier and a key, such as Ctrl+Shift+D.".into());
-        }
-        Some(
-            value
-                .parse()
-                .map_err(|_| "Use a shortcut such as Ctrl+Shift+D.")?,
-        )
-    };
+    update_shortcut(window, binding, ShortcutAction::Capture, value)
+}
 
-    let mut active = binding
-        .0
-        .lock()
-        .map_err(|_| "The shortcut is unavailable.")?;
-    if *active == shortcut {
-        return Ok(());
-    }
-
-    let global = app.global_shortcut();
-    if let Some(next) = shortcut {
-        global.register(next).map_err(|_| {
-            "Windows could not register this shortcut. Try a different combination."
-        })?;
-    }
-    if let Some(previous) = *active {
-        if global.unregister(previous).is_err() {
-            if let Some(next) = shortcut {
-                let _ = global.unregister(next);
-            }
-            return Err("Windows could not release the previous shortcut.".into());
-        }
-    }
-    *active = shortcut;
-    Ok(())
+#[tauri::command]
+fn set_economy_shortcut(
+    window: WebviewWindow,
+    binding: tauri::State<Binding>,
+    shortcut: String,
+) -> Result<(), String> {
+    update_shortcut(window, binding, ShortcutAction::Economy, shortcut)
 }
 
 #[tauri::command]
@@ -200,6 +318,20 @@ pub fn local_path(path: &Path) -> bool {
         && matches!(path.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
+pub fn data_dir(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
+    if let Some(custom) = std::env::var_os("LUMINA_DATA_DIR").filter(|value| !value.is_empty()) {
+        let path = std::path::PathBuf::from(custom);
+        if local_path(&path) {
+            return Ok(path);
+        }
+        return Err("Lumina’s data folder must be on a local drive.".into());
+    }
+    window
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "The application data folder is unavailable.".into())
+}
+
 #[tauri::command]
 fn quit_lumina(window: WebviewWindow) {
     if window.label() == "main" {
@@ -224,14 +356,19 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if event.state == ShortcutState::Pressed
-                        && app
-                            .state::<Binding>()
-                            .0
-                            .try_lock()
-                            .is_ok_and(|registered| registered.as_ref() == Some(shortcut))
-                    {
-                        overlay::hotkey(app);
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    let action = app
+                        .state::<Binding>()
+                        .0
+                        .try_lock()
+                        .ok()
+                        .and_then(|registered| registered.action_for(shortcut));
+                    match action {
+                        Some(ShortcutAction::Capture) => overlay::hotkey(app),
+                        Some(ShortcutAction::Economy) => overlay::economy_hotkey(app),
+                        None => {}
                     }
                 })
                 .build(),
@@ -245,16 +382,21 @@ fn main() {
         .manage(pob_editor::Editor::default())
         .invoke_handler(tauri::generate_handler![
             overlay::preview_overlay,
+            overlay::open_overlay_tab,
+            overlay::set_overlay_size,
             overlay::read_inspection,
             overlay::show_inspection,
+            overlay::focus_overlay_input,
             overlay::dismiss_overlay,
             open_panel,
             send_to_workbench,
             set_capture_shortcut,
+            set_economy_shortcut,
             read_build,
             open_reference,
             quit_lumina,
             account::account_status,
+            account::account_save_config,
             account::account_connect,
             account::account_disconnect,
             account::account_read,
@@ -270,12 +412,14 @@ fn main() {
             catalog::catalog_inspect,
             economy::market_leagues,
             economy::market_snapshot,
+            economy::overlay_market_bundle,
+            economy::refresh_overlay_economy,
             pob::import_pob,
             pob::calculate_pob,
             pob::new_pob,
             pob::save_pob_variant,
             pob::export_pob,
-            pob_editor::pob_editor_ready,
+            pob::delete_pob,
             pob_editor::open_pob_editor
         ])
         .setup(|app| {
@@ -327,4 +471,72 @@ fn main() {
                 let _ = app.global_shortcut().unregister_all();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_shortcuts_and_detects_capture_vs_economy_conflicts() {
+        assert_eq!(parse_shortcut("   ").unwrap(), None);
+        assert!(parse_shortcut("D").is_err());
+
+        let capture = parse_shortcut("Ctrl+Shift+D").unwrap().unwrap();
+        let economy = parse_shortcut("Ctrl+Shift+E").unwrap().unwrap();
+        let mut bindings = ShortcutBindings::default();
+
+        assert_eq!(
+            bindings
+                .validate_update(ShortcutAction::Capture, Some(capture))
+                .unwrap(),
+            (None, true)
+        );
+        bindings.set(ShortcutAction::Capture, Some(capture));
+
+        // Reusing capture shortcut for economy must be rejected.
+        assert!(bindings
+            .validate_update(ShortcutAction::Economy, Some(capture))
+            .is_err());
+
+        // Distinct economy shortcut succeeds and routes cleanly.
+        assert_eq!(
+            bindings
+                .validate_update(ShortcutAction::Economy, Some(economy))
+                .unwrap(),
+            (None, true)
+        );
+        bindings.set(ShortcutAction::Economy, Some(economy));
+        assert!(matches!(
+            bindings.action_for(&capture),
+            Some(ShortcutAction::Capture)
+        ));
+        assert!(matches!(
+            bindings.action_for(&economy),
+            Some(ShortcutAction::Economy)
+        ));
+
+        // Blank disables the economy shortcut while keeping capture intact.
+        assert_eq!(
+            bindings
+                .validate_update(ShortcutAction::Economy, None)
+                .unwrap(),
+            (Some(economy), true)
+        );
+        bindings.set(ShortcutAction::Economy, None);
+        assert!(bindings.action_for(&economy).is_none());
+        assert!(matches!(
+            bindings.action_for(&capture),
+            Some(ShortcutAction::Capture)
+        ));
+
+        // Windows / Win / Meta aliases and Space / F-keys normalize cleanly.
+        let win_f1 = parse_shortcut("Windows+f1").unwrap().unwrap();
+        let super_f1 = parse_shortcut("Super+F1").unwrap().unwrap();
+        assert_eq!(win_f1, super_f1);
+        let win_space = parse_shortcut("windows+space").unwrap().unwrap();
+        let meta_space = parse_shortcut("Win+Space").unwrap().unwrap();
+        assert_eq!(win_space, meta_space);
+        assert!(parse_shortcut("Alt+Space").unwrap().is_some());
+    }
 }

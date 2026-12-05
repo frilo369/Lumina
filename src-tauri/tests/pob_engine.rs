@@ -5,6 +5,7 @@ use std::{
 };
 
 const XML: &str = include_str!("../../tests/fixtures/pob-witch.xml");
+const RANGER_XML: &str = include_str!("../../tests/fixtures/pob-ranger.xml");
 const ITEM: &str = "Item Class: Boots\nRarity: Rare\nBramble Pace\nWrapped Sandals\n--------\nItem Level: 32\n--------\n+43 to maximum Life\n+10% to Cold Resistance";
 
 fn calculate(input: Value) -> Value {
@@ -141,4 +142,113 @@ fn studio_reads_the_full_tree_and_saves_real_pob2_variants() {
     assert_eq!(added["gems"][0]["level"], 3);
     assert_eq!(added["skill_groups"][0]["active"], true);
     assert!(added["stats"]["TotalDPS"].as_f64().unwrap() > 0.0);
+}
+
+#[test]
+fn ranger_second_ring_empty_slot_masked_shortfall_and_variant_round_trip() {
+    let original = calculate(json!({ "xml": RANGER_XML }));
+    assert_eq!(original["class"], "Ranger");
+    assert_eq!(original["level"], 30);
+    assert_eq!(original["gems"][0]["name"], "Lightning Arrow");
+    assert!(original["equipment"].as_array().unwrap().len() == 3);
+    assert!(!original["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["slot"] == "Amulet"));
+
+    // 1. Replace Ring 2 while keeping Ring 1 intact.
+    let ring2 = "Item Class: Rings\nRarity: Rare\nTempest Coil\nTopaz Ring\n--------\nItem Level: 28\n--------\n+28% to Lightning Resistance (implicit)\n--------\n+35 to maximum Life\n+12 to Intelligence";
+    let ring_swap = calculate(json!({ "xml": RANGER_XML, "item": ring2, "slot": "Ring 2" }));
+    let saved_ring = calculate(json!({
+        "xml": RANGER_XML,
+        "save": true,
+        "scenario": { "kind": "gear", "slot": "Ring 2", "item": ring2 }
+    }));
+    assert!(saved_ring["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["slot"] == "Ring 1" && row["name"] == "Gale Loop"));
+    assert!(saved_ring["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["slot"] == "Ring 2" && row["name"] == "Tempest Coil"));
+    for stat in [
+        "Life",
+        "ColdResist",
+        "LightningResist",
+        "Int",
+        "Dex",
+        "TotalDPS",
+    ] {
+        assert_eq!(
+            ring_swap["replacement"][stat], saved_ring["stats"][stat],
+            "{stat}"
+        );
+    }
+    assert!(
+        saved_ring["stats"]["Life"].as_f64().unwrap() > original["stats"]["Life"].as_f64().unwrap()
+    );
+    assert!(
+        saved_ring["stats"]["ColdResist"].as_f64().unwrap()
+            < original["stats"]["ColdResist"].as_f64().unwrap()
+    );
+    assert!(
+        saved_ring["stats"]["LightningResist"].as_f64().unwrap()
+            > original["stats"]["LightningResist"].as_f64().unwrap()
+    );
+
+    // 2. Equip into an empty Amulet slot.
+    let amulet = "Item Class: Amulets\nRarity: Rare\nWild Charm\nJade Amulet\n--------\nItem Level: 28\n--------\n+15 to Dexterity (implicit)\n--------\n+38 to maximum Life\n+18% to Fire Resistance";
+    let empty_slot = calculate(json!({ "xml": RANGER_XML, "item": amulet, "slot": "Amulet" }));
+    let saved_amulet = calculate(json!({
+        "xml": RANGER_XML,
+        "save": true,
+        "scenario": { "kind": "gear", "slot": "Amulet", "item": amulet }
+    }));
+    for stat in ["Life", "Dex", "FireResist", "TotalDPS"] {
+        assert_eq!(
+            empty_slot["replacement"][stat], saved_amulet["stats"][stat],
+            "{stat}"
+        );
+    }
+    assert!(
+        saved_amulet["stats"]["Life"].as_f64().unwrap()
+            > original["stats"]["Life"].as_f64().unwrap()
+    );
+
+    // 3. Candidate whose own +25 Dexterity would mask a 60 Dex requirement on Weapon 1.
+    // Ranger has 15 base Dex + 20 (Ring 1) + 10 (Ring 2) = 45 Dex with Weapon 1 empty -> shortfall of 15.
+    let bow = "Item Class: Bows\nRarity: Rare\nViper Reach\nCultist Bow\n--------\nItem Level: 34\n--------\n+25 to Dexterity\n40% increased Physical Damage";
+    let masked = calculate(json!({ "xml": RANGER_XML, "item": bow, "slot": "Weapon 1" }));
+    assert_eq!(masked["pre_equip_shortfalls"]["Dex"], 15);
+    assert!(masked["replacement"]["Dex"].as_f64().unwrap() >= 60.0);
+
+    // 4. Gem + Configuration change saved as variant, then reloaded, leaving original untouched.
+    let gem_variant = calculate(json!({
+        "xml": RANGER_XML,
+        "save": true,
+        "scenario": { "kind": "gem", "group": 1, "index": 1, "level": 9, "quality": 20, "enabled": true }
+    }));
+    assert!(
+        gem_variant["stats"]["TotalDPS"].as_f64().unwrap()
+            > original["stats"]["TotalDPS"].as_f64().unwrap()
+    );
+    let config_variant = calculate(json!({
+        "xml": gem_variant["xml"],
+        "save": true,
+        "scenario": { "kind": "config", "enemy": "None", "power": false, "frenzy": true, "endurance": false }
+    }));
+    assert_eq!(config_variant["config"]["enemyIsBoss"], "None");
+    assert_eq!(config_variant["config"]["useFrenzyCharges"], true);
+    let reloaded = calculate(json!({ "xml": config_variant["xml"] }));
+    assert_eq!(reloaded["stats"], config_variant["stats"]);
+    assert_eq!(reloaded["gems"][0]["level"], 9);
+    assert_eq!(reloaded["gems"][0]["quality"], 20);
+    // Original fixture still matches its untouched baseline.
+    let original_again = calculate(json!({ "xml": RANGER_XML }));
+    assert_eq!(original_again["stats"], original["stats"]);
+    assert_eq!(original_again["gems"][0]["level"], 6);
 }

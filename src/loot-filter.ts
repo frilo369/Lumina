@@ -28,6 +28,8 @@ export interface FilterConfig {
   font: number
   sound: number
   priority: string[]
+  bases?: string[]
+  baseMinLevel?: number
 }
 type Sample = {
   base: string; itemClass: string; rarity?: typeof rarities[number]; itemLevel?: number
@@ -41,10 +43,16 @@ export const filterSamples: Sample[] = [
   { base: 'Uncut Skill Gem', itemClass: 'Uncut Skill Gems' },
   { base: 'Waystone', itemClass: 'Waystones' },
   { base: 'Splintered Tower Shield', itemClass: 'Shields', rarity: 'Normal', itemLevel: 68 },
-  { base: 'Expert Dualstring Bow', itemClass: 'Bows', rarity: 'Magic', itemLevel: 79 },
+  { base: 'Dualstring Bow', itemClass: 'Bows', rarity: 'Magic', itemLevel: 79 },
   { base: 'Sleek Jacket', itemClass: 'Body Armours', rarity: 'Normal', itemLevel: 70, sockets: 1 },
   { base: 'Sapphire Ring', itemClass: 'Rings', rarity: 'Rare', itemLevel: 74 },
 ]
+
+export function sanitizeFilterBase(raw: string) {
+  const name = raw.trim()
+  if (!name || name.length > 80 || /["\\\r\n\u0000]/.test(name)) return ''
+  return name
+}
 
 export function readFilterConfig(raw: string | null): FilterConfig {
   const defaults: FilterConfig = { preset: 'campaign', palette: 'gold', font: 42, sound: 6, priority: defaultPriority.filter(name => allowed.has(name)) }
@@ -53,12 +61,17 @@ export function readFilterConfig(raw: string | null): FilterConfig {
     if (!saved || typeof saved !== 'object') return defaults
     const bounded = (value: unknown, min: number, max: number): value is number =>
       typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+    const bases = Array.isArray(saved.bases)
+      ? [...new Set(saved.bases.filter((v): v is string => typeof v === 'string').map(sanitizeFilterBase).filter(Boolean))].slice(0, 30)
+      : []
+    const baseMinLevel = bounded(saved.baseMinLevel, 1, 100) ? saved.baseMinLevel : 80
     return {
       preset: Object.hasOwn(filterPresets, saved.preset ?? '') ? saved.preset! : defaults.preset,
       palette: Object.hasOwn(filterPalettes, saved.palette ?? '') ? saved.palette! : defaults.palette,
       font: bounded(saved.font, 30, 45) ? saved.font : defaults.font,
       sound: bounded(saved.sound, 0, 16) ? saved.sound : defaults.sound,
       priority: Array.isArray(saved.priority) ? [...new Set(saved.priority.filter(name => allowed.has(name)))].slice(0, 100) : defaults.priority,
+      ...(bases.length ? { bases, baseMinLevel } : {}),
     }
   } catch { return defaults }
 }
@@ -76,6 +89,15 @@ export function filterRules(config: FilterConfig, overlay = false): Rule[] {
     const names = priority.slice(i, i + 8)
     rules.push({ label: 'Priority drops', visible: true, style: 'priority', conditions: [
       { syntax: 'BaseType == ' + quoted(names), matches: item => names.includes(item.base) },
+    ] })
+  }
+  const bases = (config.bases ?? []).map(sanitizeFilterBase).filter(Boolean).slice(0, 30)
+  const minLevel = typeof config.baseMinLevel === 'number' && Number.isInteger(config.baseMinLevel) && config.baseMinLevel >= 1 && config.baseMinLevel <= 100 ? config.baseMinLevel : 80
+  for (let i = 0; i < bases.length; i += 8) {
+    const names = bases.slice(i, i + 8)
+    rules.push({ label: 'Target crafting bases', visible: true, style: 'maps', conditions: [
+      { syntax: 'BaseType == ' + quoted(names), matches: item => names.includes(item.base) },
+      { syntax: 'ItemLevel >= ' + minLevel, matches: item => (item.itemLevel ?? 0) >= minLevel },
     ] })
   }
   if (overlay) return rules
@@ -166,9 +188,12 @@ export function readFilterImport(text: string): { existing: string; config?: Fil
   const hasSettings = settings?.startsWith(settingsPrefix) ?? false
   const restored = hasSettings ? readFilterConfig(settings.slice(settingsPrefix.length)) : legacySettings(generated, label, Boolean(existing))
   if (!restored) return { existing: source }
-  const priority = [...generated.matchAll(/^    BaseType == (.+)$/gm)].flatMap(([, line]) =>
+  const priority = [...generated.matchAll(/^# Priority drops\nShow\n    BaseType == (.+)$/gm)].flatMap(([, line]) =>
     [...line.matchAll(/"([^"]+)"/g)].map(([, name]) => name))
-  const config = readFilterConfig(JSON.stringify({ ...restored, priority }))
+  const baseBlocks = [...generated.matchAll(/^# Target crafting bases\nShow\n    BaseType == (.+)\n    ItemLevel >= (\d+)$/gm)]
+  const bases = baseBlocks.flatMap(([, line]) => [...line.matchAll(/"([^"]+)"/g)].map(([, name]) => name))
+  const baseMinLevel = baseBlocks.length ? Number(baseBlocks[0][2]) : undefined
+  const config = readFilterConfig(JSON.stringify({ ...restored, priority, ...(bases.length ? { bases, baseMinLevel } : {}) }))
 
   // Preserve hand edits. Restore editable settings only when the generated rules match the export format.
   const expected = writeFilter(config, existing, hasSettings)

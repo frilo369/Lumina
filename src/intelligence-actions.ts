@@ -1,5 +1,5 @@
 import { native } from './native'
-import { intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, savePreferences, type EconomySnapshot, type ItemMarket, type PobImport, type PobScenario, type PobSet, type PobValue } from './intelligence'
+import { effectiveEconomySource, intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, savePreferences, type EconomySnapshot, type ItemMarket, type PobImport, type PobScenario, type PobSet, type PobValue } from './intelligence'
 import { safeItem } from './ui'
 import { loadItem, readItemMarket } from './item-insight'
 
@@ -28,11 +28,12 @@ export function invalidateItem() { inspectedKey = ''; itemRequest++; intel.item 
 export async function refreshItemPrice(raw: string, refresh: () => void) {
   const item = safeItem(raw)
   const lookup = item && priceLookup(item)
-  const proxy = preferences.proxy
-  if (!item || !lookup || !lookup.name || !proxy || intel.itemPriceBusy) return
+  const proxy = effectiveEconomySource(preferences.proxy)
+  if (!item || !lookup || !lookup.name || intel.itemPriceBusy) return
   const token = itemRequest
   let league = preferences.league
-  const current = () => token === itemRequest && proxy === preferences.proxy && league === preferences.league
+  const currentScope = () => token === itemRequest && proxy === effectiveEconomySource(preferences.proxy)
+  const current = () => currentScope() && league === preferences.league
   const apply = (market: ItemMarket) => {
     if (!current()) return
     const previous = intel.item?.raw === raw ? intel.item : undefined
@@ -45,10 +46,13 @@ export async function refreshItemPrice(raw: string, refresh: () => void) {
   try {
     if (!league) {
       const leagues = await native.marketLeagues(proxy, true)
-      if (!current()) return
-      league = preferences.league = leagues[0]?.id ?? ''
+      if (!currentScope()) return
+      league = preferences.league || leagues[0]?.id || ''
+      if (league && !preferences.league) {
+        preferences.league = league
+        savePreferences()
+      }
       intel.leagues = leagues
-      savePreferences()
       inspectedKey = itemKey(raw)
     }
     apply(await readItemMarket(item, { proxy, league }, true))
@@ -62,9 +66,9 @@ export async function refreshItemPrice(raw: string, refresh: () => void) {
 
 let economyRequest = 0
 export async function loadEconomy(online: boolean, refresh: () => void, select?: string) {
-  if (!preferences.proxy || (intel.economyBusy && online)) return
+  if (intel.economyBusy && online) return
   const request = ++economyRequest
-  const config = preferences.proxy
+  const config = effectiveEconomySource(preferences.proxy)
   const category = preferences.category
   let changed = online
   if (online) {
@@ -77,7 +81,7 @@ export async function loadEconomy(online: boolean, refresh: () => void, select?:
       if (online) throw error
       return []
     })
-    if (request !== economyRequest || preferences.proxy !== config || preferences.category !== category) return
+    if (request !== economyRequest || effectiveEconomySource(preferences.proxy) !== config || preferences.category !== category) return
     if (leagues.length || intel.leagues.length) {
       intel.leagues = leagues
       changed = true
@@ -96,14 +100,14 @@ export async function loadEconomy(online: boolean, refresh: () => void, select?:
     const league = preferences.league
     if (!league) return
     const data = await native.marketSnapshot(config, league, category, fetchPrices)
-    if (request === economyRequest && preferences.proxy === config && preferences.league === league && preferences.category === category) {
+    if (request === economyRequest && effectiveEconomySource(preferences.proxy) === config && preferences.league === league && preferences.category === category) {
       intel.economy = data ?? undefined
       intel.selectedPrice = data?.quotes.some(row => row.id === (select ?? intel.selectedPrice)) ? select ?? intel.selectedPrice : ''
       if (online) invalidateItem()
       changed = true
     }
   } catch (error) {
-    if (online && request === economyRequest && preferences.proxy === config && preferences.category === category) intel.economyError = String(error)
+    if (online && request === economyRequest && effectiveEconomySource(preferences.proxy) === config && preferences.category === category) intel.economyError = String(error)
   } finally {
     if (online) intel.economyBusy = false
     if (online || (changed && request === economyRequest)) refresh()
@@ -130,6 +134,7 @@ function saveCharacter(result: PobImport, name: string) {
   preferences.character = result.id
   intel.report = { id: result.id, data: result.report }
   intel.compare = undefined
+  intel.compareBuild = undefined
   intel.comparisonSlot = ''
   intel.scenario = undefined
   intel.scenarioDrafts = {}
@@ -170,6 +175,13 @@ export async function compareCharacter(raw: string, slot: string) {
   if (!item || item.flags.includes('Unidentified')) throw new Error('Identify the candidate before comparing it in PoB2.')
   const data = await native.calculatePob(id, raw, slot)
   if (preferences.character === id) intel.compare = { id, raw, slot, data }
+}
+
+export async function compareSavedBuild(otherId: string) {
+  const id = preferences.character
+  if (!id || !otherId || id === otherId) throw new Error('Choose a different saved build to compare.')
+  const data = await native.calculatePob(otherId)
+  if (preferences.character === id) intel.compareBuild = { id, otherId, data }
 }
 
 export async function simulateCharacter(data: FormData) {
@@ -221,9 +233,10 @@ export async function simulateCharacter(data: FormData) {
 }
 
 export async function priceBuild() {
-  const { character, league, proxy } = preferences
+  const { character, league } = preferences
+  const proxy = effectiveEconomySource(preferences.proxy)
   const report = intel.report?.id === character ? intel.report?.data : undefined
-  if (!report || !proxy || !league) return 'Select a character and load prices for its league in Exchange.'
+  if (!report || !league) return 'Select a character and load prices for its league in Exchange.'
   const pricedSlots = report.equipment.filter(row => row.rarity.toLowerCase() === 'unique')
   const byCategory = new Map<string, Promise<EconomySnapshot | null>>()
   const totals = new Map<string, number>()
@@ -246,7 +259,7 @@ export async function priceBuild() {
       break
     }
   }
-  if (character !== preferences.character || proxy !== preferences.proxy || league !== preferences.league) {
+  if (character !== preferences.character || proxy !== effectiveEconomySource(preferences.proxy) || league !== preferences.league) {
     return 'The character or market changed. Estimate the build again.'
   }
   if (!counted) return 'No fresh, exact prices for this build’s equipped items in the saved league snapshots.'
