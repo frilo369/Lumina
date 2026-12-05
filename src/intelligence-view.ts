@@ -1,3 +1,4 @@
+import { fmt } from './planner/settings'
 import { suggestedPobSlot, type Item } from './items'
 import { categories, convert, intel, isStale, preferences, priceLookup, type CatalogEntry, type CatalogResult, type EconomySnapshot, type PobReport, type Quote } from './intelligence'
 import { action, amount, e, empty, icon, panelTitle, referenceAction } from './ui'
@@ -87,9 +88,9 @@ export function statRows(report: PobReport, comparison = false) {
     const delta = after - before
     const lowerBetter = key.startsWith('Req')
     const unit = /Resist/.test(key) ? '%' : ''
-    return ['<div><span>' + e(name) + '</span>' + (comparison ? '<small>' + e(amount(before) + unit + ' → ' + amount(after) + unit) + '</small>' : '') +
+    return ['<div><span>' + e(name) + '</span>' + (comparison ? '<small>' + e(fmt(before) + unit + ' → ' + fmt(after) + unit) + '</small>' : '') +
       '<b' + (comparison ? ' class="' + ((delta > 0) !== lowerBetter ? 'positive' : 'negative') + '"' : '') + '>' +
-      e((comparison && delta > 0 ? '+' : '') + amount(comparison ? delta : after) + unit) + '</b></div>']
+      e((comparison && delta > 0 ? '+' : '') + fmt(comparison ? delta : after) + unit) + '</b></div>']
   }).join('')
   return rows ? '<div class="stat-list">' + rows + '</div>' :
     '<p class="fine">' + (comparison ? 'No changes in comparable statistics.' : 'No supported statistics returned.') + '</p>'

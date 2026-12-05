@@ -9,8 +9,10 @@ mod filters;
 mod focus;
 mod logs;
 mod overlay;
+mod planner;
 mod pob;
 mod pob_editor;
+mod pob_session;
 
 use std::{
     path::{Component, Path, Prefix},
@@ -347,10 +349,25 @@ fn main() {
         pob::worker();
         return;
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--pob-session")
+    {
+        pob_session::worker();
+        return;
+    }
+    // An isolated verification profile (LUMINA_DATA_DIR) runs beside the player's own Lumina
+    // instead of handing off to it.
+    let isolated = std::env::var_os("LUMINA_DATA_DIR").is_some_and(|value| !value.is_empty());
+    let builder = tauri::Builder::default();
+    let builder = if isolated {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
         }))
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
@@ -420,6 +437,18 @@ fn main() {
             pob::save_pob_variant,
             pob::export_pob,
             pob::delete_pob,
+            planner::planner_list,
+            planner::planner_open,
+            planner::planner_new,
+            planner::planner_import,
+            planner::planner_apply,
+            planner::planner_history,
+            planner::planner_query,
+            planner::planner_save,
+            planner::planner_discard,
+            planner::planner_version,
+            planner::planner_manage,
+            planner::planner_export,
             pob_editor::open_pob_editor
         ])
         .setup(|app| {
@@ -468,6 +497,7 @@ fn main() {
                 account::stop(app);
                 focus::stop();
                 logs::stop(app);
+                pob_session::shutdown();
                 let _ = app.global_shortcut().unregister_all();
             }
         });

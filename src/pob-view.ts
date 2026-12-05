@@ -1,14 +1,21 @@
 import { intel, preferences, type PobGear, type PobReport, type PobSet, type PobSetting } from './intelligence'
-import { action, amount, e, empty, icon, safeItem } from './ui'
+import { action, e, empty, icon, safeItem } from './ui'
 import { desktop } from './native'
 import { gearComparisonSummary, statRows } from './intelligence-view'
 import { passiveExplorer, resetPobTree } from './pob-tree'
 import { pobDiagnostics } from './pob-diagnostics'
 import { state } from './state'
+import { changeFromOriginal, isPlannerReport, metaDetail, planner } from './planner/store'
+import type { PlannerReport } from './planner/api'
+import { statsSidebar } from './planner/sidebar'
+import { plannerSkillsTab } from './planner/skills'
+import { plannerTreeTab } from './planner/tree-canvas'
+import { fmt, numberFormats, palettes, plannerSettings, settingsClasses, textSizes } from './planner/settings'
 
 const tabs = [
   ['overview', 'Overview', 'home'], ['skills', 'Skills', 'bolt'], ['gear', 'Gear', 'sword'],
   ['tree', 'Passive tree', 'map'], ['config', 'Configuration', 'settings'], ['calculations', 'Calculations', 'pulse'],
+  ['history', 'History', 'clock'],
 ] as const
 
 export const calcCategories = [
@@ -73,10 +80,14 @@ function library() {
   const selected = preferences.characters.find(row => row.id === preferences.character)
   return '<div class="pob-library"><div class="pob-library-select"><label class="field" for="pob-character">Saved build</label>' +
     '<select id="pob-character"' + disabled() + '>' + option('', 'Choose a build', preferences.character) +
-    preferences.characters.map(row => option(row.id, row.name, preferences.character)).join('') + '</select></div>' +
+    preferences.characters.map(row => {
+      const meta = planner.metas.find(entry => entry.id === row.id)
+      const detail = meta ? metaDetail(meta) : ''
+      return option(row.id, row.name + (detail ? ' — ' + detail : '') + (meta?.dirty ? ' · unsaved' : ''), preferences.character)
+    }).join('') + '</select></div>' +
     '<div class="pob-library-actions">' + action('Import build', 'pob-library:import', 'import', !selected) +
     action('New build', 'pob-library:new', 'plus') +
-    (selected ? action('Copy share code', 'pob-share', 'copy') + action('Export XML', 'pob-export', 'import') : '') +
+    (selected ? action('Copy share code', 'pob-share', 'copy') + action('Export XML', 'pob-export', 'import') + action('Duplicate', 'pob-duplicate', 'copy') : '') +
     '<button type="button" class="button" data-action="pob-editor"' + (pobView.editorBusy ? ' disabled' : '') + '>' +
     icon('external', 16) + 'Full PoB2 editor</button></div>' +
     (selected ? '<details class="mt"><summary>Manage saved build</summary><form id="pob-rename-form" class="pob-inline mt"><div><label class="field" for="pob-rename-name">Build name</label>' +
@@ -99,9 +110,80 @@ function library() {
       '<div class="actions controls">' + submit('Import PoB2 build', 'import') + action('Open file', 'import-build', 'import') + '</div></div></form>' : '')
 }
 
+const round1 = (value: number) => Math.round(value * 10) / 10
+const signed = (value: number, digits = 1) => (value > 0 ? '+' : '') + value.toFixed(digits)
+
+/** Save state, undo/redo and the change from the last save. */
+function editBar(report: PlannerReport) {
+  const meta = planner.meta?.id === preferences.character ? planner.meta : undefined
+  const dirty = Boolean(meta?.dirty)
+  const busy = intel.characterBusy ? ' disabled' : ''
+  const undo = report.history.undo.at(-1)
+  const redo = report.history.redo.at(-1)
+  const changes = changeFromOriginal(report)
+  const points = report.points
+  const button = (label: string, name: string, enabled: boolean, title: string, primary = false) =>
+    '<button type="button" class="button' + (primary ? ' primary' : '') + '" data-action="' + name + '" title="' + e(title) + '"' +
+    (enabled && !busy ? '' : ' disabled') + '>' + e(label) + '</button>'
+  return '<div class="pob-editbar" role="group" aria-label="Build edits">' +
+    '<span class="pill ' + (dirty ? 'is-warn' : 'is-good') + '">' + (dirty ? 'Unsaved changes' : 'Saved') + '</span>' +
+    (points ? '<span class="pob-editbar-points" title="Passive points used / available">' + e(points.used + ' / ' + points.available) + ' points' +
+      (points.ascendancy ? ' · ' + e(points.ascendancy + ' / ' + points.ascendancy_max) + ' ascendancy' : '') + '</span>' : '') +
+    (changes.length ? '<span class="pob-editbar-delta" aria-label="Change from the saved build">' + changes.map(row =>
+      '<span class="pill ' + (row.after > row.before ? 'is-good' : 'is-danger') + '">' + e(row.label + ' ' +
+        (row.percent !== undefined ? signed(row.percent) + '%' : signed(row.after - row.before, 0))) + '</span>').join('') + '</span>' : '') +
+    '<span class="pob-editbar-actions">' +
+    button('↶ Undo', 'pob-undo', Boolean(undo), undo ? 'Undo ' + undo + ' (Ctrl+Z)' : 'Nothing to undo') +
+    button('↷ Redo', 'pob-redo', Boolean(redo), redo ? 'Redo ' + redo + ' (Ctrl+Shift+Z)' : 'Nothing to redo') +
+    button('Discard', 'pob-discard', dirty, 'Return to the last save') +
+    button('Save', 'pob-save', dirty, 'Save this build (Ctrl+S)', true) +
+    '<button type="button" class="button" data-action="planner-display" aria-expanded="' + planner.display + '" title="Display settings" aria-label="Display settings">' + icon('settings', 15) + '</button></span></div>' +
+    (planner.display ? displaySettings() : '') +
+    (planner.notice ? '<p class="callout mt" role="status">' + e(planner.notice) + ' ' + action('Dismiss', 'pob-notice-clear', 'close') + '</p>' : '')
+}
+
+function displaySettings() {
+  const select = (id: string, label: string, rows: readonly (readonly string[])[], current: string) =>
+    '<div><label class="field" for="' + id + '">' + e(label) + '</label><select id="' + id + '">' +
+    rows.map(row => option(row[0], row[1], current)).join('') + '</select></div>'
+  return '<section class="pob-card planner-display" aria-label="Display settings"><div class="pob-card-head"><h3>Display</h3>' +
+    action('Close', 'planner-display', 'close') + '</div><div class="planner-display-grid">' +
+    select('planner-number-format', 'Number format', numberFormats, plannerSettings.numberFormat) +
+    select('planner-text-size', 'Text size', textSizes, plannerSettings.textSize) +
+    select('planner-palette', 'Gain and loss colours', palettes, plannerSettings.palette) +
+    '<label class="check planner-display-check"><input type="checkbox" id="planner-performance"' + (plannerSettings.performance ? ' checked' : '') +
+    '> Performance mode <small class="muted">Flat tree drawing, no animation</small></label></div></section>'
+}
+
+function historyPanel(report: PlannerReport) {
+  const meta = planner.meta?.id === preferences.character ? planner.meta : undefined
+  const steps = report.history.undo
+  const time = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const changes = changeFromOriginal(report)
+  return '<section class="pob-card"><div class="pob-card-head"><h3>Edit history</h3><small>' + steps.length + (steps.length === 1 ? ' step' : ' steps') +
+    ' this session</small></div>' +
+    (steps.length || report.history.redo.length ? '<ol class="pob-history-list">' +
+      steps.map((label, index) => '<li' + (index === steps.length - 1 ? ' class="is-current"' : '') + '>' + e(label) + '</li>').join('') +
+      [...report.history.redo].reverse().map(label => '<li class="is-redo" title="Undone; press Redo to restore">' + e(label) + '</li>').join('') + '</ol>' :
+      '<p class="muted">Changes you apply appear here. Undo with Ctrl+Z and redo with Ctrl+Shift+Z.</p>') +
+    (changes.length ? '<h4 class="mt">Change from the saved build</h4><div class="pob-history-delta">' + changes.map(row =>
+      '<div><span>' + e(row.label) + '</span><b>' + e(fmt(row.before)) + ' → ' + e(fmt(row.after)) + '</b>' +
+      (row.percent !== undefined ? '<small class="' + (row.after > row.before ? 'positive' : 'negative') + '">' + e(signed(row.percent) + '%') + '</small>' : '') +
+      '</div>').join('') + '</div>' : '') + '</section>' +
+    '<section class="pob-card mt"><div class="pob-card-head"><h3>Saved versions</h3><small>' + (meta?.versions.length ?? 0) + ' of 60</small></div>' +
+    '<form id="pob-version-form" class="pob-inline"><div><label class="field" for="pob-version-label">Version name</label>' +
+    '<input id="pob-version-label" name="label" maxlength="80" placeholder="Before respec" value="' + e(planner.versionLabel) + '"></div>' +
+    submit('Save version', 'pin') + '</form>' +
+    (meta?.versions.length ? '<ul class="pob-version-list">' + [...meta.versions].reverse().map(version =>
+      '<li><div><b>' + e(version.label) + '</b><small>' + e(time(version.created)) +
+      (version.dps ? ' · ' + e(fmt(round1(version.dps))) + ' DPS' : '') + (version.life ? ' · ' + e(fmt(version.life)) + ' Life' : '') + '</small></div>' +
+      '<div class="actions">' + action('Restore', 'pob-version-restore:' + version.id, 'refresh') + action('Delete', 'pob-version-delete:' + version.id, 'close') +
+      '</div></li>').join('') + '</ul>' : '<p class="muted">A version keeps a copy of the build as it is now, including unsaved changes.</p>') + '</section>'
+}
+
 function statTile(label: string, value: number | undefined, glyph: string, detail = '', tone = '') {
   return '<div class="pob-stat' + (tone ? ' ' + tone : '') + '"><span>' + icon(glyph, 16) + e(label) + '</span><strong>' +
-    (value === undefined || !Number.isFinite(value) ? '—' : e(amount(value))) + '</strong>' +
+    (value === undefined || !Number.isFinite(value) ? '—' : e(fmt(value))) + '</strong>' +
     (detail ? '<small>' + e(detail) + '</small>' : '') + '</div>'
 }
 
@@ -191,11 +273,11 @@ function attributeGauges(report: PobReport) {
     const short = diff < 0
     if (short) shortfalls++
     const tone = short ? 'is-danger' : 'is-good'
-    const badge = short ? 'Short ' + amount(Math.abs(diff)) : '+' + amount(diff) + ' spare'
+    const badge = short ? 'Short ' + fmt(Math.abs(diff)) : '+' + fmt(diff) + ' spare'
     const pct = required > 0 ? Math.max(0, Math.min(100, (cur / required) * 100)) : (cur > 0 ? 100 : 0)
     return '<div class="pob-gauge-row"><div class="pob-gauge-head"><span class="pob-gauge-label"><i class="pob-attr-tag tag-' + cls + '">' +
-      e(key.toUpperCase()) + '</i>' + e(name) + '</span><span class="pob-gauge-vals"><b>' + e(amount(current)) +
-      '</b><small>/ ' + e(amount(required)) + ' req</small></span>' +
+      e(key.toUpperCase()) + '</i>' + e(name) + '</span><span class="pob-gauge-vals"><b>' + e(fmt(current)) +
+      '</b><small>/ ' + e(fmt(required)) + ' req</small></span>' +
       '<span class="pill ' + tone + '">' + e(badge) + '</span></div>' +
       '<div class="progress-bar pob-gauge-bar"><span class="progress-fill ' + tone + '" style="width:' + pct.toFixed(1) + '%"></span></div></div>'
   }).join('')
@@ -229,7 +311,7 @@ function maxHitStrip(report: PobReport) {
       const isWeakest = showWeakest && Number.isFinite(value) && value === minVal
       return '<div class="pob-maxhit-card' + (isWeakest ? ' is-weakest' : '') + '">' +
         '<span class="pob-maxhit-label"><i class="pob-dot dot-' + tone + '"></i>' + e(label) + '</span>' +
-        '<strong>' + (Number.isFinite(value) ? e(amount(Math.round(value))) : '—') + '</strong>' +
+        '<strong>' + (Number.isFinite(value) ? e(fmt(Math.round(value))) : '—') + '</strong>' +
         (isWeakest ? '<span class="pill is-danger">Weakest link</span>' : '<small>Max hit taken</small>') +
         '</div>'
     }).join('') + '</div></section>'
@@ -267,11 +349,11 @@ function combatVitalsStrip(report: PobReport) {
   }
   if (Number.isFinite(c.Armour) && c.Armour > 0) {
     const pdr = Number.isFinite(c.PhysicalDamageReduction) ? Math.round(c.PhysicalDamageReduction) + '% PDR' : 'Armour rating'
-    tiles.push({ label: 'Armour', value: amount(Math.round(c.Armour)), detail: pdr })
+    tiles.push({ label: 'Armour', value: fmt(Math.round(c.Armour)), detail: pdr })
   }
   if (Number.isFinite(c.Evasion) && c.Evasion > 0) {
     const evade = Number.isFinite(c.EvadeChance) && c.EvadeChance > 0 ? Math.round(c.EvadeChance) + '% evade' : 'Evasion rating'
-    tiles.push({ label: 'Evasion', value: amount(Math.round(c.Evasion)), detail: evade })
+    tiles.push({ label: 'Evasion', value: fmt(Math.round(c.Evasion)), detail: evade })
   }
   if (Number.isFinite(c.EffectiveBlockChance) && c.EffectiveBlockChance > 0) {
     tiles.push({ label: 'Block chance', value: Math.round(c.EffectiveBlockChance) + '%', detail: 'Effective block' })
@@ -280,7 +362,7 @@ function combatVitalsStrip(report: PobReport) {
     tiles.push({ label: 'Net life recovery', value: (c.NetLifeRegen > 0 ? '+' : '') + c.NetLifeRegen.toFixed(1) + '/s', detail: 'Regen minus degen' })
   }
   if (Number.isFinite(c.SpiritUnreserved) && Number.isFinite(report.stats.Spirit) && c.SpiritUnreserved < report.stats.Spirit) {
-    tiles.push({ label: 'Unreserved Spirit', value: amount(Math.round(c.SpiritUnreserved)), detail: 'of ' + amount(Math.round(report.stats.Spirit)) + ' total' })
+    tiles.push({ label: 'Unreserved Spirit', value: fmt(Math.round(c.SpiritUnreserved)), detail: 'of ' + fmt(Math.round(report.stats.Spirit)) + ' total' })
   }
   if (!tiles.length) return ''
   return '<section class="pob-card mt"><div class="pob-card-head"><h3>Combat & defence vitals</h3><small>From PoB2 calculations</small></div>' +
@@ -546,7 +628,7 @@ export function calculationRows(report: PobReport) {
     matchesCalcCategory(key, pobView.calcCategory) &&
     tokens.every(token => readableStat(key).toLowerCase().includes(token)))
   return matched.length ? '<ul class="pob-list pob-calcs-list">' + matched.map(([key, value]) => '<li><span>' +
-    e(readableStat(key)) + '</span><b>' + e(amount(value)) + '</b></li>').join('') + '</ul>' :
+    e(readableStat(key)) + '</span><b>' + e(fmt(value)) + '</b></li>').join('') + '</ul>' :
     '<p class="muted">No matching calculations in this category.</p>'
 }
 
@@ -574,7 +656,7 @@ function formatPctDelta(before: number | undefined, after: number | undefined, s
     if (Math.abs(pct) < 0.05) return undefined
     return { positive: diff > 0, text: (pct > 0 ? '+' : '') + pct.toFixed(1) + '% ' + suffix }
   }
-  return { positive: diff > 0, text: (diff > 0 ? '+' : '') + amount(diff) + ' ' + suffix }
+  return { positive: diff > 0, text: (diff > 0 ? '+' : '') + fmt(diff) + ' ' + suffix }
 }
 
 function scenarioVerdictBanner(report: PobReport) {
@@ -652,6 +734,8 @@ function scenarioResult() {
     action('Clear preview', 'pob-clear', 'close') + '</div>' +
     scenarioVerdictBanner(result.data) +
     (candidate ? gearComparisonSummary(result.data, candidate) : '') + statRows(result.data, true) +
+    (isPlannerReport(currentPobReport()) ? '<div class="actions mt"><button type="button" class="button primary" data-action="pob-apply"' + disabled() + '>' +
+      icon('check', 16) + 'Apply to build</button><small class="muted">Undo with Ctrl+Z. Save keeps it.</small></div>' : '') +
     '<form id="pob-variant-form" class="pob-inline mt"><div><label class="field" for="pob-variant-name">Variant name</label>' +
     '<input id="pob-variant-name" name="name" maxlength="80" value="' + e(((build?.name ?? 'Build') + ' · Variant').slice(0, 80)) + '" required></div>' +
     submit('Save as a copy', 'plus') + '</form></section>'
@@ -679,11 +763,12 @@ function buildComparisonCard(report: PobReport) {
 
 function reportContent(report: PobReport) {
   switch (pobView.tab) {
-    case 'skills': return skillPanel(report)
+    case 'skills': return isPlannerReport(report) ? plannerSkillsTab(report, intel.characterBusy) : skillPanel(report)
     case 'gear': return gearPanel(report)
-    case 'tree': return setForm(report, 'tree', 'Passive tree set') + passiveExplorer(report, intel.characterBusy)
+    case 'tree': return isPlannerReport(report) ? plannerTreeTab(report, intel.characterBusy) : setForm(report, 'tree', 'Passive tree set') + passiveExplorer(report, intel.characterBusy)
     case 'config': return configuration(report)
     case 'calculations': return calculations(report)
+    case 'history': return isPlannerReport(report) ? historyPanel(report) : overviewPanel(report)
     default: return overviewPanel(report)
   }
 }
@@ -692,7 +777,12 @@ export function buildIntelligence() {
   if (!desktop) return ''
   const selected = preferences.characters.find(row => row.id === preferences.character)
   const report = currentPobReport()
-  return '<section class="pob-studio" aria-label="Path of Building 2 workspace"><header class="pob-hero"><div class="eyebrow">Path of Building 2</div><h2>' +
+  const planned = isPlannerReport(report) ? report : undefined
+  const preview = intel.scenario?.id === preferences.character ? intel.scenario.data.replacement : undefined
+  const workspace = report ? (!planned || pobView.tab === 'overview' ? summary(report) : '') + '<nav class="pob-tabs" aria-label="Build workspace">' + tabs.map(([key, label, glyph]) =>
+    '<button type="button" data-action="pob-tab:' + key + '"' + (pobView.tab === key ? ' aria-current="page"' : '') + '>' +
+    icon(glyph, 16) + e(label) + '</button>').join('') + '</nav>' + scenarioResult() + reportContent(report) : ''
+  return '<section class="pob-studio ' + settingsClasses() + '" aria-label="Path of Building 2 workspace"><header class="pob-hero"><div class="eyebrow">Path of Building 2</div><h2>' +
     e(selected?.name ?? 'Your build library') + '</h2><p>' + (report ?
       e(['Level ' + report.level, report.class, report.ascendancy === 'None' ? '' : report.ascendancy].filter(Boolean).join(' · ')) :
       'Create a character or import a build to plan gear, skills and passives.') + '</p>' +
@@ -700,9 +790,12 @@ export function buildIntelligence() {
     library() + '<div class="pob-body">' +
     '<p id="pob-engine-progress" class="callout" role="status"' + (intel.characterBusy ? '' : ' hidden') + '>Calculating with Path of Building 2…</p>' +
     (intel.characterError ? '<p class="callout error" role="alert">' + e(intel.characterError) + '</p>' : '') +
-    (report ? summary(report) + '<nav class="pob-tabs" aria-label="Build workspace">' + tabs.map(([key, label, glyph]) =>
-      '<button type="button" data-action="pob-tab:' + key + '"' + (pobView.tab === key ? ' aria-current="page"' : '') + '>' +
-      icon(glyph, 16) + e(label) + '</button>').join('') + '</nav>' + scenarioResult() + reportContent(report) :
+    (planned ? '<div class="planner-layout' + (plannerSettings.sidebar ? '' : ' is-collapsed') + '">' +
+      (plannerSettings.sidebar ? statsSidebar(planned, preview, intel.characterBusy) :
+        '<button type="button" class="planner-sidebar-open" data-action="planner-sidebar" title="Show statistics" aria-label="Show statistics">' +
+        icon('pulse', 16) + '<span>Stats</span></button>') +
+      '<div class="planner-main">' + editBar(planned) + workspace + '</div></div>' :
+    report ? workspace :
       selected && !intel.characterBusy ? empty('build', 'Build data unavailable', 'Load the saved build to see its report.', action('Load selected build', 'pob-load', 'build')) : '') +
     '</div></section>'
 }

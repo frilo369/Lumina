@@ -18,11 +18,11 @@ use std::{
 use tauri::{async_runtime::spawn_blocking, WebviewWindow};
 
 const REVISION: &str = "7d6f530cbdab20389ff8bc6ba97a37ac27f74e41";
-const MAX_XML: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_XML: usize = 2 * 1024 * 1024;
 const MAX_IPC: usize = MAX_XML * 3;
-const MAX_RESULT: usize = 4 * 1024 * 1024;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-static RUNNING: Mutex<()> = Mutex::new(());
+pub(crate) const MAX_RESULT: usize = 4 * 1024 * 1024;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) static RUNNING: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 struct Calculation {
@@ -62,6 +62,8 @@ pub enum Scenario {
     Passive {
         node: u32,
         allocate: bool,
+        /// Attribute choice for PoE2 attribute nodes: 1 Strength, 2 Dexterity, 3 Intelligence.
+        attribute: Option<u8>,
     },
     Config {
         enemy: String,
@@ -107,7 +109,9 @@ impl Scenario {
                 quality,
                 ..
             } => *group > 0 && *index > 0 && (1..=40).contains(level) && *quality <= 100,
-            Self::Passive { node, .. } => *node > 0,
+            Self::Passive {
+                node, attribute, ..
+            } => *node > 0 && attribute.is_none_or(|value| (1..=3).contains(&value)),
             Self::Config { enemy, .. } => {
                 matches!(enemy.as_str(), "None" | "Boss" | "Pinnacle" | "Uber")
             }
@@ -160,7 +164,7 @@ pub struct Imported {
     report: Value,
 }
 
-fn inflate(input: &[u8]) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn inflate(input: &[u8]) -> Result<Vec<u8>, &'static str> {
     let mut result = Vec::new();
     ZlibDecoder::new(input)
         .take(MAX_XML as u64 + 1)
@@ -172,7 +176,7 @@ fn inflate(input: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(result)
 }
 
-fn xml_text(input: &str) -> Result<String, &'static str> {
+pub(crate) fn xml_text(input: &str) -> Result<String, &'static str> {
     let input = input.trim().trim_start_matches('\u{feff}').trim();
     if input.len() > MAX_XML {
         return Err("The PoB2 file exceeds 2 MB.");
@@ -275,7 +279,8 @@ fn child(request: Calculation) -> Result<Value, String> {
     Ok(result)
 }
 
-fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
+/// Starts the sandboxed PoB2 engine with Lumina's bridge loaded.
+pub(crate) fn engine() -> Result<Lua, Box<dyn std::error::Error>> {
     let home = std::env::current_exe()?
         .parent()
         .ok_or("Worker path unavailable")?
@@ -283,6 +288,65 @@ fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
     if fs::read_to_string(home.join("REVISION"))?.trim() != REVISION {
         return Err("This PoB2 engine is incompatible with this version of Lumina.".into());
     }
+    std::env::set_current_dir(home.join("src"))?;
+    let lua = Lua::new();
+    lua.set_memory_limit(440 * 1024 * 1024)?;
+    // Only the pinned upstream scripts are executed. Build XML and item text are values.
+    {
+        let globals = lua.globals();
+        globals.set(
+            "lumina_reverse",
+            lua.create_function(|_, text: String| Ok(text.chars().rev().collect::<String>()))?,
+        )?;
+        globals.set(
+            "lumina_inflate",
+            lua.create_function(|lua, value: mlua::String| {
+                let raw = inflate(&value.as_bytes()).map_err(mlua::Error::runtime)?;
+                lua.create_string(raw)
+            })?,
+        )?;
+        globals.set(
+            "lumina_deflate",
+            lua.create_function(|lua, value: mlua::String| {
+                let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+                encoder
+                    .write_all(&value.as_bytes())
+                    .map_err(mlua::Error::external)?;
+                lua.create_string(encoder.finish().map_err(mlua::Error::external)?)
+            })?,
+        )?;
+    }
+    lua.load(include_str!("pob-bridge.lua"))
+        .set_name("Lumina PoB2 bridge")
+        .exec()?;
+    Ok(lua)
+}
+
+/// Maps engine failures to messages without Lua stacks, paths or player data. Lumina's own
+/// `Scenario:` messages pass through when they are short plain sentences.
+pub(crate) fn public_error(detail: &str) -> String {
+    if detail.contains("does not fit that equipped slot") {
+        return "PoB2 could not equip this candidate in the selected slot.".into();
+    }
+    if let Some(index) = detail.rfind("Scenario: ") {
+        let text = detail[index + 10..].lines().next().unwrap_or("").trim();
+        let plain = text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ,'-()".contains(c));
+        if plain && (8..=140).contains(&text.len()) {
+            let mut chars = text.chars();
+            let first = chars
+                .next()
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or_default();
+            return format!("{first}{}.", chars.as_str());
+        }
+        return "PoB2 could not apply this change. Check the selected gem, item or passive and its allocation path.".into();
+    }
+    "The pinned PoB2 engine could not calculate this build. Check its tree version and configuration in PoB2.".into()
+}
+
+fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
     let mut buffer = Vec::new();
     io::stdin()
         .take(MAX_IPC as u64 + 1)
@@ -296,35 +360,8 @@ fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
     } else {
         xml_text(&request.xml)?
     };
-    std::env::set_current_dir(home.join("src"))?;
-    let lua = Lua::new();
-    lua.set_memory_limit(440 * 1024 * 1024)?;
-    // Only the pinned upstream scripts are executed. Build XML and item text are values.
+    let lua = engine()?;
     let globals = lua.globals();
-    globals.set(
-        "lumina_reverse",
-        lua.create_function(|_, text: String| Ok(text.chars().rev().collect::<String>()))?,
-    )?;
-    globals.set(
-        "lumina_inflate",
-        lua.create_function(|lua, value: mlua::String| {
-            let raw = inflate(&value.as_bytes()).map_err(mlua::Error::runtime)?;
-            lua.create_string(raw)
-        })?,
-    )?;
-    globals.set(
-        "lumina_deflate",
-        lua.create_function(|lua, value: mlua::String| {
-            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-            encoder
-                .write_all(&value.as_bytes())
-                .map_err(mlua::Error::external)?;
-            lua.create_string(encoder.finish().map_err(mlua::Error::external)?)
-        })?,
-    )?;
-    lua.load(include_str!("pob-bridge.lua"))
-        .set_name("Lumina PoB2 bridge")
-        .exec()?;
     let run: Function = globals.get("lumina_calculate")?;
     let scenario = request
         .scenario
@@ -354,20 +391,14 @@ pub fn worker() {
             if cfg!(debug_assertions) {
                 eprintln!("{detail}");
             }
-            let message = if detail.contains("does not fit that equipped slot") {
-                "PoB2 could not equip this candidate in the selected slot."
-            } else if detail.contains("Scenario:") {
-                "PoB2 could not apply this scenario. Check the selected gem or passive node and its allocation path."
-            } else {
-                "The pinned PoB2 engine could not calculate this build. Check its tree version and configuration in PoB2."
-            };
+            let message = public_error(&detail);
             serde_json::json!({ "error": message })
         }
     };
     let _ = serde_json::to_writer(io::stdout().lock(), &result);
 }
 
-fn builds(window: &WebviewWindow) -> Result<PathBuf, String> {
+pub(crate) fn builds(window: &WebviewWindow) -> Result<PathBuf, String> {
     crate::data_dir(window)
         .map(|dir| dir.join("pob-builds-v1"))
         .map_err(|_| "Local build storage is unavailable.".into())
@@ -381,6 +412,9 @@ fn build_path(folder: &Path, id: &str) -> Result<PathBuf, String> {
 }
 
 pub fn load_build(window: &WebviewWindow, id: &str) -> Result<String, String> {
+    if crate::planner::valid_id(id) {
+        return crate::planner::current_xml(window, id);
+    }
     let path = build_path(&builds(window)?, id)?;
     let file = fs::File::open(path).map_err(|_| "This saved build is unavailable.")?;
     let mut text = String::new();
@@ -452,7 +486,7 @@ fn raw_share_url(input: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
-async fn import_text(text: String) -> Result<String, String> {
+pub(crate) async fn import_text(text: String) -> Result<String, String> {
     let input = text.trim().trim_start_matches('\u{feff}').trim();
     if !input.starts_with("https://") && !input.starts_with("http://") {
         return Ok(text);
@@ -640,6 +674,22 @@ pub async fn export_pob(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn public_errors_keep_only_plain_scenario_sentences() {
+        let stack = "runtime error: [string \"Lumina PoB2 session\"]:441: [string \"x\"]:131: Scenario: a build keeps at least one passive tree\nstack traceback:\n\t[C]: in ?";
+        assert_eq!(
+            super::public_error(stack),
+            "A build keeps at least one passive tree."
+        );
+        assert!(super::public_error("Scenario: C:\\Users\\name\\file.lua")
+            .starts_with("PoB2 could not apply"));
+        assert!(super::public_error("bad").starts_with("The pinned PoB2 engine"));
+        assert_eq!(
+            super::public_error("x does not fit that equipped slot"),
+            "PoB2 could not equip this candidate in the selected slot."
+        );
+    }
+
     use super::*;
 
     #[test]
