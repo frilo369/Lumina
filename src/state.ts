@@ -18,12 +18,104 @@ export interface JournalEntry {
   text: string
   value?: Valuation
 }
+export const MAX_SESSION_ENTRIES = 1000
+export const MAX_ARCHIVE_SESSIONS = 10
+export const MAX_ARCHIVE_BYTES = 400_000
+
 export interface Session {
   name: string
   startedAt: number
   finishedAt?: number
   entries: JournalEntry[]
+  dropped?: number
+  droppedTotals?: boolean
 }
+
+export function affectsSessionTotals(entry: Pick<JournalEntry, 'kind' | 'value'>) {
+  return entry.kind === 'map' || entry.kind === 'death' || Boolean(entry.value)
+}
+
+export function appendSessionEntries(session: Session, incoming: JournalEntry[]) {
+  const current = incoming.filter(entry => entry.at >= session.startedAt)
+  if (!current.length) return { added: 0, dropped: 0, affectedTotals: false }
+  const combined = [...session.entries, ...current]
+  const overflow = Math.max(0, combined.length - MAX_SESSION_ENTRIES)
+  let affectedTotals = false
+  if (overflow > 0) {
+    const trimmed = combined.slice(0, overflow)
+    affectedTotals = trimmed.some(affectsSessionTotals)
+    session.dropped = (session.dropped ?? 0) + overflow
+    if (affectedTotals) session.droppedTotals = true
+    session.entries = combined.slice(overflow)
+  } else {
+    session.entries = combined
+  }
+  return { added: current.length, dropped: overflow, affectedTotals }
+}
+
+export interface SessionValuationRow {
+  league: string
+  currency: string
+  loot: number
+  expense: number
+  net: number
+  count: number
+  netPerHour?: number
+  netPerMap?: number
+}
+
+export function sessionPaceMetrics(session: Session, now = Date.now()) {
+  const elapsedMs = Math.max(0, (session.finishedAt ?? now) - session.startedAt)
+  const maps = session.entries.filter(entry => entry.kind === 'map').length
+  const deaths = session.entries.filter(entry => entry.kind === 'death').length
+  const mapsPerHour = maps > 0 && elapsedMs >= 60_000 ? maps / (elapsedMs / 3_600_000) : undefined
+  const groups = new Map<string, SessionValuationRow>()
+  for (const entry of session.entries) {
+    if (!entry.value) continue
+    const { league, currency, amount: value } = entry.value
+    const key = JSON.stringify([league, currency])
+    const row = groups.get(key) ?? { league, currency, loot: 0, expense: 0, net: 0, count: 0 }
+    if (entry.kind === 'loot') { row.loot += value; row.count++ }
+    if (entry.kind === 'expense') row.expense += value
+    row.net = row.loot - row.expense
+    groups.set(key, row)
+  }
+  const hours = elapsedMs >= 5 * 60_000 ? elapsedMs / 3_600_000 : undefined
+  const valuations = [...groups.values()].map(row => ({
+    ...row,
+    ...(hours ? { netPerHour: row.net / hours } : {}),
+    ...(maps > 0 ? { netPerMap: row.net / maps } : {}),
+  }))
+  return { elapsedMs, maps, deaths, mapsPerHour, valuations }
+}
+
+export function journalRetentionText(session: Pick<Session, 'entries' | 'dropped' | 'droppedTotals'>) {
+  if (!session.dropped) return ''
+  return session.dropped.toLocaleString() + ' older ' + (session.dropped === 1 ? 'event was' : 'events were') +
+    ' dropped after this session reached Lumina’s ' + MAX_SESSION_ENTRIES.toLocaleString() + '-event limit. ' +
+    (session.droppedTotals
+      ? 'Displayed map attempts, deaths, and loot or cost totals cover only the ' + session.entries.length.toLocaleString() + ' retained events. Export CSV to keep full history.'
+      : 'Export CSV before long sessions hit this limit to keep full history.')
+}
+
+export function archiveSession(archive: Session[], finished: Session) {
+  const next = [finished, ...archive]
+  let dropped = 0
+  if (next.length > MAX_ARCHIVE_SESSIONS) {
+    dropped += next.length - MAX_ARCHIVE_SESSIONS
+    next.length = MAX_ARCHIVE_SESSIONS
+  }
+  while (next.length > 1 && JSON.stringify(next).length > MAX_ARCHIVE_BYTES) {
+    next.pop()
+    dropped++
+  }
+  return { archive: next, dropped }
+}
+export type OverlaySize = 'small' | 'medium' | 'large'
+export function isOverlaySize(value: unknown): value is OverlaySize {
+  return value === 'small' || value === 'medium' || value === 'large'
+}
+
 export interface AppState {
   inspected: string
   inspectOnPaste: boolean
@@ -34,13 +126,16 @@ export interface AppState {
   campaigns: Campaign[]
   campaignId: string
   pinned: string[]
+  ignoredMapRisks: string[]
   shortcut: string
+  economyShortcut: string
+  overlaySize: OverlaySize
   logPath: string
   session?: Session
   journalArchive: Session[]
 }
 const storageKey = 'lumina.v1'
-const initial = { inspected: '', shortcut: 'Ctrl+Shift+D', logPath: '' }
+const initial = { inspected: '', shortcut: 'Ctrl+Shift+D', economyShortcut: 'Ctrl+Shift+E', overlaySize: 'small' as OverlaySize, logPath: '' }
 
 export interface Campaign {
   id: string
@@ -158,7 +253,7 @@ function savedSession(value: unknown): Session | undefined {
   const source = object(value)
   const name = boundedText(source.name, 80)
   if (!name || !timestamp(source.startedAt) || !Array.isArray(source.entries)) return undefined
-  const entries = source.entries.slice(-1000).flatMap<JournalEntry>(entry => {
+  const allEntries = source.entries.flatMap<JournalEntry>(entry => {
     const row = object(entry)
     const text = boundedText(row.text, 280)
     const kind = row.kind
@@ -173,7 +268,17 @@ function savedSession(value: unknown): Session | undefined {
     }
     return []
   })
-  return { name, startedAt: source.startedAt, finishedAt: timestamp(source.finishedAt) ? source.finishedAt : undefined, entries }
+  const overflow = Math.max(0, allEntries.length - MAX_SESSION_ENTRIES)
+  const trimmed = overflow > 0 ? allEntries.slice(0, overflow) : []
+  const entries = overflow > 0 ? allEntries.slice(overflow) : allEntries
+  const savedDropped = typeof source.dropped === 'number' && Number.isSafeInteger(source.dropped) && source.dropped > 0 ? source.dropped : 0
+  const dropped = savedDropped + overflow
+  const droppedTotals = source.droppedTotals === true || trimmed.some(affectsSessionTotals)
+  return {
+    name, startedAt: source.startedAt, finishedAt: timestamp(source.finishedAt) ? source.finishedAt : undefined, entries,
+    ...(dropped ? { dropped } : {}),
+    ...(dropped && droppedTotals ? { droppedTotals: true } : {}),
+  }
 }
 
 function savedBuild(value: unknown): Build | undefined {
@@ -213,8 +318,11 @@ export function decodeState(raw: string | null): AppState {
     inspectOnPaste: saved.inspectOnPaste !== false,
     keepRecentItems: saved.keepRecentItems !== false,
     shortcut: boundedText(saved.shortcut, 35) ?? initial.shortcut,
+    economyShortcut: boundedText(saved.economyShortcut, 35) ?? initial.economyShortcut,
+    overlaySize: isOverlaySize(saved.overlaySize) ? saved.overlaySize : initial.overlaySize,
     logPath: boundedText(saved.logPath, 32768) ?? initial.logPath,
     pinned: stringList(saved.pinned),
+    ignoredMapRisks: stringList(saved.ignoredMapRisks),
     build: savedBuild(saved.build), session: savedSession(saved.session),
     journalArchive: Array.isArray(saved.journalArchive) ? saved.journalArchive.slice(0, 10).flatMap(entry => savedSession(entry) ?? []) : [],
   }
@@ -229,6 +337,36 @@ export const state = typeof location !== 'undefined' && new URLSearchParams(loca
 
 export function saveState() {
   localStorage.setItem(storageKey, JSON.stringify(state))
+}
+
+export function saveStateSnapshot(next: AppState) {
+  localStorage.setItem(storageKey, JSON.stringify(next))
+}
+
+export function replaceState(next: AppState) {
+  state.inspected = next.inspected
+  state.inspectOnPaste = next.inspectOnPaste
+  state.keepRecentItems = next.keepRecentItems
+  state.gear = next.gear
+  state.comparisonSlots = next.comparisonSlots
+  state.build = next.build
+  state.campaigns = next.campaigns
+  state.campaignId = next.campaignId
+  state.pinned = next.pinned
+  state.ignoredMapRisks = next.ignoredMapRisks
+  state.shortcut = next.shortcut
+  state.economyShortcut = next.economyShortcut
+  state.overlaySize = next.overlaySize
+  state.logPath = next.logPath
+  state.session = next.session
+  state.journalArchive = next.journalArchive
+  view.itemDraft = state.inspected
+  view.baselineDraft = undefined
+  view.baselineSlot = undefined
+  view.gearEditor = undefined
+  view.archiveIndex = -1
+  view.journalFilter = 'all'
+  saveState()
 }
 
 export function journalSession() {
@@ -256,9 +394,11 @@ export const view = {
   riskChecked: false,
   buildFilter: '',
   archiveIndex: -1,
+  journalFilter: 'all' as 'all' | 'maps' | 'deaths' | 'valued' | 'log' | 'notes',
   logWatching: false,
   zone: '',
   bindingError: '',
+  economyBindingError: '',
   market: undefined as MarketHistory | undefined,
   marketBusy: false,
   marketError: '',

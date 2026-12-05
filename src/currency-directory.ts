@@ -60,7 +60,7 @@ export function stackValue() {
   })
   return (faceValue || prices.length ? '<ul class="mod-list">' + faceValue + prices.join('') + '</ul>' : '') +
     (!view.market || !view.league ? '<p class="fine">Load Exchange rates to value this stack.</p>' : prices.length ?
-      '<p class="fine">Direct completed-hour trades in ' + e(view.league) + '.</p>' :
+      '<p class="fine">GGG Currency Exchange · Direct completed-hour trades in ' + e(view.league) + '.</p>' :
       '<p class="fine">No direct conversion to Exalted, Divine or Chaos Orbs in the saved hours for ' + e(view.league) + '.</p>')
 }
 
@@ -71,6 +71,7 @@ function details() {
     '<h3 class="mt">Stack value</h3><div class="tool-controls">' + leaguePicker() +
     '<label>Item count<input id="directory-quantity" type="number" min="1" step="1" value="' + e(directory.quantity) + '"></label></div>' +
     '<div id="directory-value" aria-live="polite">' + stackValue() + '</div><div class="actions controls">' +
+    action('Tri-currency lookup', 'economy-lookup-open:' + encodeURIComponent(name), 'market') +
     action('Use in Crafting Bench', 'directory-craft', 'flask') + action('Find in Game Database', 'database-find:' + encodeURIComponent(name), 'search') + '</div>'
 }
 

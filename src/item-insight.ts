@@ -1,5 +1,5 @@
 import { native } from './native'
-import { catalogInput, itemQuantity, priceLookup, quoteFor, type ItemInsight, type ItemMarket } from './intelligence'
+import { catalogInput, effectiveEconomySource, itemQuantity, priceLookup, quoteFor, type ItemInsight, type ItemMarket } from './intelligence'
 import type { Item } from './items'
 import { safeItem } from './ui'
 
@@ -9,11 +9,11 @@ export async function readItemMarket(item: Item, saved: MarketScope, online = fa
   const { category, name } = priceLookup(item)
   if (!category) return { status: 'unsupported' }
   if (!name) return { status: 'missing-level', category }
-  if (!saved.proxy) return { status: 'setup', category, league: saved.league }
+  const source = effectiveEconomySource(saved.proxy)
   const scope = { category, league: saved.league }
   if (!scope.league) return { status: 'choose-league', ...scope }
   try {
-    const snapshot = await native.marketSnapshot(saved.proxy, scope.league, category, online, name)
+    const snapshot = await native.marketSnapshot(source, scope.league, category, online, name)
     if (!snapshot) return { status: 'uncached', ...scope }
     if (snapshot.league !== scope.league || snapshot.category !== category) return { status: 'unavailable', ...scope }
     const estimate = quoteFor({ ...item, name }, snapshot)

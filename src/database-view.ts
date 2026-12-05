@@ -93,37 +93,65 @@ function databaseResults() {
       currencyLabel(entry.name, entry.kind === 'currency') + '</strong><small>' + e(entry.category) + '</small></span>' + icon('chevron', 15) + '</button>').join('') + '</div>'
 }
 
+const databaseLevelPresets = [65, 75, 80, 82] as const
+
 export function affixPoolRows() {
   if (database.poolBusy) return '<p class="muted" role="status">Loading modifiers for this item level…</p>'
   if (database.poolError) return '<p class="callout error" role="alert">' + e(database.poolError) + '</p>'
   if (!database.pool) return '<p class="fine">Enter the item level and choose prefixes or suffixes.</p>'
   if (!database.pool.length) return '<p class="fine">No eligible natural modifiers were found for this base and item level.</p>'
-  const tokens = database.modQuery.trim().toLowerCase().split(/\s+/)
+  const tokens = database.modQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const rows = database.pool.filter(row => {
     const content = [row.name, ...row.lines, ...row.groups].join(' ').toLowerCase()
     return tokens.every(token => content.includes(token))
   })
-  return '<p class="fine" role="status">' + rows.length + ' of ' + database.pool.length +
-    ' modifiers. Weights come from the bundled catalog. Existing affixes and crafting effects can change eligibility.</p>' +
-    '<div class="tool-affixes">' + rows.map(row => '<article><strong>' + e(row.name) + '</strong><p>' + e(row.lines.join(' · ')) +
-    '</p><small>Item level ' + row.level + (row.weight != null ? ' · Base weight ' + row.weight.toLocaleString() : '') +
-    (row.groups.length ? ' · ' + e(row.groups.join(', ')) : '') + '</small></article>').join('') + '</div>'
+  const totalWeight = database.pool.reduce((sum, row) => sum + (row.weight != null && row.weight > 0 ? row.weight : 0), 0)
+  const matchedWeight = tokens.length ? rows.reduce((sum, row) => sum + (row.weight != null && row.weight > 0 ? row.weight : 0), 0) : 0
+  const combinedPct = tokens.length && totalWeight > 0 && matchedWeight > 0
+    ? Math.min(100, Math.max(0.01, Number(((matchedWeight / totalWeight) * 100).toFixed(2))))
+    : undefined
+  const oddsCallout = combinedPct !== undefined && database.entry
+    ? '<div class="verdict-banner is-good mt" role="status">' + icon('flask', 16) +
+      '<div><strong>Filtered pool odds · ~' + e(combinedPct < 0.1 ? '<0.1' : combinedPct.toFixed(1)) + '% per roll</strong>' +
+      '<p>' + e(matchedWeight.toLocaleString() + ' / ' + totalWeight.toLocaleString() + ' base weight across ' + rows.length +
+        ' matching ' + (rows.length === 1 ? 'modifier' : 'modifiers') + '.') + '</p></div>' +
+      action('Send odds to Craft Bench', 'database-craft-odds:' + encodeURIComponent(database.entry.name) + ':' + combinedPct, 'arrow') + '</div>'
+    : ''
+  return oddsCallout + '<p class="fine" role="status">' + rows.length + ' of ' + database.pool.length +
+    ' modifiers' + (totalWeight > 0 ? ' · Total base weight ' + totalWeight.toLocaleString() : '') +
+    '. Relative shares use raw base weights; existing affixes and crafting effects can change actual odds.</p>' +
+    '<div class="tool-affixes">' + rows.map(row => {
+      const share = totalWeight > 0 && row.weight != null && row.weight > 0 ? (row.weight / totalWeight) * 100 : undefined
+      const shareLabel = share !== undefined ? '~' + (share < 0.1 ? '<0.1' : share.toFixed(1)) + '% roll' : ''
+      const shareTone = share === undefined ? '' : share >= 5 ? ' is-good' : share >= 1 ? ' is-accent' : ' is-muted'
+      return '<article><div class="pill-row"><strong>' + e(row.name) + '</strong>' +
+        (shareLabel ? '<span class="pill' + shareTone + '">' + e(shareLabel) + '</span>' : '') +
+        '<span class="pill is-muted">iLvl ' + row.level + '</span></div><p>' + e(row.lines.join(' · ')) +
+        '</p><small>' +
+        (row.weight != null ? 'Base weight ' + row.weight.toLocaleString() : 'Base weight unavailable') +
+        (row.groups.length ? ' · ' + e(row.groups.join(', ')) : '') + '</small></article>'
+    }).join('') + '</div>'
 }
 
 export function databaseDetails() {
   const entry = database.entry
   if (!entry) return empty('journal', 'Choose a record', 'Open a record to view its details. Equipment bases also offer an item-level affix browser.')
+  const canCraft = entry.kind === 'base' || entry.kind === 'equipment' || entry.kind === 'currency'
+  const canTrackBase = entry.kind === 'base' || entry.kind === 'equipment'
   return '<div class="panel-title">' + icon('journal') + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div><p class="muted">' + e(entry.category) +
     '</p>' + (entry.facts.length ? '<ul class="mod-list">' + entry.facts.map(fact => '<li>' + e(fact) + '</li>').join('') +
       '</ul>' : '<p class="fine">The bundled entry provides this record’s name and category.</p>') +
     '<div class="actions controls">' + referenceAction('PoE2DB reference', poe2dbCatalogReference(entry)) +
     (entry.kind === 'currency' ? action('Find in Exchange', 'exchange-find:' + encodeURIComponent(entry.name), 'market') : '') +
-    (entry.kind === 'base' ? action('Use as craft target', 'craft-for:' + encodeURIComponent(entry.name), 'flask') : '') + '</div>' +
+    (canCraft ? action('Plan craft', 'craft-for:' + encodeURIComponent(entry.name), 'flask') : '') +
+    (canTrackBase ? action('Track in Loot Filter', 'filter-add-base:' + encodeURIComponent(entry.name) + ':80', 'pin') : '') + '</div>' +
     (entry.kind === 'base' ? '<div class="tool-divider">' + panelTitle('flask', 'Natural affix pool') +
       '<form id="database-pool-form" class="tool-controls"><label>Item level<input id="database-level" name="level" type="number" min="1" max="100" required value="' + database.level +
       '"></label><label>Affix type<select id="database-side" name="side"><option value="prefix">Prefixes</option><option value="suffix"' +
       (database.side === 'suffix' ? ' selected' : '') + '>Suffixes</option></select></label><button type="submit" class="button">' + icon('search', 16) +
-      'Load pool</button></form><label class="field" for="database-mod-search">Find a modifier in the pool</label><input id="database-mod-search" maxlength="90" type="search" value="' +
+      'Load pool</button></form><div class="quick-chips mt" role="group" aria-label="Quick item levels"><span>Quick iLvl</span>' +
+      databaseLevelPresets.map(lvl => '<button type="button" class="chip' + (database.level === lvl ? ' active' : '') + '" data-action="database-level:' + lvl + '">iLvl ' + lvl + '</button>').join('') +
+      '</div><label class="field" for="database-mod-search">Find a modifier in the pool</label><input id="database-mod-search" maxlength="90" type="search" value="' +
       e(database.modQuery) + '" placeholder="Life, resistance, attack speed…"><div id="database-pool">' + affixPoolRows() + '</div></div>' : '')
 }
 
@@ -134,6 +162,7 @@ export function databasePage() {
     '<input id="database-query" type="search" maxlength="110" value="' + e(database.query) + '" placeholder="Name or effect"></label>' +
     '<label>Category<select id="database-kind">' + kinds.map(([value, name]) => '<option value="' + value + '"' +
       (database.kind === value ? ' selected' : '') + '>' + name + '</option>').join('') +
-    '</select></label></div><div id="database-results">' + databaseResults() + '</div></section>' +
+    '</select></label>' + (database.query || database.kind ? action('Reset', 'database-reset', 'close') : '') +
+    '</div><div id="database-results">' + databaseResults() + '</div></section>' +
     '<section class="panel" id="database-details" aria-label="Selected catalog record">' + databaseDetails() + '</section></div>'
 }

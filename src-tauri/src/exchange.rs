@@ -300,11 +300,7 @@ async fn setup_cache(window: &WebviewWindow) -> Result<(PathBuf, u64), String> {
     if window.label() != "main" {
         return Err("Open Exchange from the dashboard.".into());
     }
-    let path = window
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "The application data folder is unavailable.")?
-        .join("exchange-v2.json");
+    let path = crate::data_dir(window)?.join("exchange-v2.json");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Windows clock is invalid.")?

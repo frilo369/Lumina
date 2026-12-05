@@ -17,8 +17,9 @@ export function quoteLine(estimate: ItemEstimate & { quantity?: number }) {
   const total = quote.price * count
   const showStack = count > 1 && Number.isFinite(total)
   const currency = currencyLabel(snapshot.primary_name, true)
+  const label = quote.name + (quote.corrupted ? ' (Corrupted)' : '')
   return '<b>≈ ' + e(amount(showStack ? total : quote.price)) + ' ' + currency + '</b>' +
-    (showStack ? '<small>' + e(count + ' items · ' + amount(quote.price)) + ' ' + currency + ' each</small>' : '') + '<small>' +
+    (showStack ? '<small>' + e(count + ' × ' + label + ' · ' + amount(quote.price)) + ' ' + currency + ' each</small>' : '<small>' + e(label) + '</small>') + '<small>' +
     e(snapshot.league) + ' · poe.ninja estimate · Checked ' + e(snapshotTime(snapshot.observed_at)) +
     (isStale(snapshot) ? ' · Stale' : snapshot.needs_refresh ? ' · Saved observation' : '') + '</small>' +
     (quote.listings != null ? '<small>Reported listings · ' + e(amount(quote.listings)) + '</small>' : '') +

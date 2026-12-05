@@ -1,6 +1,6 @@
 import { account } from './account'
 import { desktop } from './native'
-import { action, e, panelTitle, referenceAction, title } from './ui'
+import { action, e, icon, panelTitle, referenceAction, title } from './ui'
 import { currencyLabel } from './currency-view'
 
 const docs = 'https://www.pathofexile.com/developer/docs/authorization'
@@ -37,19 +37,34 @@ export function accountPanel() {
   const profile = data.profile?.data
   const detail = data.character?.data.character
   const wait = busy ? ' disabled' : ''
+  const redirectUri = status?.redirect_uri || 'http://127.0.0.1:17691/callback'
+  const port = status?.callback_port ?? 17691
   const header = '<section class="panel">' + panelTitle('shield', 'Account connection') +
     (connected ? '<p>' + e(profile?.name ?? 'Connected to Grinding Gear Games') + '</p>' :
       '<p class="muted">' + (!desktop ? 'Open Lumina for Windows to connect.' : status?.configured ?
         'Sign in on the official Path of Exile website to see your account’s PoE2 characters and leagues.' : status ?
-        'This build needs a registered GGG public OAuth client before it can connect.' : 'Checking account setup…') + '</p>') +
-    '<p class="fine">Lumina keeps this account data in memory until you disconnect or quit.</p>' +
+        'Enter your GGG public OAuth Client ID below to connect with official PKCE authorization.' : 'Checking account setup…') + '</p>') +
+    '<p class="fine">Lumina uses GGG’s official PKCE OAuth 2.1 flow (no client secret required) and keeps tokens in memory only until you disconnect or quit.</p>' +
     (!connected && status?.configured ? '<label class="check-setting"><input type="checkbox" id="account-include-filters"' + (account.includeFilters ? ' checked' : '') + wait +
       '><span><b>Include online item filters</b><small>GGG grants a filter management permission. Lumina uses it to read your PoE2 filters.</small></span></label>' : '') +
     '<div class="actions controls">' + (connected ? action('Refresh account', 'account:refresh', 'refresh', true) + action('Disconnect', 'account:disconnect', 'close') :
       (busy || status?.pending ? action('Cancel sign-in', 'account:disconnect', 'close') : status?.configured ? action('Connect GGG account', 'account:connect', 'shield', true) : '')) +
     referenceAction(connected ? 'Manage GGG access' : 'GGG authorization docs', connected ? manage : docs) + '</div>' +
     (busy ? '<p class="fine" role="status">' + e(busy) + '</p>' : '') +
-    (account.error ? '<p class="error" role="alert">' + e(account.error) + '</p>' : '') + '</section>'
+    (account.error ? '<p class="error" role="alert">' + e(account.error) + '</p>' : '') + '</section>' +
+    (desktop && !connected ? '<section class="panel mt">' + panelTitle('settings', 'GGG OAuth public client setup') +
+      '<p class="muted">Register a Public OAuth client with Grinding Gear Games using the exact redirect URI below, then enter your approved Client ID here.</p>' +
+      '<div class="callout oauth-uri-row"><span>Redirect URI: <code>' + e(redirectUri) + '</code></span>' +
+      '<button type="button" class="button" data-action="copy-oauth-redirect">' + icon('copy', 14) + 'Copy URI</button></div>' +
+      '<p class="fine">Scopes requested: <code>account:profile</code> · <code>account:characters</code> · <code>account:leagues</code> (optional: <code>account:item_filter</code>)</p>' +
+      '<form id="account-oauth-form" class="mt">' +
+      '<div class="campaign-controls"><div><label class="field" for="oauth-client-id">GGG Public Client ID</label>' +
+      '<input id="oauth-client-id" name="clientId" maxlength="100" placeholder="your-approved-client-id" value="' + e(status?.client_id ?? '') + '"></div>' +
+      '<div><label class="field" for="oauth-port">Callback port</label>' +
+      '<input id="oauth-port" name="port" type="number" min="1024" max="65535" value="' + e(port) + '"></div></div>' +
+      '<div class="actions controls"><button type="submit" class="button primary">Save OAuth client</button>' +
+      (status?.client_id && !status.from_env ? '<button type="button" class="button" data-action="clear-oauth-config">Clear saved client</button>' : '') +
+      '</div></form></section>' : '')
   if (!connected) return header
   const characters = data.characters?.data.characters ?? []
   const characterPanel = status?.scopes.includes('account:characters') ? '<section class="panel mt">' + panelTitle('sword', 'PoE2 characters') +

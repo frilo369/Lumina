@@ -7,18 +7,17 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::Duration,
 };
 use tauri::{
     async_runtime::{spawn_blocking, Mutex},
     Emitter, Manager, WebviewWindow,
 };
 
-const RELEASE: &str = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/download/v0.23.1/PathOfBuildingCommunity-PoE2-Portable.zip";
-const SIZE: u64 = 382_640_331;
 const SHA256: &str = "7e190d3b66191b09416a9cd4d12394d37df374d6d6e59ab4f2366f3d9e81baf7";
 const EXE: &str = "Path of Building-PoE2.exe";
-const STORE: &str = "pob2-full-editor-0.23.1";
+const LEGACY: &str = "pob2-full-editor-0.23.1";
+const PREVIOUS: &[&str] = &["pob2-lumina-0.23.1-r2", "pob2-lumina-0.23.1-r1", LEGACY];
+const STORE: &str = "pob2-lumina-0.23.1-r3";
 const MAX_SETTINGS: u64 = 32 * 1024 * 1024;
 
 #[derive(Default)]
@@ -28,9 +27,7 @@ fn editor_folder(window: &WebviewWindow) -> Result<PathBuf, String> {
     if window.label() != "main" {
         return Err("Open the full PoB2 editor from Build Planner.".into());
     }
-    window
-        .path()
-        .app_local_data_dir()
+    crate::data_dir(window)
         .map(|folder| folder.join(STORE))
         .map_err(|_| "Lumina’s local editor folder is unavailable.".into())
 }
@@ -45,74 +42,32 @@ fn progress(window: &WebviewWindow, message: &str) {
     let _ = window.emit("pob-editor-progress", message);
 }
 
-async fn download(window: &WebviewWindow, archive: &Path) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .user_agent(concat!(
-            "Lumina/",
-            env!("CARGO_PKG_VERSION"),
-            " (https://github.com/frilo369)"
-        ))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() <= 2
-                && attempt.url().scheme() == "https"
-                && matches!(
-                    attempt.url().host_str(),
-                    Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
-                )
-            {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|_| "The PoB2 download connection is unavailable.")?;
-    let mut response = client
-        .get(RELEASE)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| "Could not download the official PoB2 editor.")?;
-    if !response.status().is_success()
-        || response.content_length().is_some_and(|bytes| bytes != SIZE)
-    {
-        return Err("GitHub did not return the expected PoB2 release archive.".into());
+fn copy_player_files(source: &Path, dest: &Path) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
+    if meta.file_attributes() & 0x400 != 0 {
+        return Ok(());
     }
-    let mut file = File::create(archive).map_err(|_| "Could not prepare the PoB2 download.")?;
-    let mut hash = Sha256::new();
-    let mut bytes = 0_u64;
-    let mut reported = 0;
-    progress(window, "Downloading the full PoB2 editor…");
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "The PoB2 download was interrupted.")?
-    {
-        bytes += chunk.len() as u64;
-        if bytes > SIZE {
-            return Err("The PoB2 archive exceeded its published size.".into());
+    if meta.is_dir() {
+        fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+        for item in fs::read_dir(source).map_err(|e| e.to_string())? {
+            let item = item.map_err(|e| e.to_string())?;
+            copy_player_files(&item.path(), &dest.join(item.file_name()))?;
         }
-        hash.update(&chunk);
-        file.write_all(&chunk)
-            .map_err(|_| "Could not write the PoB2 download.")?;
-        let percent = bytes * 100 / SIZE;
-        if percent >= reported + 5 {
-            reported = percent;
-            progress(
-                window,
-                &format!("Downloading the full PoB2 editor… {percent}%"),
-            );
-        }
-    }
-    if bytes != SIZE || format!("{:x}", hash.finalize()) != SHA256 {
-        return Err("The downloaded PoB2 archive failed its release checksum.".into());
+    } else if meta.is_file() {
+        fs::copy(source, dest).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-fn unpack(archive: &Path, scratch: &Path, target: &Path) -> Result<(), String> {
+fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String> {
+    let archive = resources.join("portable.zip");
+    let mut file = File::open(&archive).map_err(|_| "Bundled PoB2 archive is missing.")?;
+    let mut digest = Sha256::new();
+    std::io::copy(&mut file, &mut digest).map_err(|_| "Could not verify bundled PoB2.")?;
+    if format!("{:x}", digest.finalize()) != SHA256 {
+        return Err("The bundled PoB2 archive failed verification.".into());
+    }
     let system_root =
         std::env::var_os("SystemRoot").ok_or("Could not locate Windows’ archive tool.")?;
     let tar = PathBuf::from(system_root).join("System32").join("tar.exe");
@@ -132,6 +87,50 @@ fn unpack(archive: &Path, scratch: &Path, target: &Path) -> Result<(), String> {
     if !status.success() || !installed(&contents) {
         return Err("The portable PoB2 editor did not extract completely.".into());
     }
+    for (name, path) in [
+        ("Launch.lua", "Launch.lua"),
+        ("Main.lua", "Modules/Main.lua"),
+        ("Build.lua", "Modules/Build.lua"),
+        ("Lumina.lua", "Modules/Lumina.lua"),
+        ("LuminaControls.lua", "Modules/LuminaControls.lua"),
+        ("ButtonControl.lua", "Classes/ButtonControl.lua"),
+        ("DropDownControl.lua", "Classes/DropDownControl.lua"),
+        ("EditControl.lua", "Classes/EditControl.lua"),
+        ("CheckBoxControl.lua", "Classes/CheckBoxControl.lua"),
+        ("ListControl.lua", "Classes/ListControl.lua"),
+        ("SectionControl.lua", "Classes/SectionControl.lua"),
+        ("PopupDialog.lua", "Classes/PopupDialog.lua"),
+        ("Tooltip.lua", "Classes/Tooltip.lua"),
+        ("NotesTab.lua", "Classes/NotesTab.lua"),
+        ("CalcsTab.lua", "Classes/CalcsTab.lua"),
+        ("CalcSectionControl.lua", "Classes/CalcSectionControl.lua"),
+        ("CompareTab.lua", "Classes/CompareTab.lua"),
+        ("SkillsTab.lua", "Classes/SkillsTab.lua"),
+        ("ItemsTab.lua", "Classes/ItemsTab.lua"),
+        ("PassiveTreeView.lua", "Classes/PassiveTreeView.lua"),
+        ("TreeTab.lua", "Classes/TreeTab.lua"),
+        ("Citadel.jpg", "Assets/LuminaCitadel.jpg"),
+        ("Stone.jpg", "Assets/LuminaStone.jpg"),
+        ("Planner.jpg", "Assets/LuminaPlanner.jpg"),
+    ] {
+        fs::copy(resources.join(name), contents.join(path))
+            .map_err(|_| "Could not prepare Lumina's editor theme.")?;
+    }
+    let parent = scratch.parent().ok_or("Missing editor parent folder.")?;
+    let legacy = PREVIOUS
+        .iter()
+        .map(|name| parent.join(name))
+        .find(|folder| folder.is_dir())
+        .unwrap_or_else(|| parent.join(LEGACY));
+    if legacy.join("Builds").is_dir() {
+        copy_player_files(&legacy.join("Builds"), &contents.join("Builds"))?;
+    }
+    if legacy.join("Settings.xml").is_file() {
+        let settings = read_settings(&legacy.join("Settings.xml"))?;
+        // A previous session can reference an absolute path inside the old editor.
+        let settings = with_startup_mode(&settings, "<Mode mode=\"LIST\"/>")?;
+        fs::write(contents.join("Settings.xml"), settings).map_err(|e| e.to_string())?;
+    }
     fs::rename(&contents, target).map_err(|_| "Could not install the full PoB2 editor.".into())
 }
 
@@ -146,11 +145,13 @@ async fn install(window: &WebviewWindow, folder: &Path) -> Result<(), String> {
     }
     let staging =
         tempfile::tempdir_in(parent).map_err(|_| "Could not prepare a temporary editor folder.")?;
-    let archive = staging.path().join("pob2.zip");
-    download(window, &archive).await?;
-    progress(window, "Preparing the verified PoB2 editor…");
+    let resources = window
+        .path()
+        .resolve("resources/pob-editor", tauri::path::BaseDirectory::Resource)
+        .map_err(|_| "Could not locate the bundled PoB2 editor.")?;
+    progress(window, "Preparing the bundled PoB2 editor…");
     let target = folder.to_owned();
-    spawn_blocking(move || unpack(&archive, staging.path(), &target))
+    spawn_blocking(move || unpack(&resources, staging.path(), &target))
         .await
         .map_err(|_| "Preparing the PoB2 editor was interrupted.")?
 }
@@ -161,6 +162,10 @@ fn with_startup_build(settings: &str, path: &str, title: &str) -> Result<String,
         escape(path),
         escape(title)
     );
+    with_startup_mode(settings, &mode)
+}
+
+fn with_startup_mode(settings: &str, mode: &str) -> Result<String, String> {
     let mut reader = Reader::from_str(settings);
     let mut depth = 0;
     let mut existing = None;
@@ -191,7 +196,7 @@ fn with_startup_build(settings: &str, path: &str, title: &str) -> Result<String,
                     }
                 } else if depth == 0 {
                     let mut updated = settings.to_owned();
-                    updated.replace_range(existing.unwrap_or(before..before), &mode);
+                    updated.replace_range(existing.unwrap_or(before..before), mode);
                     return Ok(updated);
                 }
             }
@@ -199,6 +204,25 @@ fn with_startup_build(settings: &str, path: &str, title: &str) -> Result<String,
             _ => {}
         }
     }
+}
+
+fn read_settings(settings_path: &Path) -> Result<String, String> {
+    Ok(match File::open(settings_path) {
+        Ok(file) => {
+            let mut xml = String::new();
+            file.take(MAX_SETTINGS + 1)
+                .read_to_string(&mut xml)
+                .map_err(|_| "Could not read the full editor settings.")?;
+            if xml.len() as u64 > MAX_SETTINGS {
+                return Err("The full editor settings file is too large.".into());
+            }
+            xml
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "<PathOfBuilding2></PathOfBuilding2>".to_owned()
+        }
+        Err(_) => return Err("Could not open the full editor settings.".into()),
+    })
 }
 
 fn copy_build(window: &WebviewWindow, editor: &Path, id: &str, name: &str) -> Result<(), String> {
@@ -231,22 +255,7 @@ fn copy_build(window: &WebviewWindow, editor: &Path, id: &str, name: &str) -> Re
             .map_err(|_| "Could not save the full editor copy.")?;
     }
     let settings_path = editor.join("Settings.xml");
-    let settings = match File::open(&settings_path) {
-        Ok(file) => {
-            let mut xml = String::new();
-            file.take(MAX_SETTINGS + 1)
-                .read_to_string(&mut xml)
-                .map_err(|_| "Could not read the full editor settings.")?;
-            if xml.len() as u64 > MAX_SETTINGS {
-                return Err("The full editor settings file is too large.".into());
-            }
-            xml
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            "<PathOfBuilding2></PathOfBuilding2>".to_owned()
-        }
-        Err(_) => return Err("Could not open the full editor settings.".into()),
-    };
+    let settings = read_settings(&settings_path)?;
     let settings = with_startup_build(
         &settings,
         &path.to_string_lossy().replace('\\', "/"),
@@ -264,16 +273,10 @@ fn copy_build(window: &WebviewWindow, editor: &Path, id: &str, name: &str) -> Re
 }
 
 #[tauri::command]
-pub fn pob_editor_ready(window: WebviewWindow) -> Result<bool, String> {
-    editor_folder(&window).map(|folder| installed(&folder))
-}
-
-#[tauri::command]
 pub async fn open_pob_editor(
     window: WebviewWindow,
     id: Option<String>,
     name: Option<String>,
-    allow_install: bool,
 ) -> Result<(), String> {
     let folder = editor_folder(&window)?;
     let state = window.state::<Editor>();
@@ -294,9 +297,6 @@ pub async fn open_pob_editor(
         }
     }
     if !installed(&folder) {
-        if !allow_install {
-            return Err("Download the full editor from Build Planner first.".into());
-        }
         install(&window, &folder).await?;
     }
     let render_window = window.clone();
@@ -324,6 +324,74 @@ pub async fn open_pob_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "opens the real portable editor in a disposable profile"]
+    fn bundled_editor_smoke() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join(PREVIOUS[0]);
+        let builds = legacy.join("Builds");
+        fs::create_dir_all(&builds).unwrap();
+        let target = temp.path().join(STORE);
+        let fixture = "Lumina QA.xml";
+        fs::write(
+            builds.join(fixture),
+            include_bytes!("../../tests/fixtures/pob-ranger.xml"),
+        )
+        .unwrap();
+        let settings = with_startup_build(
+            "<PathOfBuilding2></PathOfBuilding2>",
+            &target
+                .join("Builds")
+                .join(fixture)
+                .to_string_lossy()
+                .replace('\\', "/"),
+            "Lumina QA",
+        )
+        .unwrap();
+        fs::write(legacy.join("Settings.xml"), &settings).unwrap();
+        let scratch = tempfile::tempdir_in(temp.path()).unwrap();
+        let resources = std::env::var_os("LUMINA_EDITOR_TEST_RESOURCES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/pob-editor"));
+        unpack(&resources, scratch.path(), &target).unwrap();
+        assert!(read_settings(&target.join("Settings.xml"))
+            .unwrap()
+            .contains("mode=\"LIST\""));
+        fs::write(target.join("Settings.xml"), settings).unwrap();
+        let mut entry = fs::OpenOptions::new()
+            .append(true)
+            .open(target.join("Launch.lua"))
+            .unwrap();
+        writeln!(
+            entry,
+            "\n{}",
+            include_str!("../../scripts/smoke-pob-editor.lua")
+        )
+        .unwrap();
+        drop(entry);
+        let mut child = Command::new(target.join(EXE))
+            .current_dir(&target)
+            .spawn()
+            .unwrap();
+        let result = target.join("lumina-smoke.txt");
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        while !result.is_file()
+            && std::time::Instant::now() < limit
+            && child.try_wait().unwrap().is_none()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if std::env::var_os("LUMINA_EDITOR_PREVIEW").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(12));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(
+            fs::read_to_string(result).unwrap_or_else(|_| "Editor did not render a frame".into()),
+            "PASS"
+        );
+    }
 
     #[test]
     fn startup_build_keeps_the_editors_other_settings() {

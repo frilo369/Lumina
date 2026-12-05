@@ -2,6 +2,7 @@ import type { Item } from './items'
 import type { ModGroup } from './modifiers'
 import marketNames from './currency-markets.json'
 import { currencyKey } from './currency-catalog'
+import { isTradeCurrency, type TradeCurrency } from './market-valuation'
 
 export interface CatalogEntry { id: string; kind: string; name: string; category: string; facts: string[] }
 export interface CatalogPage { rows: CatalogEntry[]; total: number }
@@ -84,10 +85,15 @@ export type Category = keyof typeof categories
 export function isCategory(input: string): input is Category { return Object.hasOwn(categories, input) }
 
 interface Watch { league: string; category: Category; id: string; name: string }
-interface Preferences {
-  proxy: string; league: string; category: Category; characters: SavedCharacter[]; character: string; watch: Watch[]
+export interface Preferences {
+  proxy: string; league: string; category: Category; defaultCurrency: TradeCurrency; pinnedCurrencies: string[]; characters: SavedCharacter[]; character: string; watch: Watch[]
 }
 const key = 'lumina.intelligence.v1'
+export const DEFAULT_ECONOMY_SOURCE = 'https://poe.ninja'
+export function effectiveEconomySource(proxy?: string | null) {
+  const clean = (proxy ?? '').trim().replace(/\/$/, '')
+  return clean || DEFAULT_ECONOMY_SOURCE
+}
 
 function text(input: unknown, bound: number) {
   return typeof input === 'string' && input.length <= bound ? input : ''
@@ -104,9 +110,29 @@ export function decodePreferences(raw: string | null): Preferences {
   const watch = (Array.isArray(parsed.watch) ? parsed.watch : []).slice(0, 50).flatMap(row =>
     row && isCategory(row.category) && text(row.id, 400) && text(row.name, 200) && text(row.league, 80) ?
       [{ id: row.id, name: row.name, league: row.league, category: row.category } as Watch] : [])
+  const seenPins = new Set<string>()
+  const pinnedCurrencies = (Array.isArray(parsed.pinnedCurrencies) ? parsed.pinnedCurrencies : []).flatMap(row => {
+    const clean = typeof row === 'string' ? row.trim() : ''
+    const k = clean.toLowerCase()
+    if (!clean || clean.length > 100 || seenPins.has(k) || seenPins.size >= 12) return []
+    seenPins.add(k)
+    return [clean]
+  })
   return { proxy: text(parsed.proxy, 253), league: text(parsed.league, 80),
     category: typeof parsed.category === 'string' && isCategory(parsed.category) ? parsed.category : 'Currency',
+    defaultCurrency: isTradeCurrency(parsed.defaultCurrency) ? parsed.defaultCurrency : 'Exalted Orb',
+    pinnedCurrencies,
     characters, character: characters.find(entry => entry.id === parsed.character)?.id ?? '', watch }
+}
+
+export function togglePinnedCurrency(current: string[], name: string): { next: string[]; pinned: boolean } {
+  const clean = name.trim()
+  if (!clean || clean.length > 100) throw new Error('Choose a valid item name to pin.')
+  const keyLower = clean.toLowerCase()
+  const exists = current.some(row => row.toLowerCase() === keyLower)
+  if (exists) return { next: current.filter(row => row.toLowerCase() !== keyLower), pinned: false }
+  if (current.length >= 12) throw new Error('You can pin up to 12 favorite currencies.')
+  return { next: [...current, clean], pinned: true }
 }
 
 export function readPreferences() {
@@ -115,7 +141,25 @@ export function readPreferences() {
 
 export const preferences = typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'overlay'
   ? decodePreferences(null) : readPreferences()
-export function savePreferences() { localStorage.setItem(key, JSON.stringify(preferences)) }
+export function savePreferences() {
+  try {
+    localStorage.setItem(key, JSON.stringify(preferences))
+  } catch {
+    throw new Error('Windows could not save Lumina’s settings.')
+  }
+}
+
+export function replacePreferences(next: Preferences) {
+  preferences.proxy = next.proxy
+  preferences.league = next.league
+  preferences.category = next.category
+  preferences.defaultCurrency = isTradeCurrency(next.defaultCurrency) ? next.defaultCurrency : 'Exalted Orb'
+  preferences.pinnedCurrencies = [...next.pinnedCurrencies]
+  preferences.characters = [...next.characters]
+  preferences.character = next.character
+  preferences.watch = [...next.watch]
+  savePreferences()
+}
 
 export const intel = {
   item: undefined as ItemInsight | undefined,
@@ -124,6 +168,7 @@ export const intel = {
   catalogStatus: '',
   proxyStatus: '',
   economy: undefined as EconomySnapshot | undefined,
+  overlaySnapshots: [] as EconomySnapshot[],
   leagues: [] as EconomyLeague[],
   economyBusy: false,
   economyError: '',
@@ -133,6 +178,8 @@ export const intel = {
   conversionQuantity: '1',
   report: undefined as { id: string; data: PobReport } | undefined,
   compare: undefined as { id: string; raw: string; slot: string; data: PobReport } | undefined,
+  compareBuildId: '',
+  compareBuild: undefined as { id: string; otherId: string; data: PobReport } | undefined,
   comparisonSlot: '',
   scenario: undefined as { id: string; data: PobReport; change: PobScenario } | undefined,
   scenarioDrafts: {} as PobDrafts,
@@ -192,7 +239,7 @@ export function priceCategory(item: Pick<Item, 'rarity' | 'name' | 'itemClass' |
   if (known) return known
   if (/\bEssence of\b/i.test(item.name)) return 'Essences'
   if (/^Omen of\b/i.test(item.name)) return 'Ritual'
-  if (/^Soul Core of\b/i.test(item.name)) return 'SoulCores'
+  if (/\bSoul Core of\b/i.test(item.name)) return 'SoulCores'
   if (/\bCatalyst$/i.test(item.name)) return 'Breach'
   if (/\bRune$/i.test(item.name)) return 'Runes'
   if (item.rarity === 'Currency') return 'Currency'

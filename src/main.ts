@@ -1,36 +1,40 @@
 import './pob.css'
 import './player-tools.css'
-import { isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, tradeCriteria, type Item } from './items'
+import { isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, suggestedPobSlot, tradeCriteria, type Item } from './items'
 import { parseBuild } from './builds'
 import { guides, guideMatches, guidesForZone } from './guide'
 import { desktop, chooseFile, listenNative, native, type GameBatch, type WorkbenchSelection } from './native'
 import { baselineKey, baselineLabel, baselineSlots, isBaselineSlot, matchingBaseline, sameItemText, saveBaseline, type BaselineSlot } from './gear'
-import { activeCampaign, addCampaign, editedBaseline, journalSession, preferredBaseline, removeCampaign, renameCampaign, state, saveState, view, type JournalEntry } from './state'
+import { activeCampaign, addCampaign, appendSessionEntries, archiveSession, decodeState, editedBaseline, isOverlaySize, journalSession, preferredBaseline, removeCampaign, renameCampaign, replaceState, state, saveState, view, type JournalEntry } from './state'
 import { amount, e, icon, safeItem } from './ui'
-import { frame, home, journal, journalEntries, journalSummary, journalValuation, pages, settings, type Page } from './dashboard'
+import { frame, home, homeSessionBar, journal, journalEntries, journalRetentionNotice, journalSummary, journalSummaryText, journalValuation, pages, settings, type Page } from './dashboard'
+import { decodeBackup, encodeBackup } from './backup'
 import { recentItemRow, workbench } from './workbench'
 import { recentItems, rememberItem, saveRecentItems } from './inspection-history'
-import { overlayBody, switchOverlayBaseline, type OverlayTab } from './overlay'
-import { fieldGuide, guideList, guideRow, builds, riskResult } from './reference-views'
-import { choosePair, conversionResult, exchange, exchangeWatch, officialSpendOptions, updateExchangeWatch } from './exchange-view'
+import { copyOverlayCriteria, defaultSelectedStatIds, overlayBody, overlayCategoryChips, overlayConversionCopyText, overlayConversionReadout, overlayCurrencyCard, overlayCurrencyDefaultPills, overlayCurrencyGroups, overlayCurrencyPopular, overlayCurrencyRatesHtml, overlayCurrencyResults, overlayFieldFilterChips, overlayFieldGuides, overlayFieldSummary, overlayItemCopyText, overlayItemLogPayload, overlayMarketTools, overlayQuickBagInner, overlayQuickBagLogPayload, overlayRecentCurrencies, overlaySessionBar, overlayValuationForLog, overlayValueCopyText, resolveOverlaySelection, sanitizeOverlayQty, switchOverlayBaseline, type OverlayBuildFilter, type OverlayFieldFilter, type OverlayMarketData, type OverlayQuickBagState, type OverlayTab, type OverlayTradeTuneState } from './overlay'
+import { fieldGuide, guideList, guideRow, builds, riskResult, toggleGuideUnclaimed } from './reference-views'
+import { activeEconomyLeague, activeEconomySnapshots, addBulkBagItem, bulkBag, bulkBagSummaryText, choosePair, clearBulkBag, conversionResult, economyLookup, economyLookupCard, economyLookupResults, exchange, exchangeWatch, officialSpendOptions, removeBulkBagItem, replaceExchangeWatch, updateExchangeWatch } from './exchange-view'
 import { marketIdByName, type MarketHistory } from './market'
-import { intel, isCategory, isStale, itemQuantity, preferences, priceLookup, savePreferences, type CatalogEntry } from './intelligence'
-import { compareCharacter, createCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, saveVariant, simulateCharacter } from './intelligence-actions'
+import { evaluateBulkBag, isTradeCurrency, type PriceHistoryWindow } from './market-valuation'
+import { currencyKey } from './currency-catalog'
+import { decodePreferences, effectiveEconomySource, intel, isCategory, isStale, itemQuantity, preferences, priceLookup, replacePreferences, savePreferences, togglePinnedCurrency, type CatalogEntry } from './intelligence'
+import { compareCharacter, compareSavedBuild, createCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, saveVariant, simulateCharacter } from './intelligence-actions'
 import { catalogEntryDetails, economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
-import { account, accountAction, readAccountStatus } from './account'
+import { account, accountAction, readAccountStatus, saveAccountConfig } from './account'
+import { buildSmartTradeSearch, type TradeTolerance } from './trade-search'
 import { accountPage, accountPanel } from './account-view'
 import { currencyLabel } from './currency-view'
 import { directory, directoryName, directoryPair, loadDirectoryFacts, selectCurrencyGroup, stackValue, updateDirectory } from './currency-directory'
-import { calculationRows, choosePobTab, currentPobReport, gemOptions, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
-import { passiveResults, treeView } from './pob-tree'
+import { calculationRows, choosePobCalcCategory, choosePobTab, currentPobReport, gemOptions, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
+import { panPobTree, passiveResults, resetPobTreeCamera, treeMap, treeView, zoomPobTree } from './pob-tree'
 import { affixPoolRows, browseDatabase, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
-import { atlasPage, atlasRisk, atlasView } from './atlas-view'
+import { activeMapRiskIds, atlasPage, atlasRisk, atlasView } from './atlas-view'
 import { atlasMilestone, atlasRoutes } from './atlas'
-import { clearFilterImport, filterCurrencyResults, filterPage, filterPreviewPanel, filterView, importFilter, saveFilterToGame, selectFilterPreset, toggleFilterCurrency, updateFilterSetting, workshopExport } from './filter-view'
-import { isMapItem } from './map-risk'
-import { addCraftMaterial, craft, craftMaterialMatches, craftPage, craftView, removeCraftMaterial, saveCraftSettings, setCraftMaterial } from './craft-view'
+import { addFilterBase, clearFilterImport, filterCurrencyResults, filterPage, filterPreviewPanel, filterView, importFilter, removeFilterBase, replaceFilterConfig, resetFilterPriority, saveFilterToGame, selectFilterPreset, toggleFilterBase, toggleFilterCurrency, updateFilterBaseLevel, updateFilterSetting, workshopExport } from './filter-view'
+import { buildStashRegex, isMapItem, mapRiskRules } from './map-risk'
+import { activeCraft, addCraftBudget, addCraftMaterial, applyCraftTemplate, clearCraftMaterials, craftLibrary, craftMaterialMatches, craftPage, craftSummaryText, craftTotals, craftView, deleteCraftBudget, removeCraftMaterial, replaceCraftLibrary, saveCraftSettings, selectCraftBudget, setCraftMaterial } from './craft-view'
 import { isBudgetCurrency } from './craft-budget'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
@@ -39,19 +43,135 @@ let page: Page = pages.find(link => link.id === requestedPage)?.id ?? 'home'
 let overlayText: string | null = null
 let overlayTab: OverlayTab = 'item'
 let overlayComparisonSlot: BaselineSlot | undefined
+let overlayCurrencyQuery = ''
+let overlayCurrencySelected = ''
+let overlayCurrencyQty = 1
+let overlayConvertTo = ''
+let previewRecentCurrencies: string[] = []
+let overlayChartWindow: PriceHistoryWindow = 7
+let overlayQuickBag: OverlayQuickBagState = { open: false, items: [] }
+let overlayTradeTune: OverlayTradeTuneState = { open: false, options: {} }
+let overlayFieldFilter: OverlayFieldFilter = 'all'
+let overlayBuildFilter: OverlayBuildFilter = 'All'
 let lookupTimer: number | undefined
 let lookupRevision = 0
 let catalogRows: CatalogEntry[] = []
 let cacheChecked = false
 let currentSaveShortcut = false
+let currentSaveEconomyShortcut = false
 let watchId: number | null = null
 let pendingLog: GameBatch[] | undefined
+let suppressTreeClick = false
+
+function previewOverlayBundle(): OverlayMarketData {
+  return {
+    market: view.market ?? null,
+    snapshots: activeEconomySnapshots(),
+    league: activeEconomyLeague(),
+    loading: false,
+  }
+}
+
+function renderPreviewDialog() {
+  const fieldQuery = document.querySelector<HTMLInputElement>('#preview-dialog #overlay-field-query')?.value ?? ''
+  return overlayBody(overlayText, overlayTab, view.zone, state, undefined, overlayComparisonSlot, null, overlayCurrencyQuery, fieldQuery, {
+    query: overlayCurrencyQuery,
+    selected: overlayCurrencySelected,
+    quantity: overlayCurrencyQty,
+    defaultCurrency: preferences.defaultCurrency,
+    pinnedCurrencies: preferences.pinnedCurrencies,
+    recentCurrencies: previewRecentCurrencies,
+    convertTo: overlayConvertTo,
+    bundle: previewOverlayBundle(),
+    showExternal: true,
+    chartWindow: overlayChartWindow,
+    quickBag: overlayQuickBag,
+    tradeTune: overlayTradeTune,
+    fieldFilter: overlayFieldFilter,
+    buildFilter: overlayBuildFilter,
+  })
+}
+
+function refreshPreviewCurrencyCard(dialog: HTMLDialogElement) {
+  const bundle = previewOverlayBundle()
+  const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+  overlayCurrencySelected = resolved.selected
+  const card = dialog.querySelector('#overlay-currency-card')
+  const hasSession = Boolean(state.session && !state.session.finishedAt)
+  if (card) {
+    card.innerHTML = overlayCurrencyCard(
+      resolved.selected,
+      overlayCurrencyQty,
+      bundle,
+      preferences.defaultCurrency,
+      true,
+      hasSession,
+      preferences.pinnedCurrencies,
+      overlayConvertTo,
+      overlayChartWindow,
+      overlayQuickBag,
+    )
+  }
+}
+
+function refreshPreviewMarketTools(dialog: HTMLDialogElement) {
+  const parsed = overlayText ? safeItem(overlayText) : undefined
+  const host = dialog.querySelector('#overlay-market-tools')
+  if (host && parsed) host.innerHTML = overlayMarketTools(parsed, undefined, overlayTradeTune)
+}
+
+function refreshLookupInPlace() {
+  const results = document.getElementById('economy-lookup-results')
+  if (results) results.innerHTML = economyLookupResults()
+  const card = document.getElementById('economy-lookup-card')
+  if (card) card.innerHTML = economyLookupCard()
+}
+
+async function hydrateOverlayBundle(refresh = false) {
+  if (!desktop) return
+  const source = effectiveEconomySource(preferences.proxy)
+  try {
+    const bundle = await native.overlayMarketBundle(source, activeEconomyLeague() || undefined)
+    if (effectiveEconomySource(preferences.proxy) !== source) return
+    intel.overlaySnapshots = bundle.snapshots
+    if (bundle.league && !preferences.league) {
+      preferences.league = bundle.league
+      savePreferences()
+    }
+    if (bundle.market && !view.market) installMarket(bundle.market)
+    if (refresh) {
+      if (page === 'exchange') {
+        if (document.activeElement?.id === 'economy-lookup-query' || document.activeElement?.id === 'economy-lookup-qty') refreshLookupInPlace()
+        else updateExchange()
+      } else if (page === 'items') {
+        updateItemIntelligence()
+      }
+    }
+  } catch { /* Keep existing cached state if bundle read fails. */ }
+}
+
+function setHtml(id: string, html: string) {
+  const el = document.getElementById(id)
+  if (el) el.innerHTML = html
+}
 
 function persist() {
   try {
     saveState()
+    return true
   } catch {
     notify('Windows could not save Lumina’s local data.')
+    return false
+  }
+}
+
+function persistPreferences() {
+  try {
+    savePreferences()
+    return true
+  } catch (error) {
+    notify(error instanceof Error ? error.message : 'Windows could not save Lumina’s settings.')
+    return false
   }
 }
 
@@ -87,13 +207,19 @@ function nav(next: Page) {
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed || leavingDialog)
   if (next === 'database') browseDatabase()
-  if (desktop && next === 'items') void enrichItem(state.inspected, updateItemIntelligence)
+  if (desktop && next === 'items') {
+    void enrichItem(state.inspected, updateItemIntelligence)
+    void hydrateOverlayBundle(true)
+  }
   if (desktop && next === 'builds' && preferences.character && !currentPobReport() && !intel.characterBusy) void runPob(readCharacter, refreshPob)
   if (desktop && next === 'account') void readAccountStatus().then(updateAccount).catch(error => {
     account.error = String(error)
     updateAccount()
   })
-  if (desktop && changed && next === 'exchange' && preferences.proxy) void loadEconomy(false, updateExchange)
+  if (desktop && next === 'exchange') {
+    void hydrateOverlayBundle(true)
+    if (changed) void loadEconomy(false, () => { updateExchange(); void hydrateOverlayBundle(false) })
+  }
   if (desktop && next === 'settings' && !intel.catalogInfo) {
     void native.catalogInfo().then(info => {
       intel.catalogInfo = info
@@ -219,16 +345,35 @@ function confirmAction(title: string, detail: string, label: string) {
 function recordEvents(entries: JournalEntry[]) {
   const session = state.session
   if (!session || session.finishedAt) return false
-  const current = entries.filter(entry => entry.at >= session.startedAt)
-  if (!current.length) return false
-  session.entries = [...session.entries, ...current].slice(-1000)
-  persist()
+  const beforeDropped = session.dropped ?? 0
+  const result = appendSessionEntries(session, entries)
+  if (!result.added) return false
+  const saved = persist()
   if (page === 'journal' && journalSession() === session) {
-    document.getElementById('journal-summary')!.innerHTML = journalSummary(session)
-    document.getElementById('journal-valuation')!.innerHTML = journalValuation(session)
-    document.getElementById('journal-entries')!.innerHTML = journalEntries(session)
+    const summaryEl = document.getElementById('journal-summary')
+    if (summaryEl) summaryEl.innerHTML = journalSummary(session)
+    const notice = document.getElementById('journal-retention')
+    if (notice) notice.innerHTML = journalRetentionNotice(session)
+    const valEl = document.getElementById('journal-valuation')
+    if (valEl) valEl.innerHTML = journalValuation(session)
+    const entriesEl = document.getElementById('journal-entries')
+    if (entriesEl) entriesEl.innerHTML = journalEntries(session)
+    const undoBtn = document.getElementById('journal-undo-btn')
+    if (undoBtn) undoBtn.hidden = !session.entries.length
   }
-  return true
+  if (page === 'home') {
+    const bar = document.getElementById('home-live-session')
+    if (bar) {
+      const focusedAction = document.activeElement instanceof HTMLElement && bar.contains(document.activeElement)
+        ? document.activeElement.dataset.action : undefined
+      bar.outerHTML = homeSessionBar(session)
+      if (focusedAction) document.querySelector<HTMLElement>('#home-live-session [data-action="' + CSS.escape(focusedAction) + '"]')?.focus({ preventScroll: true })
+    }
+  }
+  if (saved && result.dropped > 0 && (beforeDropped === 0 || result.affectedTotals)) {
+    notify('Older events were dropped at the 1,000-event session limit. Displayed totals cover retained events only.')
+  }
+  return saved
 }
 
 function addEvent(kind: JournalEntry['kind'], text: string) {
@@ -244,20 +389,21 @@ async function acceptBuild(text: string) {
   if (state.build && !await confirmAction('Replace current build?', 'The new build will replace ' + state.build.name + ' and its saved checkpoints.', 'Replace build')) return
   state.build = build
   view.buildFilter = ''
-  persist()
+  const saved = persist()
   render()
-  notify('Imported ' + build.name + '.', true)
+  if (saved) notify('Imported ' + build.name + '.', true)
 }
 
 function selectItem(item: Item, slot?: BaselineSlot) {
   state.inspected = view.itemDraft = item.raw
   if (slot !== undefined && matchingBaseline(state.gear, item, slot)) state.comparisonSlots[itemClassKey(item)] = slot
   view.itemError = ''
-  persist()
+  const saved = persist()
   if (state.keepRecentItems) {
     try { saveRecentItems(rememberItem(recentItems(), item)) } catch { notify('Lumina could not save the recent inspection list.') }
   }
   nav('items')
+  return saved
 }
 
 async function inspect(asBaseline = false) {
@@ -278,14 +424,15 @@ async function inspect(asBaseline = false) {
       view.gearEditor = baselineKey({ itemClass: item.itemClass, slot })
       view.baselineDraft = undefined
       view.baselineSlot = undefined
-      notify('Saved ' + item.name + ' to slot ' + slot + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
+      view.baselineError = ''
+      const saved = persist()
+      render()
+      if (saved) notify('Saved ' + item.name + ' to slot ' + slot + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
+      return
     } else {
-      notify('Inspected ' + item.name + '.', true)
-      return selectItem(item)
+      if (selectItem(item)) notify('Inspected ' + item.name + '.', true)
+      return
     }
-    view.baselineError = ''
-    persist()
-    render()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (asBaseline) view.baselineError = message
@@ -368,6 +515,7 @@ async function refreshMarket() {
     view.marketBusy = false
     updateExchange()
     updateCraftRates()
+    void hydrateOverlayBundle(true)
   }
 }
 
@@ -376,12 +524,17 @@ function toggleEntry(entries: string[], id: string) {
 }
 
 async function dispatch(id: string) {
-  const [name, target] = id.split(':')
+  const [name, target, extra] = id.split(':')
   switch (name) {
     case 'database-find':
       Object.assign(database, { query: decodeURIComponent(target).slice(0, 110), kind: '', offset: 0 })
       selectDatabaseEntry()
       return nav('database')
+    case 'database-reset':
+      Object.assign(database, { query: '', kind: '', offset: 0 })
+      render()
+      browseDatabase()
+      return document.getElementById('database-query')?.focus({ preventScroll: true })
     case 'database-page':
       database.offset = Math.max(0, Math.min(database.total - 1, database.offset + (target === 'next' ? 24 : -24)))
       browseDatabase()
@@ -396,6 +549,26 @@ async function dispatch(id: string) {
       })
       if (details.getBoundingClientRect().top > window.innerHeight - 100) details.scrollIntoView({ block: 'start' })
       return
+    }
+    case 'database-level': {
+      const level = Number(target)
+      if (!Number.isInteger(level) || level < 1 || level > 100) return
+      database.level = level
+      const input = document.getElementById('database-level') as HTMLInputElement | null
+      if (input) input.value = String(level)
+      document.querySelectorAll<HTMLButtonElement>('[data-action^="database-level:"]').forEach(button => {
+        button.classList.toggle('active', button.dataset.action === 'database-level:' + level)
+      })
+      return void loadAffixPool(level, database.side)
+    }
+    case 'database-craft-odds': {
+      const baseName = decodeURIComponent(target ?? '').trim().slice(0, 100)
+      const pct = extra ?? ''
+      if (!baseName) return
+      const current = activeCraft()
+      saveCraftSettings(baseName, current.league, current.currency, current.attempts, pct)
+      nav('craft')
+      return notify('Loaded ' + baseName + ' with ~' + pct + '% estimated hit chance.', true)
     }
     case 'exchange-tab':
       directory.open = target === 'directory'
@@ -454,9 +627,48 @@ async function dispatch(id: string) {
       choosePair()
       return updateExchange()
     }
-    case 'craft-for':
-      saveCraftSettings(decodeURIComponent(target).slice(0, 100), craft.league, craft.currency, craft.attempts)
+    case 'exchange-qty': {
+      const numeric = Number(target)
+      if (!target || !Number.isFinite(numeric) || numeric < 0) return
+      view.quantity = target
+      const input = document.querySelector<HTMLInputElement>('#quantity')
+      if (input) input.value = target
+      const estimate = document.getElementById('market-estimate')
+      if (estimate) estimate.innerHTML = conversionResult()
+      document.querySelectorAll<HTMLButtonElement>('[data-action^="exchange-qty:"]').forEach(button => {
+        const active = button.dataset.action === id
+        button.classList.toggle('active', active)
+        button.setAttribute('aria-pressed', String(active))
+      })
+      return
+    }
+    case 'craft-for': {
+      const current = activeCraft()
+      saveCraftSettings(decodeURIComponent(target).slice(0, 100), current.league, current.currency, current.attempts, current.hitChance !== undefined ? String(current.hitChance) : '')
       return nav('craft')
+    }
+    case 'craft-template': {
+      const template = applyCraftTemplate(target ?? '')
+      render()
+      return notify('Loaded ' + template.label + ' template.', true)
+    }
+    case 'craft-budget-new':
+      addCraftBudget('New craft', false)
+      render()
+      document.getElementById('craft-name')?.focus()
+      return notify('Created a new craft budget.', true)
+    case 'craft-budget-clone':
+      addCraftBudget('', true)
+      render()
+      document.getElementById('craft-name')?.focus()
+      return notify('Duplicated the craft budget.', true)
+    case 'craft-budget-delete': {
+      const current = activeCraft()
+      if (craftLibrary.budgets.length <= 1 || !await confirmAction('Delete craft budget?', current.name + ' and its material list will be removed.', 'Delete budget')) return
+      deleteCraftBudget()
+      render()
+      return notify('Removed ' + current.name + '.', true)
+    }
     case 'craft-material': {
       craftView.material = decodeURIComponent(target)
       const input = document.querySelector<HTMLInputElement>('#craft-material-name')
@@ -468,9 +680,43 @@ async function dispatch(id: string) {
     case 'craft-remove':
       removeCraftMaterial(Number(target))
       return render()
+    case 'craft-copy':
+      await navigator.clipboard.writeText(craftSummaryText())
+      return notify('Craft budget summary copied.', true)
+    case 'craft-clear':
+      if (!activeCraft().materials.length || !await confirmAction('Clear craft materials?', 'All material lines in this budget will be removed.', 'Clear materials')) return
+      clearCraftMaterials()
+      render()
+      return notify('Craft materials cleared.', true)
+    case 'craft-log': {
+      if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
+      const current = activeCraft()
+      const { total, allUnavailable } = craftTotals()
+      if (allUnavailable || !Number.isFinite(total) || total <= 0 || total > 1e9) throw new Error('Enter valid material costs before recording.')
+      const league = current.league || (view.market ? view.league : preferences.league) || 'Standard'
+      const at = Date.now()
+      const label = 'Craft · ' + current.name + (current.attempts > 1 ? ' (' + current.attempts + ' attempts)' : '')
+      if (recordEvents([{ at, kind: 'expense', text: label.slice(0, 240), value: { league, currency: current.currency, amount: total, observedAt: at } }])) {
+        notify('Craft cost recorded in the active session.', true)
+      }
+      return
+    }
     case 'atlas-route':
       if (atlasRoutes.some(route => route.id === target)) { atlasView.route = target; render() }
       return
+    case 'atlas-quick-run': {
+      const label = decodeURIComponent(target ?? '').trim().slice(0, 160)
+      if (!label) return
+      if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
+      if (recordEvents([{ at: Date.now(), kind: 'map', text: 'Map attempt · ' + label }])) {
+        notify('Logged ' + label + ' to the active session.', true)
+      }
+      return
+    }
+    case 'atlas-clear-copy':
+      atlasView.copy = ''
+      atlasView.checkedCopy = false
+      return render()
     case 'atlas-copy-last': {
       const item = safeItem(state.inspected)
       if (!item || !isMapItem(item)) throw new Error('Inspect a Waystone or Tablet in Item Workbench first.')
@@ -478,20 +724,71 @@ async function dispatch(id: string) {
       atlasView.checkedCopy = true
       return render()
     }
+    case 'map-risk-toggle': {
+      if (!mapRiskRules.some(rule => rule.id === target)) return
+      state.ignoredMapRisks = toggleEntry(state.ignoredMapRisks, target)
+      atlasView.regexOpen = true
+      persist()
+      return render()
+    }
+    case 'map-risk-reset':
+      state.ignoredMapRisks = []
+      atlasView.regexOpen = true
+      if (persist()) notify('All map risk warnings re-enabled.', true)
+      return render()
+    case 'atlas-regex-mode':
+      if (target === 'avoid' || target === 'match') {
+        atlasView.regexMode = target
+        atlasView.regexOpen = true
+        render()
+      }
+      return
+    case 'atlas-copy-regex': {
+      const built = buildStashRegex(activeMapRiskIds(), atlasView.regexMode)
+      if (!built.regex) return
+      await navigator.clipboard.writeText(built.regex)
+      return notify('PoE2 stash regex copied (' + built.length + ' chars).', true)
+    }
     case 'filter-preset':
       selectFilterPreset(target)
       return render()
     case 'filter-currency':
       toggleFilterCurrency(decodeURIComponent(target))
       return render()
+    case 'filter-base-remove':
+      removeFilterBase(Number(target))
+      return render()
+    case 'filter-base-quick': {
+      const base = decodeURIComponent(target ?? '')
+      const added = toggleFilterBase(base, filterView.config.baseMinLevel)
+      render()
+      return notify((added ? 'Added ' : 'Removed ') + base + (added ? ' to target bases.' : ' from target bases.'), true)
+    }
+    case 'filter-add-base': {
+      const base = decodeURIComponent(target ?? '')
+      const parsedLevel = extra ? Number(extra) : undefined
+      const level = parsedLevel !== undefined && Number.isInteger(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 100
+        ? parsedLevel : 80
+      addFilterBase(base, level)
+      if (page === 'filters') render()
+      return notify('Added ' + base + ' (iLvl ' + level + '+) to Loot Filter Workshop.', true)
+    }
     case 'filter-clear':
       clearFilterImport()
       return render()
+    case 'filter-reset-priority':
+      resetFilterPriority()
+      render()
+      return notify('Priority drops restored to defaults.', true)
+    case 'filter-copy':
+      await navigator.clipboard.writeText(workshopExport().content)
+      return notify('Generated filter text copied.', true)
     case 'filter-export': {
       const output = workshopExport()
       downloadText(output.name, output.content)
       filterView.status = 'Export started for ' + output.name + '.'
-      document.getElementById('filter-export-status')!.textContent = filterView.status
+      const filterStatus = document.getElementById('filter-export-status')
+      if (filterStatus) filterStatus.textContent = filterView.status
       notify(filterView.status, true)
       return
     }
@@ -546,6 +843,13 @@ async function dispatch(id: string) {
     }
     case 'reference': return native.reference(decodeURIComponent(target))
     case 'inspect': return inspect()
+    case 'clear-item':
+      view.itemDraft = ''
+      state.inspected = ''
+      view.itemError = ''
+      invalidateItem()
+      persist()
+      return render()
     case 'baseline': return inspect(true)
     case 'recent-item': {
       const index = Number(target)
@@ -561,9 +865,14 @@ async function dispatch(id: string) {
     }
     case 'clear-recent':
       if (!recentItems().length || !await confirmAction('Clear recent inspections?', 'This removes the saved copies from your recent list.', 'Clear list')) return
-      saveRecentItems([])
-      render()
-      return notify('Recent inspections cleared.', true)
+      try {
+        saveRecentItems([])
+        render()
+        return notify('Recent inspections cleared.', true)
+      } catch {
+        return notify('Lumina could not clear the recent inspection list.')
+      }
+    case 'quickstart-sample':
     case 'sample':
       view.itemDraft = SAMPLE_ITEM
       view.baselineDraft = SAMPLE_CURRENT
@@ -576,6 +885,7 @@ async function dispatch(id: string) {
         view.baselineDraft = undefined
         persist()
       }
+      if (name === 'quickstart-sample') return nav('items')
       render()
       if (desktop) void enrichItem(state.inspected, updateItemIntelligence)
       return
@@ -589,6 +899,12 @@ async function dispatch(id: string) {
       render()
       document.getElementById('baseline-slot')?.focus()
       return
+    }
+    case 'copy-baseline': {
+      const selected = editedBaseline(safeItem(state.inspected))
+      if (!selected) return
+      await navigator.clipboard.writeText(selected.text)
+      return notify('Equipped baseline copied.', true)
     }
     case 'clear-baseline': {
       const selected = editedBaseline(safeItem(state.inspected))
@@ -610,7 +926,99 @@ async function dispatch(id: string) {
       }
       return
     }
-    case 'trade': return native.reference('https://www.pathofexile.com/trade2')
+    case 'trade': {
+      const inspected = safeItem(state.inspected)
+      if (inspected) {
+        const smart = buildSmartTradeSearch(inspected, activeEconomyLeague())
+        void navigator.clipboard.writeText(smart.summary).catch(() => undefined)
+        notify('Smart trade filters copied — opening PoE2 Trade.', true)
+        return native.reference(smart.url)
+      }
+      return native.reference('https://www.pathofexile.com/trade2')
+    }
+    case 'overlay-trade-search': {
+      const parsed = overlayText ? safeItem(overlayText) : undefined
+      if (!parsed) return
+      const smart = buildSmartTradeSearch(parsed, activeEconomyLeague(), overlayTradeTune.options)
+      void navigator.clipboard.writeText(smart.summary).catch(() => undefined)
+      notify('Smart trade filters copied — opening PoE2 Trade.', true)
+      return native.reference(smart.url)
+    }
+    case 'overlay-tune-toggle': {
+      overlayTradeTune = { ...overlayTradeTune, open: !overlayTradeTune.open }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewMarketTools(dialog)
+      return
+    }
+    case 'overlay-tune-tol': {
+      if (target !== 'tight' && target !== 'fair' && target !== 'wide') return
+      overlayTradeTune = { open: true, options: { ...overlayTradeTune.options, tolerance: target as TradeTolerance } }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewMarketTools(dialog)
+      return
+    }
+    case 'overlay-tune-stat': {
+      const parsed = overlayText ? safeItem(overlayText) : undefined
+      const statId = decodeURIComponent(target ?? '').trim()
+      if (!parsed || !statId) return
+      const current = overlayTradeTune.options.selectedIds ?? defaultSelectedStatIds(parsed, overlayTradeTune.options.tolerance ?? 'fair')
+      const next = current.includes(statId) ? current.filter(id => id !== statId) : [...current, statId]
+      overlayTradeTune = { open: true, options: { ...overlayTradeTune.options, selectedIds: next } }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewMarketTools(dialog)
+      return
+    }
+    case 'overlay-tune-opt': {
+      const opts = { ...overlayTradeTune.options }
+      if (target === 'matchBase') opts.matchBase = !opts.matchBase
+      else if (target === 'includeDps') opts.includeDps = !(opts.includeDps ?? true)
+      else if (target === 'includeDefense') opts.includeDefense = !(opts.includeDefense ?? true)
+      else return
+      overlayTradeTune = { open: true, options: opts }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewMarketTools(dialog)
+      return
+    }
+    case 'overlay-size': {
+      if (!isOverlaySize(target)) return
+      state.overlaySize = target
+      const saved = persist()
+      if (desktop) void native.setOverlaySize(target).catch(error => notify(String(error)))
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+      if (dialog) dialog.dataset.overlaySize = target
+      if (page === 'settings') render()
+      if (saved) notify('Overlay size set to ' + target + '.', true)
+      return
+    }
+    case 'record-shortcut': {
+      const input = document.getElementById(target) as HTMLInputElement | null
+      if (input) {
+        input.focus()
+        input.select()
+      }
+      return
+    }
+    case 'clear-shortcut': {
+      if (target === 'capture' || target === 'economy') return saveShortcutChoice(target, '')
+      return
+    }
+    case 'preset-shortcut': {
+      if ((target === 'capture' || target === 'economy') && extra) {
+        return saveShortcutChoice(target, extra)
+      }
+      return
+    }
+    case 'copy-oauth-redirect': {
+      const uri = account.status?.redirect_uri || 'http://127.0.0.1:17691/callback'
+      return navigator.clipboard.writeText(uri).then(() => notify('Redirect URI copied.', true))
+    }
+    case 'clear-oauth-config': {
+      if (!desktop) return
+      return saveAccountConfig('', 17691).then(() => {
+        updateAccount()
+        notify('Saved OAuth client cleared.', true)
+      }).catch(error => notify(String(error)))
+    }
     case 'exchange-source': return native.reference('https://www.pathofexile.com/developer/docs/reference#currencyexchange')
     case 'preview': {
       const text = safeItem(state.inspected)?.raw ?? SAMPLE_ITEM
@@ -618,16 +1026,418 @@ async function dispatch(id: string) {
       overlayText = text
       overlayTab = 'item'
       overlayComparisonSlot = undefined
+      overlayTradeTune = { open: false, options: {} }
+      overlayFieldFilter = 'all'
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
-      dialog.innerHTML = overlayBody(text, overlayTab, view.zone, state, undefined, undefined, null)
+      dialog.dataset.overlaySize = state.overlaySize
+      dialog.innerHTML = renderPreviewDialog()
       return dialog.showModal()
+    }
+    case 'preview-economy': {
+      if (desktop) return native.openOverlayTab('currency')
+      overlayText = safeItem(state.inspected)?.raw ?? SAMPLE_ITEM
+      overlayTab = 'currency'
+      overlayComparisonSlot = undefined
+      overlayTradeTune = { open: false, options: {} }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
+      dialog.dataset.overlaySize = state.overlaySize
+      dialog.innerHTML = renderPreviewDialog()
+      dialog.showModal()
+      dialog.querySelector<HTMLInputElement>('#overlay-currency-query')?.focus()
+      return
+    }
+    case 'default-currency': {
+      if (!isTradeCurrency(target)) return
+      preferences.defaultCurrency = target
+      const saved = persistPreferences()
+      if (page === 'exchange') updateExchange()
+      else if (page === 'items') updateItemIntelligence()
+      else render()
+      if (saved) notify('Default currency set to ' + target + '.', true)
+      return
+    }
+    case 'economy-lookup-pick': {
+      economyLookup.selected = decodeURIComponent(target ?? '')
+      refreshLookupInPlace()
+      return
+    }
+    case 'economy-lookup-qty': {
+      const numeric = Number(target)
+      if (!target || !Number.isFinite(numeric) || numeric <= 0) return
+      economyLookup.quantity = target
+      const card = document.getElementById('economy-lookup-card')
+      if (card) card.innerHTML = economyLookupCard()
+      return
+    }
+    case 'economy-lookup-open': {
+      const itemName = decodeURIComponent(target ?? '').trim()
+      if (!itemName) return
+      directory.open = false
+      economyLookup.selected = itemName
+      economyLookup.query = ''
+      updateExchange()
+      document.getElementById('economy-lookup-query')?.focus({ preventScroll: true })
+      return
+    }
+    case 'bulk-bag-add': {
+      const itemName = economyLookup.selected.trim() || 'Divine Orb'
+      const qty = Number(economyLookup.quantity)
+      addBulkBagItem(itemName, Number.isFinite(qty) && qty > 0 ? qty : 1)
+      updateExchange()
+      return notify('Added ' + (Number.isFinite(qty) && qty > 0 ? qty : 1) + ' × ' + itemName + ' to bulk bag.', true)
+    }
+    case 'bulk-bag-remove':
+      removeBulkBagItem(Number(target))
+      return updateExchange()
+    case 'bulk-bag-clear':
+      clearBulkBag()
+      return updateExchange()
+    case 'bulk-bag-copy':
+      if (!bulkBag.length) return
+      await navigator.clipboard.writeText(bulkBagSummaryText())
+      return notify('Bulk bag breakdown copied.', true)
+    case 'bulk-bag-log': {
+      if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
+      if (!bulkBag.length) return
+      const summary = evaluateBulkBag(bulkBag, view.market, activeEconomySnapshots(), activeEconomyLeague())
+      const currency = preferences.defaultCurrency
+      const total = summary.totals[currency]
+      if (total === undefined || !Number.isFinite(total) || total <= 0 || total > 1e15) throw new Error('No priced total in ' + currency + ' to log.')
+      const at = Date.now()
+      const label = 'Bulk loot · ' + summary.rows.length + (summary.rows.length === 1 ? ' item' : ' items')
+      if (recordEvents([{ at, kind: 'loot', text: label, value: { league: summary.league || 'Standard', currency, amount: total, observedAt: at } }])) {
+        notify('Logged bulk bag total to active session.', true)
+      }
+      return
+    }
+    case 'economy-pin-currency':
+    case 'overlay-pin-currency': {
+      const itemName = decodeURIComponent(target ?? '').trim()
+      if (!itemName) return
+      const toggled = togglePinnedCurrency(preferences.pinnedCurrencies, itemName)
+      preferences.pinnedCurrencies = toggled.next
+      const saved = persistPreferences()
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+      if (dialog?.open) {
+        const bundle = previewOverlayBundle()
+        const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+        const pop = dialog.querySelector('#overlay-currency-popular')
+        if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
+        refreshPreviewCurrencyCard(dialog)
+      }
+      if (page === 'exchange') updateExchange()
+      if (saved) notify(toggled.pinned ? 'Pinned ' + itemName + ' to overlay.' : 'Unpinned ' + itemName + '.', true)
+      return
+    }
+    case 'overlay-default-currency': {
+      if (!isTradeCurrency(target)) return
+      preferences.defaultCurrency = target
+      persistPreferences()
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+      if (dialog?.open) {
+        const bundle = previewOverlayBundle()
+        const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+        const defaults = dialog.querySelector('#overlay-currency-defaults')
+        if (defaults) defaults.innerHTML = overlayCurrencyDefaultPills(preferences.defaultCurrency, bundle.league ?? '')
+        const pop = dialog.querySelector('#overlay-currency-popular')
+        if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
+        const res = dialog.querySelector('#overlay-currency-results')
+        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results) : ''
+        refreshPreviewCurrencyCard(dialog)
+        const slot = dialog.querySelector('#overlay-session-slot')
+        if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
+      }
+      if (page === 'exchange') updateExchange()
+      else if (page === 'items') updateItemIntelligence()
+      return
+    }
+    case 'overlay-cat': {
+      const term = decodeURIComponent(target ?? '').trim()
+      overlayCurrencyQuery = !term || overlayCurrencyQuery.trim().toLowerCase() === term.toLowerCase() ? '' : term
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) {
+        const input = dialog.querySelector<HTMLInputElement>('#overlay-currency-query')
+        if (input) input.value = overlayCurrencyQuery
+        const bundle = previewOverlayBundle()
+        const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+        overlayCurrencySelected = resolved.selected
+        const cats = dialog.querySelector('#overlay-cat-chips')
+        if (cats) cats.innerHTML = overlayCategoryChips(overlayCurrencyQuery)
+        const pop = dialog.querySelector('#overlay-currency-popular')
+        if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
+        const res = dialog.querySelector('#overlay-currency-results')
+        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results) : ''
+        refreshPreviewCurrencyCard(dialog)
+        input?.focus()
+      }
+      return
+    }
+    case 'overlay-copy-conv': {
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      const bundle = previewOverlayBundle()
+      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+      const from = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')?.value || resolved.selected
+      const to = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-to')?.value || overlayConvertTo || preferences.defaultCurrency
+      const text = overlayConversionCopyText(from, to, overlayCurrencyQty, bundle)
+      if (!text) return notify('No cached conversion to copy.')
+      return navigator.clipboard.writeText(text).then(() => notify('Conversion copied.', true))
+    }
+    case 'overlay-chart-window': {
+      const days = Number(target)
+      if (days !== 7 && days !== 3 && days !== 1) return
+      overlayChartWindow = days
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewCurrencyCard(dialog)
+      return
+    }
+    case 'overlay-bag-toggle': {
+      overlayQuickBag = { ...overlayQuickBag, open: !overlayQuickBag.open }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewCurrencyCard(dialog)
+      return
+    }
+    case 'overlay-bag-add': {
+      const bundle = previewOverlayBundle()
+      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+      const itemName = resolved.selected
+      if (!itemName) return
+      const key = currencyKey(itemName)
+      const nextItems = overlayQuickBag.items.map(row => ({ ...row }))
+      const existing = nextItems.find(row => currencyKey(row.name) === key)
+      if (existing) existing.quantity = sanitizeOverlayQty(existing.quantity + overlayCurrencyQty)
+      else nextItems.push({ name: itemName, quantity: overlayCurrencyQty })
+      overlayQuickBag = { open: true, items: nextItems }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewCurrencyCard(dialog)
+      notify('Added ' + overlayCurrencyQty + ' × ' + itemName + ' to Quick Bag.', true)
+      return
+    }
+    case 'overlay-bag-remove': {
+      const idx = Number(target)
+      if (!Number.isInteger(idx) || idx < 0 || idx >= overlayQuickBag.items.length) return
+      overlayQuickBag = { ...overlayQuickBag, items: overlayQuickBag.items.filter((_, i) => i !== idx) }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewCurrencyCard(dialog)
+      return
+    }
+    case 'overlay-bag-clear': {
+      overlayQuickBag = { ...overlayQuickBag, items: [] }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) refreshPreviewCurrencyCard(dialog)
+      return
+    }
+    case 'overlay-bag-log': {
+      if (!state.session || state.session.finishedAt) return
+      const payload = overlayQuickBagLogPayload(overlayQuickBag.items, previewOverlayBundle(), preferences.defaultCurrency)
+      if (!payload) return notify('Add priced drops to Quick Bag before logging.')
+      if (recordEvents([{
+        at: Date.now(),
+        kind: 'loot',
+        text: payload.text,
+        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt },
+      }])) {
+        overlayQuickBag = { ...overlayQuickBag, items: [] }
+        const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+        if (dialog) {
+          refreshPreviewCurrencyCard(dialog)
+          const slot = dialog.querySelector('#overlay-session-slot')
+          if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
+        }
+        notify('Logged Quick Bag haul to session.', true)
+      }
+      return
+    }
+    case 'overlay-field-filter': {
+      if (target !== 'all' && target !== 'unclaimed' && target !== 'bosses' && target !== 'endgame') return
+      overlayFieldFilter = target
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) {
+        const filtersEl = dialog.querySelector('#overlay-field-filters')
+        const list = dialog.querySelector('#overlay-field-list')
+        const query = dialog.querySelector<HTMLInputElement>('#overlay-field-query')?.value ?? ''
+        if (filtersEl) filtersEl.innerHTML = overlayFieldFilterChips(overlayFieldFilter)
+        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter)
+      }
+      return
+    }
+    case 'overlay-build-filter': {
+      if (target !== 'All' && target !== 'Passive' && target !== 'Gem' && target !== 'Gear') return
+      overlayBuildFilter = target
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
+      return
+    }
+    case 'overlay-copy-value': {
+      const bundle = previewOverlayBundle()
+      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+      const text = overlayValueCopyText(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency)
+      if (!text) return notify('No cached value to copy.')
+      return navigator.clipboard.writeText(text).then(() => notify('Value copied.', true))
+    }
+    case 'overlay-copy-item-value': {
+      const parsed = overlayText ? safeItem(overlayText) : undefined
+      const text = overlayItemCopyText(parsed, undefined, previewOverlayBundle(), preferences.defaultCurrency)
+      if (!text) return notify('No cached value to copy.')
+      return navigator.clipboard.writeText(text).then(() => notify('Item value copied.', true))
+    }
+    case 'overlay-log-item-drop': {
+      if (!state.session || state.session.finishedAt) return
+      const parsed = overlayText ? safeItem(overlayText) : undefined
+      const payload = overlayItemLogPayload(parsed, undefined, previewOverlayBundle(), preferences.defaultCurrency)
+      if (!payload) return notify('Load cached market rates before logging a drop.')
+      if (recordEvents([{
+        at: Date.now(),
+        kind: 'loot',
+        text: payload.text,
+        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt },
+      }])) {
+        const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+        const slot = dialog?.querySelector('#overlay-session-slot')
+        if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
+        notify('Logged drop to session.', true)
+      }
+      return
+    }
+    case 'overlay-refresh-economy': {
+      if (!desktop) return notify('Live poe.ninja refresh is available in the Windows app.')
+      const source = effectiveEconomySource(preferences.proxy)
+      const bundle = await native.refreshOverlayEconomy(source, activeEconomyLeague() || undefined, true)
+      if (effectiveEconomySource(preferences.proxy) !== source) return
+      intel.overlaySnapshots = bundle.snapshots
+      if (bundle.league && !preferences.league) {
+        preferences.league = bundle.league
+        persistPreferences()
+      }
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
+      if (page === 'exchange') updateExchange()
+      notify('poe.ninja prices refreshed.', true)
+      return
+    }
+    case 'overlay-conv-swap': {
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      const fromEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')
+      const toEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-to')
+      const readout = dialog?.querySelector('#overlay-conv-readout')
+      if (fromEl && toEl && readout) {
+        const nextFrom = toEl.value
+        const nextTo = fromEl.value
+        fromEl.value = nextFrom
+        toEl.value = nextTo
+        overlayConvertTo = nextTo
+        readout.innerHTML = overlayConversionReadout(nextFrom, nextTo, overlayCurrencyQty, previewOverlayBundle())
+      }
+      return
+    }
+    case 'overlay-pick': {
+      const picked = decodeURIComponent(target ?? '').trim()
+      if (!picked) return
+      overlayCurrencySelected = picked
+      overlayConvertTo = ''
+      previewRecentCurrencies = [picked, ...previewRecentCurrencies.filter(row => row.toLowerCase() !== picked.toLowerCase())].slice(0, 6)
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+      if (dialog?.open) {
+        const bundle = previewOverlayBundle()
+        const pop = dialog.querySelector('#overlay-currency-popular')
+        if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, picked, preferences.pinnedCurrencies)
+        const res = dialog.querySelector('#overlay-currency-results')
+        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, picked) : ''
+        const recent = dialog.querySelector('#overlay-currency-recent')
+        if (recent) recent.innerHTML = overlayRecentCurrencies(previewRecentCurrencies, picked)
+        refreshPreviewCurrencyCard(dialog)
+      }
+      return
+    }
+    case 'overlay-log-map': {
+      if (!state.session || state.session.finishedAt) return
+      if (recordEvents([{ at: Date.now(), kind: 'map', text: view.zone ? 'Map attempt · ' + view.zone : 'Map attempt' }])) {
+        const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+        const slot = dialog?.querySelector('#overlay-session-slot')
+        if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
+        notify('Map attempt logged.', true)
+      }
+      return
+    }
+    case 'overlay-log-drop': {
+      if (!state.session || state.session.finishedAt) return
+      const bundle = previewOverlayBundle()
+      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+      const payload = overlayValuationForLog(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency)
+      if (!payload) return notify('Load cached market rates before logging a drop.')
+      if (recordEvents([{
+        at: Date.now(),
+        kind: 'loot',
+        text: payload.text,
+        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt },
+      }])) {
+        const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+        const slot = dialog?.querySelector('#overlay-session-slot')
+        if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
+        notify('Logged ' + overlayCurrencyQty + ' × ' + resolved.selected + ' to session.', true)
+      }
+      return
+    }
+    case 'overlay-check-guide': {
+      const guideId = decodeURIComponent(target ?? '')
+      if (!guides.some(guide => guide.id === guideId && guide.reward)) return
+      const campaign = activeCampaign(state)
+      campaign.checked = toggleEntry(campaign.checked, guideId)
+      if (!persist()) return
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) {
+        const summary = dialog.querySelector('#overlay-field-summary')
+        const list = dialog.querySelector('#overlay-field-list')
+        const query = dialog.querySelector<HTMLInputElement>('#overlay-field-query')?.value ?? ''
+        if (summary) summary.innerHTML = overlayFieldSummary(view.zone, state)
+        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter)
+      }
+      return
+    }
+    case 'overlay-check-goal': {
+      const goalId = decodeURIComponent(target ?? '')
+      const goal = state.build?.goals.find(entry => entry.id === goalId)
+      if (!goal) return
+      goal.done = !goal.done
+      if (!persist()) return
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
+      return
+    }
+    case 'overlay-stack': {
+      overlayCurrencyQty = sanitizeOverlayQty(target)
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
+      if (dialog?.open) {
+        const bundle = previewOverlayBundle()
+        const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+        const qtyInput = dialog.querySelector<HTMLInputElement>('#overlay-stack-qty')
+        if (qtyInput) qtyInput.value = String(overlayCurrencyQty)
+        const rates = dialog.querySelector('#overlay-currency-rates')
+        if (rates) rates.innerHTML = overlayCurrencyRatesHtml(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency)
+        const readout = dialog.querySelector('#overlay-conv-readout')
+        const fromEl = dialog.querySelector<HTMLSelectElement>('#overlay-conv-from')
+        const toEl = dialog.querySelector<HTMLSelectElement>('#overlay-conv-to')
+        if (readout && fromEl && toEl) {
+          readout.innerHTML = overlayConversionReadout(fromEl.value, toEl.value, overlayCurrencyQty, bundle)
+        }
+        const bagEl = dialog.querySelector('#overlay-quick-bag')
+        if (bagEl && overlayQuickBag.open) {
+          const hasSession = Boolean(state.session && !state.session.finishedAt)
+          bagEl.innerHTML = overlayQuickBagInner(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency, hasSession, overlayQuickBag.items)
+        }
+        dialog.querySelectorAll<HTMLButtonElement>('[data-action^="overlay-stack:"]').forEach(button => {
+          const active = button.dataset.action === 'overlay-stack:' + overlayCurrencyQty
+          button.classList.toggle('active', active)
+          button.setAttribute('aria-pressed', String(active))
+        })
+      }
+      return
     }
     case 'overlay-tab':
       if (target === 'item' || target === 'currency' || target === 'field' || target === 'build') {
         overlayTab = target
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
         if (dialog?.open) {
-          dialog.innerHTML = overlayBody(overlayText, overlayTab, view.zone, state, undefined, overlayComparisonSlot, null)
+          dialog.innerHTML = renderPreviewDialog()
           dialog.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + target + '"]')?.focus()
         }
       }
@@ -638,15 +1448,23 @@ async function dispatch(id: string) {
       return
     }
     case 'overlay-page':
-      if (target === 'guides' || target === 'builds' || target === 'exchange') return nav(target)
+      if (target === 'guides' || target === 'builds' || target === 'exchange' || target === 'settings') return nav(target)
       return
     case 'close-overlay':
       return document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
     case 'overlay-workbench':
       if (!overlayText) return
       return selectItem(parseItem(overlayText), overlayComparisonSlot)
+    case 'overlay-criteria': {
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog && await copyOverlayCriteria(dialog, overlayText)) notify('Trade criteria copied.', true)
+      return
+    }
     case 'group':
       view.guideGroup = target
+      return render()
+    case 'guide-unclaimed':
+      toggleGuideUnclaimed()
       return render()
     case 'delete-campaign': {
       if (state.campaigns.length <= 1 || !await confirmAction('Delete character checklist?', 'Claimed rewards and Atlas progress for ' + activeCampaign(state).name + ' will be removed from Lumina.', 'Delete checklist')) return
@@ -670,10 +1488,16 @@ async function dispatch(id: string) {
       if (entry) return native.reference(entry.source ?? 'https://www.poe2wiki.net/wiki/' + encodeURIComponent(entry.wiki))
       return
     }
-    case 'risk':
+    case 'risk': {
       view.riskChecked = true
-      document.getElementById('risk-result')!.innerHTML = riskResult()
+      const riskEl = document.getElementById('risk-result')
+      if (riskEl) riskEl.innerHTML = riskResult()
       return
+    }
+    case 'risk-clear':
+      view.riskDraft = ''
+      view.riskChecked = false
+      return render()
     case 'import-build': {
       if (!desktop) throw new Error('Use the desktop app to open files, or paste Build Planner JSON here.')
       const path = await chooseFile('build')
@@ -728,14 +1552,12 @@ async function dispatch(id: string) {
     }
     case 'pob-editor': {
       if (!desktop || pobView.editorBusy) return
-      const ready = await native.pobEditorReady()
-      if (!ready && !await confirmAction('Download the full PoB2 editor?', 'Lumina will download the official 383 MB release and keep it on this PC for future use.', 'Download editor')) return
       const build = preferences.characters.find(row => row.id === preferences.character)
       pobView.editorBusy = true
-      updatePobEditorStatus(ready ? 'Opening the full editor…' : 'Starting the PoB2 download…')
+      updatePobEditorStatus('Opening the bundled PoB2 editor…')
       refreshPob()
       try {
-        await native.openPobEditor(!ready, build?.id, build?.name)
+        await native.openPobEditor(build?.id, build?.name)
         updatePobEditorStatus(build ? 'Opened an editable copy. Export it from PoB2 and import it here to bring back changes.' : 'Opened the full PoB2 editor.')
       } catch (error) {
         updatePobEditorStatus(String(error))
@@ -756,14 +1578,123 @@ async function dispatch(id: string) {
     case 'pob-tree-view':
       if (target !== 'allocated' && target !== 'whole') return
       treeView.mode = target
-      treeView.zoom = 1
+      resetPobTreeCamera()
       return render()
+    case 'pob-delete': {
+      const current = preferences.characters.find(row => row.id === preferences.character)
+      if (!current || intel.characterBusy) return
+      if (!await confirmAction('Delete saved PoB2 build?', current.name + ' will be removed from Lumina on this PC.', 'Delete build')) return
+      await native.deletePob(current.id)
+      const index = preferences.characters.findIndex(row => row.id === current.id)
+      if (index >= 0) preferences.characters.splice(index, 1)
+      preferences.character = preferences.characters[Math.min(index, preferences.characters.length - 1)]?.id ?? ''
+      intel.report = undefined
+      intel.compare = undefined
+      intel.compareBuild = undefined
+      intel.comparisonSlot = ''
+      intel.scenario = undefined
+      intel.scenarioDrafts = {}
+      intel.characterError = ''
+      resetPobView()
+      const saved = persistPreferences()
+      render()
+      if (saved) notify('Removed ' + current.name + '.', true)
+      if (preferences.character) void runPob(readCharacter, refreshPob)
+      return
+    }
     case 'pob-tree-zoom':
-      treeView.zoom = Math.max(0.5, Math.min(4, treeView.zoom * (target === 'in' ? 1.3 : 1 / 1.3)))
-      return render()
+      if (target === 'reset') resetPobTreeCamera()
+      else zoomPobTree(target === 'in' ? 1.3 : 1 / 1.3)
+      return
+    case 'pob-tree-filter': {
+      treeView.query = decodeURIComponent(target ?? '').trim()
+      if (!currentPobReport()) return
+      render()
+      document.getElementById('pob-tree-search')?.focus({ preventScroll: true })
+      return
+    }
+    case 'pob-copy-gear': {
+      const slot = decodeURIComponent(target ?? '')
+      const gear = currentPobReport()?.equipment.find(item => item.slot === slot)
+      if (!gear?.text) return
+      await navigator.clipboard.writeText(gear.text)
+      return notify('Copied ' + (gear.name || gear.base || slot) + '.', true)
+    }
+    case 'pob-gear-baseline': {
+      const slot = decodeURIComponent(target ?? '')
+      const gear = currentPobReport()?.equipment.find(item => item.slot === slot)
+      if (!gear?.text) return
+      const classBySlot: Record<string, string> = {
+        Helmet: 'Helmets', 'Body Armour': 'Body Armours', Gloves: 'Gloves', Boots: 'Boots',
+        Amulet: 'Amulets', 'Ring 1': 'Rings', 'Ring 2': 'Rings', Belt: 'Belts',
+        Shield: 'Shields', Quiver: 'Quivers', Focus: 'Foci',
+      }
+      const raw = /^Item Class:/im.test(gear.text) ? gear.text : (classBySlot[slot] ? 'Item Class: ' + classBySlot[slot] + '\n' + gear.text : gear.text)
+      const parsed = safeItem(raw)
+      if (!parsed || !isComparableGear(parsed)) throw new Error('This PoB2 item text cannot be saved directly as a Workbench baseline.')
+      const destSlot: BaselineSlot = slot === 'Ring 2' || slot === 'Weapon 2' ? 2 : 1
+      const existing = matchingBaseline(state.gear, parsed, destSlot)
+      const replaces = existing && !sameItemText(existing.text, parsed.raw)
+      const resetThresholds = replaces && Object.keys(existing.thresholds).length > 0
+      if (replaces && !await confirmAction('Replace gear baseline?', baselineLabel(existing) + ' will be replaced by ' + parsed.name + '.' +
+        (resetThresholds ? ' This slot’s thresholds will be cleared.' : ''), 'Replace baseline')) return
+      state.gear = saveBaseline(state.gear, parsed, destSlot)
+      state.comparisonSlots[itemClassKey(parsed)] = destSlot
+      if (persist()) notify('Saved ' + parsed.name + ' to Workbench Slot ' + destSlot + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
+      return
+    }
+    case 'pob-slot-pick': {
+      const slot = decodeURIComponent(target ?? '')
+      if (!slot) return
+      pobView.gearSlot = slot
+      const select = document.querySelector<HTMLSelectElement>('#pob-preview-slot')
+      if (select) select.value = slot
+      const textarea = document.querySelector<HTMLTextAreaElement>('#pob-preview-item')
+      if (textarea) {
+        textarea.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        textarea.focus()
+      }
+      return
+    }
+    case 'pob-calc-cat': {
+      choosePobCalcCategory(target ?? 'all')
+      const report = currentPobReport()
+      const rows = document.getElementById('pob-calculation-rows')
+      if (report && rows) {
+        rows.innerHTML = calculationRows(report)
+        document.querySelectorAll<HTMLButtonElement>('[data-action^="pob-calc-cat:"]').forEach(button => {
+          const active = button.dataset.action === 'pob-calc-cat:' + pobView.calcCategory
+          button.classList.toggle('active', active)
+          button.setAttribute('aria-pressed', String(active))
+        })
+      } else {
+        render()
+      }
+      return
+    }
     case 'pob-calcs':
       pobView.minion = target === 'minion'
       return render()
+    case 'pob-compare-build': {
+      const other = document.querySelector<HTMLSelectElement>('#pob-compare-build')?.value || intel.compareBuildId
+      if (!other || intel.characterBusy) return
+      intel.compareBuildId = other
+      return runPob(() => compareSavedBuild(other), refreshPob)
+    }
+    case 'pob-compare-build-clear':
+      intel.compareBuild = undefined
+      return render()
+    case 'pob-gear-last': {
+      const item = safeItem(state.inspected)
+      const report = currentPobReport()
+      if (!item || !report) return
+      pobView.gearText = item.raw
+      const slot = suggestedPobSlot(item, report.slots)
+      if (slot) pobView.gearSlot = slot
+      render()
+      document.getElementById('pob-preview-slot')?.focus()
+      return
+    }
     case 'pob-compare': {
       const slot = document.querySelector<HTMLSelectElement>('#pob-slot')?.value ?? ''
       const raw = state.inspected
@@ -781,13 +1712,13 @@ async function dispatch(id: string) {
       else note.innerHTML = [...result.totals].map(([currency, value]) => '≈ ' + e(amount(value)) + ' ' + currencyLabel(currency, true)).join(' · ') + e(result.detail)
       return
     }
-    case 'ninja-refresh': return loadEconomy(true, updateExchange)
+    case 'ninja-refresh': return loadEconomy(true, () => { updateExchange(); void hydrateOverlayBundle(true) })
     case 'item-price': return refreshItemPrice(state.inspected, updateItemIntelligence)
     case 'test-price-proxy': {
-      const proxy = preferences.proxy
-      if (!proxy || intel.proxyStatus === 'Checking connection…') return
+      const proxy = effectiveEconomySource(preferences.proxy)
+      if (intel.proxyStatus === 'Checking connection…') return
       const show = (message: string) => {
-        if (proxy !== preferences.proxy) return
+        if (proxy !== effectiveEconomySource(preferences.proxy)) return
         intel.proxyStatus = message
         const label = document.getElementById('proxy-status')
         if (label) label.textContent = message
@@ -795,7 +1726,7 @@ async function dispatch(id: string) {
       show('Checking connection…')
       try {
         const leagues = await native.marketLeagues(proxy, true)
-        show(leagues.length ? 'Proxy ready · ' + leagues.length + ' leagues · Active league ' + leagues[0].name : 'The proxy returned no available leagues.')
+        show(leagues.length ? (preferences.proxy ? 'Proxy ready' : 'poe.ninja ready') + ' · ' + leagues.length + ' leagues · Active league ' + leagues[0].name : 'No available leagues returned.')
       } catch (error) { show(String(error)) }
       return
     }
@@ -804,13 +1735,17 @@ async function dispatch(id: string) {
       if (!loaded || !isCategory(loaded.category) || loaded.category !== preferences.category || loaded.league !== preferences.league) return
       const quote = loaded.quotes.find(row => row.id === intel.selectedPrice)
       if (!quote) return
+      const previous = [...preferences.watch]
       const old = preferences.watch.findIndex(row => row.id === quote.id && row.league === loaded.league && row.category === loaded.category)
       if (old >= 0) preferences.watch.splice(old, 1)
       else {
         if (preferences.watch.length >= 50) throw new Error('The watchlist holds up to 50 prices.')
         preferences.watch.push({ league: loaded.league, category: loaded.category, id: quote.id, name: quote.name })
       }
-      savePreferences()
+      if (!persistPreferences()) {
+        preferences.watch = previous
+        return
+      }
       return updateExchange()
     }
     case 'ninja-watched': {
@@ -819,7 +1754,7 @@ async function dispatch(id: string) {
       preferences.league = row.league
       preferences.category = row.category
       intel.priceQuery = ''
-      savePreferences()
+      persistPreferences()
       invalidateItem()
       return loadEconomy(false, updateExchange, row.id)
     }
@@ -830,9 +1765,10 @@ async function dispatch(id: string) {
       const quantity = estimate.quantity
       const value = estimate.quote.price * quantity
       if (!Number.isFinite(value) || value <= 0 || value > 1e15) throw new Error('The estimate is outside the supported range.')
-      recordEvents([{ at: Date.now(), kind: 'loot', text: 'Market estimate · ' + quantity + ' × ' + estimate.quote.name,
-        value: { league: estimate.snapshot.league, currency: estimate.snapshot.primary_name, amount: value, observedAt: estimate.snapshot.observed_at } }])
-      notify('Loot estimate added to the current session.', true)
+      if (recordEvents([{ at: Date.now(), kind: 'loot', text: 'Market estimate · ' + quantity + ' × ' + estimate.quote.name,
+        value: { league: estimate.snapshot.league, currency: estimate.snapshot.primary_name, amount: value, observedAt: estimate.snapshot.observed_at } }])) {
+        notify('Loot estimate added to the current session.', true)
+      }
       return
     }
     case 'import-json': return acceptBuild(document.querySelector<HTMLTextAreaElement>('#build-json')?.value ?? '')
@@ -862,6 +1798,59 @@ async function dispatch(id: string) {
       return
     case 'map-event': return addEvent('map', view.zone ? 'Map attempt · ' + view.zone : 'Map attempt')
     case 'death-event': return addEvent('death', 'Death recorded manually')
+    case 'journal-filter':
+      if (target === 'all' || target === 'maps' || target === 'deaths' || target === 'valued' || target === 'log' || target === 'notes') {
+        view.journalFilter = target
+        render()
+      }
+      return
+    case 'journal-undo-last': {
+      const session = state.session
+      if (!session || session.finishedAt || !session.entries.length) return
+      session.entries.pop()
+      const saved = persist()
+      render()
+      if (saved) notify('Removed the last session entry.', true)
+      return
+    }
+    case 'journal-delete-entry': {
+      const session = state.session
+      const idx = Number(target)
+      if (!session || session.finishedAt || !Number.isInteger(idx) || !session.entries[idx]) return
+      session.entries.splice(idx, 1)
+      const saved = persist()
+      render()
+      if (saved) notify('Removed session entry.', true)
+      return
+    }
+    case 'copy-journal': {
+      const current = journalSession()
+      if (!current) return
+      await navigator.clipboard.writeText(journalSummaryText(current))
+      return notify('Session recap copied.', true)
+    }
+    case 'delete-archive': {
+      const archived = state.journalArchive[view.archiveIndex]
+      if (!archived || !await confirmAction('Delete archived session?', archived.name + ' will be removed from Lumina’s local history.', 'Delete session')) return
+      state.journalArchive.splice(view.archiveIndex, 1)
+      view.archiveIndex = -1
+      const saved = persist()
+      render()
+      if (saved) notify('Removed archived session.', true)
+      return
+    }
+    case 'backup-export': {
+      const payload = encodeBackup({
+        state,
+        intelligence: preferences,
+        craftLibrary,
+        filterConfig: filterView.config,
+        exchangeWatch,
+        recentItems: recentItems().map(item => item.text),
+      })
+      downloadText('lumina-backup-' + new Date().toISOString().slice(0, 10) + '.json', payload, 'application/json;charset=utf-8')
+      return notify('Local backup export started.', true)
+    }
     case 'export-journal': return exportJournal()
     case 'select-log': {
       if (!desktop) throw new Error('Log watching is available in the Windows app.')
@@ -881,6 +1870,12 @@ async function dispatch(id: string) {
 }
 
 root.addEventListener('click', event => {
+  if (suppressTreeClick && (event.target as Element).closest('svg.pob-tree-map')) {
+    suppressTreeClick = false
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
   const button = (event.target as Element).closest<HTMLElement>('[data-nav], [data-action], [data-guide]')
   if (!button) return
   event.preventDefault()
@@ -893,6 +1888,46 @@ root.addEventListener('click', event => {
   if (button.dataset.action) void dispatch(button.dataset.action).catch(error => notify(error instanceof Error ? error.message : String(error)))
 })
 
+let treePan: { svg: SVGSVGElement; pointerId: number; lastX: number; lastY: number; moved: number } | undefined
+root.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return
+  const svg = (event.target as Element).closest<SVGSVGElement>('svg.pob-tree-map[data-pob-pan]')
+  if (!svg) return
+  treePan = { svg, pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY, moved: 0 }
+})
+root.addEventListener('pointermove', event => {
+  if (!treePan || event.pointerId !== treePan.pointerId || !treePan.svg.isConnected) return
+  const dx = event.clientX - treePan.lastX
+  const dy = event.clientY - treePan.lastY
+  treePan.lastX = event.clientX
+  treePan.lastY = event.clientY
+  treePan.moved += Math.hypot(dx, dy)
+  if (treePan.moved > 4) {
+    if (!treePan.svg.classList.contains('is-panning')) {
+      treePan.svg.classList.add('is-panning')
+      try { treePan.svg.setPointerCapture(treePan.pointerId) } catch { /* synthetic pointer */ }
+    }
+    suppressTreeClick = true
+    panPobTree(dx, dy)
+  }
+})
+const endTreePan = (event: PointerEvent) => {
+  if (!treePan || event.pointerId !== treePan.pointerId) return
+  treePan.svg.classList.remove('is-panning')
+  if (treePan.moved > 4) {
+    window.setTimeout(() => { suppressTreeClick = false }, 0)
+  }
+  treePan = undefined
+}
+root.addEventListener('pointerup', endTreePan)
+root.addEventListener('pointercancel', endTreePan)
+root.addEventListener('wheel', event => {
+  const svg = (event.target as Element).closest<SVGSVGElement>('svg.pob-tree-map[data-pob-pan]')
+  if (!svg) return
+  event.preventDefault()
+  zoomPobTree(event.deltaY < 0 ? 1.15 : 1 / 1.15)
+}, { passive: false })
+
 root.addEventListener('paste', event => {
   const field = event.target
   if (!state.inspectOnPaste || !(field instanceof HTMLTextAreaElement) || field.id !== 'item-input') return
@@ -901,14 +1936,14 @@ root.addEventListener('paste', event => {
   const item = text && safeItem(text)
   if (!item) return
   event.preventDefault()
-  selectItem(item)
-  notify('Inspected ' + item.name + '.', true)
+  if (selectItem(item)) notify('Inspected ' + item.name + '.', true)
 })
 
 root.addEventListener('toggle', event => {
   if (!(event.target instanceof HTMLDetailsElement) || !event.target.isConnected) return
   if (event.target.id === 'recent-items') view.recentOpen = event.target.open
   if (event.target.id === 'comparison-thresholds') view.thresholdsOpen = event.target.open
+  if (event.target.id === 'atlas-regex-panel') atlasView.regexOpen = event.target.open
 }, true)
 
 root.addEventListener('input', event => {
@@ -920,11 +1955,11 @@ root.addEventListener('input', event => {
       break
     case 'directory-quantity':
       directory.quantity = input.value
-      document.getElementById('directory-value')!.innerHTML = stackValue()
+      setHtml('directory-value', stackValue())
       break
     case 'craft-material-name':
       craftView.material = input.value
-      document.getElementById('craft-material-matches')!.innerHTML = craftMaterialMatches()
+      setHtml('craft-material-matches', craftMaterialMatches())
       break
     case 'craft-material-count':
       craftView.count = input.value
@@ -935,55 +1970,142 @@ root.addEventListener('input', event => {
       break
     case 'database-mod-search':
       database.modQuery = input.value
-      document.getElementById('database-pool')!.innerHTML = affixPoolRows()
+      setHtml('database-pool', affixPoolRows())
       break
     case 'atlas-copy':
       atlasView.copy = input.value
       atlasView.checkedCopy = false
-      document.getElementById('atlas-risk-result')!.replaceChildren()
+      document.getElementById('atlas-risk-result')?.replaceChildren()
       break
     case 'filter-query':
       filterView.query = input.value
-      document.getElementById('filter-currency-results')!.innerHTML = filterCurrencyResults()
+      setHtml('filter-currency-results', filterCurrencyResults())
       break
-    case 'filter-area':
+    case 'filter-area': {
       filterView.area = input.valueAsNumber
-      document.getElementById('filter-area-value')!.textContent = input.value
-      document.getElementById('filter-preview')!.innerHTML = filterPreviewPanel()
+      const out = document.getElementById('filter-area-value')
+      if (out) out.textContent = input.value
+      setHtml('filter-preview', filterPreviewPanel())
       break
+    }
     case 'item-input': view.itemDraft = input.value; break
     case 'pob-name': intel.importName = input.value; break
     case 'pob-text': intel.importText = input.value; break
     case 'pob-new-level': pobView.creation.level = input.value; break
     case 'pob-new-name': pobView.creation.name = input.value; break
-    case 'pob-preview-item': pobView.gearText = input.value; break
+    case 'economy-lookup-query': {
+      economyLookup.query = input.value
+      refreshLookupInPlace()
+      break
+    }
+    case 'economy-lookup-qty': {
+      economyLookup.quantity = input.value
+      const card = document.getElementById('economy-lookup-card')
+      const currentGrid = card?.querySelector('.tri-rates-grid')
+      if (currentGrid) {
+        const tpl = document.createElement('template')
+        tpl.innerHTML = economyLookupCard()
+        const nextGrid = tpl.content.querySelector('.tri-rates-grid')
+        if (nextGrid) currentGrid.innerHTML = nextGrid.innerHTML
+        card?.querySelectorAll<HTMLButtonElement>('[data-action^="economy-lookup-qty:"]').forEach(button => {
+          const active = button.dataset.action === 'economy-lookup-qty:' + input.value.trim()
+          button.classList.toggle('active', active)
+          button.setAttribute('aria-pressed', String(active))
+        })
+      }
+      break
+    }
+    case 'overlay-currency-query': {
+      overlayCurrencyQuery = input.value
+      const bundle = previewOverlayBundle()
+      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+      overlayCurrencySelected = resolved.selected
+      const cats = document.getElementById('overlay-cat-chips')
+      if (cats) cats.innerHTML = overlayCategoryChips(overlayCurrencyQuery)
+      const pop = document.getElementById('overlay-currency-popular')
+      if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
+      const res = document.getElementById('overlay-currency-results')
+      if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results) : ''
+      const card = document.getElementById('overlay-currency-card')
+      const hasSession = Boolean(state.session && !state.session.finishedAt)
+      if (card) card.innerHTML = overlayCurrencyCard(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency, true, hasSession, preferences.pinnedCurrencies, overlayConvertTo, overlayChartWindow, overlayQuickBag)
+      const groups = document.getElementById('overlay-currency-groups')
+      if (groups) groups.innerHTML = overlayCurrencyGroups(input.value)
+      break
+    }
+    case 'overlay-stack-qty': {
+      overlayCurrencyQty = sanitizeOverlayQty(input.value)
+      const bundle = previewOverlayBundle()
+      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
+      const rates = document.getElementById('overlay-currency-rates')
+      if (rates) rates.innerHTML = overlayCurrencyRatesHtml(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency)
+      const readout = document.getElementById('overlay-conv-readout')
+      const fromEl = document.getElementById('overlay-conv-from') as HTMLSelectElement | null
+      const toEl = document.getElementById('overlay-conv-to') as HTMLSelectElement | null
+      if (readout && fromEl && toEl) {
+        readout.innerHTML = overlayConversionReadout(fromEl.value, toEl.value, overlayCurrencyQty, bundle)
+      }
+      const bagEl = document.getElementById('overlay-quick-bag')
+      if (bagEl && overlayQuickBag.open) {
+        const hasSession = Boolean(state.session && !state.session.finishedAt)
+        bagEl.innerHTML = overlayQuickBagInner(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency, hasSession, overlayQuickBag.items)
+      }
+      document.querySelectorAll<HTMLButtonElement>('#preview-dialog [data-action^="overlay-stack:"]').forEach(button => {
+        const active = button.dataset.action === 'overlay-stack:' + overlayCurrencyQty
+        button.classList.toggle('active', active)
+        button.setAttribute('aria-pressed', String(active))
+      })
+      break
+    }
+    case 'overlay-field-query': {
+      const list = document.getElementById('overlay-field-list')
+      if (list) list.innerHTML = overlayFieldGuides(view.zone, state, input.value, overlayFieldFilter)
+      break
+    }
+    case 'pob-preview-item': {
+      pobView.gearText = input.value
+      const report = currentPobReport()
+      const parsed = !pobView.gearSlot && report ? safeItem(input.value) : undefined
+      const slot = parsed && report ? suggestedPobSlot(parsed, report.slots) : ''
+      if (slot) {
+        pobView.gearSlot = slot
+        const select = document.querySelector<HTMLSelectElement>('#pob-preview-slot')
+        if (select) select.value = slot
+      }
+      break
+    }
     case 'pob-gem-search': {
       pobView.gemQuery = input.value
       const report = currentPobReport()
-      if (report) document.getElementById('pob-add-gem')!.innerHTML = gemOptions(report)
+      if (report) setHtml('pob-add-gem', gemOptions(report))
       break
     }
     case 'pob-tree-search': {
       treeView.query = input.value
       const report = currentPobReport()
-      if (report) document.getElementById('pob-node-results')!.innerHTML = passiveResults(report)
+      if (report) {
+        setHtml('pob-node-results', passiveResults(report))
+        setHtml('pob-tree-map-wrap', treeMap(report))
+      }
       break
     }
     case 'pob-setting-search': {
       pobView.settingQuery = input.value
       const report = currentPobReport()
       if (report) {
-        const select = document.getElementById('pob-setting') as HTMLSelectElement
-        select.innerHTML = settingResults(report)
-        pobView.setting = select.value
-        document.getElementById('pob-setting-editor')!.innerHTML = settingEditor(report)
+        const select = document.getElementById('pob-setting') as HTMLSelectElement | null
+        if (select) {
+          select.innerHTML = settingResults(report)
+          pobView.setting = select.value
+        }
+        setHtml('pob-setting-editor', settingEditor(report))
       }
       break
     }
     case 'pob-stat-search': {
       pobView.statQuery = input.value
       const report = currentPobReport()
-      if (report) document.getElementById('pob-calculation-rows')!.innerHTML = calculationRows(report)
+      if (report) setHtml('pob-calculation-rows', calculationRows(report))
       break
     }
     case 'baseline-input': {
@@ -999,7 +2121,7 @@ root.addEventListener('input', event => {
       break
     case 'guide-search':
       view.guideQuery = input.value
-      document.querySelector('#guide-list')!.innerHTML = guideList()
+      setHtml('guide-list', guideList())
       break
     case 'global-search':
       searchCatalog(input)
@@ -1013,30 +2135,59 @@ root.addEventListener('input', event => {
     case 'official-currency-search':
       view.exchangeTarget = ''
       view.exchangeQuery = input.value
-      document.getElementById('spend')!.innerHTML = officialSpendOptions()
-      if (!view.spend) document.getElementById('market-estimate')!.innerHTML = conversionResult()
+      setHtml('spend', officialSpendOptions())
+      if (!view.spend) setHtml('market-estimate', conversionResult())
       break
     case 'ninja-quantity':
       intel.conversionQuantity = input.value
-      document.querySelector('#ninja-conversion')!.innerHTML = economyConversion()
+      setHtml('ninja-conversion', economyConversion())
       break
     case 'quantity':
       view.quantity = input.value
-      document.querySelector('#market-estimate')!.innerHTML = conversionResult()
+      setHtml('market-estimate', conversionResult())
+      document.querySelectorAll<HTMLButtonElement>('[data-action^="exchange-qty:"]').forEach(button => {
+        const active = button.dataset.action === 'exchange-qty:' + input.value.trim()
+        button.classList.toggle('active', active)
+        button.setAttribute('aria-pressed', String(active))
+      })
       break
   }
 })
 
 root.addEventListener('change', event => {
   const input = event.target as HTMLSelectElement
+  if (input.id === 'overlay-conv-from' || input.id === 'overlay-conv-to') {
+    const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+    const fromEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')
+    const toEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-to')
+    const readout = dialog?.querySelector('#overlay-conv-readout')
+    if (input.id === 'overlay-conv-to') overlayConvertTo = input.value
+    if (fromEl && toEl && readout) {
+      readout.innerHTML = overlayConversionReadout(fromEl.value, toEl.value, overlayCurrencyQty, previewOverlayBundle())
+    }
+    return
+  }
+  if (input.id === 'craft-budget-select') {
+    try { selectCraftBudget(input.value); render() } catch { notify('Windows could not save the craft budget.') }
+  }
   if (input.id === 'database-kind') {
     Object.assign(database, { kind: input.value, offset: 0 })
+    render()
     browseDatabase()
+  }
+  if (input.id === 'database-side' && database.pool !== undefined) {
+    void loadAffixPool(database.level, input.value)
   }
   if (input.id === 'filter-palette' || input.id === 'filter-font' || input.id === 'filter-sound') {
     try {
       updateFilterSetting(input.id, input.value)
-      document.getElementById('filter-preview')!.innerHTML = filterPreviewPanel()
+      setHtml('filter-preview', filterPreviewPanel())
+    } catch { notify('Windows could not save the filter settings.') }
+  }
+  if (input.id === 'filter-base-level') {
+    try {
+      updateFilterBaseLevel(Number(input.value))
+      if (filterView.config.bases?.length) render()
     } catch { notify('Windows could not save the filter settings.') }
   }
   if (input.id === 'account-character' && input.value) void accountAction('character', updateAccount, input.value)
@@ -1053,7 +2204,62 @@ root.addEventListener('change', event => {
       render()
     }
     if (input.id === 'filter-import' && event.target.files?.[0]) {
-      void importFilter(event.target.files[0]).then(() => { if (page === 'filters') render() }).catch(error => notify(String(error)))
+      void importFilter(event.target.files[0]).catch(error => notify(error instanceof Error ? error.message : String(error))).finally(() => {
+        if (page === 'filters') render()
+      })
+    }
+    if (input.id === 'backup-import' && event.target.files?.[0]) {
+      const file = event.target.files[0]
+      const fileInput = event.target
+      void (async () => {
+        try {
+          if (file.size === 0 || file.size > 3_000_000) throw new Error('Choose a Lumina backup JSON file up to 3 MB.')
+          const decoded = decodeBackup(await file.text())
+          if (!await confirmAction('Restore Lumina backup?', 'Your saved gear baselines, checklists, craft budgets, filter settings, watchlists, journal history, and preferences will be replaced by this backup.', 'Restore backup')) return
+          replaceState(decoded.state)
+          replacePreferences(decoded.intelligence)
+          replaceCraftLibrary(decoded.craftLibrary)
+          replaceFilterConfig(decoded.filterConfig)
+          replaceExchangeWatch(decoded.exchangeWatch)
+          saveRecentItems(decoded.recentItems)
+          invalidateItem()
+          intel.report = undefined
+          intel.compare = undefined
+          intel.compareBuild = undefined
+          intel.scenario = undefined
+          intel.economy = undefined
+          intel.overlaySnapshots = []
+          if (desktop) {
+            await (async () => {
+              // Clear economy shortcut first so swapped capture/economy shortcuts never self-conflict.
+              await native.setEconomyShortcut('').catch(() => undefined)
+              try {
+                await native.setCaptureShortcut(state.shortcut)
+                view.bindingError = ''
+              } catch (error) {
+                view.bindingError = String(error)
+              }
+              try {
+                await native.setEconomyShortcut(state.economyShortcut)
+                view.economyBindingError = ''
+              } catch (error) {
+                view.economyBindingError = String(error)
+              }
+              try {
+                await switchLog(state.logPath || null)
+              } catch {
+                notify('Lumina could not reopen the restored client log.')
+              }
+            })()
+          }
+          render()
+          notify('Lumina backup restored.', true)
+        } catch (error) {
+          notify(error instanceof Error ? error.message : String(error))
+        } finally {
+          fileInput.value = ''
+        }
+      })()
     }
     if (input.id === 'account-include-filters') account.includeFilters = event.target.checked
     if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
@@ -1090,6 +2296,7 @@ root.addEventListener('change', event => {
     if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
     else choosePair()
     render()
+    void hydrateOverlayBundle(true)
   }
   if (input.id === 'directory-group') { directory.group = input.value; updateDirectory(true) }
   if (input.id === 'directory-item') { directory.selected = input.value; updateDirectory(false) }
@@ -1097,7 +2304,7 @@ root.addEventListener('change', event => {
     view.league = input.value
     if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
     else choosePair()
-    document.getElementById('directory-value')!.innerHTML = stackValue()
+    setHtml('directory-value', stackValue())
   }
   if (input.id === 'spend') { view.exchangeTarget = ''; view.spend = input.value; choosePair(); render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
@@ -1106,20 +2313,26 @@ root.addEventListener('change', event => {
     if (intel.characterBusy) return
     preferences.character = input.value
     intel.compare = undefined
+    intel.compareBuild = undefined
     intel.comparisonSlot = ''
     intel.scenario = undefined
     intel.scenarioDrafts = {}
     intel.characterError = ''
     resetPobView()
-    savePreferences()
+    persistPreferences()
     void runPob(readCharacter, refreshPob)
+  }
+  if (input.id === 'pob-compare-build') {
+    intel.compareBuildId = input.value
+    if (intel.compareBuild?.otherId !== input.value) intel.compareBuild = undefined
+    render()
   }
   if (input.id === 'pob-preview-slot') pobView.gearSlot = input.value
   if (input.id === 'pob-new-class') pobView.creation.class = input.value
   if (input.id === 'pob-setting') {
     pobView.setting = input.value
     const report = currentPobReport()
-    if (report) document.getElementById('pob-setting-editor')!.innerHTML = settingEditor(report)
+    if (report) setHtml('pob-setting-editor', settingEditor(report))
   }
   if (input.id === 'pob-slot') {
     intel.comparisonSlot = input.value
@@ -1142,10 +2355,11 @@ root.addEventListener('change', event => {
     else if (isCategory(input.value)) preferences.category = input.value
     intel.economy = undefined
     intel.priceQuery = ''
-    savePreferences()
+    persistPreferences()
     invalidateItem()
     updateExchange()
-    void loadEconomy(false, updateExchange)
+    void loadEconomy(false, () => { updateExchange(); void hydrateOverlayBundle(false) })
+    void hydrateOverlayBundle(true)
   }
   if (input.id === 'ninja-quote') { intel.selectedPrice = input.value; updateExchange() }
   if (input.id === 'ninja-to') { intel.conversionTo = input.value; updateExchange() }
@@ -1159,10 +2373,18 @@ root.addEventListener('submit', event => {
   if (form.id === 'craft-plan-form' || form.id === 'craft-material-form' || form.dataset.craftMaterial !== undefined) {
     try {
       const price = String(data.get('price') ?? '')
-      if (form.id === 'craft-plan-form') saveCraftSettings(String(data.get('name')), String(data.get('league')), String(data.get('currency')), Number(data.get('attempts')))
+      if (form.id === 'craft-plan-form') saveCraftSettings(String(data.get('name')), String(data.get('league')), String(data.get('currency')), Number(data.get('attempts')), String(data.get('hitChance') ?? ''))
       else if (form.id === 'craft-material-form') addCraftMaterial(String(data.get('name')), Number(data.get('count')), price ? Number(price) : undefined)
       else setCraftMaterial(Number(form.dataset.craftMaterial), Number(data.get('count')), price)
       render()
+    } catch (error) { notify(error instanceof Error ? error.message : String(error)) }
+    return
+  }
+  if (form.id === 'filter-base-form') {
+    try {
+      addFilterBase(String(data.get('base') ?? ''), Number(data.get('level')))
+      render()
+      document.getElementById('filter-base-name')?.focus()
     } catch (error) { notify(error instanceof Error ? error.message : String(error)) }
     return
   }
@@ -1170,7 +2392,7 @@ root.addEventListener('submit', event => {
   if (form.id === 'atlas-risk-form') {
     atlasView.copy = String(data.get('map'))
     atlasView.checkedCopy = true
-    document.getElementById('atlas-risk-result')!.innerHTML = atlasRisk() || '<p class="callout">Paste a Waystone, Tablet, or modifier first.</p>'
+    setHtml('atlas-risk-result', atlasRisk() || '<p class="callout">Paste a Waystone, Tablet, or modifier first.</p>')
     return
   }
   if (form.id === 'atlas-run-form') {
@@ -1205,6 +2427,16 @@ root.addEventListener('submit', event => {
   if (form.id === 'pob-variant-form') {
     void runPob(() => saveVariant(String(data.get('name') ?? '')), refreshPob)
   }
+  if (form.id === 'pob-rename-form') {
+    const current = preferences.characters.find(row => row.id === preferences.character)
+    const label = String(data.get('name') ?? '').trim().slice(0, 80)
+    if (!current || !label) return notify('Enter a build name up to 80 characters.')
+    current.name = label
+    const saved = persistPreferences()
+    render()
+    if (saved) notify('Build renamed to ' + label + '.', true)
+    return
+  }
   if (form.classList.contains('pob-scenario')) {
     void runPob(() => simulateCharacter(data), () => {
       if (page !== 'builds') return
@@ -1222,14 +2454,15 @@ root.addEventListener('submit', event => {
     })
   }
   if (form.id === 'expense-form') {
+    const kind = data.get('kind') === 'loot' ? 'loot' : 'expense'
     const value = Number(data.get('amount'))
     const label = String(data.get('expense') ?? '').trim()
     const league = String(data.get('league') ?? '').trim()
     const currency = data.get('currency')
     if (!label || label.length > 100 || !league || league.length > 80 || !isBudgetCurrency(currency) ||
-      !Number.isFinite(value) || value < 0.000001 || value > 1e9) return notify('Enter a league, currency, expense, and valid amount.')
+      !Number.isFinite(value) || value < 0.000001 || value > 1e9) return notify('Enter a league, currency, description, and valid amount.')
     const at = Date.now()
-    if (recordEvents([{ at, kind: 'expense', text: label, value: { league, currency, amount: value, observedAt: at } }])) {
+    if (recordEvents([{ at, kind, text: label, value: { league, currency, amount: value, observedAt: at } }])) {
       form.querySelector<HTMLInputElement>('#expense-note')!.value = ''
       form.querySelector<HTMLInputElement>('#expense-amount')!.value = ''
       form.querySelector<HTMLInputElement>('#expense-note')!.focus()
@@ -1241,22 +2474,23 @@ root.addEventListener('submit', event => {
       try {
         const url = new URL(next)
         if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) ||
-          url.pathname !== '/' || url.search || url.hash || url.username || url.password || ['poe.ninja', 'www.poe.ninja'].includes(url.hostname)) throw new Error()
-        next = url.origin
-      } catch { return notify('Enter your HTTPS proxy origin or a local loopback URL.') }
+          url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw new Error()
+        next = ['poe.ninja', 'www.poe.ninja'].includes(url.hostname) ? '' : url.origin
+      } catch { return notify('Enter https://poe.ninja (or leave blank), an HTTPS proxy origin, or a local loopback URL.') }
     }
     if (next !== preferences.proxy.replace(/\/$/, '')) {
       preferences.proxy = next
       preferences.league = ''
       intel.leagues = []
       intel.economy = undefined
+      intel.overlaySnapshots = []
       intel.economyError = ''
       intel.proxyStatus = ''
       invalidateItem()
     }
-    savePreferences()
+    const saved = persistPreferences()
     render()
-    notify('Economy proxy saved.', true)
+    if (saved) notify(next ? 'Economy proxy saved.' : 'Using poe.ninja (default).', true)
   }
   if (form.id === 'campaign-form' || form.id === 'campaign-rename') {
     try {
@@ -1283,9 +2517,9 @@ root.addEventListener('submit', event => {
     const baseline = preferredBaseline(state, safeItem(state.inspected))
     if (!baseline) return
     baseline.thresholds = next
-    persist()
+    const saved = persist()
     render()
-    notify('Build thresholds saved.', true)
+    if (saved) notify('Build thresholds saved.', true)
   }
   if (form.id === 'goal-form') {
     const label = String(data.get('label') ?? '').trim()
@@ -1302,39 +2536,146 @@ root.addEventListener('submit', event => {
   if (form.id === 'session-form') {
     const name = String(data.get('name') ?? '').trim() || 'Mapping session'
     if (state.session && !state.session.finishedAt) return
+    let archivedDropped = 0
     if (state.session) {
-      state.journalArchive = [state.session, ...state.journalArchive].slice(0, 10)
-      while (JSON.stringify(state.journalArchive).length > 400_000) state.journalArchive.pop()
+      const archived = archiveSession(state.journalArchive, state.session)
+      state.journalArchive = archived.archive
+      archivedDropped = archived.dropped
     }
     view.archiveIndex = -1
     state.session = { name, startedAt: Date.now(), entries: [] }
-    persist()
+    const saved = persist()
     render()
+    if (saved && archivedDropped > 0) {
+      notify(archivedDropped + ' oldest archived ' + (archivedDropped === 1 ? 'session was' : 'sessions were') + ' removed to stay within Lumina’s local history limit.')
+    }
   }
   if (form.id === 'journal-form') {
     const text = String(data.get('note') ?? '').trim()
     if (text && recordEvents([{ kind: 'note', text, at: Date.now() }])) form.reset()
   }
+  if (form.id === 'account-oauth-form') {
+    if (!desktop) return notify('Configure GGG OAuth in the Windows app.')
+    const clientId = String(data.get('clientId') ?? '').trim()
+    const rawPort = Number(data.get('port'))
+    const port = Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : 17691
+    void saveAccountConfig(clientId, port).then(() => {
+      updateAccount()
+      notify(clientId ? 'GGG OAuth client saved. Click Connect GGG account to sign in.' : 'Saved OAuth client cleared.', true)
+    }).catch(error => {
+      account.error = String(error)
+      updateAccount()
+    })
+  }
   if (form.id === 'shortcut-form') {
     const next = String(data.get('shortcut') ?? '').trim()
-    if (!desktop) return notify('Configure the system shortcut in the Windows app.')
+    void saveShortcutChoice('capture', next)
+  }
+  if (form.id === 'economy-shortcut-form') {
+    const next = String(data.get('shortcut') ?? '').trim()
+    void saveShortcutChoice('economy', next)
+  }
+})
+
+function saveShortcutChoice(kind: 'capture' | 'economy', next: string) {
+  if (!desktop) return notify('Configure global shortcuts in the Windows app.')
+  if (kind === 'capture') {
     if (currentSaveShortcut) return
     currentSaveShortcut = true
-    void native.setCaptureShortcut(next).then(() => {
+    return native.setCaptureShortcut(next).then(() => {
       state.shortcut = next
       view.bindingError = ''
-      persist()
+      const saved = persist()
       if (page === 'settings') render()
-      notify('Shortcut saved.', true)
+      if (saved) notify(next ? 'Inspector shortcut set to ' + next + '.' : 'Inspector shortcut disabled.', true)
     }).catch(error => {
       view.bindingError = String(error)
       if (page === 'settings') render()
     }).finally(() => { currentSaveShortcut = false })
   }
+  if (currentSaveEconomyShortcut) return
+  currentSaveEconomyShortcut = true
+  return native.setEconomyShortcut(next).then(() => {
+    state.economyShortcut = next
+    view.economyBindingError = ''
+    const saved = persist()
+    if (page === 'settings') render()
+    if (saved) notify(next ? 'Economy overlay shortcut set to ' + next + '.' : 'Economy overlay shortcut disabled.', true)
+  }).catch(error => {
+    view.economyBindingError = String(error)
+    if (page === 'settings') render()
+  }).finally(() => { currentSaveEconomyShortcut = false })
+}
+
+function formatRecordedShortcut(event: KeyboardEvent): string | null {
+  const modCodes = new Set(['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'])
+  if (modCodes.has(event.code) || ['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(event.key)) return null
+  const mods: string[] = []
+  if (event.ctrlKey) mods.push('Ctrl')
+  if (event.altKey) mods.push('Alt')
+  if (event.shiftKey) mods.push('Shift')
+  if (event.metaKey) mods.push('Win')
+  if (!mods.length) return null
+  let key = ''
+  if (event.code === 'Space') key = 'Space'
+  else if (/^Key([A-Z])$/.test(event.code)) key = event.code.slice(3)
+  else if (/^Digit([0-9])$/.test(event.code)) key = event.code.slice(5)
+  else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(event.code)) key = event.code
+  else if (['Tab', 'Enter', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
+    key = event.code
+  } else if (event.key.length === 1 && /^[a-z0-9]$/i.test(event.key)) {
+    key = event.key.toUpperCase()
+  }
+  if (!key) return null
+  return [...mods, key].join('+')
+}
+
+root.addEventListener('focusin', event => {
+  const input = event.target
+  if (input instanceof HTMLInputElement && input.classList.contains('shortcut-recorder')) {
+    input.classList.add('is-recording')
+    input.dataset.prevPlaceholder = input.placeholder
+    input.placeholder = 'Press your shortcut keys… (Esc to cancel)'
+  }
+})
+
+root.addEventListener('focusout', event => {
+  const input = event.target
+  if (input instanceof HTMLInputElement && input.classList.contains('shortcut-recorder')) {
+    input.classList.remove('is-recording')
+    if (input.dataset.prevPlaceholder) input.placeholder = input.dataset.prevPlaceholder
+  }
 })
 
 window.addEventListener('keydown', event => {
   if (event.isComposing) return
+  if (event.target instanceof HTMLInputElement && event.target.classList.contains('shortcut-recorder')) {
+    const kind = event.target.dataset.recordTarget === 'economy' ? 'economy' : 'capture'
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.target.blur()
+      return
+    }
+    if ((event.key === 'Backspace' || event.key === 'Delete') && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+      event.preventDefault()
+      event.target.value = ''
+      event.target.blur()
+      void saveShortcutChoice(kind, '')
+      return
+    }
+    const combo = formatRecordedShortcut(event)
+    if (combo) {
+      event.preventDefault()
+      event.target.value = combo
+      event.target.blur()
+      void saveShortcutChoice(kind, combo)
+      return
+    }
+    if (event.ctrlKey || event.altKey || event.metaKey) {
+      event.preventDefault()
+    }
+    return
+  }
   if (event.target instanceof HTMLElement && event.ctrlKey && event.key === 'Enter' &&
     (event.target.id === 'item-input' || event.target.id === 'baseline-input')) {
     event.preventDefault()
@@ -1343,6 +2684,7 @@ window.addEventListener('keydown', event => {
   }
   const search = root.querySelector<HTMLDialogElement>('#search-dialog[open]')
   const confirmation = root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')
+  const preview = root.querySelector<HTMLDialogElement>('#preview-dialog[open]')
   if (confirmation && event.key === 'Escape') {
     event.preventDefault()
     confirmation.close('cancel')
@@ -1352,6 +2694,88 @@ window.addEventListener('keydown', event => {
     event.preventDefault()
     search.close()
     return
+  }
+  if (preview && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select')
+    const inCurrencySearch = event.target instanceof HTMLInputElement && event.target.id === 'overlay-currency-query'
+    if ((inCurrencySearch || (overlayTab === 'currency' && !typing)) &&
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp' || (inCurrencySearch && event.key === 'Enter'))) {
+      if (inCurrencySearch && event.key === 'Enter') {
+        event.preventDefault()
+        event.target.blur()
+        return
+      }
+      const selector = overlayCurrencyQuery.trim()
+        ? '#overlay-currency-results [data-action^="overlay-pick:"]'
+        : '#overlay-currency-popular [data-action^="overlay-pick:"]'
+      const buttons = [...preview.querySelectorAll<HTMLButtonElement>(selector)]
+      if (!buttons.length) return
+      event.preventDefault()
+      const currentIdx = buttons.findIndex(btn => btn.classList.contains('active') || btn.getAttribute('aria-pressed') === 'true')
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      const nextIdx = currentIdx < 0 ? 0 : (currentIdx + delta + buttons.length) % buttons.length
+      const picked = decodeURIComponent((buttons[nextIdx].dataset.action ?? '').slice('overlay-pick:'.length)).trim()
+      if (picked) {
+        overlayCurrencySelected = picked
+        overlayConvertTo = ''
+        const bundle = previewOverlayBundle()
+        const pop = preview.querySelector('#overlay-currency-popular')
+        if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, picked, preferences.pinnedCurrencies)
+        const res = preview.querySelector('#overlay-currency-results')
+        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, picked) : ''
+        refreshPreviewCurrencyCard(preview)
+      }
+      return
+    }
+    if (event.key === 'Escape' && typing) {
+      event.preventDefault()
+      ;(event.target as HTMLElement).blur()
+      return
+    }
+    if (!typing && event.key === '/') {
+      event.preventDefault()
+      if (overlayTab !== 'currency') {
+        overlayTab = 'currency'
+        preview.innerHTML = renderPreviewDialog()
+      }
+      preview.querySelector<HTMLInputElement>('#overlay-currency-query')?.focus()
+      return
+    }
+    if (!typing && (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4')) {
+      const tabOrder: OverlayTab[] = ['item', 'currency', 'field', 'build']
+      overlayTab = tabOrder[Number(event.key) - 1]
+      event.preventDefault()
+      preview.innerHTML = renderPreviewDialog()
+      preview.querySelector<HTMLButtonElement>('[data-action="overlay-tab:' + overlayTab + '"]')?.focus()
+      return
+    }
+    if (event.repeat) return
+    const key = event.key.toLowerCase()
+    if (!typing && key === 'w' && overlayText && safeItem(overlayText)) {
+      event.preventDefault()
+      void Promise.resolve(dispatch('overlay-workbench')).catch(error => notify(String(error)))
+      return
+    }
+    if (!typing && key === 't' && overlayTab === 'item' && overlayText && safeItem(overlayText)) {
+      event.preventDefault()
+      void Promise.resolve(dispatch('overlay-trade-search')).catch(error => notify(String(error)))
+      return
+    }
+    if (!typing && key === 'r' && overlayTab === 'currency') {
+      event.preventDefault()
+      void Promise.resolve(dispatch('overlay-refresh-economy')).catch(error => notify(String(error)))
+      return
+    }
+    if (!typing && key === 'c' && overlayTab === 'item' && overlayText && safeItem(overlayText)) {
+      event.preventDefault()
+      void Promise.resolve(dispatch('overlay-criteria')).catch(error => notify(String(error)))
+      return
+    }
+    if (!typing && key === 'c' && overlayTab === 'currency') {
+      event.preventDefault()
+      void Promise.resolve(dispatch('overlay-copy-value')).catch(error => notify(String(error)))
+      return
+    }
   }
   if (search && event.target instanceof HTMLElement && search.contains(event.target)) {
     const input = search.querySelector<HTMLInputElement>('#global-search')!
@@ -1375,10 +2799,32 @@ window.addEventListener('keydown', event => {
   }
 })
 
+window.addEventListener('storage', event => {
+  if (event.key === 'lumina.v1' && event.newValue) {
+    const latest = decodeState(event.newValue)
+    state.campaigns = latest.campaigns
+    state.campaignId = latest.campaignId
+    state.ignoredMapRisks = latest.ignoredMapRisks
+    state.build = latest.build
+    state.session = latest.session
+    state.journalArchive = latest.journalArchive
+    if (canRefresh() && (page === 'home' || page === 'journal' || page === 'guides' || page === 'builds')) render()
+  } else if (event.key === 'lumina.intelligence.v1' && event.newValue) {
+    const latest = decodePreferences(event.newValue)
+    const currencyChanged = latest.defaultCurrency !== preferences.defaultCurrency
+    const pinsChanged = JSON.stringify(latest.pinnedCurrencies) !== JSON.stringify(preferences.pinnedCurrencies)
+    if (currencyChanged || pinsChanged) {
+      preferences.defaultCurrency = latest.defaultCurrency
+      preferences.pinnedCurrencies = latest.pinnedCurrencies
+      if (canRefresh() && (page === 'exchange' || page === 'settings' || page === 'items')) render()
+    }
+  }
+})
+
 nav(page)
 if (desktop) {
   void Promise.all([
-    listenNative<'guides' | 'builds' | 'exchange'>('overlay-panel', panel => nav(panel)),
+    listenNative<'guides' | 'builds' | 'exchange' | 'settings'>('overlay-panel', panel => nav(panel)),
     listenNative<WorkbenchSelection>('workbench-item', ({ text, slot }) => {
       const item = safeItem(text)
       if (item) selectItem(item, isBaselineSlot(slot) ? slot : undefined)
@@ -1397,6 +2843,11 @@ if (desktop) {
       if (page === 'settings' && canRefresh()) render()
       notify('The inspector shortcut is unavailable. Choose another in Settings.')
     })
+    void native.setEconomyShortcut(state.economyShortcut).catch(error => {
+      view.economyBindingError = String(error)
+      if (page === 'settings' && canRefresh()) render()
+    })
+    void native.setOverlaySize(state.overlaySize).catch(() => undefined)
     if (state.logPath) {
       try {
         await switchLog(state.logPath)
@@ -1404,6 +2855,19 @@ if (desktop) {
       } catch {
         notify('Lumina could not reopen the saved client log.')
       }
+    }
+    // Warm the default poe.ninja cache in the background so the Currency HUD has live prices immediately.
+    if (!preferences.proxy) {
+      const source = effectiveEconomySource(preferences.proxy)
+      void native.refreshOverlayEconomy(source, preferences.league || undefined, false).then(bundle => {
+        if (effectiveEconomySource(preferences.proxy) !== source) return
+        intel.overlaySnapshots = bundle.snapshots
+        if (bundle.league && !preferences.league) {
+          preferences.league = bundle.league
+          try { savePreferences() } catch { /* ignore */ }
+        }
+        if (page === 'exchange' && canRefresh()) updateExchange()
+      }).catch(() => undefined)
     }
   }).catch(error => notify('Lumina could not connect to Windows. ' + String(error)))
 }

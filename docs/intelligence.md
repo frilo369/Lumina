@@ -42,7 +42,7 @@ Rare equipment and unresolved unique variants have no estimated price in Workben
 
 The workspace covers build creation, skills and supports, gear, the full searchable passive tree, imported loadout selection, configuration, and player and minion calculation output. Previews use the upstream engine and can be saved under a separate name. Lumina exports the saved XML or a compatible share code. For a pobb.in link Lumina retrieves the build from the documented raw endpoint when the player chooses to import it. [pobb.in public API](https://github.com/Dav1dde/pasteofexile#public-api)
 
-The complete upstream desktop editor is available through **Full PoB2 editor**. On first use, Lumina requests the official portable release, checks its published SHA-256, and extracts it to Lumina’s local app data. Advanced editing uses the upstream window and an editable copy of the selected build. Export the edited copy in PoB2 and import it in Lumina to bring changes back. The bundled calculator and existing library stay available offline.
+The complete upstream desktop editor is available through **Full PoB2 editor**. On first use, Lumina verifies the bundled portable release, extracts it to local app data, and applies its native editor layout. Advanced editing uses the themed PoB2 window and an editable copy of the selected build. Export the edited copy in PoB2 and import it in Lumina to bring changes back. The bundled calculator and existing library stay available offline.
 
 Equipment comparisons can target empty active slots. The requirement check also evaluates available attributes with the replaced slot empty, so attributes from the candidate itself do not hide an equipment shortfall.
 
@@ -54,7 +54,9 @@ Run `pwsh -File scripts/check.ps1` for TypeScript, proxy behavior, Rust unit tes
 
 ## Windows verification
 
-An isolated release build passed the per-user NSIS install, bundled resource check, normal shutdown and uninstall. Its WebView2 test covered catalog search and live patch matching, PoB2 import and replacement, a live poe.ninja currency snapshot, conversion and watchlists, journal valuation, and the native inspector preview. A fresh process read saved quotes and ran local catalog and build queries with the proxy stopped. The catalog builder rejected a bad checksum and preserved the previous database.
+Run `pwsh -File scripts/smoke-windows.ps1` (or `pnpm smoke:windows`) after building `dist/` and `cargo build --locked --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml`. It launches Lumina with disposable `WEBVIEW2_USER_DATA_FOLDER` and `LUMINA_DATA_DIR` folders and covers all 12 pages at 1260 px and 680 px, keyboard navigation, dialog dismissal, error and failed-save recovery, the native inspector (zero foreground activations and DPI scaling), shortcut conflict/disable/rebind, disposable `Client.txt` replay, controlled market recovery, Crafting Bench conversions, tray close/reopen/quit, proxy-stopped offline restart, and upgrade migration with journal retention warnings. Run it on an unlocked desktop to also exercise live `SendInput` hotkeys and focus-change auto-dismiss against the desktop test window.
+
+An isolated release build also passed the per-user NSIS install, bundled resource check, normal shutdown and uninstall, and the catalog builder rejected a bad checksum while preserving the previous database.
 
 ## GGG account
 

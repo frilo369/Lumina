@@ -17,6 +17,10 @@ export interface Item {
   stats: Stats
   uncertainStats: Set<string>
   weaponDps?: number
+  physicalDps?: number
+  elementalDps?: number
+  chaosDps?: number
+  totalElementalResistance?: number
 }
 
 const allowedRarity = new Set(['Normal', 'Magic', 'Rare', 'Unique', 'Currency', 'Gem', 'Quest'])
@@ -93,10 +97,13 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
       }
       continue
     }
-    const res = line.match(/^([+-]\d+)% to (all Elemental|(?:Fire|Cold|Lightning|Chaos)(?:(?:, | and )(?:Fire|Cold|Lightning|Chaos))*) Resistances?$/i)
+    const res = line.match(/^([+-]\d+)% to (all(?: Elemental)?|(?:Fire|Cold|Lightning|Chaos)(?:(?:, | and )(?:Fire|Cold|Lightning|Chaos))*) Resistances?$/i)
     if (res) {
+      const target = res[2].toLowerCase()
       for (const type of resistances) {
-        if (res[2].toLowerCase().includes(type.toLowerCase()) || (type !== 'Chaos' && res[2].toLowerCase() === 'all elemental')) add(type + ' Resistance', Number(res[1]))
+        if (target === 'all' || target.includes(type.toLowerCase()) || (type !== 'Chaos' && target === 'all elemental')) {
+          add(type + ' Resistance', Number(res[1]))
+        }
       }
       continue
     }
@@ -117,11 +124,20 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
   }
 
   const attacks = truncatedNumber(properties['Attacks per Second'] ?? '')
-  const damage = damageTypes.filter(key => properties[key] !== undefined).map(key => damageAverage(properties[key]))
-  const weaponDps = attacks !== undefined && attacks > 0 && damage.length && damage.every(value => value !== undefined)
-    ? damage.reduce<number>((total, value) => total + (value ?? 0), 0) * attacks : undefined
+  const presentTypes = damageTypes.filter(key => properties[key] !== undefined)
+  const averages = new Map<string, number | undefined>(presentTypes.map(key => [key, damageAverage(properties[key])]))
+  const validDps = attacks !== undefined && attacks > 0 && presentTypes.length > 0 && [...averages.values()].every(value => value !== undefined)
+  const physicalDps = validDps && averages.get('Physical Damage') !== undefined ? averages.get('Physical Damage')! * attacks : undefined
+  const elementalDps = validDps && averages.get('Elemental Damage') !== undefined ? averages.get('Elemental Damage')! * attacks : undefined
+  const chaosDps = validDps && averages.get('Chaos Damage') !== undefined ? averages.get('Chaos Damage')! * attacks : undefined
+  const weaponDps = validDps ? (physicalDps ?? 0) + (elementalDps ?? 0) + (chaosDps ?? 0) : undefined
   if (weaponDps !== undefined) stats['Weapon DPS'] = weaponDps
-  return { stats, uncertainStats, weaponDps }
+  const eleKeys = elements.map(el => el + ' Resistance')
+  const totalEle = eleKeys.every(k => !uncertainStats.has(k))
+    ? eleKeys.reduce((sum, k) => sum + (stats[k] ?? 0), 0)
+    : undefined
+  const totalElementalResistance = totalEle ? totalEle : undefined
+  return { stats, uncertainStats, weaponDps, physicalDps, elementalDps, chaosDps, totalElementalResistance }
 }
 
 const sectionDivider = /^[\t ]*-{5,}[\t ]*\r?$/m
@@ -195,6 +211,26 @@ export function isComparableGear(item: Pick<Item, 'itemClass'>) {
   return gearClasses.has(itemClassKey(item))
 }
 
+const slotHints: Record<string, string[]> = {
+  helmets: ['Helmet'],
+  'body armours': ['Body Armour'],
+  gloves: ['Gloves'],
+  boots: ['Boots'],
+  amulets: ['Amulet'],
+  belts: ['Belt'],
+  rings: ['Ring 1', 'Ring 2'],
+  shields: ['Weapon 2'],
+  bucklers: ['Weapon 2'],
+  foci: ['Weapon 2'],
+  quivers: ['Weapon 2'],
+}
+
+export function suggestedPobSlot(item: Pick<Item, 'itemClass'>, slots: string[]): string {
+  const key = itemClassKey(item)
+  const preferred = slotHints[key] ?? (gearClasses.has(key) ? ['Weapon 1', 'Weapon 2'] : [])
+  return preferred.find(slot => slots.includes(slot)) ?? ''
+}
+
 export function isFullItemPaste(value: string, start: number, end: number) {
   return !value.trim() || (start === 0 && end === value.length)
 }
@@ -220,15 +256,73 @@ export function itemDifference(next: Item, current: Item) {
   })).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
 }
 
+function cleanRollRange(line: string) {
+  return line.replace(/(\d)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1').trim()
+}
+
+function statUnit(key: string) {
+  return key.endsWith('Resistance') || key === 'Movement Speed' || key === 'Block Chance' ? '%' : ''
+}
+
+function isReminderLine(line: string) {
+  return /^\(.*\)$/.test(line) || /^(?:Place into|Right click|Shift click|Can only be equipped|Travel to|Note:)/i.test(line)
+}
+
 export function tradeCriteria(item: Item): string {
-  return [
+  const num = (value: number) => Number(value.toFixed(2))
+  const highlighted = ['Maximum Life', 'Spirit', 'Movement Speed'] as const
+  const highlightedSet = new Set<string>(['Weapon DPS', ...highlighted])
+  const header = [
     'Item class: ' + item.itemClass,
     item.base ? 'Base: ' + item.base : '',
     item.rarity === 'Unique' && !item.flags.includes('Unidentified') ? 'Unique: ' + item.name : '',
     item.itemLevel ? 'Item level: ' + item.itemLevel : '',
     item.flags.includes('Corrupted') ? 'Corrupted: Yes' : '',
-    ...Object.entries(item.stats).filter(([key]) => !item.uncertainStats.has(key)).map(([key, value]) => key + ': ' + Number(value.toFixed(2))),
-  ].filter(Boolean).join('\n')
+  ].filter(Boolean)
+
+  const weapon = item.weaponDps !== undefined ? [
+    'Weapon DPS: ' + num(item.weaponDps) + ' (suggested min ~' + Math.floor(item.weaponDps * 0.85) + ')',
+    item.physicalDps ? 'Physical DPS: ' + num(item.physicalDps) : '',
+    item.elementalDps ? 'Elemental DPS: ' + num(item.elementalDps) : '',
+    item.chaosDps ? 'Chaos DPS: ' + num(item.chaosDps) : '',
+  ].filter(Boolean) : []
+
+  const totals = [
+    item.totalElementalResistance ? 'Total Elemental Resistance: ' + item.totalElementalResistance + '%' : '',
+    ...highlighted.flatMap(key => {
+      const value = item.stats[key]
+      return value !== undefined && value !== 0 && !item.uncertainStats.has(key)
+        ? [key + ': ' + num(value) + statUnit(key)]
+        : []
+    }),
+  ].filter(Boolean)
+
+  const otherStats = Object.entries(item.stats)
+    .filter(([key, value]) => !highlightedSet.has(key) && value !== 0 && !item.uncertainStats.has(key))
+    .map(([key, value]) => key + ': ' + num(value) + statUnit(key))
+
+  const explicitKinds = new Set(['explicit', 'unknown', 'fractured', 'desecrated'])
+  const includeMods = !item.flags.includes('Unidentified') && !['Currency', 'Gem', 'Quest'].includes(item.rarity)
+  const explicitLines = includeMods
+    ? [...new Set(item.modifierGroups
+        .filter(group => explicitKinds.has(group.kind))
+        .flatMap(group => group.lines)
+        .map(cleanRollRange)
+        .filter(line => line && !isReminderLine(line)))].slice(0, 6)
+    : []
+
+  const note = item.weaponDps !== undefined
+    ? 'Note: Suggested floors (~85% of observed DPS) are starting points—adjust for your league and budget.'
+    : 'Note: Observed totals are starting points—adjust floors for your league and budget.'
+
+  return [
+    ...header,
+    ...weapon,
+    ...totals,
+    ...otherStats,
+    ...(explicitLines.length ? ['Top explicit modifiers:', ...explicitLines.map(line => '- ' + line)] : []),
+    note,
+  ].join('\n')
 }
 
 export const SAMPLE_ITEM = 'Item Class: Boots\nRarity: Rare\nBramble Pace\nWrapped Sandals\n--------\nEvasion Rating: 47\nEnergy Shield: 18\n--------\nRequirements:\nLevel: 25\nDex: 19\nInt: 19\n--------\nItem Level: 38\n--------\n20% increased Movement Speed\n+48 to maximum Life\n+21% to Lightning Resistance\n+12 to Strength\n+8% to all Elemental Resistances'

@@ -296,8 +296,8 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
             };
             if !notification.paths.iter().any(|candidate| {
                 candidate
-                    .as_os_str()
-                    .eq_ignore_ascii_case(log_path.as_os_str())
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Client.txt"))
             }) {
                 return;
             }
@@ -452,6 +452,55 @@ mod tests {
                 vec![LogEvent::Zone {
                     name: "Ogham".into(),
                     at: 3
+                }]
+            )
+        );
+    }
+
+    #[test]
+    fn handles_truncation_replacement_and_avoids_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        std::fs::write(&path, b"[INFO Client 1] [SCENE] Set Source [OldTown]\n").unwrap();
+        let mut tail = Tail::attach(&mut File::open(&path).unwrap()).unwrap();
+        // Old history is skipped on attach.
+        assert_eq!(tail.pump(&path, 1).unwrap(), (false, vec![]));
+
+        // Truncate to empty, then append a fresh zone and level.
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(tail.pump(&path, 2).unwrap(), (true, vec![]));
+        std::fs::write(
+            &path,
+            b"[INFO Client 2] [SCENE] Set Source [Clearfell]\n[INFO Client 2] : Exile is now level 12\n",
+        )
+        .unwrap();
+        assert_eq!(
+            tail.pump(&path, 3).unwrap(),
+            (
+                false,
+                vec![
+                    LogEvent::Zone {
+                        name: "Clearfell".into(),
+                        at: 3
+                    },
+                    LogEvent::Level { level: 12, at: 3 }
+                ]
+            )
+        );
+        // Re-pumping with no new bytes produces zero duplicates.
+        assert_eq!(tail.pump(&path, 4).unwrap(), (false, vec![]));
+
+        // Delete and replace with a brand new file containing the same zone again.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(tail.pump(&path, 5).unwrap(), (true, vec![]));
+        std::fs::write(&path, b"[INFO Client 3] [SCENE] Set Source [Clearfell]\n").unwrap();
+        assert_eq!(
+            tail.pump(&path, 6).unwrap(),
+            (
+                false,
+                vec![LogEvent::Zone {
+                    name: "Clearfell".into(),
+                    at: 6
                 }]
             )
         );
