@@ -18,7 +18,10 @@ import { marketIdByName, type MarketHistory } from './market'
 import { evaluateBulkBag, isTradeCurrency, type PriceHistoryWindow } from './market-valuation'
 import { currencyKey } from './currency-catalog'
 import { decodePreferences, effectiveEconomySource, intel, isCategory, isStale, itemQuantity, preferences, priceLookup, replacePreferences, savePreferences, togglePinnedCurrency, type CatalogEntry } from './intelligence'
-import { compareCharacter, compareSavedBuild, createCharacter, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, runPob, saveVariant, simulateCharacter } from './intelligence-actions'
+import { applyOps, applyScenario, compareCharacter, compareSavedBuild, createCharacter, currentPlannerReport, deleteBuild, deleteBuildVersion, discardBuild, duplicateBuild, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, renameBuild, restoreBuildVersion, runPob, saveBuild, saveBuildVersion, saveVariant, simulateCharacter, stepHistory } from './intelligence-actions'
+import { plannerApi } from './planner/api'
+import { planner } from './planner/store'
+import { plannerSettings, savePlannerSettings, type PlannerSettings } from './planner/settings'
 import { catalogEntryDetails, economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
@@ -28,6 +31,11 @@ import { accountPage, accountPanel } from './account-view'
 import { currencyLabel } from './currency-view'
 import { directory, directoryName, directoryPair, loadDirectoryFacts, selectCurrencyGroup, stackValue, updateDirectory } from './currency-directory'
 import { calculationRows, choosePobCalcCategory, choosePobTab, currentPobReport, gemOptions, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
+import type { PlannerOp } from './planner/api'
+import { activeOptions, rankSupports, supportRows } from './planner/skills'
+import { gemMetrics, gemRank, rankFresh, skillsState, validGemNumbers, type GemFilter } from './planner/skills-model'
+import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, setPowerMetric } from './planner/tree-canvas'
+import { power, treeState, type PowerFilter, type PowerSort } from './planner/tree-model'
 import { panPobTree, passiveResults, resetPobTreeCamera, treeMap, treeView, zoomPobTree } from './pob-tree'
 import { affixPoolRows, browseDatabase, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
 import { activeMapRiskIds, atlasPage, atlasRisk, atlasView } from './atlas-view'
@@ -184,6 +192,8 @@ function render(resetScroll = false) {
   const railScroll = root.querySelector('.sidebar')?.scrollTop ?? 0
   root.innerHTML = frame(page, output)
   if (page === 'exchange' && directory.open) void loadDirectoryFacts()
+  if (page === 'builds' && pobView.tab === 'tree') mountTree()
+  if (page === 'builds' && pobView.tab === 'skills') setTimeout(rankOpenPicker)
   root.querySelector('.sidebar')?.scrollTo(0, railScroll)
   document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
   if (resetScroll) {
@@ -211,7 +221,7 @@ function nav(next: Page) {
     void enrichItem(state.inspected, updateItemIntelligence)
     void hydrateOverlayBundle(true)
   }
-  if (desktop && next === 'builds' && preferences.character && !currentPobReport() && !intel.characterBusy) void runPob(readCharacter, refreshPob)
+  if (desktop && next === 'builds' && (!planner.listed || (preferences.character && !currentPobReport())) && !intel.characterBusy) void runPob(readCharacter, refreshPob)
   if (desktop && next === 'account') void readAccountStatus().then(updateAccount).catch(error => {
     account.error = String(error)
     updateAccount()
@@ -240,6 +250,65 @@ function nav(next: Page) {
 
 function refreshPob() {
   if (page === 'builds') render()
+}
+
+function mountTree() {
+  const report = currentPlannerReport()
+  if (!report) return
+  mountPlannerTree(report, {
+    buildId: () => preferences.character,
+    busy: () => intel.characterBusy,
+    apply: (op, label) => { void runPob(() => applyOps([op], label), refreshPob) },
+  })
+}
+
+/** Ranks supports for the open picker once per report and metric. */
+function rankOpenPicker() {
+  const report = currentPlannerReport()
+  const id = preferences.character
+  if (!report || !id || intel.characterBusy || !skillsState.picker || page !== 'builds' || pobView.tab !== 'skills') return
+  if (!report.skill_groups.some(group => group.id === skillsState.picker && group.editable)) {
+    skillsState.picker = 0
+    return render()
+  }
+  if (rankFresh(report, skillsState.picker) || gemRank.failed === report) return
+  void runPob(async () => { await rankSupports(id, report) }, refreshPob)
+}
+
+function gemKey(target: string, extra: string) {
+  const report = currentPlannerReport()
+  const group = Number(target)
+  const index = Number(extra)
+  const gem = report?.gems.find(row => row.group === group && row.index === index)
+  return report && gem && !intel.characterBusy ? { report, gem } : undefined
+}
+
+function applyPlanner(op: PlannerOp, label?: string) {
+  void runPob(() => applyOps([op], label), refreshPob)
+}
+
+function toggleTreeFullscreen(next = !treeState.fullscreen) {
+  if (treeState.fullscreen === next) return
+  treeState.fullscreen = next
+  render()
+  document.getElementById('planner-tree')?.focus({ preventScroll: true })
+}
+
+function plannerHistory(redo: boolean) {
+  const report = currentPlannerReport()
+  if (intel.characterBusy || !report || !(redo ? report.history.redo : report.history.undo).length) return
+  return runPob(async () => {
+    const label = await stepHistory(redo)
+    if (label) notify((redo ? 'Redid ' : 'Undid ') + label + '.', true)
+  }, refreshPob)
+}
+
+function plannerSave() {
+  if (intel.characterBusy || !currentPlannerReport() || !planner.meta?.dirty) return
+  return runPob(async () => {
+    await saveBuild()
+    notify('Saved ' + (planner.meta?.name ?? 'the build') + '.', true)
+  }, refreshPob)
 }
 
 function updatePobEditorStatus(message: string) {
@@ -1537,7 +1606,7 @@ async function dispatch(id: string) {
       const build = preferences.characters.find(row => row.id === preferences.character)
       if (!build) return
       const share = name === 'pob-share'
-      const data = await native.exportPob(build.id, share)
+      const data = await plannerApi.export(build.id, share)
       if (share) {
         await navigator.clipboard.writeText(data)
         return notify('PoB2 share code copied.', true)
@@ -1583,25 +1652,164 @@ async function dispatch(id: string) {
     case 'pob-delete': {
       const current = preferences.characters.find(row => row.id === preferences.character)
       if (!current || intel.characterBusy) return
-      if (!await confirmAction('Delete saved PoB2 build?', current.name + ' will be removed from Lumina on this PC.', 'Delete build')) return
-      await native.deletePob(current.id)
-      const index = preferences.characters.findIndex(row => row.id === current.id)
-      if (index >= 0) preferences.characters.splice(index, 1)
-      preferences.character = preferences.characters[Math.min(index, preferences.characters.length - 1)]?.id ?? ''
-      intel.report = undefined
-      intel.compare = undefined
-      intel.compareBuild = undefined
-      intel.comparisonSlot = ''
-      intel.scenario = undefined
-      intel.scenarioDrafts = {}
+      if (!await confirmAction('Delete saved build?', current.name + ', its unsaved edits and its saved versions will be removed from Lumina on this PC.', 'Delete build')) return
       intel.characterError = ''
       resetPobView()
-      const saved = persistPreferences()
+      return runPob(async () => {
+        await deleteBuild(current.id)
+        notify('Removed ' + current.name + '.', true)
+        if (preferences.character) await readCharacter()
+      }, refreshPob)
+    }
+    case 'pob-duplicate': {
+      const current = preferences.characters.find(row => row.id === preferences.character)
+      if (!current || intel.characterBusy) return
+      return runPob(async () => notify('Opened ' + await duplicateBuild(current.id) + '.', true), refreshPob)
+    }
+    case 'pob-apply':
+      if (intel.characterBusy) return
+      return runPob(async () => {
+        await applyScenario()
+        notify('Applied to the build. Save to keep it, or undo with Ctrl+Z.', true)
+      }, refreshPob)
+    case 'pob-undo':
+    case 'pob-redo':
+      return plannerHistory(name === 'pob-redo')
+    case 'pob-save':
+      return plannerSave()
+    case 'pob-discard': {
+      if (intel.characterBusy || !planner.meta?.dirty) return
+      if (!await confirmAction('Discard unsaved changes?', 'The build returns to its last save. Undo history for this session is cleared.', 'Discard changes')) return
+      return runPob(discardBuild, refreshPob)
+    }
+    case 'pob-version-restore': {
+      const version = planner.meta?.versions.find(row => row.id === target)
+      if (!version || intel.characterBusy) return
+      if (planner.meta?.dirty && !await confirmAction('Restore ' + version.label + '?', 'Your unsaved changes will be replaced by this version. Save afterwards to keep it.', 'Restore version')) return
+      return runPob(async () => {
+        await restoreBuildVersion(version.id)
+        notify('Restored ' + version.label + ' as unsaved changes.', true)
+      }, refreshPob)
+    }
+    case 'pob-version-delete': {
+      const version = planner.meta?.versions.find(row => row.id === target)
+      if (!version || intel.characterBusy) return
+      if (!await confirmAction('Delete version?', version.label + ' will be removed from this build.', 'Delete version')) return
+      return runPob(() => deleteBuildVersion(version.id), refreshPob)
+    }
+    case 'planner-sidebar': {
+      const saved = savePlannerSettings({ sidebar: !plannerSettings.sidebar })
       render()
-      if (saved) notify('Removed ' + current.name + '.', true)
-      if (preferences.character) void runPob(readCharacter, refreshPob)
+      document.querySelector<HTMLElement>('[data-action="planner-sidebar"]')?.focus()
+      if (!saved) notify('Windows could not save the display settings. They apply until Lumina closes.')
       return
     }
+    case 'planner-tree-attr': {
+      const value = Number(target)
+      if (value === 1 || value === 2 || value === 3) treeState.attribute = value
+      return render()
+    }
+    case 'planner-spec': {
+      const report = currentPlannerReport()
+      if (intel.characterBusy || !report) return
+      const id = report.sets.tree.active
+      if (target === 'new' || target === 'copy') return runPob(() => applyOps([{ kind: 'spec', action: target }]), refreshPob)
+      if (target !== 'delete' || report.sets.tree.choices.length < 2) return
+      const name = report.sets.tree.choices.find(row => row.id === id)?.name ?? 'this tree'
+      if (!await confirmAction('Delete passive tree?', 'Delete “' + name + '” from this build. Undo with Ctrl+Z until you leave the build.', 'Delete tree')) return
+      return runPob(() => applyOps([{ kind: 'spec', action: 'delete', id }]), refreshPob)
+    }
+    case 'planner-skill-main':
+      if (!intel.characterBusy && Number(target) > 0) applyPlanner({ kind: 'skill', group: Number(target) })
+      return
+    case 'planner-group-dps':
+    case 'planner-group-enable': {
+      const group = currentPlannerReport()?.skill_groups.find(row => row.id === Number(target))
+      if (!group || intel.characterBusy) return
+      return applyPlanner(name === 'planner-group-dps' ? { kind: 'group', group: group.id, full_dps: !group.full_dps } : { kind: 'group', group: group.id, enabled: !group.enabled })
+    }
+    case 'planner-group-remove': {
+      const group = currentPlannerReport()?.skill_groups.find(row => row.id === Number(target))
+      if (!group || !group.editable || intel.characterBusy) return
+      if (!await confirmAction('Remove skill group?', 'Remove “' + group.name + '” and its gems from this build. Undo with Ctrl+Z until you leave the build.', 'Remove group')) return
+      if (skillsState.picker === group.id) skillsState.picker = 0
+      return applyPlanner({ kind: 'remove_group', group: group.id })
+    }
+    case 'planner-gem-up':
+    case 'planner-gem-down': {
+      const found = gemKey(target, extra)
+      if (!found) return
+      const to = found.gem.index + (name === 'planner-gem-up' ? -1 : 1)
+      if (to < 1 || !found.report.gems.some(row => row.group === found.gem.group && row.index === to)) return
+      return applyPlanner({ kind: 'move_gem', group: found.gem.group, index: found.gem.index, to })
+    }
+    case 'planner-gem-remove': {
+      const found = gemKey(target, extra)
+      if (found) applyPlanner({ kind: 'remove_gem', group: found.gem.group, index: found.gem.index })
+      return
+    }
+    case 'planner-support-open':
+      skillsState.picker = Number(target) || 0
+      skillsState.query = ''
+      render()
+      if (skillsState.picker) document.getElementById('planner-support-search')?.focus({ preventScroll: true })
+      return
+    case 'planner-support-filter':
+      if (['all', 'lineage', 'normal', 'legacy'].includes(target)) skillsState.filter = target as GemFilter
+      return render()
+    case 'planner-support-sort':
+      if (target === 'gain' || target === 'name') skillsState.sort = target
+      return render()
+    case 'planner-support-add': {
+      const report = currentPlannerReport()
+      const group = Number(target)
+      const gemId = decodeURIComponent(extra ?? '')
+      const row = gemRank.rows.find(entry => entry.id === gemId)
+      if (!report || intel.characterBusy || !row || !report.skill_groups.some(entry => entry.id === group && entry.editable)) return
+      return applyPlanner({ kind: 'add_gem', id: row.id, group, level: Math.min(40, Math.max(1, row.level || 1)), quality: 0 }, 'Add ' + row.name)
+    }
+    case 'planner-tree-fit':
+      return fitTree()
+    case 'planner-tree-sigma':
+      treeState.sigma = !treeState.sigma
+      return render()
+    case 'planner-tree-heat':
+      treeState.heat = !treeState.heat
+      render()
+      document.querySelector<HTMLElement>('[data-action="planner-tree-heat"]')?.focus()
+      return
+    case 'planner-tree-power':
+      treeState.powerOpen = !treeState.powerOpen
+      render()
+      if (treeState.powerOpen) document.querySelector('.planner-power')?.scrollIntoView({ block: 'nearest' })
+      return
+    case 'planner-tree-fullscreen':
+      return toggleTreeFullscreen()
+    case 'planner-tree-focus':
+      return focusTreeNode(Number(target))
+    case 'planner-power-run': {
+      const report = currentPlannerReport()
+      const id = preferences.character
+      if (intel.characterBusy || !report || !id) return
+      return runPob(async () => {
+        const count = await measureNodePower(id, report, power.metric)
+        notify('Measured ' + count + ' passives with PoB2.', true)
+      }, refreshPob)
+    }
+    case 'planner-power-filter':
+      if (['untaken', 'notable', 'keystone', 'small', 'taken'].includes(target)) treeState.powerFilter = target as PowerFilter
+      return render()
+    case 'planner-power-sort':
+      if (['value', 'per', 'name', 'points'].includes(target)) treeState.powerSort = target as PowerSort
+      return render()
+    case 'planner-display':
+      planner.display = !planner.display
+      render()
+      ;(planner.display ? document.getElementById('planner-number-format') : document.querySelector<HTMLElement>('[data-action="planner-display"]'))?.focus()
+      return
+    case 'pob-notice-clear':
+      planner.notice = ''
+      return render()
     case 'pob-tree-zoom':
       if (target === 'reset') resetPobTreeCamera()
       else zoomPobTree(target === 'in' ? 1.3 : 1 / 1.3)
@@ -2074,6 +2282,18 @@ root.addEventListener('input', event => {
       }
       break
     }
+    case 'planner-support-search': {
+      skillsState.query = input.value
+      const report = currentPlannerReport()
+      if (report && skillsState.picker) setHtml('planner-support-rows', supportRows(report, skillsState.picker))
+      break
+    }
+    case 'planner-active-search': {
+      skillsState.activeQuery = input.value
+      const report = currentPlannerReport()
+      if (report) setHtml('planner-active-gem', activeOptions(report))
+      break
+    }
     case 'pob-gem-search': {
       pobView.gemQuery = input.value
       const report = currentPobReport()
@@ -2156,6 +2376,88 @@ root.addEventListener('input', event => {
 
 root.addEventListener('change', event => {
   const input = event.target as HTMLSelectElement
+  if (input.id === 'planner-main-skill') {
+    const group = Number(input.value)
+    if (!intel.characterBusy && Number.isInteger(group)) void runPob(() => applyOps([{ kind: 'skill', group }]), refreshPob)
+    return
+  }
+  if (input.id === 'planner-skillset') {
+    const id = Number(input.value)
+    const report = currentPlannerReport()
+    if (!intel.characterBusy && report && Number.isInteger(id) && id !== report.sets.skills.active) {
+      const name = report.sets.skills.choices.find(row => row.id === id)?.name ?? 'skill set'
+      applyPlanner({ kind: 'set', section: 'skills', id }, 'Switch skills · ' + name)
+    }
+    return
+  }
+  if (input.id === 'planner-support-metric') {
+    if (gemMetrics.some(row => row[0] === input.value)) skillsState.metric = input.value
+    render()
+    document.getElementById(input.id)?.focus()
+    return
+  }
+  if (input.id === 'planner-active-gem') {
+    skillsState.activeGem = input.value
+    return
+  }
+  if (input.classList.contains('planner-group-slot') || input.classList.contains('planner-group-label')) {
+    const group = currentPlannerReport()?.skill_groups.find(row => row.id === Number(input.dataset.group))
+    if (!group || !group.editable || intel.characterBusy) return
+    if (input.classList.contains('planner-group-slot')) {
+      if (input.value !== (group.slot ?? '')) applyPlanner({ kind: 'group', group: group.id, slot: input.value })
+    } else {
+      const label = input.value.trim().slice(0, 80)
+      if (label !== (group.label ?? '')) applyPlanner({ kind: 'group', group: group.id, label })
+    }
+    return
+  }
+  if (input.classList.contains('planner-gem-level') || input.classList.contains('planner-gem-quality') || input.classList.contains('planner-gem-enabled')) {
+    const [group, index] = (input.dataset.gem ?? '').split(':')
+    const found = gemKey(group, index)
+    if (!found) return
+    const row = input.closest('.planner-gem')
+    const level = Number(row?.querySelector<HTMLInputElement>('.planner-gem-level')?.value)
+    const quality = Number(row?.querySelector<HTMLInputElement>('.planner-gem-quality')?.value)
+    const enabled = row?.querySelector<HTMLInputElement>('.planner-gem-enabled')?.checked ?? found.gem.enabled
+    if (!validGemNumbers(level, quality)) {
+      notify('Gem level is 1 to 40 and quality 0 to 100.')
+      return render()
+    }
+    if (level === found.gem.level && quality === found.gem.quality && enabled === found.gem.enabled) return
+    applyPlanner({ kind: 'gem', group: found.gem.group, index: found.gem.index, level, quality, enabled },
+      found.gem.name + (enabled !== found.gem.enabled ? (enabled ? ' on' : ' off') : ' level ' + level + (quality ? ' · ' + quality + '% quality' : '')))
+    return
+  }
+  if (input.id === 'planner-spec') {
+    const id = Number(input.value)
+    const report = currentPlannerReport()
+    if (!intel.characterBusy && report && Number.isInteger(id) && id !== report.sets.tree.active) {
+      const name = report.sets.tree.choices.find(row => row.id === id)?.name ?? 'tree'
+      void runPob(() => applyOps([{ kind: 'set', section: 'tree', id }], 'Switch tree · ' + name), refreshPob)
+    }
+    return
+  }
+  if (input.id === 'planner-power-metric' || input.id === 'planner-heat-metric') {
+    if (setPowerMetric(input.value)) render()
+    document.getElementById(input.id)?.focus()
+    return
+  }
+  if (input.id === 'planner-heat-side') {
+    if (input.value === 'offence' || input.value === 'defence' || input.value === 'both') treeState.heatSide = input.value
+    render()
+    document.getElementById(input.id)?.focus()
+    return
+  }
+  if (input.id === 'planner-number-format' || input.id === 'planner-text-size' || input.id === 'planner-palette' || input.id === 'planner-performance') {
+    const saved = savePlannerSettings(input.id === 'planner-number-format' ? { numberFormat: input.value as PlannerSettings['numberFormat'] } :
+      input.id === 'planner-text-size' ? { textSize: input.value as PlannerSettings['textSize'] } :
+      input.id === 'planner-palette' ? { palette: input.value as PlannerSettings['palette'] } :
+      { performance: (input as unknown as HTMLInputElement).checked })
+    render()
+    document.getElementById(input.id)?.focus()
+    if (!saved) notify('Windows could not save the display settings. They apply until Lumina closes.')
+    return
+  }
   if (input.id === 'overlay-conv-from' || input.id === 'overlay-conv-to') {
     const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
     const fromEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')
@@ -2427,14 +2729,41 @@ root.addEventListener('submit', event => {
   if (form.id === 'pob-variant-form') {
     void runPob(() => saveVariant(String(data.get('name') ?? '')), refreshPob)
   }
+  if (form.id === 'planner-active-form') {
+    const report = currentPlannerReport()
+    const gem = report?.gem_library.find(row => row.id === String(data.get('gem') ?? '') && !row.support)
+    const level = Number(data.get('level'))
+    if (!report || intel.characterBusy) return
+    if (!gem) return notify('Choose a skill gem to add.')
+    if (!validGemNumbers(level, 0)) return notify('Gem level is 1 to 40.')
+    skillsState.activeLevel = level
+    void runPob(() => applyOps([{ kind: 'add_gem', id: gem.id, level, quality: 0 }], 'Add ' + gem.name), refreshPob)
+    return
+  }
+  if (form.id === 'planner-spec-form') {
+    const report = currentPlannerReport()
+    const name = String(data.get('name') ?? '').trim().slice(0, 100)
+    if (!report || intel.characterBusy) return
+    if (!name) return notify('Enter a name for the passive tree.')
+    void runPob(() => applyOps([{ kind: 'spec', action: 'rename', id: report.sets.tree.active, name }]), refreshPob)
+    return
+  }
   if (form.id === 'pob-rename-form') {
     const current = preferences.characters.find(row => row.id === preferences.character)
     const label = String(data.get('name') ?? '').trim().slice(0, 80)
     if (!current || !label) return notify('Enter a build name up to 80 characters.')
-    current.name = label
-    const saved = persistPreferences()
-    render()
-    if (saved) notify('Build renamed to ' + label + '.', true)
+    void runPob(async () => {
+      await renameBuild(current.id, label)
+      notify('Build renamed to ' + label + '.', true)
+    }, refreshPob)
+    return
+  }
+  if (form.id === 'pob-version-form') {
+    const label = String(data.get('label') ?? '').trim().slice(0, 80)
+    void runPob(async () => {
+      await saveBuildVersion(label)
+      notify('Saved version ' + (label || 'Version') + '.', true)
+    }, refreshPob)
     return
   }
   if (form.classList.contains('pob-scenario')) {
@@ -2681,6 +3010,33 @@ window.addEventListener('keydown', event => {
     event.preventDefault()
     if (!event.repeat) void inspect(event.target.id === 'baseline-input')
     return
+  }
+  if (page === 'builds' && (event.ctrlKey || event.metaKey) && !event.altKey && !root.querySelector('dialog[open]')) {
+    const key = event.key.toLowerCase()
+    const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]')
+    if (key === 's' && !event.shiftKey) {
+      event.preventDefault()
+      if (!event.repeat) void plannerSave()
+      return
+    }
+    if (!typing && (key === 'z' || key === 'y')) {
+      event.preventDefault()
+      if (!event.repeat) void plannerHistory(key === 'y' || event.shiftKey)
+      return
+    }
+  }
+  if (page === 'builds' && pobView.tab === 'tree' && currentPlannerReport() && !event.ctrlKey && !event.altKey && !event.metaKey &&
+    !root.querySelector('dialog[open]') && !(event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]'))) {
+    if (event.key === 'f' || event.key === 'F') {
+      event.preventDefault()
+      if (!event.repeat) toggleTreeFullscreen()
+      return
+    }
+    if (event.key === 'Escape' && treeState.fullscreen) {
+      event.preventDefault()
+      toggleTreeFullscreen(false)
+      return
+    }
   }
   const search = root.querySelector<HTMLDialogElement>('#search-dialog[open]')
   const confirmation = root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')

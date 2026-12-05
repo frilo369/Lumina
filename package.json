@@ -1,12 +1,12 @@
 {
   "name": "poe2-lumina",
   "private": true,
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
-    "test": "tsx --import ./tests/support/assets.mjs --test tests/items.test.ts tests/intelligence.test.ts tests/overlay.test.ts && node --test services/economy-proxy.test.mjs",
+    "test": "tsx --import ./tests/support/assets.mjs --test tests/items.test.ts tests/intelligence.test.ts tests/overlay.test.ts tests/planner.test.ts && node --test services/economy-proxy.test.mjs",
     "build": "tsc --noEmit && vite build",
     "catalog": "python scripts/build-catalog.py --ensure",
     "pob:stage": "python scripts/stage-pob.py && python scripts/stage-pob-editor.py",

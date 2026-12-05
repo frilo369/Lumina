@@ -34,12 +34,20 @@ export type ItemMarket = {
 export interface ItemInsight { raw: string; catalog?: CatalogResult; market: ItemMarket; error?: string }
 export interface SavedCharacter { id: string; name: string }
 export interface PobGear { slot: string; name: string; base: string; rarity: string; corrupted: boolean; text?: string }
-export interface PobGem { group: number; index: number; name: string; level: number; quality: number; enabled: boolean }
+export interface PobGem {
+  group: number; index: number; name: string; level: number; quality: number; enabled: boolean
+  /** Planner session only: PoB2 gem id, support flag, tier and PoB2's socket error. */
+  id?: string; support?: boolean; tier?: number; error?: string
+}
 export interface PobNode {
   id: string; name: string; x?: number; y?: number; edges?: string[]; kind?: string
   allocated?: boolean; reachable?: boolean; lines?: string[]
 }
-export interface PobSkillGroup { id: number; name: string; enabled: boolean; active: boolean; full_dps: boolean; editable: boolean }
+export interface PobSkillGroup {
+  id: number; name: string; enabled: boolean; active: boolean; full_dps: boolean; editable: boolean
+  /** Planner session only: own label, item slot (weapon set), whether that slot is active, granting source, granted skills. */
+  label?: string; slot?: string; slot_enabled?: boolean; source?: string; skills?: string[]
+}
 export interface PobGemChoice { id: string; name: string; support: boolean; tier?: number }
 export type PobValue = string | boolean | number
 export type PobSet = 'skills' | 'gear' | 'tree' | 'config'
@@ -61,7 +69,7 @@ export interface PobReport {
 export interface PobImport { id: string; report: PobReport }
 export type PobScenario =
   | { kind: 'gem'; group: number; index: number; level: number; quality: number; enabled?: boolean }
-  | { kind: 'passive'; node: number; allocate: boolean }
+  | { kind: 'passive'; node: number; allocate: boolean; attribute?: 1 | 2 | 3 }
   | { kind: 'config'; enemy: string; power: boolean; frenzy: boolean; endurance: boolean }
   | { kind: 'settings'; changes: { key: string; value?: PobValue }[] }
   | { kind: 'set'; section: PobSet; id: number }
@@ -102,11 +110,11 @@ function text(input: unknown, bound: number) {
 export function decodePreferences(raw: string | null): Preferences {
   let parsed: Record<string, unknown> = {}
   try {
-    const value = raw && raw.length <= 100_000 ? JSON.parse(raw) as unknown : null
+    const value = raw && raw.length <= 200_000 ? JSON.parse(raw) as unknown : null
     if (value && typeof value === 'object') parsed = value as Record<string, unknown>
   } catch { /* Recover settings independently of the underlying saves. */ }
-  const characters = (Array.isArray(parsed.characters) ? parsed.characters : []).slice(0, 30).flatMap(row =>
-    row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id) && text(row.name, 80) ? [{ id: row.id as string, name: row.name as string }] : [])
+  const characters = (Array.isArray(parsed.characters) ? parsed.characters : []).slice(0, 500).flatMap(row =>
+    row && typeof row.id === 'string' && /^(?:[a-f0-9]{32}|[a-f0-9]{64})$/.test(row.id) && text(row.name, 80) ? [{ id: row.id as string, name: row.name as string }] : [])
   const watch = (Array.isArray(parsed.watch) ? parsed.watch : []).slice(0, 50).flatMap(row =>
     row && isCategory(row.category) && text(row.id, 400) && text(row.name, 200) && text(row.league, 80) ?
       [{ id: row.id, name: row.name, league: row.league, category: row.category } as Watch] : [])
