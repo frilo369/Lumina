@@ -25,6 +25,7 @@ export const libraryBuildId = (id: string) => /^[a-f0-9]{32}$/.test(id)
 /** Short name for an undo step. */
 export function opLabel(op: PlannerOp, report?: PobReport) {
   const group = (id: number) => report?.skill_groups.find(row => row.id === id)?.name ?? 'skill group'
+  const itemName = (id: number) => (report && 'items' in report ? (report as PlannerReport).items.find(row => row.id === id)?.name : undefined) ?? 'item'
   switch (op.kind) {
     case 'gem': {
       const gem = report?.gems.find(row => row.group === op.group && row.index === op.index)
@@ -59,6 +60,14 @@ export function opLabel(op: PlannerOp, report?: PobReport) {
     case 'remove_group': return 'Remove ' + group(op.group)
     case 'unequip': return 'Unequip ' + op.slot
     case 'class': return 'Class · ' + op.class
+    case 'equip': return 'Equip ' + itemName(op.id) + ' · ' + op.slot
+    case 'add_item': return (op.slot ? 'Equip new item · ' + op.slot : 'Add item to stash')
+    case 'edit_item': return 'Edit ' + itemName(op.id)
+    case 'delete_item': return 'Delete ' + itemName(op.id)
+    case 'weapon_set': return 'Weapon set ' + (op.set === 2 ? 'II' : 'I')
+    case 'flask': return (op.active ? 'Use ' : 'Stop using ') + op.slot
+    case 'anoint': return 'Anoint ' + itemName(op.id)
+    case 'notes': return 'Edit notes'
     case 'spec': {
       const name = report?.sets.tree.choices.find(row => row.id === op.id)?.name
       return op.action === 'new' ? 'New passive tree' : op.action === 'copy' ? 'Copy passive tree' :

@@ -41,7 +41,7 @@ export interface PobGem {
 }
 export interface PobNode {
   id: string; name: string; x?: number; y?: number; edges?: string[]; kind?: string
-  allocated?: boolean; reachable?: boolean; lines?: string[]
+  allocated?: boolean; reachable?: boolean; lines?: string[]; icon?: string
 }
 export interface PobSkillGroup {
   id: number; name: string; enabled: boolean; active: boolean; full_dps: boolean; editable: boolean
@@ -54,6 +54,8 @@ export type PobSet = 'skills' | 'gear' | 'tree' | 'config'
 export interface PobSetting {
   key: string; label: string; section: string; kind: string; value?: PobValue; tip?: string
   choices?: { value: PobValue; label: string }[]
+  /** PoB2's default for the option, and the placeholder an imported build or skill fills in for a number field. */
+  default?: PobValue; placeholder?: PobValue
 }
 export interface PobReport {
   engine: string; tree: string; level: number; class: string; ascendancy: string
@@ -187,7 +189,7 @@ export const intel = {
   report: undefined as { id: string; data: PobReport } | undefined,
   compare: undefined as { id: string; raw: string; slot: string; data: PobReport } | undefined,
   compareBuildId: '',
-  compareBuild: undefined as { id: string; otherId: string; data: PobReport } | undefined,
+  compareBuild: undefined as { id: string; otherId: string; name?: string; data: PobReport } | undefined,
   comparisonSlot: '',
   scenario: undefined as { id: string; data: PobReport; change: PobScenario } | undefined,
   scenarioDrafts: {} as PobDrafts,

@@ -6,6 +6,11 @@ import { passiveExplorer, resetPobTree } from './pob-tree'
 import { pobDiagnostics } from './pob-diagnostics'
 import { state } from './state'
 import { changeFromOriginal, isPlannerReport, metaDetail, planner } from './planner/store'
+import { plannerCalcsTab } from './planner/calcs'
+import { plannerCompareTab } from './planner/compare'
+import { plannerConfigTab } from './planner/config'
+import { plannerItemsTab } from './planner/items'
+import { plannerNotesTab } from './planner/notes'
 import type { PlannerReport } from './planner/api'
 import { statsSidebar } from './planner/sidebar'
 import { plannerSkillsTab } from './planner/skills'
@@ -13,9 +18,9 @@ import { plannerTreeTab } from './planner/tree-canvas'
 import { fmt, numberFormats, palettes, plannerSettings, settingsClasses, textSizes } from './planner/settings'
 
 const tabs = [
-  ['overview', 'Overview', 'home'], ['skills', 'Skills', 'bolt'], ['gear', 'Gear', 'sword'],
-  ['tree', 'Passive tree', 'map'], ['config', 'Configuration', 'settings'], ['calculations', 'Calculations', 'pulse'],
-  ['history', 'History', 'clock'],
+  ['overview', 'Overview', 'home', 'Overview'], ['tree', 'Tree', 'map', 'Passive tree'], ['gear', 'Items', 'sword', 'Items and equipment'],
+  ['skills', 'Skills', 'bolt', 'Skills and gems'], ['config', 'Config', 'settings', 'Configuration'], ['calculations', 'Calcs', 'pulse', 'Calculations and breakdowns'],
+  ['notes', 'Notes', 'notes', 'Build notes'], ['compare', 'Compare', 'compare', 'Compare with another build'], ['history', 'History', 'history', 'Edit history and versions'],
 ] as const
 
 export const calcCategories = [
@@ -95,8 +100,12 @@ function library() {
       '<div class="actions"><button type="submit" class="button"' + disabled() + '>Rename</button>' +
       action('Delete build', 'pob-delete', 'close') + '</div></form></details>' : '') +
     '<p id="pob-editor-status" class="fine" role="status">' +
-    e(pobView.editorStatus) + '</p></div>' +
-    (pobView.newBuild ? '<form class="pob-entry" id="pob-new-form"><div><label class="field" for="pob-new-class">Class</label>' +
+    e(pobView.editorStatus) + '</p></div>' + libraryForms(selected !== undefined)
+}
+
+/** The new-build and import forms, shown under the library or the workstation bar. */
+function libraryForms(selected: boolean) {
+  return (pobView.newBuild ? '<form class="pob-entry" id="pob-new-form"><div><label class="field" for="pob-new-class">Class</label>' +
       '<select id="pob-new-class" name="class">' + ['Witch', 'Sorceress', 'Ranger', 'Huntress', 'Monk', 'Mercenary', 'Warrior', 'Druid']
         .map(name => option(name, name, pobView.creation.class)).join('') + '</select></div><div><label class="field" for="pob-new-level">Level</label>' +
       '<input id="pob-new-level" name="level" type="number" min="1" max="100" value="' + e(pobView.creation.level) +
@@ -113,8 +122,9 @@ function library() {
 const round1 = (value: number) => Math.round(value * 10) / 10
 const signed = (value: number, digits = 1) => (value > 0 ? '+' : '') + value.toFixed(digits)
 
-/** Save state, undo/redo and the change from the last save. */
-function editBar(report: PlannerReport) {
+/** Compact workstation bar: build switcher, build menu, save state, points and edits. */
+function workstationBar(report: PlannerReport) {
+  const selected = preferences.characters.find(row => row.id === preferences.character)
   const meta = planner.meta?.id === preferences.character ? planner.meta : undefined
   const dirty = Boolean(meta?.dirty)
   const busy = intel.characterBusy ? ' disabled' : ''
@@ -122,25 +132,66 @@ function editBar(report: PlannerReport) {
   const redo = report.history.redo.at(-1)
   const changes = changeFromOriginal(report)
   const points = report.points
-  const button = (label: string, name: string, enabled: boolean, title: string, primary = false) =>
+  const button = (label: string, glyph: string, name: string, enabled: boolean, title: string, primary = false) =>
     '<button type="button" class="button' + (primary ? ' primary' : '') + '" data-action="' + name + '" title="' + e(title) + '"' +
-    (enabled && !busy ? '' : ' disabled') + '>' + e(label) + '</button>'
-  return '<div class="pob-editbar" role="group" aria-label="Build edits">' +
-    '<span class="pill ' + (dirty ? 'is-warn' : 'is-good') + '">' + (dirty ? 'Unsaved changes' : 'Saved') + '</span>' +
-    (points ? '<span class="pob-editbar-points" title="Passive points used / available">' + e(points.used + ' / ' + points.available) + ' points' +
-      (points.ascendancy ? ' · ' + e(points.ascendancy + ' / ' + points.ascendancy_max) + ' ascendancy' : '') + '</span>' : '') +
+    (enabled && !busy ? '' : ' disabled') + '>' + (glyph ? icon(glyph, 15) : '') + e(label) + '</button>'
+  const item = (label: string, glyph: string, name: string, enabled = true) =>
+    '<button type="button" data-action="' + name + '"' + (enabled ? '' : ' disabled') + '>' + icon(glyph, 15) + e(label) + '</button>'
+  const identity = ['Level ' + report.level, report.class, report.ascendancy === 'None' ? '' : report.ascendancy].filter(Boolean).join(' · ')
+  return '<header class="planner-bar" aria-label="Build">' +
+    '<div class="planner-bar-build"><label class="sr-only" for="pob-character">Open build</label>' +
+    '<select id="pob-character" class="planner-build-switch"' + disabled() + '>' +
+    preferences.characters.map(row => {
+      const entry = planner.metas.find(other => other.id === row.id)
+      return option(row.id, row.name + (entry?.dirty ? ' •' : ''), preferences.character)
+    }).join('') + '</select>' +
+    '<span class="planner-bar-meta">' + e(identity) + '<small>PoB2 ' + e(report.engine) + ' · Tree ' + e(report.tree.replaceAll('_', '.')) + '</small></span></div>' +
+    '<div class="planner-bar-state" role="group" aria-label="Build state">' +
+    '<span class="pill ' + (dirty ? 'is-warn' : 'is-good') + '" role="status">' + (dirty ? 'Unsaved' : 'Saved') + '</span>' +
+    (points ? '<span class="planner-bar-points" title="Passive points used / available">' + e(points.used + ' / ' + points.available) + ' pts' +
+      (points.ascendancy_max ? ' · ' + e(points.ascendancy + ' / ' + points.ascendancy_max) + ' asc' : '') + '</span>' : '') +
     (changes.length ? '<span class="pob-editbar-delta" aria-label="Change from the saved build">' + changes.map(row =>
       '<span class="pill ' + (row.after > row.before ? 'is-good' : 'is-danger') + '">' + e(row.label + ' ' +
-        (row.percent !== undefined ? signed(row.percent) + '%' : signed(row.after - row.before, 0))) + '</span>').join('') + '</span>' : '') +
-    '<span class="pob-editbar-actions">' +
-    button('↶ Undo', 'pob-undo', Boolean(undo), undo ? 'Undo ' + undo + ' (Ctrl+Z)' : 'Nothing to undo') +
-    button('↷ Redo', 'pob-redo', Boolean(redo), redo ? 'Redo ' + redo + ' (Ctrl+Shift+Z)' : 'Nothing to redo') +
-    button('Discard', 'pob-discard', dirty, 'Return to the last save') +
-    button('Save', 'pob-save', dirty, 'Save this build (Ctrl+S)', true) +
-    '<button type="button" class="button" data-action="planner-display" aria-expanded="' + planner.display + '" title="Display settings" aria-label="Display settings">' + icon('settings', 15) + '</button></span></div>' +
+        (row.percent !== undefined ? signed(row.percent) + '%' : signed(row.after - row.before, 0))) + '</span>').join('') + '</span>' : '') + '</div>' +
+    '<div class="planner-bar-actions">' +
+    '<button type="button" class="button planner-icon-button" data-action="pob-undo" aria-label="Undo" title="' + e(undo ? 'Undo ' + undo + ' (Ctrl+Z)' : 'Nothing to undo') + '"' +
+    (undo && !busy ? '' : ' disabled') + '>' + icon('undo', 16) + '</button>' +
+    '<button type="button" class="button planner-icon-button" data-action="pob-redo" aria-label="Redo" title="' + e(redo ? 'Redo ' + redo + ' (Ctrl+Shift+Z)' : 'Nothing to redo') + '"' +
+    (redo && !busy ? '' : ' disabled') + '>' + icon('redo', 16) + '</button>' +
+    button('Discard', '', 'pob-discard', dirty, 'Return to the last save') +
+    button('Save', 'check', 'pob-save', dirty, 'Save this build (Ctrl+S)', true) +
+    '<details class="planner-menu"><summary class="button" title="Library, sharing and export">' + icon('build', 15) + 'Build<span class="planner-menu-caret">' + icon('chevron', 12) + '</span></summary>' +
+    '<div class="planner-menu-list">' +
+    item('New build', 'plus', 'pob-library:new') + item('Import build', 'import', 'pob-library:import') +
+    item('Keyboard shortcuts  ?', 'keyboard', 'planner-shortcuts') +
+    item('Copy share code', 'copy', 'pob-share') + item('Export XML', 'import', 'pob-export') + item('Duplicate', 'copy', 'pob-duplicate') +
+    '<button type="button" data-action="pob-editor"' + (pobView.editorBusy ? ' disabled' : '') + '>' + icon('external', 15) + 'Full PoB2 editor</button>' +
+    (selected ? '<form id="pob-rename-form" class="planner-menu-rename"><label class="field" for="pob-rename-name">Rename</label><div>' +
+      '<input id="pob-rename-name" name="name" maxlength="80" required value="' + e(selected.name) + '">' +
+      '<button type="submit" class="button"' + disabled() + '>Rename</button></div></form>' +
+      '<button type="button" class="is-danger" data-action="pob-delete">' + icon('trash', 15) + 'Delete build</button>' : '') +
+    '</div></details>' +
+    '<button type="button" class="button" data-action="planner-display" aria-expanded="' + planner.display + '" title="Display settings" aria-label="Display settings">' + icon('settings', 15) + '</button>' +
+    '</div></header>' +
+    '<p id="pob-editor-status" class="fine sr-only" role="status">' + e(pobView.editorStatus) + '</p>' +
+    (pobView.newBuild || pobView.library ? '<div class="planner-bar-forms">' + libraryForms(true) + '</div>' : '') +
     (planner.display ? displaySettings() : '') +
     (planner.notice ? '<p class="callout mt" role="status">' + e(planner.notice) + ' ' + action('Dismiss', 'pob-notice-clear', 'close') + '</p>' : '')
 }
+
+/** The workspace tabs as an ARIA tab list; arrow keys move between them. */
+function tabList() {
+  return '<div class="pob-tabs planner-tabs" role="tablist" aria-label="Build workspace">' + tabs.map(([key, label, glyph, title], index) => {
+    const active = pobView.tab === key
+    return '<button type="button" role="tab" id="pob-tab-' + key + '" data-action="pob-tab:' + key + '" aria-selected="' + active + '" aria-controls="pob-panel"' +
+      ' tabindex="' + (active ? 0 : -1) + '" title="' + e(title) + ' (Alt+' + (index + 1) + ')">' + icon(glyph, 16) + '<span>' + e(label) + '</span>' +
+      (active ? '<i class="planner-tab-indicator" aria-hidden="true"></i>' : '') + '</button>'
+  }).join('') + '</div>'
+}
+
+export const pobTabKeys = tabs.map(row => row[0])
+export const plannerTabs = tabs
+const plannerOnlyTabs = new Set<string>(['notes', 'compare', 'history'])
 
 function displaySettings() {
   const select = (id: string, label: string, rows: readonly (readonly string[])[], current: string) =>
@@ -385,7 +436,7 @@ function overviewPanel(report: PobReport) {
       report.ascendancies.choices.map(row => option(row.id, row.name, intel.scenarioDrafts.ascendancy?.id ?? report.ascendancies.active)).join('') +
       '</select></div>' + submit('Compare ascendancy') + '</form>' : '') + '</section>' +
     '<section class="pob-card"><h3>Character statistics</h3>' + statRows(report) + '</section></div>' +
-    buildComparisonCard(report)
+    (isPlannerReport(report) ? '' : buildComparisonCard(report))
 }
 
 function setForm(report: PobReport, section: PobSet, label: string) {
@@ -741,6 +792,14 @@ function scenarioResult() {
     submit('Save as a copy', 'plus') + '</form></section>'
 }
 
+function compareView() {
+  const others = preferences.characters.filter(row => row.id !== preferences.character)
+  const chosen = others.some(row => row.id === intel.compareBuildId) ? intel.compareBuildId : others[0]?.id ?? ''
+  const compared = intel.compareBuild?.id === preferences.character ? intel.compareBuild : undefined
+  return { others, chosen, busy: intel.characterBusy,
+    compared: compared && { name: compared.name ?? others.find(row => row.id === compared.otherId)?.name ?? 'Other build', data: compared.data } }
+}
+
 function buildComparisonCard(report: PobReport) {
   const others = preferences.characters.filter(row => row.id !== preferences.character)
   if (!others.length) return ''
@@ -764,11 +823,13 @@ function buildComparisonCard(report: PobReport) {
 function reportContent(report: PobReport) {
   switch (pobView.tab) {
     case 'skills': return isPlannerReport(report) ? plannerSkillsTab(report, intel.characterBusy) : skillPanel(report)
-    case 'gear': return gearPanel(report)
+    case 'gear': return isPlannerReport(report) ? plannerItemsTab(report, intel.characterBusy) : gearPanel(report)
     case 'tree': return isPlannerReport(report) ? plannerTreeTab(report, intel.characterBusy) : setForm(report, 'tree', 'Passive tree set') + passiveExplorer(report, intel.characterBusy)
-    case 'config': return configuration(report)
-    case 'calculations': return calculations(report)
+    case 'config': return isPlannerReport(report) ? plannerConfigTab(report, intel.characterBusy) : configuration(report)
+    case 'calculations': return isPlannerReport(report) ? plannerCalcsTab(intel.characterBusy) : calculations(report)
     case 'history': return isPlannerReport(report) ? historyPanel(report) : overviewPanel(report)
+    case 'notes': return isPlannerReport(report) ? plannerNotesTab(intel.characterBusy) : overviewPanel(report)
+    case 'compare': return isPlannerReport(report) ? plannerCompareTab(report, compareView()) : overviewPanel(report)
     default: return overviewPanel(report)
   }
 }
@@ -779,9 +840,20 @@ export function buildIntelligence() {
   const report = currentPobReport()
   const planned = isPlannerReport(report) ? report : undefined
   const preview = intel.scenario?.id === preferences.character ? intel.scenario.data.replacement : undefined
-  const workspace = report ? (!planned || pobView.tab === 'overview' ? summary(report) : '') + '<nav class="pob-tabs" aria-label="Build workspace">' + tabs.map(([key, label, glyph]) =>
+  const workspace = report && !planned ? summary(report) + '<nav class="pob-tabs" aria-label="Build workspace">' + tabs.filter(([key]) => !plannerOnlyTabs.has(key)).map(([key, label, glyph]) =>
     '<button type="button" data-action="pob-tab:' + key + '"' + (pobView.tab === key ? ' aria-current="page"' : '') + '>' +
     icon(glyph, 16) + e(label) + '</button>').join('') + '</nav>' + scenarioResult() + reportContent(report) : ''
+  if (planned) {
+    return '<section class="pob-studio is-workstation ' + settingsClasses() + '" aria-label="Path of Building 2 workspace">' + workstationBar(planned) +
+      '<p id="pob-engine-progress" class="planner-progress" role="status"' + (intel.characterBusy ? '' : ' hidden') + '><i></i>Calculating with Path of Building 2…</p>' +
+      (intel.characterError ? '<p class="callout error planner-error" role="alert">' + e(intel.characterError) + '</p>' : '') +
+      '<div class="planner-layout' + (plannerSettings.sidebar ? '' : ' is-collapsed') + '">' +
+      (plannerSettings.sidebar ? statsSidebar(planned, preview, intel.characterBusy) :
+        '<button type="button" class="planner-sidebar-open" data-action="planner-sidebar" title="Show statistics" aria-label="Show statistics">' +
+        icon('pulse', 16) + '<span>Stats</span></button>') +
+      '<div class="planner-main">' + tabList() + '<div class="planner-panel" id="pob-panel" role="tabpanel" aria-labelledby="pob-tab-' + pobView.tab + '">' +
+      (pobView.tab === 'overview' ? summary(planned) : '') + scenarioResult() + reportContent(planned) + '</div></div></div></section>'
+  }
   return '<section class="pob-studio ' + settingsClasses() + '" aria-label="Path of Building 2 workspace"><header class="pob-hero"><div class="eyebrow">Path of Building 2</div><h2>' +
     e(selected?.name ?? 'Your build library') + '</h2><p>' + (report ?
       e(['Level ' + report.level, report.class, report.ascendancy === 'None' ? '' : report.ascendancy].filter(Boolean).join(' · ')) :
@@ -790,12 +862,7 @@ export function buildIntelligence() {
     library() + '<div class="pob-body">' +
     '<p id="pob-engine-progress" class="callout" role="status"' + (intel.characterBusy ? '' : ' hidden') + '>Calculating with Path of Building 2…</p>' +
     (intel.characterError ? '<p class="callout error" role="alert">' + e(intel.characterError) + '</p>' : '') +
-    (planned ? '<div class="planner-layout' + (plannerSettings.sidebar ? '' : ' is-collapsed') + '">' +
-      (plannerSettings.sidebar ? statsSidebar(planned, preview, intel.characterBusy) :
-        '<button type="button" class="planner-sidebar-open" data-action="planner-sidebar" title="Show statistics" aria-label="Show statistics">' +
-        icon('pulse', 16) + '<span>Stats</span></button>') +
-      '<div class="planner-main">' + editBar(planned) + workspace + '</div></div>' :
-    report ? workspace :
+    (report ? workspace :
       selected && !intel.characterBusy ? empty('build', 'Build data unavailable', 'Load the saved build to see its report.', action('Load selected build', 'pob-load', 'build')) : '') +
     '</div></section>'
 }

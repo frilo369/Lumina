@@ -488,6 +488,9 @@ pub async fn planner_query(
             | "unique"
             | "anoints"
             | "item_info"
+            | "calcs"
+            | "notes"
+            | "breakdown"
     ) {
         return Err("Unknown planner query.".into());
     }

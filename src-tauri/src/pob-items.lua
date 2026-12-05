@@ -80,7 +80,9 @@ local function jewels()
         if build.spec.allocNodes[nodeId] then
             local item = tab.items[slot.selItemId or 0]
             rows[#rows + 1] = {node = nodeId, slot = slot.slotName, item = item and item.id or nil,
-                name = item and display_name(item) or nil, radius = jewel_radius(item)}
+                name = item and display_name(item) or nil, radius = jewel_radius(item),
+                -- The socket art PoB2 draws: a unique's own art when the tree has it, else the base (Ruby, Emerald…).
+                art = item and (item.rarity == "UNIQUE" and build.spec.tree.ddsMap[item.title] and item.title or item.baseName) or nil}
         end
     end
     table.sort(rows, function(a, b) return a.node < b.node end)
@@ -137,6 +139,16 @@ local function equip(item, slotName)
     local slot = slot_named(slotName)
     if slot.nodeId and not build.spec.allocNodes[slot.nodeId] then error("Scenario: allocate that jewel socket first") end
     if not tab:IsItemValidForSlot(item, slotName, tab.activeItemSet) then error("Scenario: that item does not fit the chosen slot") end
+    -- Moving an item between sibling slots of one weapon set (Ring 1 and Ring 2, both hands) swaps
+    -- it with the target's item, so one item never sits in two slots at once.
+    local previous = slot.selItemId ~= item.id and tab.items[slot.selItemId or 0] or nil
+    for name, other in pairs(tab.slots) do
+        if name ~= slotName and other.selItemId == item.id and other.weaponSet == slot.weaponSet and not other.nodeId == not slot.nodeId then
+            local back = previous and tab:IsItemValidForSlot(previous, name, tab.activeItemSet) and previous.id or 0
+            other:SetSelItemId(back)
+            previous = nil
+        end
+    end
     slot:SetSelItemId(item.id)
     settle_offhand(slotName)
     tab:PopulateSlots()

@@ -12,11 +12,15 @@ export const treeState = {
   sigma: false,
   fullscreen: false,
   heat: false,
+  /** Jewel radius rings around socketed jewels. */
+  rings: true,
   /** Combined offence/defence view when no single metric is chosen. */
   heatSide: 'offence' as 'offence' | 'defence' | 'both',
   powerOpen: false,
   powerFilter: 'untaken' as PowerFilter,
   powerSort: 'per' as PowerSort,
+  /** Another build's allocated passives, drawn as rings to show where the two trees differ. */
+  compare: undefined as { name: string; nodes: Set<number>; source: object } | undefined,
 }
 
 export type PowerFilter = 'untaken' | 'notable' | 'keystone' | 'small' | 'taken'

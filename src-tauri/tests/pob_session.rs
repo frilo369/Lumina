@@ -313,3 +313,223 @@ fn skill_groups_take_weapon_sets_and_gem_order() {
     assert_eq!(undone["gems"], opened["gems"]);
     assert_eq!(undone["clean"], true);
 }
+
+fn item_named<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == name)
+        .unwrap_or_else(|| panic!("{name} missing"))
+}
+
+fn slot_item(report: &Value, slot: &str) -> Value {
+    report["item_slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == slot)
+        .map(|row| row["item"].clone())
+        .unwrap_or(Value::Null)
+}
+
+#[test]
+fn items_craft_equip_swap_anoint_and_undo() {
+    let mut session = Session::start();
+    let opened = session.call(json!({"cmd": "open", "xml": RANGER_XML}));
+    let gale = item_named(&opened, "Gale Loop")["id"].clone();
+    let dusk = item_named(&opened, "Dusk Band")["id"].clone();
+    assert_eq!(slot_item(&opened, "Ring 1"), gale);
+    assert_eq!(opened["weapon_set"], 1);
+
+    // Equipped items carry PoB2 affix tiers; tier 1 is the highest-level tier.
+    let bow = item_named(&opened, "Storm String")["id"].clone();
+    let info = session.call(json!({"cmd": "item_info", "id": bow}));
+    assert!(info["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|line| line["tier"]["type"] == "P" && line["tier"]["tier"].as_u64().unwrap() >= 1));
+
+    // Moving a ring to the other ring slot swaps the two rings.
+    let swapped = session.call(json!({"cmd": "apply", "label": "Swap",
+        "ops": [{"kind": "equip", "id": gale, "slot": "Ring 2"}]}));
+    assert_eq!(slot_item(&swapped, "Ring 2"), gale);
+    assert_eq!(slot_item(&swapped, "Ring 1"), dusk);
+    assert_eq!(stat(&swapped, "Life"), stat(&opened, "Life"));
+
+    // A crafted amulet from PoB2's own mod data parses, equips and takes an anoint.
+    let bases = session.call(json!({"cmd": "item_bases"}));
+    let amulet = bases["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["type"] == "Amulet")
+        .unwrap()["bases"][0]["name"]
+        .clone();
+    let craft = session.call(json!({"cmd": "craft", "spec": {"base": amulet, "rarity": "RARE", "name": "Test Charm", "ilvl": 82}}));
+    let life = craft["prefixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|series| series["group"] == "IncreasedLife")
+        .unwrap();
+    let crafted = session.call(json!({"cmd": "craft", "spec": {"base": amulet, "rarity": "RARE", "name": "Test Charm", "ilvl": 82,
+        "prefixes": [{"id": life["tiers"][0]["id"], "range": 1}]}}));
+    assert_eq!(crafted["chosen"].as_array().unwrap().len(), 1);
+    let added = session.call(json!({"cmd": "apply", "label": "Add",
+        "ops": [{"kind": "add_item", "text": crafted["text"], "slot": "Amulet"}]}));
+    assert!(stat(&added, "Life") > stat(&opened, "Life"));
+    let amulet_id = slot_item(&added, "Amulet");
+    let anoints = session.call(json!({"cmd": "anoints"}));
+    let node = anoints["anoints"][0]["id"].clone();
+    session.call(json!({"cmd": "apply", "label": "Anoint",
+        "ops": [{"kind": "anoint", "id": amulet_id, "node": node}]}));
+    let anointed = session.call(json!({"cmd": "item_info", "id": amulet_id}));
+    assert_eq!(anointed["anointed"].as_array().unwrap().len(), 1);
+
+    // Unfit slots are refused with a scenario message and leave the build untouched.
+    writeln!(
+        session.input,
+        "{}",
+        json!({"cmd": "apply", "label": "Bad",
+        "ops": [{"kind": "equip", "id": amulet_id, "slot": "Helmet"}]})
+    )
+    .unwrap();
+    let mut line = String::new();
+    session.output.read_line(&mut line).unwrap();
+    assert!(line.contains("does not fit"), "{line}");
+
+    let set = session.call(
+        json!({"cmd": "apply", "label": "Set II", "ops": [{"kind": "weapon_set", "set": 2}]}),
+    );
+    assert_eq!(set["weapon_set"], 2);
+    let deleted = session.call(json!({"cmd": "apply", "label": "Delete", "ops": [{"kind": "delete_item", "id": amulet_id}]}));
+    assert_eq!(
+        deleted["items"].as_array().unwrap().len(),
+        opened["items"].as_array().unwrap().len()
+    );
+
+    let mut report = deleted;
+    while report["clean"] != true {
+        report = session.call(json!({"cmd": "undo"}));
+    }
+    assert_eq!(report["items"], opened["items"]);
+    assert_eq!(report["weapon_set"], 1);
+    assert_eq!(stat(&report, "Life"), stat(&opened, "Life"));
+}
+
+#[test]
+fn configuration_options_report_defaults_and_reset() {
+    let mut session = Session::start();
+    let opened = session.call(json!({"cmd": "open", "xml": RANGER_XML}));
+    let option = |report: &Value, key: &str| {
+        report["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == key)
+            .cloned()
+            .unwrap_or_else(|| panic!("{key} missing"))
+    };
+    let level = option(&opened, "enemyLevel");
+    assert!(level.get("value").is_none());
+    assert!(level["placeholder"].as_f64().unwrap() > 0.0);
+    assert_eq!(option(&opened, "customMods")["label"], "Custom Modifiers");
+    let boss = option(&opened, "enemyIsBoss");
+    assert_eq!(boss["value"], boss["default"]);
+
+    let changed = session.call(json!({"cmd": "apply", "label": "Boss", "full": true,
+        "ops": [{"kind": "settings", "changes": [{"key": "enemyIsBoss", "value": "None"}, {"key": "enemyLevel", "value": 70}]}]}));
+    assert_eq!(option(&changed, "enemyIsBoss")["value"], "None");
+    assert_eq!(option(&changed, "enemyLevel")["value"], 70);
+    // A reset sends no value: lists return to PoB2's default, numbers to their placeholder.
+    let reset = session.call(json!({"cmd": "apply", "label": "Reset", "full": true,
+        "ops": [{"kind": "settings", "changes": [{"key": "enemyIsBoss"}, {"key": "enemyLevel"}]}]}));
+    assert_eq!(option(&reset, "enemyIsBoss")["value"], boss["default"]);
+    assert!(option(&reset, "enemyLevel").get("value").is_none());
+    assert_eq!(stat(&reset, "FullDPS"), stat(&opened, "FullDPS"));
+}
+
+fn calc_row<'a>(calcs: &'a Value, label: &str) -> &'a Value {
+    calcs["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|section| section["groups"].as_array().unwrap())
+        .flat_map(|group| group["rows"].as_array().unwrap())
+        .find(|row| row["label"] == label)
+        .unwrap_or_else(|| panic!("{label} row missing"))
+}
+
+#[test]
+fn calcs_sections_modes_and_breakdowns_leave_the_build_unchanged() {
+    let mut session = Session::start();
+    let opened = session.call(json!({"cmd": "open", "xml": RANGER_XML}));
+    let before = session.call(json!({"cmd": "save"}))["xml"].clone();
+    let calcs = session.call(json!({"cmd": "calcs", "mode": "EFFECTIVE"}));
+    assert_eq!(calcs["mode"], "EFFECTIVE");
+    assert!(calcs["sections"].as_array().unwrap().len() > 8);
+    assert!(!calcs["skills"].as_array().unwrap().is_empty());
+    let life = calc_row(&calcs, "Total");
+    assert!(life["cells"][0]["text"].is_string());
+    // Unbuffed leaves combat buffs out; the build's own Calcs input is restored afterwards.
+    let unbuffed = session.call(json!({"cmd": "calcs", "mode": "UNBUFFED"}));
+    assert_eq!(unbuffed["mode"], "UNBUFFED");
+    let path = calcs["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|section| section["groups"].as_array().unwrap())
+        .flat_map(|group| group["rows"].as_array().unwrap())
+        .flat_map(|row| row["cells"].as_array().unwrap())
+        .find(|cell| {
+            cell["breakdown"] == true
+                && cell["text"]
+                    .as_str()
+                    .is_some_and(|text| text.parse::<f64>().is_ok_and(|value| value > 0.0))
+        })
+        .map(|cell| cell["path"].as_str().unwrap().to_string())
+        .expect("a cell with a breakdown");
+    let detail = session.call(json!({"cmd": "breakdown", "path": path, "mode": "EFFECTIVE"}));
+    assert!(
+        !detail["sections"].as_array().unwrap().is_empty(),
+        "{detail}"
+    );
+    let after = session.call(json!({"cmd": "save"}))["xml"].clone();
+    // PoB2 writes Calcs inputs in hash order, so compare the saved lines as a set.
+    let lines = |xml: &Value| {
+        let mut rows: Vec<String> = xml.as_str().unwrap().lines().map(str::to_string).collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(lines(&before), lines(&after));
+    let report = session.call(json!({"cmd": "report"}));
+    assert_eq!(report["stats"], opened["stats"]);
+}
+
+#[test]
+fn notes_apply_save_with_the_build_and_undo() {
+    let mut session = Session::start();
+    session.call(json!({"cmd": "open", "xml": RANGER_XML}));
+    let text = "^xB97123Fire^7 first\n\tthen cold";
+    let applied = session.call(json!({"cmd": "apply", "label": "Edit notes",
+        "ops": [{"kind": "notes", "text": format!("{text}\r\n\u{7}")}]}));
+    assert_eq!(applied["clean"], false);
+    let notes = session.call(json!({"cmd": "notes"}));
+    // Windows line endings become newlines and control characters other than tab are dropped.
+    assert_eq!(notes["text"], format!("{text}\n"));
+    let xml = session.call(json!({"cmd": "save"}))["xml"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(xml.contains("^xB97123Fire^7 first"), "{xml}");
+    session.call(json!({"cmd": "undo"}));
+    assert_eq!(
+        session.call(json!({"cmd": "notes"}))["text"]
+            .as_str()
+            .unwrap()
+            .trim(),
+        ""
+    );
+}

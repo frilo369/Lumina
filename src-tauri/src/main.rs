@@ -433,6 +433,7 @@ fn main() {
             economy::refresh_overlay_economy,
             pob::import_pob,
             pob::calculate_pob,
+            pob::compare_pob,
             pob::new_pob,
             pob::save_pob_variant,
             pob::export_pob,

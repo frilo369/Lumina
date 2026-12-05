@@ -1305,3 +1305,5 @@ button:disabled { opacity: .65; cursor: wait; }
   .two-cols, .two-cols.equal, .guide-layout, .campaign-controls, .shortcut-grid { grid-template-columns: minmax(0, 1fr); }
   .shortcut-grid { gap: var(--space-3); }
 }
+/* Fixed at the viewport origin, so hidden text deep in a scrolled page never extends the page itself (absolute text did, and scrollIntoView then shifted the whole app). */
+.sr-only { position: fixed; top: 0; left: 0; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

@@ -2,8 +2,9 @@ import type { PobNode } from '../intelligence'
 import { e, icon } from '../ui'
 import { plannerApi, type PlannerOp, type PlannerPreview, type PlannerReport, type TreeGeometry, type TreeNode } from './api'
 import { plannerSettings, signedFmt } from './settings'
+import { backgroundImage, classImage, drawEffect, drawFrame, drawIcon, hasIcon, onArtLoaded, ringActiveImage, ringImage } from './tree-art'
 import {
-  allocatedLines, attributeNames, editableNode, frontier, nodeKindLabel, nodeStates, power, powerMetrics, powerTable, powerValue,
+  allocatedLines, attributeNames, editableNode, nodeKindLabel, nodeStates, power, powerMetrics, powerTable, powerValue,
   previewDeltas, searchTree, sumLines, treeState, visibleAscendancies, type PowerFilter, type PowerSort,
 } from './tree-model'
 
@@ -19,11 +20,19 @@ let geometry: { version: string; data?: TreeGeometry; pending?: Promise<TreeGeom
 let mounted: AbortController | undefined
 let redraw: (() => void) | undefined
 let centreOn: ((id: number) => void) | undefined
+/** A node to centre once the tree next mounts (for example from a Calcs breakdown). */
+let pendingFocus: number | undefined
 /** Hover previews per report and node, so moving back over a node is instant. */
 const previews = new WeakMap<PlannerReport, Map<string, PlannerPreview | { error: string }>>()
 
+/** Fallback half-widths for trees without PoB2 sizes. */
 const radius = (node: TreeNode) => node.kind === 'Keystone' ? 52 : node.kind === 'Notable' ? 38 : node.kind === 'Socket' ? 36 :
   node.kind === 'ClassStart' ? 70 : node.kind === 'AscendClassStart' ? 40 : node.attribute ? 22 : 25
+/** Icon and frame half-widths in tree units (PoB2's targetSize). */
+const iconHalf = (node: TreeNode) => node.size ?? radius(node)
+const frameHalf = (node: TreeNode) => node.frame ?? radius(node) * 1.3
+/** Pointer reach around a passive: its icon plus a little of its frame. */
+const reach = (node: TreeNode) => node.kind === 'ClassStart' ? 0 : Math.max(iconHalf(node) * 1.15, frameHalf(node) * 0.8)
 
 function cellKey(x: number, y: number) { return Math.floor(x / 400) + ',' + Math.floor(y / 400) }
 
@@ -74,6 +83,7 @@ function mix(hex: string, alpha: number) {
 function tooltipHtml(node: TreeNode, state: PobNode | undefined, preview: PlannerPreview | { error: string } | undefined, context: {
   allocated: boolean; reachable: boolean; asc: string; other: boolean; busy: boolean; report: PlannerReport; heat?: number
 }) {
+  const jewel = node.kind === 'Socket' ? context.report.jewels.find(row => row.node === node.id) : undefined
   const name = state?.name ?? node.name
   const lines = state?.lines ?? node.lines ?? []
   const status = context.allocated ? 'Allocated' : context.reachable ? 'Unallocated' : 'Not connected'
@@ -96,23 +106,28 @@ function tooltipHtml(node: TreeNode, state: PobNode | undefined, preview: Planne
   } else if (context.reachable || context.allocated) footer = '<p class="planner-tip-hint">Previewing…</p>'
   return '<strong>' + e(name) + '</strong><small>' + e(kind + ' · ' + status + (node.ascendancy ? ' · ' + node.ascendancy : '')) + '</small>' +
     (lines.length ? '<ul class="planner-tip-lines">' + lines.map(line => '<li>' + e(line) + '</li>').join('') + '</ul>' : '') +
+    (jewel ? '<p class="planner-tip-points">' + (jewel.name ? 'Socketed: ' + e(jewel.name) + (jewel.radius?.label ? ' · ' + e(jewel.radius.label) + ' radius' : '') :
+      'Empty jewel socket') + '</p>' : '') +
     (context.heat !== undefined ? '<p class="planner-tip-hint">Power ' + e(signedFmt(context.heat * (power.metric ? 1 : 100), 1)) + (power.metric ? '' : ' (score)') + '</p>' : '') +
     footer
 }
 
-/** Passive tree specs: switch, new, copy, rename and delete, as PoB2's tree manager. */
+/** Passive tree specs: switch from the toolbar, and new, copy, rename or delete from its menu, as PoB2's tree manager. */
 function specBar(report: PlannerReport, busy: boolean) {
   const specs = report.sets.tree
   const active = specs.choices.find(row => row.id === specs.active)
   const off = busy ? ' disabled' : ''
-  return '<form class="planner-spec-bar" id="planner-spec-form"><label class="field" for="planner-spec">Passive tree</label>' +
-    '<select id="planner-spec"' + off + '>' + specs.choices.map(row => '<option value="' + row.id + '"' + (row.id === specs.active ? ' selected' : '') + '>' +
-      e(row.name) + '</option>').join('') + '</select>' +
-    '<input id="planner-spec-name" name="name" maxlength="100" value="' + e(active?.name ?? '') + '" aria-label="Passive tree name"' + off + '>' +
-    '<button type="submit" class="button"' + off + '>Rename</button>' +
-    '<button type="button" class="button" data-action="planner-spec:new"' + off + '>' + icon('plus', 14) + 'New</button>' +
-    '<button type="button" class="button" data-action="planner-spec:copy"' + off + '>' + icon('copy', 14) + 'Copy</button>' +
-    '<button type="button" class="button" data-action="planner-spec:delete"' + (busy || specs.choices.length < 2 ? ' disabled' : '') + '>' + icon('close', 14) + 'Delete</button></form>'
+  return '<div class="planner-spec-bar"><select id="planner-spec" aria-label="Passive tree"' + off + ' title="Passive tree in use">' +
+    specs.choices.map(row => '<option value="' + row.id + '"' + (row.id === specs.active ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') + '</select>' +
+    '<details class="planner-menu"><summary class="button icon-only" title="Manage passive trees" aria-label="Manage passive trees">' + icon('more', 15) + '</summary>' +
+    '<div class="planner-menu-list is-left">' +
+    '<button type="button" data-action="planner-spec:new"' + off + '>' + icon('plus', 15) + 'New empty tree</button>' +
+    '<button type="button" data-action="planner-spec:copy"' + off + '>' + icon('copy', 15) + 'Copy this tree</button>' +
+    '<form class="planner-menu-rename" id="planner-spec-form"><label class="field" for="planner-spec-name">Rename</label><div>' +
+    '<input id="planner-spec-name" name="name" maxlength="100" value="' + e(active?.name ?? '') + '"' + off + '>' +
+    '<button type="submit" class="button"' + off + '>Save</button></div></form>' +
+    '<button type="button" class="is-danger" data-action="planner-spec:delete"' + (busy || specs.choices.length < 2 ? ' disabled' : '') + '>' + icon('close', 15) + 'Delete this tree</button>' +
+    '</div></details></div>'
 }
 
 /** Toolbar, canvas host and side panels for the Passive tree tab. */
@@ -121,8 +136,8 @@ export function plannerTreeTab(report: PlannerReport, busy: boolean) {
   const fresh = power.report === report
   const metricLabel = powerMetrics.find(row => row[0] === power.metric)?.[1] ?? 'Offence and defence'
   const sigma = treeState.sigma ? sumLines(allocatedLines(report)) : []
-  return (treeState.fullscreen ? '' : specBar(report, busy)) + '<div class="planner-tree-shell' + (treeState.fullscreen ? ' is-fullscreen' : '') + '">' +
-    '<div class="planner-tree-tools" role="toolbar" aria-label="Passive tree tools">' +
+  return '<div class="planner-tree-shell' + (treeState.fullscreen ? ' is-fullscreen' : '') + '">' +
+    '<div class="planner-tree-tools" role="toolbar" aria-label="Passive tree tools">' + specBar(report, busy) +
     '<input type="search" id="planner-tree-search" value="' + e(treeState.query) + '" placeholder="Search passives… (Enter to jump)" aria-label="Search passives">' +
     '<span class="planner-tree-matches" id="planner-tree-matches" aria-live="polite"></span>' +
     '<div class="planner-tree-attr" role="group" aria-label="Attribute nodes allocate as">' + attributeNames.map((name, index) =>
@@ -131,8 +146,12 @@ export function plannerTreeTab(report: PlannerReport, busy: boolean) {
     '<button type="button" class="button" data-action="planner-tree-fit" title="Recenter on allocated passives">' + icon('crosshair', 15) + 'Recenter</button>' +
     '<button type="button" class="button" data-action="planner-tree-sigma" aria-pressed="' + treeState.sigma + '" title="Sum of allocated modifiers">Σ Stats</button>' +
     '<button type="button" class="button" data-action="planner-tree-heat" aria-pressed="' + treeState.heat + '"' + (busy && !fresh ? ' disabled' : '') + ' title="Colour passives by node power">' + icon('pulse', 15) + 'Heatmap</button>' +
+    (report.jewels.some(row => row.radius) ? '<button type="button" class="button" data-action="planner-tree-rings" aria-pressed="' + treeState.rings +
+      '" title="Jewel radius rings (R)">' + icon('target', 15) + 'Jewel rings</button>' : '') +
     '<button type="button" class="button" data-action="planner-tree-power" aria-pressed="' + treeState.powerOpen + '">' + icon('value', 15) + 'Power report</button>' +
     '<button type="button" class="button" data-action="planner-tree-fullscreen" aria-pressed="' + treeState.fullscreen + '" title="Fullscreen (F)">' + icon(treeState.fullscreen ? 'close' : 'map', 15) + (treeState.fullscreen ? 'Exit' : 'Fullscreen') + '</button>' +
+    (treeState.compare ? '<span class="planner-tree-legend" role="note"><i class="is-here"></i>Only this build<i class="is-there"></i>Only ' + e(treeState.compare.name) +
+      '<button type="button" class="icon-button" data-action="planner-compare-tree" aria-label="Hide the compared build" title="Hide the compared build">' + icon('close', 13) + '</button></span>' : '') +
     '<span class="planner-tree-points"><b>' + points.used + '</b> / ' + (points.available) + ' points' +
     (points.ascendancy_max ? ' · <b>' + points.ascendancy + '</b> / ' + points.ascendancy_max + ' ascendancy' : '') +
     (points.weapon_set_max ? ' · Set I <b>' + points.weapon_set_1 + '</b> · Set II <b>' + points.weapon_set_2 + '</b> / ' + points.weapon_set_max : '') + '</span></div>' +
@@ -188,7 +207,10 @@ export function powerReport(report: PlannerReport, busy: boolean) {
 }
 
 /** Moves the camera to a node and pulses it, without a re-render. */
-export function focusTreeNode(id: number) { centreOn?.(id) }
+export function focusTreeNode(id: number) {
+  if (centreOn) centreOn(id)
+  else pendingFocus = id
+}
 export function redrawTree() { redraw?.() }
 
 /** Puts the camera back on the allocated passives. */
@@ -227,7 +249,6 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     const flat = plannerSettings.performance
     const allocated = new Set(report.allocated)
     const states = nodeStates(report)
-    const edge = frontier(data, allocated)
     const asc = visibleAscendancies(report)
     const shown = (node: TreeNode) => !node.ascendancy || asc.names.has(node.ascendancy)
     const otherAsc = (node: TreeNode) => Boolean(node.ascendancy && node.ascendancy !== asc.active)
@@ -243,6 +264,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     let width = 0
     let height = 0
     let frame = 0
+    let pattern: CanvasPattern | undefined
 
     function fit() {
       const main = data.nodes.filter(node => allocated.has(node.id) && !node.ascendancy && node.kind !== 'ClassStart')
@@ -280,15 +302,58 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     function draw() {
       frame = 0
       const ratio = window.devicePixelRatio || 1
-      ctx!.setTransform(1, 0, 0, 1, 0, 0)
-      ctx!.clearRect(0, 0, canvas!.width, canvas!.height)
+      const c = ctx!
+      c.setTransform(1, 0, 0, 1, 0, 0)
+      c.fillStyle = '#07080b'
+      c.fillRect(0, 0, canvas!.width, canvas!.height)
+      const tile = flat ? undefined : backgroundImage()
+      if (tile) {
+        pattern ??= c.createPattern(tile, 'repeat') ?? undefined
+        if (pattern) {
+          pattern.setTransform(new DOMMatrix().scale(ratio * 0.5))
+          c.fillStyle = pattern
+          c.fillRect(0, 0, canvas!.width, canvas!.height)
+        }
+      }
       const s = camera.scale
-      ctx!.setTransform(ratio * s, 0, 0, ratio * s, ratio * (width / 2 - camera.x * s), ratio * (height / 2 - camera.y * s))
-      const margin = 200
+      c.setTransform(ratio * s, 0, 0, ratio * s, ratio * (width / 2 - camera.x * s), ratio * (height / 2 - camera.y * s))
+      c.imageSmoothingQuality = 'high'
+      const margin = 400
       const view = { left: camera.x - width / 2 / s - margin, right: camera.x + width / 2 / s + margin, top: camera.y - height / 2 / s - margin, bottom: camera.y + height / 2 / s + margin }
-      const inView = (node: TreeNode) => node.x >= view.left && node.x <= view.right && node.y >= view.top && node.y <= view.bottom
+      const inView = (node: { x: number; y: number }, pad = 0) => node.x >= view.left - pad && node.x <= view.right + pad && node.y >= view.top - pad && node.y <= view.bottom + pad
       const px = (value: number) => value / s
-      const buckets = { base: new Path2D(), dim: new Path2D(), reach: new Path2D(), taken: new Path2D(), path: new Path2D() }
+
+      // Class portrait in the centre ring, with the ring's active arc turned towards the class start (PoB2's layout).
+      const cls = data.classes.find(row => row.name === report.class)
+      const bg = cls?.background
+      if (bg && inView(bg, bg.size * 2)) {
+        const own = cls?.ascendancies?.find(row => row.name === asc.active)
+        const portrait = classImage(own?.image ?? bg.image) ?? classImage(bg.image)
+        if (portrait) c.drawImage(portrait, bg.x - bg.size, bg.y - bg.size, bg.size * 2, bg.size * 2)
+        const startNode = cls?.start !== undefined ? byId.get(cls.start) : undefined
+        const active = ringActiveImage()
+        if (active && startNode && bg.active) {
+          c.save()
+          c.translate(bg.x, bg.y)
+          c.rotate(Math.PI / 2 + Math.atan2(startNode.y - bg.y, startNode.x - bg.x))
+          c.drawImage(active, -bg.active, -bg.active, bg.active * 2, bg.active * 2)
+          c.restore()
+        }
+        const ring = ringImage()
+        if (ring && bg.ring) c.drawImage(ring, bg.x - bg.ring, bg.y - bg.ring, bg.ring * 2, bg.ring * 2)
+      }
+      // Ascendancy portraits sit under their passives; ones the build has not chosen are dimmed.
+      for (const row of cls?.ascendancies ?? []) {
+        if (!asc.names.has(row.name) || !inView(row, row.size)) continue
+        const portrait = classImage(row.image)
+        if (!portrait) continue
+        c.globalAlpha = row.name === asc.active ? 1 : 0.45
+        c.drawImage(portrait, row.x - row.size, row.y - row.size, row.size * 2, row.size * 2)
+      }
+      c.globalAlpha = 1
+
+      // Connectors, bucketed by PoB2's states: Normal, Active (both ends allocated) and Intermediate (hover path).
+      const buckets = { base: new Path2D(), ascBase: new Path2D(), dim: new Path2D(), taken: new Path2D(), ascTaken: new Path2D(), path: new Path2D() }
       for (const node of data.nodes) {
         if (!shown(node)) continue
         for (const otherId of node.edges) {
@@ -300,105 +365,173 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
           if (!inView(node) && !inView(other)) continue
           const a = allocated.has(node.id), b = allocated.has(other.id)
           const inPath = (hoverPath.has(node.id) || hoverPath.has(other.id)) && (hoverPath.has(node.id) || a) && (hoverPath.has(other.id) || b)
-          const bucket = inPath ? buckets.path : a && b ? buckets.taken : (a && edge.has(other.id)) || (b && edge.has(node.id)) ? buckets.reach :
-            otherAsc(node) ? buckets.dim : buckets.base
+          const ascLine = Boolean(node.ascendancy)
+          const bucket = inPath ? buckets.path : a && b ? (ascLine ? buckets.ascTaken : buckets.taken) : otherAsc(node) ? buckets.dim : ascLine ? buckets.ascBase : buckets.base
           const arc = arcs.get(Math.min(node.id, other.id) + ':' + Math.max(node.id, other.id))
+          bucket.moveTo(node.x, node.y)
           if (arc) {
             const a1 = Math.atan2(node.y - arc.cy, node.x - arc.cx)
             let diff = Math.atan2(other.y - arc.cy, other.x - arc.cx) - a1
             while (diff > Math.PI) diff -= Math.PI * 2
             while (diff < -Math.PI) diff += Math.PI * 2
-            bucket.moveTo(node.x, node.y)
             bucket.arc(arc.cx, arc.cy, arc.r, a1, a1 + diff, diff < 0)
-          } else {
-            bucket.moveTo(node.x, node.y)
-            bucket.lineTo(other.x, other.y)
-          }
+          } else bucket.lineTo(other.x, other.y)
         }
       }
-      ctx!.lineCap = 'round'
-      const stroke = (path: Path2D, color: string, widthPx: number, worldMin = 0) => {
-        ctx!.strokeStyle = color
-        ctx!.lineWidth = Math.max(px(widthPx), worldMin)
-        ctx!.stroke(path)
+      // Notable and keystone glows sit under the connectors and light up once allocated.
+      if (!heatRows && !flat) {
+        for (const node of data.nodes) {
+          if (!node.effect || !shown(node) || !inView(node, 380)) continue
+          const lit = allocated.has(node.id) || hoverPath.has(node.id)
+          c.globalAlpha = otherAsc(node) ? 0.08 : lit ? 0.9 : 0.12
+          drawEffect(c, node.effect, node.x, node.y, 380)
+        }
+        c.globalAlpha = 1
       }
-      stroke(buckets.dim, mix(colors.edge, 0.35), 1)
-      stroke(buckets.base, colors.edge, 1.4, 6)
-      stroke(buckets.reach, mix(colors.gold, 0.55), 1.8, 8)
-      if (!flat) { ctx!.shadowColor = colors.light; ctx!.shadowBlur = 8 * ratio }
-      stroke(buckets.taken, colors.light, 2.6, 14)
-      ctx!.shadowBlur = 0
+      c.lineCap = 'round'
+      const stroke = (path: Path2D, color: string, world: number, minPx: number) => {
+        c.strokeStyle = color
+        c.lineWidth = Math.max(world, px(minPx))
+        c.stroke(path)
+      }
+      // Normal: a dark channel with bronze edges, like the game's unallocated connectors.
+      stroke(buckets.dim, '#2a2418', 16, 0.8)
+      stroke(buckets.base, '#4a4030', 20, 1.2)
+      stroke(buckets.base, '#17130d', 10, 0)
+      stroke(buckets.ascBase, '#3b3b3b', 18, 1)
+      stroke(buckets.ascBase, '#0b0b0b', 9, 0)
+      if (!flat) { c.shadowColor = '#e0b768'; c.shadowBlur = 10 * ratio }
+      stroke(buckets.taken, '#c79f55', 24, 2.2)
+      stroke(buckets.ascTaken, '#9c8551', 22, 2)
+      c.shadowBlur = 0
+      stroke(buckets.taken, '#fff2cc', 9, 0.9)
+      stroke(buckets.ascTaken, '#e8dcb8', 8, 0.8)
       if (hoverPath.size) {
-        ctx!.setLineDash([px(6), px(4)])
-        stroke(buckets.path, hoverRefund ? colors.loss : colors.gain, 3, 14)
-        ctx!.setLineDash([])
+        stroke(buckets.path, hoverRefund ? '#b5523d' : '#bcae78', 22, 2.2)
+        stroke(buckets.path, hoverRefund ? '#ffb4a0' : '#fbf5dc', 9, 0.9)
       }
+      // Jewel radius rings sit under the passives they cover; the hovered socket always shows its ring.
+      for (const jewel of report.jewels) {
+        const node = byId.get(jewel.node)
+        if (!jewel.radius || !node || !(treeState.rings || hover === node)) continue
+        const { inner, outer } = jewel.radius
+        c.beginPath()
+        c.arc(node.x, node.y, outer, 0, Math.PI * 2)
+        if (inner > 0) c.arc(node.x, node.y, inner, 0, Math.PI * 2, true)
+        c.fillStyle = mix(colors.info, 0.08)
+        c.fill('evenodd')
+        c.strokeStyle = mix(colors.info, 0.6)
+        c.lineWidth = px(1.5)
+        c.stroke()
+      }
+
+      // Passives: icon, then the frame for its state (PoB2 shows hovered and heatmap nodes as allocated).
       const labels: TreeNode[] = []
-      for (const node of data.nodes) {
-        if (!shown(node) || !inView(node)) continue
-        const r = Math.max(radius(node), px(node.kind === 'Notable' || node.kind === 'Keystone' ? 3 : 1.6))
-        const taken = allocated.has(node.id)
-        const dim = otherAsc(node)
-        let fill = taken ? colors.light : colors.surface
-        let line = taken ? colors.light : edge.has(node.id) && !dim ? colors.gold : colors.edge
-        const heat = heatRows?.get(node.id)
-        if (heat !== undefined && !taken && Math.abs(heat) > heatMax * 0.002) {
-          // Square root keeps small passives visible next to a few very large notables.
-          const t = Math.sqrt(Math.min(1, Math.abs(heat) / heatMax))
-          fill = mix(heat > 0 ? colors.gain : colors.loss, 0.3 + 0.7 * t)
-          line = mix(heat > 0 ? colors.gain : colors.loss, 0.5 + 0.5 * t)
+      const visible = data.nodes.filter(node => shown(node) && inView(node))
+      const stateOf = (node: TreeNode) => allocated.has(node.id) || hover === node || heatRows ? 2 : hoverPath.has(node.id) ? 1 : 0
+      const jewelArt = new Map(report.jewels.map(row => [row.node, row.art]))
+      for (const pass of [0, 1] as const) {
+        // Unallocated icons are desaturated and darkened (PoB2's LessLuminance); one filter switch per frame.
+        if (pass === 0 && !flat && !heatRows) c.filter = 'saturate(50%) brightness(52%)'
+        for (const node of visible) {
+          if (node.kind === 'ClassStart' || node.kind === 'AscendClassStart' || node.kind === 'Socket') continue
+          const lit = stateOf(node) > 0
+          if ((pass === 0) === lit) continue
+          const dim = otherAsc(node)
+          c.globalAlpha = dim ? 0.4 : 1
+          const name = (allocated.has(node.id) ? states.get(node.id)?.icon : undefined) ?? node.icon
+          if (!drawIcon(c, name, node.x, node.y, iconHalf(node))) fallbackNode(node, lit)
         }
-        if (hoverPath.has(node.id)) line = hoverRefund ? colors.loss : colors.gain
-        ctx!.globalAlpha = dim ? 0.38 : 1
-        ctx!.beginPath()
-        if (node.kind === 'Keystone') {
-          ctx!.moveTo(node.x, node.y - r); ctx!.lineTo(node.x + r, node.y); ctx!.lineTo(node.x, node.y + r); ctx!.lineTo(node.x - r, node.y); ctx!.closePath()
-        } else if (node.kind === 'Socket') {
-          ctx!.rect(node.x - r * 0.8, node.y - r * 0.8, r * 1.6, r * 1.6)
-        } else ctx!.arc(node.x, node.y, r, 0, Math.PI * 2)
-        ctx!.fillStyle = node.kind === 'ClassStart' || node.kind === 'AscendClassStart' ? colors.surface : fill
-        ctx!.fill()
-        ctx!.strokeStyle = line
-        ctx!.lineWidth = Math.max(px(node.kind === 'Notable' || node.kind === 'Keystone' ? 1.6 : 1), r * 0.16)
-        ctx!.stroke()
-        if (node.attribute && taken) {
+        c.filter = 'none'
+      }
+      c.globalAlpha = 1
+      for (const node of visible) {
+        const dim = otherAsc(node)
+        c.globalAlpha = dim ? 0.4 : 1
+        const state = stateOf(node)
+        if (node.kind === 'AscendClassStart') drawFrame(c, 'AscendancyMiddle', node.x, node.y, node.frame ?? 50)
+        else if (node.kind !== 'ClassStart') {
+          if (!node.frames || !drawFrame(c, node.frames[state], node.x, node.y, frameHalf(node))) fallbackRing(node, state)
+          const jewel = node.kind === 'Socket' && allocated.has(node.id) ? jewelArt.get(node.id) : undefined
+          if (jewel) drawFrame(c, jewel, node.x, node.y, iconHalf(node) * 0.82)
+        }
+        const heat = heatRows?.get(node.id)
+        if (heat !== undefined && !allocated.has(node.id) && node.kind !== 'ClassStart' && node.kind !== 'AscendClassStart') {
+          // Square root keeps small passives visible next to a few very large notables.
+          const t = Math.abs(heat) > heatMax * 0.002 ? Math.sqrt(Math.min(1, Math.abs(heat) / heatMax)) : 0
+          c.beginPath(); c.arc(node.x, node.y, iconHalf(node), 0, Math.PI * 2)
+          c.fillStyle = t ? mix(heat > 0 ? colors.gain : colors.loss, 0.25 + 0.6 * t) : 'rgba(0,0,0,0.6)'
+          c.fill()
+        }
+        if (node.attribute && allocated.has(node.id) && !hasIcon(states.get(node.id)?.icon)) {
           const name = states.get(node.id)?.name ?? ''
           const letter = name.startsWith('Str') ? 'S' : name.startsWith('Dex') ? 'D' : name.startsWith('Int') ? 'I' : ''
           if (letter && s > 0.08) {
-            ctx!.fillStyle = colors.surface
-            ctx!.font = '700 ' + r * 1.1 + 'px ' + 'Segoe UI, sans-serif'
-            ctx!.textAlign = 'center'; ctx!.textBaseline = 'middle'
-            ctx!.fillText(letter, node.x, node.y + r * 0.05)
+            c.fillStyle = '#f5e7c0'
+            c.font = '700 ' + iconHalf(node) * 1.1 + 'px Segoe UI, sans-serif'
+            c.textAlign = 'center'; c.textBaseline = 'middle'
+            c.fillText(letter, node.x, node.y + iconHalf(node) * 0.05)
           }
         }
-        ctx!.globalAlpha = 1
-        if ((node.kind === 'Keystone' || node.kind === 'Notable' || node.kind === 'AscendClassStart') && s >= 0.13) labels.push(node)
+        if ((node.kind === 'Keystone' || node.kind === 'Notable') && s >= 0.15) labels.push(node)
       }
+      c.globalAlpha = 1
       // Search matches, the hovered node and a focus pulse are drawn on top.
-      ctx!.lineWidth = px(2)
-      ctx!.strokeStyle = colors.info
+      c.lineWidth = px(2.5)
+      c.strokeStyle = colors.info
       for (const id of matchSet) {
         const node = byId.get(id)
         if (!node || !inView(node)) continue
-        ctx!.beginPath(); ctx!.arc(node.x, node.y, radius(node) + px(6), 0, Math.PI * 2); ctx!.stroke()
+        c.beginPath(); c.arc(node.x, node.y, frameHalf(node) + px(5), 0, Math.PI * 2); c.stroke()
+      }
+      // Compared build: solid rings mark passives only this build takes, dashed rings those only the other takes.
+      const compared = treeState.compare?.nodes
+      if (compared) {
+        c.lineWidth = px(2.5)
+        for (const node of data.nodes) {
+          const mine = allocated.has(node.id), theirs = compared.has(node.id)
+          if (mine === theirs || !shown(node) || !inView(node)) continue
+          c.strokeStyle = mine ? colors.amber : colors.info
+          c.setLineDash(mine ? [] : [px(4), px(3)])
+          c.beginPath(); c.arc(node.x, node.y, frameHalf(node) + px(3), 0, Math.PI * 2); c.stroke()
+        }
+        c.setLineDash([])
       }
       for (const node of [hover, pulse && pulse.until > performance.now() ? byId.get(pulse.id) : undefined]) {
         if (!node) continue
-        ctx!.strokeStyle = colors.text
-        ctx!.lineWidth = px(2)
-        ctx!.beginPath(); ctx!.arc(node.x, node.y, radius(node) + px(9), 0, Math.PI * 2); ctx!.stroke()
+        c.strokeStyle = colors.text
+        c.lineWidth = px(2)
+        c.beginPath(); c.arc(node.x, node.y, frameHalf(node) + px(7), 0, Math.PI * 2); c.stroke()
       }
       if (labels.length) {
-        ctx!.font = '600 ' + px(11) + 'px Segoe UI, sans-serif'
-        ctx!.textAlign = 'center'; ctx!.textBaseline = 'top'
+        c.font = '600 ' + px(11.5) + 'px Segoe UI, sans-serif'
+        c.textAlign = 'center'; c.textBaseline = 'top'
+        c.lineJoin = 'round'
+        c.lineWidth = px(3)
+        c.strokeStyle = 'rgba(5,6,9,0.85)'
         for (const node of labels) {
-          ctx!.fillStyle = allocated.has(node.id) ? colors.light : colors.muted
-          ctx!.globalAlpha = otherAsc(node) ? 0.5 : 1
-          ctx!.fillText(states.get(node.id)?.name ?? node.name, node.x, node.y + radius(node) + px(4))
+          const text = states.get(node.id)?.name ?? node.name
+          const y = node.y + frameHalf(node) + px(3)
+          c.globalAlpha = otherAsc(node) ? 0.5 : 1
+          c.strokeText(text, node.x, y)
+          c.fillStyle = allocated.has(node.id) ? '#f0d9a0' : '#b9b2a4'
+          c.fillText(text, node.x, y)
         }
-        ctx!.globalAlpha = 1
+        c.globalAlpha = 1
       }
       if (pulse && pulse.until > performance.now()) schedule()
+
+      function fallbackNode(node: TreeNode, lit: boolean) {
+        c.beginPath(); c.arc(node.x, node.y, iconHalf(node), 0, Math.PI * 2)
+        c.fillStyle = lit ? '#8a7442' : '#211c15'
+        c.fill()
+      }
+      function fallbackRing(node: TreeNode, state: number) {
+        c.beginPath(); c.arc(node.x, node.y, iconHalf(node), 0, Math.PI * 2)
+        c.strokeStyle = state === 2 ? '#e3c27a' : state === 1 ? '#c9bb87' : '#5a4e39'
+        c.lineWidth = Math.max(px(1), iconHalf(node) * 0.18)
+        c.stroke()
+      }
     }
 
     function hit(sx: number, sy: number) {
@@ -410,7 +543,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
         for (const node of grid.get(gx + ',' + gy) ?? []) {
           if (!shown(node)) continue
           const distance = Math.hypot(node.x - point.x, node.y - point.y)
-          if (distance <= radius(node) + 8 / camera.scale && distance < bestDistance) { best = node; bestDistance = distance }
+          if (distance <= reach(node) + 6 / camera.scale && distance < bestDistance) { best = node; bestDistance = distance }
         }
       }
       return best
@@ -539,6 +672,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
         ArrowLeft: () => { camera.x -= step }, ArrowRight: () => { camera.x += step }, ArrowUp: () => { camera.y -= step }, ArrowDown: () => { camera.y += step },
         '+': () => { camera.scale = Math.min(1.5, camera.scale * 1.25) }, '=': () => { camera.scale = Math.min(1.5, camera.scale * 1.25) },
         '-': () => { camera.scale = Math.max(0.012, camera.scale / 1.25) },
+        r: () => { treeState.rings = !treeState.rings; document.querySelector('[data-action="planner-tree-rings"]')?.setAttribute('aria-pressed', String(treeState.rings)) },
         '1': () => setAttribute(1), '2': () => setAttribute(2), '3': () => setAttribute(3),
       }
       const run = keys[event.key]
@@ -591,8 +725,13 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     centreOn = id => { host!.scrollIntoView({ block: 'nearest' }); centre(id) }
     const observer = new ResizeObserver(resize)
     observer.observe(host!)
-    signal.addEventListener('abort', () => { observer.disconnect(); clearTimeout(previewTimer); if (frame) cancelAnimationFrame(frame) })
+    const stopArt = onArtLoaded(schedule)
+    signal.addEventListener('abort', () => { observer.disconnect(); stopArt(); clearTimeout(previewTimer); if (frame) cancelAnimationFrame(frame) })
     resize()
+    if (pendingFocus !== undefined) {
+      centre(pendingFocus)
+      pendingFocus = undefined
+    }
     canvas!.style.cursor = 'grab'
   }
 }

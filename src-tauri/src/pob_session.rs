@@ -31,6 +31,9 @@ pub fn worker() {
         lua.load(include_str!("pob-items.lua"))
             .set_name("Lumina PoB2 items")
             .exec()?;
+        lua.load(include_str!("pob-calcs.lua"))
+            .set_name("Lumina PoB2 calculations")
+            .exec()?;
         lua.load(include_str!("pob-session.lua"))
             .set_name("Lumina PoB2 session")
             .exec()?;

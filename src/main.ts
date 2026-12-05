@@ -30,11 +30,21 @@ import { buildSmartTradeSearch, type TradeTolerance } from './trade-search'
 import { accountPage, accountPanel } from './account-view'
 import { currencyLabel } from './currency-view'
 import { directory, directoryName, directoryPair, loadDirectoryFacts, selectCurrencyGroup, stackValue, updateDirectory } from './currency-directory'
-import { calculationRows, choosePobCalcCategory, choosePobTab, currentPobReport, gemOptions, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
-import type { PlannerOp } from './planner/api'
+import { calculationRows, choosePobCalcCategory, choosePobTab, currentPobReport, gemOptions, plannerTabs, pobTabKeys, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
+import type { CalcMode, PlannerOp } from './planner/api'
 import { activeOptions, rankSupports, supportRows } from './planner/skills'
+import { anointRows, craftSpecFor, itemsSide, stashList, uniqueRows } from './planner/items'
+import { configRowsHtml } from './planner/config'
+import { commandRows, matchCommands, plannerCommands, shortcutSheetHtml } from './planner/commands'
+import { compareState, comparedNodeIds } from './planner/compare-model'
+import { notesDirty, notesPreviewHtml, notesState, notesStatusHtml } from './planner/notes'
+import { breakdownHtml, calcsGridHtml } from './planner/calcs'
+import { calcsCache, calcsState, groupKey, keepBaseline, setBaseline, viewKey } from './planner/calcs-model'
+import { configState, parseSetting, settingText } from './planner/config-model'
+import { anointMatches, bestTier, craftState, findTier, itemsCache, itemsState, seriesChoices, withItemClass, type StashFilter, type StashSort } from './planner/items-model'
+import { poe2dbItemReference } from './references'
 import { gemMetrics, gemRank, rankFresh, skillsState, validGemNumbers, type GemFilter } from './planner/skills-model'
-import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, setPowerMetric } from './planner/tree-canvas'
+import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, redrawTree, setPowerMetric } from './planner/tree-canvas'
 import { power, treeState, type PowerFilter, type PowerSort } from './planner/tree-model'
 import { panPobTree, passiveResults, resetPobTreeCamera, treeMap, treeView, zoomPobTree } from './pob-tree'
 import { affixPoolRows, browseDatabase, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
@@ -186,6 +196,8 @@ function persistPreferences() {
 function render(resetScroll = false) {
   root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
   const previous = document.querySelector('main')?.scrollTop ?? 0
+  // The tree overlay belongs to the comparison it was made from; a new build or comparison drops it.
+  if (treeState.compare && (intel.compareBuild?.id !== preferences.character || intel.compareBuild.data !== treeState.compare.source)) treeState.compare = undefined
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   const output = { home, items: workbench, database: databasePage, craft: craftPage, guides: fieldGuide, atlas: atlasPage, builds,
     exchange, filters: filterPage, journal, account: accountPage, settings }[page]()
@@ -194,6 +206,9 @@ function render(resetScroll = false) {
   if (page === 'exchange' && directory.open) void loadDirectoryFacts()
   if (page === 'builds' && pobView.tab === 'tree') mountTree()
   if (page === 'builds' && pobView.tab === 'skills') setTimeout(rankOpenPicker)
+  if (page === 'builds' && pobView.tab === 'gear') setTimeout(loadItemsData)
+  if (page === 'builds' && pobView.tab === 'calculations') setTimeout(loadCalcs)
+  if (page === 'builds' && pobView.tab === 'notes') setTimeout(loadNotes)
   root.querySelector('.sidebar')?.scrollTo(0, railScroll)
   document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
   if (resetScroll) {
@@ -248,6 +263,29 @@ function nav(next: Page) {
   }
 }
 
+/**
+ * Switches the planner tab. A view transition slides the tab indicator and fades the panel,
+ * unless the player chose performance mode or reduced motion.
+ */
+function switchPobTab(key: string, focusTab: boolean) {
+  if (key === pobView.tab) {
+    if (focusTab) document.getElementById('pob-tab-' + key)?.focus()
+    return
+  }
+  if (pobView.tab === 'notes' && notesDirty()) void applyNotes()
+  const update = () => {
+    choosePobTab(key)
+    render()
+    if (focusTab || document.activeElement === document.body) document.getElementById('pob-tab-' + pobView.tab)?.focus({ preventScroll: true })
+  }
+  const start = (document as Document & { startViewTransition?: (callback: () => void) => unknown }).startViewTransition
+  if (start && !plannerSettings.performance && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector('.planner-tabs')) {
+    start.call(document, update)
+  } else {
+    update()
+  }
+}
+
 function refreshPob() {
   if (page === 'builds') render()
 }
@@ -287,6 +325,258 @@ function applyPlanner(op: PlannerOp, label?: string) {
   void runPob(() => applyOps([op], label), refreshPob)
 }
 
+/** Applies one crafting editor control to the craft spec. Returns true when PoB2 should rebuild the item. */
+function changeCraft(input: HTMLSelectElement) {
+  const spec = craftState.spec
+  const value = input.value
+  const number = Number(value)
+  const kind = input.dataset.kind === 'suffixes' ? 'suffixes' : 'prefixes'
+  const index = Number(input.dataset.index)
+  if (input.classList.contains('planner-craft-series')) {
+    const result = craftState.result
+    if (!result || !Number.isInteger(index)) return false
+    const series = value === '' ? undefined : seriesChoices(result, kind, index, spec)[number]
+    spec[kind][index] = series ? { id: bestTier(series, spec.ilvl).id, range: 0.5 } : { id: '', range: 0.5 }
+    return true
+  }
+  if (input.classList.contains('planner-craft-tier')) {
+    if (!craftState.result || !findTier(craftState.result, value) || !spec[kind][index]) return false
+    spec[kind][index] = { ...spec[kind][index], id: value }
+    return true
+  }
+  if (input.classList.contains('planner-craft-range')) {
+    if (!spec[kind][index] || !Number.isFinite(number)) return false
+    spec[kind][index] = { ...spec[kind][index], range: Math.min(1, Math.max(0, number)) }
+    return true
+  }
+  switch (input.id) {
+    case 'planner-craft-type': {
+      const type = itemsCache.bases?.types.find(row => row.type === value)
+      if (!type) return false
+      craftState.type = type.type
+      spec.base = type.bases[0]?.name ?? ''
+      spec.prefixes = []
+      spec.suffixes = []
+      return true
+    }
+    case 'planner-craft-base': spec.base = value; return true
+    case 'planner-craft-rarity': if (value === 'NORMAL' || value === 'MAGIC' || value === 'RARE') spec.rarity = value; return true
+    case 'planner-craft-name': spec.name = value.slice(0, 60); return true
+    case 'planner-craft-ilvl': if (Number.isFinite(number)) spec.ilvl = Math.min(100, Math.max(1, Math.round(number))); return true
+    case 'planner-craft-quality': if (Number.isFinite(number)) spec.quality = Math.min(30, Math.max(0, Math.round(number))); return true
+    case 'planner-craft-catalyst': spec.catalyst = Number.isInteger(number) ? number : 0; return true
+    case 'planner-craft-catq': if (Number.isFinite(number)) spec.catalyst_quality = Math.min(20, Math.max(0, Math.round(number))); return true
+    case 'planner-craft-corrupted': spec.corrupted = (input as unknown as HTMLInputElement).checked; return true
+  }
+  return false
+}
+
+/** Redraws only the Items side pane, keeping focus in a search box the player is typing in. */
+function redrawItemsSide() {
+  const report = currentPlannerReport()
+  if (!report || !document.getElementById('planner-items-side')) return
+  const focused = document.activeElement instanceof HTMLInputElement && document.activeElement.closest('#planner-items-side') ? document.activeElement : undefined
+  const caret = focused?.type === 'search' ? focused.selectionStart : null
+  setHtml('planner-items-side', itemsSide(report, intel.characterBusy))
+  if (focused?.id) {
+    const next = document.getElementById(focused.id)
+    if (next instanceof HTMLInputElement) {
+      next.focus({ preventScroll: true })
+      if (caret !== null) next.setSelectionRange(caret, caret)
+    }
+  }
+}
+
+const itemLoads = new Set<string>()
+function loadOnce(key: string, work: () => Promise<void>) {
+  if (itemLoads.has(key)) return
+  itemLoads.add(key)
+  void work().catch(error => notify(String(error instanceof Error ? error.message : error))).finally(() => {
+    itemLoads.delete(key)
+    redrawItemsSide()
+  })
+}
+
+/** Session reads the Items tab needs: inspector details, notables, uniques and crafting data. */
+const failure = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/** Loads PoB2's Calcs sections for the open report and view; keeps the last data on screen meanwhile. */
+function loadCalcs(force = false) {
+  const report = currentPlannerReport()
+  const id = preferences.character
+  if (!report || !id || page !== 'builds' || pobView.tab !== 'calculations') return
+  const key = viewKey(calcsState.view)
+  if (!force && calcsCache.report === report && calcsCache.key === key) return
+  calcsCache.report = report
+  calcsCache.key = key
+  const serial = ++calcsCache.serial
+  document.querySelector('.planner-calcs')?.classList.add('is-loading')
+  void plannerApi.calcs(id, calcsState.view).then(data => {
+    if (serial !== calcsCache.serial) return
+    calcsCache.data = data
+    calcsCache.failed = undefined
+    keepBaseline(id, data)
+    if (calcsState.open) loadBreakdown()
+  }, error => {
+    if (serial !== calcsCache.serial) return
+    calcsCache.failed = failure(error)
+  }).finally(() => {
+    if (serial === calcsCache.serial && page === 'builds' && pobView.tab === 'calculations') render()
+  })
+}
+
+/** Reads the build's PoB2 notes when the Notes tab shows a report they were not read for. */
+function loadNotes() {
+  const report = currentPlannerReport()
+  const id = preferences.character
+  if (!report || !id || page !== 'builds' || pobView.tab !== 'notes' || notesState.report === report) return
+  if (notesState.build === id && notesDirty()) return
+  notesState.report = report
+  notesState.loading = true
+  notesState.failed = ''
+  void plannerApi.notes(id).then(({ text }) => {
+    if (notesState.report !== report) return
+    notesState.build = id
+    notesState.saved = notesState.text = text
+  }, error => {
+    if (notesState.report === report) notesState.failed = failure(error)
+  }).finally(() => {
+    if (notesState.report !== report) return
+    notesState.loading = false
+    if (page === 'builds' && pobView.tab === 'notes') render()
+  })
+}
+
+/** Applies edited notes to the build as one undoable change. */
+function applyNotes() {
+  if (!notesDirty() || intel.characterBusy || !currentPlannerReport()) return Promise.resolve()
+  const text = notesState.text
+  return runPob(async () => {
+    await applyOps([{ kind: 'notes', text }], 'Edit notes')
+    notesState.saved = text
+    notesState.report = currentPlannerReport()
+  }, refreshPob)
+}
+
+function syncNotes() {
+  setHtml('planner-notes-status', notesStatusHtml())
+  if (notesState.preview) setHtml('planner-notes-preview', notesPreviewHtml())
+  for (const name of ['planner-notes-apply', 'planner-notes-reset']) {
+    const button = document.querySelector<HTMLButtonElement>('[data-action="' + name + '"]')
+    if (button) button.disabled = !notesDirty() || intel.characterBusy
+  }
+}
+
+/** Loads the open breakdown for the current view and redraws only its pane. */
+function loadBreakdown() {
+  const open = calcsState.open
+  const id = preferences.character
+  if (!open || !id) return
+  open.data = open.failed = undefined
+  setHtml('planner-breakdown', breakdownHtml())
+  void plannerApi.breakdown(id, open.target, calcsState.view).then(data => {
+    if (calcsState.open === open) open.data = data
+  }, error => {
+    if (calcsState.open === open) open.failed = failure(error)
+  }).finally(() => {
+    if (calcsState.open !== open) return
+    setHtml('planner-breakdown', breakdownHtml())
+    syncCalcCells()
+  })
+}
+
+/** Marks the cell whose breakdown is open. */
+function syncCalcCells() {
+  const open = calcsState.open
+  const path = open && 'path' in open.target ? open.target.path : open?.data?.path
+  document.querySelectorAll<HTMLButtonElement>('.calc-cell').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.action === 'planner-calc-cell:' + encodeURIComponent(path ?? ''))))
+}
+
+function openBreakdown(target: { path: string } | { stat: string }) {
+  calcsState.open = { target }
+  loadBreakdown()
+  syncCalcCells()
+  const pane = document.getElementById('planner-breakdown')
+  if (pane && pane.getBoundingClientRect().top > window.innerHeight) pane.scrollIntoView({ behavior: plannerSettings.performance ? 'auto' : 'smooth', block: 'start' })
+}
+
+function loadItemsData() {
+  const report = currentPlannerReport()
+  const id = preferences.character
+  if (!report || !id || page !== 'builds' || pobView.tab !== 'gear') return
+  const item = report.items.find(row => row.id === itemsState.selected)
+  if (!item && itemsState.selected) itemsState.selected = 0
+  if (itemsState.panel === 'inspect' && item) {
+    const cached = itemsCache.info
+    if (!cached || cached.report !== report || cached.id !== item.id) {
+      const entry: NonNullable<typeof itemsCache.info> = { report, id: item.id }
+      itemsCache.info = entry
+      void plannerApi.itemInfo(id, { id: item.id }).then(info => { entry.info = info }, () => { entry.failed = true }).finally(redrawItemsSide)
+    }
+    if (item.anointable && !itemsCache.anoints) loadOnce('anoints', async () => { itemsCache.anoints = (await plannerApi.anoints(id)).anoints })
+  }
+  if (itemsState.panel === 'unique' && !itemsCache.uniques) loadOnce('uniques', async () => { itemsCache.uniques = (await plannerApi.uniques(id)).uniques })
+  if (itemsState.panel === 'craft') {
+    if (!itemsCache.bases) {
+      loadOnce('bases', async () => {
+        const bases = await plannerApi.itemBases(id)
+        itemsCache.bases = bases
+        if (!craftState.spec.base) {
+          const type = bases.types.find(row => row.type === 'Ring') ?? bases.types[0]
+          craftState.type = type?.type ?? ''
+          craftState.spec.base = type?.bases[0]?.name ?? ''
+        }
+        runCraft()
+      })
+    } else if (!craftState.result && !craftState.error && !craftPending) runCraft()
+  }
+}
+
+let craftPending = false
+/** Asks PoB2 to build the item in the crafting editor; only the newest answer is kept. */
+function runCraft() {
+  const id = preferences.character
+  if (!id || !craftState.spec.base) return
+  const serial = ++craftState.serial
+  craftPending = true
+  const spec = JSON.parse(JSON.stringify(craftState.spec)) as typeof craftState.spec
+  spec.prefixes = spec.prefixes.filter(row => row.id)
+  spec.suffixes = spec.suffixes.filter(row => row.id)
+  void plannerApi.craft(id, spec).then(result => {
+    if (serial !== craftState.serial) return
+    craftState.result = result
+    craftState.error = ''
+    craftSpecFor(result)
+  }, error => {
+    if (serial !== craftState.serial) return
+    craftState.result = undefined
+    craftState.error = String(error instanceof Error ? error.message : error)
+  }).finally(() => {
+    if (serial !== craftState.serial) return
+    craftPending = false
+    redrawItemsSide()
+  })
+}
+
+/** Adds an item (and equips it when a slot is chosen), then shows it in the inspector. */
+function addPlannerItem(text: string, slot: string, label: string) {
+  const before = new Set(currentPlannerReport()?.items.map(row => row.id) ?? [])
+  void runPob(async () => {
+    await applyOps([slot ? { kind: 'add_item', text, slot } : { kind: 'add_item', text }], label)
+    const added = currentPlannerReport()?.items.find(row => !before.has(row.id))
+    itemsState.panel = 'inspect'
+    itemsState.selected = added?.id ?? itemsState.selected
+    itemsState.paste = ''
+    itemsState.pasteSlot = ''
+    itemsState.editing = 0
+  }, refreshPob)
+}
+
+function selectedPlannerItem() {
+  return currentPlannerReport()?.items.find(row => row.id === itemsState.selected)
+}
+
 function toggleTreeFullscreen(next = !treeState.fullscreen) {
   if (treeState.fullscreen === next) return
   treeState.fullscreen = next
@@ -303,7 +593,8 @@ function plannerHistory(redo: boolean) {
   }, refreshPob)
 }
 
-function plannerSave() {
+async function plannerSave() {
+  if (notesDirty() && pobView.tab === 'notes') await applyNotes()
   if (intel.characterBusy || !currentPlannerReport() || !planner.meta?.dirty) return
   return runPob(async () => {
     await saveBuild()
@@ -353,7 +644,9 @@ function searchResults(query: string) {
   const recent = recentItems().map((item, index) => ({ item, index })).filter(({ item }) => matches([item.name, item.base, item.itemClass].join(' ')))
     .slice(0, q ? 5 : 3).map(({ item, index }) => recentItemRow(item, index)).join('')
   const references = q ? guides.filter(guide => guideMatches(guide, q)).slice(0, 8).map(guideRow).join('') : ''
-  return (destinations ? '<p class="eyebrow padded">Go to</p>' + destinations : '') +
+  const commands = page === 'builds' && currentPlannerReport() ? commandRows(matchCommands(plannerCommands(plannerTabs, Boolean(planner.meta?.dirty)), query)) : ''
+  return (commands ? '<p class="eyebrow padded">Build Planner</p>' + commands : '') +
+    (destinations ? '<p class="eyebrow padded">Go to</p>' + destinations : '') +
     (recent ? '<p class="eyebrow padded">Recent inspections</p>' + recent : '') +
     (references ? '<p class="eyebrow padded">Field Guide</p>' + references : '')
 }
@@ -881,6 +1174,25 @@ async function dispatch(id: string) {
     }
     case 'search': return openSearch()
     case 'close-search': return document.querySelector<HTMLDialogElement>('#search-dialog')?.close()
+    case 'planner-command': {
+      document.querySelector<HTMLDialogElement>('#search-dialog')?.close()
+      const command = decodeURIComponent(target ?? '')
+      if (!command || command.startsWith('planner-command')) return
+      if (command.startsWith('pob-tab:')) return switchPobTab(command.slice('pob-tab:'.length), true)
+      if (command.startsWith('planner-tree-') && pobView.tab !== 'tree') {
+        choosePobTab('tree')
+        render()
+      }
+      return dispatch(command)
+    }
+    case 'planner-shortcuts': {
+      const dialog = document.querySelector<HTMLDialogElement>('#shortcut-dialog')
+      if (!dialog || root.querySelector('dialog[open]')) return
+      dialog.innerHTML = shortcutSheetHtml()
+      dialog.showModal()
+      return
+    }
+    case 'planner-shortcuts-close': return document.querySelector<HTMLDialogElement>('#shortcut-dialog')?.close()
     case 'catalog': {
       const entry = catalogRows[Number(target)]
       const pane = document.getElementById('search-results')
@@ -1588,8 +1900,7 @@ async function dispatch(id: string) {
       return runPob(readCharacter, () => { if (page === resume) render() })
     }
     case 'pob-tab':
-      choosePobTab(target)
-      return render()
+      return switchPobTab(target, false)
     case 'pob-library':
       if (target === 'import') {
         pobView.library = !pobView.library || pobView.newBuild
@@ -1748,6 +2059,139 @@ async function dispatch(id: string) {
       if (found) applyPlanner({ kind: 'remove_gem', group: found.gem.group, index: found.gem.index })
       return
     }
+    case 'planner-weapon-set': {
+      const set = Number(target)
+      const report = currentPlannerReport()
+      if ((set === 1 || set === 2) && report && report.weapon_set !== set && !intel.characterBusy) applyPlanner({ kind: 'weapon_set', set })
+      return
+    }
+    case 'planner-items-view':
+      if (target === 'doll' || target === 'list') itemsState.view = target
+      return render()
+    case 'planner-items-panel':
+      if (target === 'inspect' || target === 'paste' || target === 'craft' || target === 'unique') {
+        if (target === 'paste' && itemsState.panel !== 'paste') { itemsState.editing = 0; itemsState.paste = '' }
+        itemsState.panel = target
+      }
+      render()
+      if (target === 'paste') document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
+      if (target === 'unique') document.getElementById('planner-unique-search')?.focus({ preventScroll: true })
+      return
+    case 'planner-item-select':
+      itemsState.selected = Number(target) || 0
+      itemsState.panel = 'inspect'
+      itemsState.anointQuery = ''
+      itemsState.slot = selectedPlannerItem()?.slots[0] ?? ''
+      return render()
+    case 'planner-item-slot': {
+      const slot = decodeURIComponent(target ?? '')
+      itemsState.panel = 'paste'
+      itemsState.editing = 0
+      itemsState.pasteSlot = slot
+      itemsState.selected = 0
+      render()
+      document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
+      return
+    }
+    case 'planner-stash-filter':
+      if (target === 'all' || target === 'equipped' || target === 'unused') itemsState.stash = target as StashFilter
+      return render()
+    case 'planner-item-equip': {
+      const item = selectedPlannerItem()
+      const slot = document.querySelector<HTMLSelectElement>('#planner-item-slot')?.value ?? ''
+      if (!item || !slot || intel.characterBusy) return
+      if (item.slots.includes(slot)) return notify(item.name + ' is already in ' + slot + '.')
+      itemsState.slot = slot
+      return applyPlanner({ kind: 'equip', id: item.id, slot })
+    }
+    case 'planner-item-compare': {
+      const report = currentPlannerReport()
+      const item = selectedPlannerItem()
+      const slot = document.querySelector<HTMLSelectElement>('#planner-item-slot')?.value ?? ''
+      const id = preferences.character
+      if (!report || !item || !slot || !id) return
+      itemsState.slot = slot
+      const entry: NonNullable<typeof itemsCache.swap> = { report, id: item.id, slot }
+      itemsCache.swap = entry
+      redrawItemsSide()
+      void plannerApi.preview(id, { kind: 'gear', slot, item: item.text }).then(preview => { entry.preview = preview },
+        error => { entry.failed = String(error instanceof Error ? error.message : error) }).finally(redrawItemsSide)
+      return
+    }
+    case 'planner-item-unequip': {
+      const slot = decodeURIComponent(target ?? '')
+      if (slot && !intel.characterBusy) applyPlanner({ kind: 'unequip', slot })
+      return
+    }
+    case 'planner-item-edit': {
+      const item = selectedPlannerItem()
+      if (!item) return
+      itemsState.editing = item.id
+      itemsState.paste = item.text
+      itemsState.panel = 'paste'
+      render()
+      document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
+      return
+    }
+    case 'planner-item-copy': {
+      const item = selectedPlannerItem()
+      if (!item) return
+      await navigator.clipboard.writeText(item.text)
+      return notify('Copied ' + item.name + '.', true)
+    }
+    case 'planner-item-trade': {
+      const item = selectedPlannerItem()
+      const parsed = item ? safeItem(withItemClass(item)) : undefined
+      if (!parsed) return notify('Lumina could not read this item for a trade search.')
+      const smart = buildSmartTradeSearch(parsed, activeEconomyLeague())
+      void navigator.clipboard.writeText(smart.summary).catch(() => undefined)
+      notify('Smart trade filters copied — opening PoE2 Trade.', true)
+      return native.reference(smart.url)
+    }
+    case 'planner-item-wiki': {
+      const item = selectedPlannerItem()
+      const parsed = item ? safeItem(withItemClass(item)) : undefined
+      if (!parsed) return notify('Lumina could not read this item for PoE2DB.')
+      return native.reference(poe2dbItemReference(parsed))
+    }
+    case 'planner-item-delete': {
+      const item = selectedPlannerItem()
+      if (!item || intel.characterBusy) return
+      if (!await confirmAction('Delete item?', 'Remove “' + item.name + '” from this build' + (item.slots.length ? ' and unequip it from ' + item.slots.join(', ') : '') +
+        '. Undo with Ctrl+Z until you leave the build.', 'Delete item')) return
+      itemsState.selected = 0
+      return applyPlanner({ kind: 'delete_item', id: item.id })
+    }
+    case 'planner-anoint': {
+      const item = selectedPlannerItem()
+      const node = Number(target)
+      if (!item || intel.characterBusy || !Number.isInteger(node)) return
+      const name = itemsCache.anoints?.find(row => row.id === node)?.name
+      itemsState.anointQuery = ''
+      return applyPlanner({ kind: 'anoint', id: item.id, node }, node ? 'Anoint ' + item.name + ' · ' + (name ?? 'notable') : 'Remove anoint · ' + item.name)
+    }
+    case 'planner-unique-pick': {
+      const unique = decodeURIComponent(target ?? '')
+      const id = preferences.character
+      if (!unique || !id) return
+      void plannerApi.unique(id, unique).then(result => { itemsCache.unique = { id: unique, name: result.name, text: result.text } },
+        error => notify(String(error instanceof Error ? error.message : error))).finally(redrawItemsSide)
+      return
+    }
+    case 'planner-unique-add': {
+      const unique = itemsCache.unique
+      const slot = document.querySelector<HTMLSelectElement>('#planner-unique-slot')?.value ?? ''
+      if (!unique || intel.characterBusy) return
+      itemsState.pasteSlot = slot
+      return addPlannerItem(unique.text, slot, (slot ? 'Equip ' : 'Add ') + unique.name)
+    }
+    case 'planner-craft-add': {
+      const result = craftState.result
+      const slot = document.querySelector<HTMLSelectElement>('#planner-craft-slot')?.value ?? ''
+      if (!result || intel.characterBusy) return
+      itemsState.pasteSlot = slot
+      return addPlannerItem(result.text, slot, (slot ? 'Equip crafted ' : 'Add crafted ') + result.name)
+    }
     case 'planner-support-open':
       skillsState.picker = Number(target) || 0
       skillsState.query = ''
@@ -1770,6 +2214,26 @@ async function dispatch(id: string) {
     }
     case 'planner-tree-fit':
       return fitTree()
+    case 'planner-config-section':
+      configState.section = decodeURIComponent(target)
+      render()
+      document.querySelector<HTMLElement>('[data-action="planner-config-section:' + CSS.escape(target) + '"]')?.focus()
+      return
+    case 'planner-config-changed':
+      configState.changedOnly = !configState.changedOnly
+      render()
+      document.querySelector<HTMLElement>('[data-action="planner-config-changed"]')?.focus()
+      return
+    case 'planner-config-reset': {
+      const key = decodeURIComponent(target)
+      const row = currentPlannerReport()?.settings.find(setting => setting.key === key)
+      if (row && !intel.characterBusy) applyPlanner({ kind: 'settings', changes: [{ key }] }, row.label + ' → default')
+      return
+    }
+    case 'planner-tree-rings':
+      treeState.rings = !treeState.rings
+      document.querySelector('[data-action="planner-tree-rings"]')?.setAttribute('aria-pressed', String(treeState.rings))
+      return redrawTree()
     case 'planner-tree-sigma':
       treeState.sigma = !treeState.sigma
       return render()
@@ -1785,6 +2249,119 @@ async function dispatch(id: string) {
       return
     case 'planner-tree-fullscreen':
       return toggleTreeFullscreen()
+    case 'planner-calc-cell': {
+      const path = decodeURIComponent(target ?? '')
+      const open = calcsState.open
+      if (open && 'path' in open.target && open.target.path === path) {
+        calcsState.open = undefined
+        setHtml('planner-breakdown', breakdownHtml())
+        return syncCalcCells()
+      }
+      return openBreakdown({ path })
+    }
+    case 'planner-calc-close':
+      calcsState.open = undefined
+      setHtml('planner-breakdown', breakdownHtml())
+      return syncCalcCells()
+    case 'planner-stat': {
+      if (!target) return
+      calcsState.open = { target: { stat: target } }
+      if (pobView.tab !== 'calculations') {
+        choosePobTab('calculations')
+        render()
+      }
+      loadBreakdown()
+      return document.getElementById('planner-breakdown')?.focus()
+    }
+    case 'planner-calc-group': {
+      const key = decodeURIComponent(target ?? '')
+      if (calcsState.toggled.has(key)) calcsState.toggled.delete(key)
+      else calcsState.toggled.add(key)
+      const data = calcsCache.data
+      const section = data?.sections.find(row => row.groups.some(group => groupKey(row, group) === key))
+      if (!section || calcsState.query.trim()) return
+      const button = document.querySelector<HTMLButtonElement>('[data-action="planner-calc-group:' + CSS.escape(target ?? '') + '"]')
+      if (!button) return
+      const body = document.getElementById(button.getAttribute('aria-controls') ?? '')
+      const open = button.getAttribute('aria-expanded') !== 'true'
+      button.setAttribute('aria-expanded', String(open))
+      if (body) body.hidden = !open
+      return
+    }
+    case 'planner-calc-mode':
+      if (target === 'UNBUFFED' || target === 'BUFFED' || target === 'COMBAT' || target === 'EFFECTIVE') {
+        calcsState.view = { ...calcsState.view, mode: target as CalcMode }
+        document.querySelectorAll<HTMLElement>('[data-action^="planner-calc-mode:"]').forEach(button =>
+          button.setAttribute('aria-checked', String(button.dataset.action === 'planner-calc-mode:' + target)))
+        loadCalcs()
+      }
+      return
+    case 'planner-calc-minion':
+      calcsState.view = { ...calcsState.view, minion: !(calcsCache.data?.minion ?? false) }
+      return loadCalcs()
+    case 'planner-calc-baseline':
+      if (calcsCache.data && preferences.character) setBaseline(preferences.character, calcsCache.data)
+      return render()
+    case 'planner-calc-retry':
+      return loadCalcs(true)
+    case 'planner-note-colour': {
+      const area = document.querySelector<HTMLTextAreaElement>('#planner-notes-text')
+      if (!area || area.disabled || !target) return
+      area.focus()
+      area.setRangeText(target, area.selectionStart, area.selectionEnd, 'end')
+      notesState.text = area.value
+      return syncNotes()
+    }
+    case 'planner-notes-preview':
+      notesState.preview = !notesState.preview
+      return render()
+    case 'planner-notes-reset':
+      notesState.text = notesState.saved
+      return render()
+    case 'planner-notes-apply':
+      return applyNotes()
+    case 'planner-compare-source':
+      if (target === 'saved' || target === 'code') compareState.source = target
+      render()
+      document.getElementById(compareState.source === 'code' ? 'planner-compare-input' : 'pob-compare-build')?.focus()
+      return
+    case 'planner-compare-section': {
+      if (!target) return
+      if (compareState.closed.has(target)) compareState.closed.delete(target)
+      else compareState.closed.add(target)
+      const button = document.querySelector<HTMLButtonElement>('[data-action="planner-compare-section:' + CSS.escape(target) + '"]')
+      const body = document.getElementById('compare-' + target)
+      const open = !compareState.closed.has(target)
+      button?.setAttribute('aria-expanded', String(open))
+      if (body) body.hidden = !open
+      return
+    }
+    case 'planner-compare-tree': {
+      const compared = intel.compareBuild?.id === preferences.character ? intel.compareBuild : undefined
+      if (treeState.compare || !compared) {
+        treeState.compare = undefined
+        return render()
+      }
+      const name = compared.name ?? preferences.characters.find(row => row.id === compared.otherId)?.name ?? 'Other build'
+      treeState.compare = { name, nodes: comparedNodeIds(compared.data), source: compared.data }
+      return switchPobTab('tree', false)
+    }
+    case 'planner-compare-item': {
+      const slot = decodeURIComponent(target ?? '')
+      const gear = intel.compareBuild?.id === preferences.character ? intel.compareBuild.data.equipment.find(row => row.slot === slot) : undefined
+      if (!gear?.text || intel.characterBusy) return
+      return runPob(async () => {
+        await applyOps([{ kind: 'add_item', text: gear.text!, slot }], 'Use ' + (gear.name || 'item') + ' from comparison')
+        notify('Equipped ' + (gear.name || 'the item') + ' in ' + slot + '. Undo with Ctrl+Z.', true)
+      }, refreshPob)
+    }
+    case 'planner-calc-node': {
+      const node = Number(target)
+      if (!Number.isInteger(node)) return
+      choosePobTab('tree')
+      focusTreeNode(node)
+      return render()
+    }
     case 'planner-tree-focus':
       return focusTreeNode(Number(target))
     case 'planner-power-run': {
@@ -1891,6 +2468,7 @@ async function dispatch(id: string) {
     }
     case 'pob-compare-build-clear':
       intel.compareBuild = undefined
+      treeState.compare = undefined
       return render()
     case 'pob-gear-last': {
       const item = safeItem(state.inspected)
@@ -2288,6 +2866,40 @@ root.addEventListener('input', event => {
       if (report && skillsState.picker) setHtml('planner-support-rows', supportRows(report, skillsState.picker))
       break
     }
+    case 'planner-notes-text': {
+      notesState.text = (input as unknown as HTMLTextAreaElement).value
+      syncNotes()
+      break
+    }
+    case 'planner-calc-search': {
+      calcsState.query = input.value
+      if (calcsCache.data) setHtml('planner-calcs-grid', calcsGridHtml(calcsCache.data))
+      break
+    }
+    case 'planner-config-search': {
+      configState.query = input.value
+      const report = currentPlannerReport()
+      if (report) setHtml('planner-config-rows', configRowsHtml(report, intel.characterBusy))
+      break
+    }
+    case 'planner-stash-search': {
+      itemsState.query = input.value
+      const report = currentPlannerReport()
+      if (report) setHtml('planner-stash-rows', stashList(report))
+      break
+    }
+    case 'planner-anoint-search': {
+      itemsState.anointQuery = input.value
+      setHtml('planner-anoint-rows', anointRows(itemsCache.anoints ? anointMatches(itemsCache.anoints, input.value) : [], itemsCache.anoints !== undefined, intel.characterBusy))
+      break
+    }
+    case 'planner-unique-search':
+      itemsState.uniqueQuery = input.value
+      setHtml('planner-unique-rows', uniqueRows(intel.characterBusy))
+      break
+    case 'planner-paste-text':
+      itemsState.paste = input.value
+      break
     case 'planner-active-search': {
       skillsState.activeQuery = input.value
       const report = currentPlannerReport()
@@ -2381,12 +2993,75 @@ root.addEventListener('change', event => {
     if (!intel.characterBusy && Number.isInteger(group)) void runPob(() => applyOps([{ kind: 'skill', group }]), refreshPob)
     return
   }
+  if (input.classList.contains('planner-config-input')) {
+    const key = input.dataset.key ?? ''
+    const row = currentPlannerReport()?.settings.find(setting => setting.key === key)
+    if (!row || intel.characterBusy) return
+    const raw = row.kind === 'check' ? (input as unknown as HTMLInputElement).checked : input.value
+    const parsed = parseSetting(row, raw)
+    if (typeof parsed === 'string') {
+      notify(parsed)
+      return render()
+    }
+    if (parsed.value === row.value || (parsed.value === undefined && row.value === undefined)) return
+    const selector = '.planner-config-input[data-key="' + CSS.escape(key) + '"]'
+    void runPob(() => applyOps([{ kind: 'settings', changes: [{ key, value: parsed.value }] }], row.label + ' → ' + settingText(row, parsed.value)), refreshPob)
+      .then(() => document.querySelector<HTMLElement>(selector)?.focus())
+    return
+  }
+  if (input.id === 'planner-calc-skill' || input.id === 'planner-calc-active') {
+    const value = Number(input.value)
+    if (!Number.isInteger(value)) return
+    calcsState.view = input.id === 'planner-calc-skill' ? { ...calcsState.view, skill: value, active: undefined } : { ...calcsState.view, active: value }
+    return loadCalcs()
+  }
+  if (input.id === 'planner-config-set') {
+    const id = Number(input.value)
+    const report = currentPlannerReport()
+    if (!intel.characterBusy && report && Number.isInteger(id) && id !== report.sets.config.active) {
+      const name = report.sets.config.choices.find(row => row.id === id)?.name ?? 'config set'
+      applyPlanner({ kind: 'set', section: 'config', id }, 'Switch config · ' + name)
+    }
+    return
+  }
   if (input.id === 'planner-skillset') {
     const id = Number(input.value)
     const report = currentPlannerReport()
     if (!intel.characterBusy && report && Number.isInteger(id) && id !== report.sets.skills.active) {
       const name = report.sets.skills.choices.find(row => row.id === id)?.name ?? 'skill set'
       applyPlanner({ kind: 'set', section: 'skills', id }, 'Switch skills · ' + name)
+    }
+    return
+  }
+  if (input.id === 'planner-gearset') {
+    const id = Number(input.value)
+    const report = currentPlannerReport()
+    if (!intel.characterBusy && report && Number.isInteger(id) && id !== report.sets.gear.active) {
+      const name = report.sets.gear.choices.find(row => row.id === id)?.name ?? 'gear set'
+      applyPlanner({ kind: 'set', section: 'gear', id }, 'Switch gear · ' + name)
+    }
+    return
+  }
+  if (input.classList.contains('planner-flask-active')) {
+    const slot = input.dataset.slot ?? ''
+    if (slot && !intel.characterBusy) applyPlanner({ kind: 'flask', slot, active: (input as unknown as HTMLInputElement).checked })
+    return
+  }
+  if (input.id === 'planner-stash-sort') {
+    if (['slot', 'name', 'rarity', 'type'].includes(input.value)) itemsState.sort = input.value as StashSort
+    const report = currentPlannerReport()
+    if (report) setHtml('planner-stash-rows', stashList(report))
+    return
+  }
+  if (input.id === 'planner-item-slot') { itemsState.slot = input.value; return }
+  if (input.id === 'planner-paste-slot' || input.id === 'planner-unique-slot' || input.id === 'planner-craft-slot') { itemsState.pasteSlot = input.value; return }
+  if (input.id.startsWith('planner-craft-') || input.classList.contains('planner-craft-series') || input.classList.contains('planner-craft-tier') || input.classList.contains('planner-craft-range')) {
+    if (changeCraft(input)) {
+      runCraft()
+      redrawItemsSide()
+      const same = input.id ? document.getElementById(input.id)
+        : document.querySelector<HTMLElement>('.' + input.classList[0] + '[data-kind="' + input.dataset.kind + '"][data-index="' + input.dataset.index + '"]')
+      same?.focus({ preventScroll: true })
     }
     return
   }
@@ -2729,6 +3404,28 @@ root.addEventListener('submit', event => {
   if (form.id === 'pob-variant-form') {
     void runPob(() => saveVariant(String(data.get('name') ?? '')), refreshPob)
   }
+  if (form.id === 'planner-paste-form') {
+    const report = currentPlannerReport()
+    const text = String(data.get('text') ?? '').trim()
+    if (!report || intel.characterBusy) return
+    if (!text) return notify('Paste an item first.')
+    itemsState.paste = text
+    const editing = report.items.find(row => row.id === itemsState.editing)
+    if (editing) {
+      void runPob(async () => {
+        await applyOps([{ kind: 'edit_item', id: editing.id, text }])
+        itemsState.panel = 'inspect'
+        itemsState.selected = editing.id
+        itemsState.editing = 0
+        itemsState.paste = ''
+      }, refreshPob)
+      return
+    }
+    const slot = String(data.get('slot') ?? '')
+    itemsState.pasteSlot = slot
+    addPlannerItem(text, slot, slot ? 'Equip pasted item · ' + slot : 'Add pasted item')
+    return
+  }
   if (form.id === 'planner-active-form') {
     const report = currentPlannerReport()
     const gem = report?.gem_library.find(row => row.id === String(data.get('gem') ?? '') && !row.support)
@@ -2738,6 +3435,18 @@ root.addEventListener('submit', event => {
     if (!validGemNumbers(level, 0)) return notify('Gem level is 1 to 40.')
     skillsState.activeLevel = level
     void runPob(() => applyOps([{ kind: 'add_gem', id: gem.id, level, quality: 0 }], 'Add ' + gem.name), refreshPob)
+    return
+  }
+  if (form.id === 'planner-compare-code') {
+    const code = String(data.get('code') ?? '').trim()
+    const id = preferences.character
+    compareState.code = code
+    if (!code) return notify('Paste a PoB2 code, XML or pobb.in link to compare.')
+    if (!id || intel.characterBusy) return
+    void runPob(async () => {
+      const report = await native.comparePob(code)
+      if (preferences.character === id) intel.compareBuild = { id, otherId: 'code', name: 'Pasted build', data: report }
+    }, refreshPob)
     return
   }
   if (form.id === 'planner-spec-form') {
@@ -3022,6 +3731,52 @@ window.addEventListener('keydown', event => {
     if (!typing && (key === 'z' || key === 'y')) {
       event.preventDefault()
       if (!event.repeat) void plannerHistory(key === 'y' || event.shiftKey)
+      return
+    }
+  }
+  if (page === 'builds' && currentPlannerReport() && !root.querySelector('dialog[open]')) {
+    const tab = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'tab' ? event.target : undefined
+    // Alt+1–9 open the workspace tabs from anywhere on the page.
+    if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-9]$/.test(event.key)) {
+      const key = pobTabKeys[Number(event.key) - 1]
+      if (key) {
+        event.preventDefault()
+        switchPobTab(key, true)
+        return
+      }
+    }
+    if (tab && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      const tabs = [...root.querySelectorAll<HTMLElement>('.planner-tabs [role="tab"]')]
+      const index = tabs.indexOf(tab)
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+      const key = tabs[next]?.dataset.action?.split(':')[1]
+      if (key) {
+        event.preventDefault()
+        switchPobTab(key, true)
+      }
+      return
+    }
+    if (event.key === '?' && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      !(event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]'))) {
+      event.preventDefault()
+      void dispatch('planner-shortcuts')
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey && event.target instanceof HTMLElement && event.target.id === 'planner-compare-input') {
+      event.preventDefault()
+      document.querySelector<HTMLFormElement>('#planner-compare-code')?.requestSubmit()
+      return
+    }
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && event.target instanceof HTMLElement && event.target.id === 'planner-notes-text') {
+      event.preventDefault()
+      void applyNotes()
+      return
+    }
+    if (event.key === 'Escape' && calcsState.open && pobView.tab === 'calculations' && !treeState.fullscreen) {
+      event.preventDefault()
+      calcsState.open = undefined
+      setHtml('planner-breakdown', breakdownHtml())
+      syncCalcCells()
       return
     }
   }
