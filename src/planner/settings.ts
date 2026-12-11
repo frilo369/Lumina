@@ -49,8 +49,9 @@ function read() {
 export const plannerSettings: PlannerSettings = read()
 
 /** Saves the settings; returns false when Windows refused the write. */
-export function savePlannerSettings(next: Partial<PlannerSettings>) {
+export function savePlannerSettings(next: Partial<PlannerSettings>, persistStorage = true) {
   Object.assign(plannerSettings, decodePlannerSettings(JSON.stringify({ ...plannerSettings, ...next })))
+  if (!persistStorage) return true
   try {
     localStorage.setItem(key, JSON.stringify(plannerSettings))
     return true

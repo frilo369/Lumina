@@ -1,9 +1,32 @@
-import { native } from './native'
+import { desktop, native } from './native'
+import {
+  buildCompassFromReport,
+  getBuildCompass,
+  pruneBuildCompassStore,
+  removeBuildCompassSnapshot,
+  renameBuildCompassSnapshot,
+  saveBuildCompassSnapshot,
+  setActiveBuildCompass,
+  updateBuildCompassNotes,
+} from './build-compass'
 import { effectiveEconomySource, intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, savePreferences, type EconomySnapshot, type ItemMarket, type PobScenario, type PobSet, type PobValue } from './intelligence'
 import { safeItem } from './ui'
 import { loadItem, readItemMarket } from './item-insight'
-import { plannerApi, type PlannerMeta, type PlannerOp, type PlannerOpened, type PlannerReport } from './planner/api'
-import { defaultBuildName, isPlannerReport, legacyBuildId, opLabel, planner } from './planner/store'
+import { plannerApi, type PlannerMeta, type PlannerOp, type PlannerOpened, type PlannerReport, type SyncedBuild } from './planner/api'
+import { defaultBuildName, isPlannerReport, legacyBuildId, opLabel, planner, sourceLabel } from './planner/store'
+import {
+  baseScopeKey,
+  comparisonTargetKey,
+  invalidateWorkbenchBuild,
+  matchingCachedResult,
+  rememberWorkbenchSlot,
+  resolveWorkbenchSlot,
+  runWorkbenchPreview,
+  storePreviewBase,
+  storePreviewResult,
+  workbenchBuild,
+  type BuildComparisonSource,
+} from './workbench-build'
 
 let itemRequest = 0
 let priceRevision = 0
@@ -147,6 +170,14 @@ function rememberMeta(meta: PlannerMeta) {
   mirrorLibrary()
 }
 
+export async function refreshLibraryDiagnostics() {
+  try {
+    planner.issues = await plannerApi.diagnose()
+  } catch {
+    planner.issues = []
+  }
+}
+
 /** Lists the library once per run and migrates saved v1 builds (content-hash ids) into it. */
 export async function ensureLibrary() {
   if (planner.listed) return
@@ -155,20 +186,169 @@ export async function ensureLibrary() {
     // Older Lumina versions only read hash ids; keep their list so a downgrade can restore it.
     try { localStorage.setItem('lumina.planner.legacy-v1', JSON.stringify(legacy)) } catch { /* optional backup */ }
   }
-  planner.metas = await plannerApi.list(legacy)
+  try {
+    planner.metas = await plannerApi.list(legacy)
+    planner.listError = ''
+  } catch (error) {
+    planner.listError = String(error instanceof Error ? error.message : error)
+    planner.issues = []
+    throw error
+  }
+  await refreshLibraryDiagnostics()
   planner.listed = true
-  const selected = preferences.character
-  if (legacyBuildId(selected)) preferences.character = planner.metas.find(meta => meta.legacy === selected)?.id ?? ''
+  const beforeCharacter = preferences.character
+  const beforeCharacters = JSON.stringify(preferences.characters)
+  if (legacyBuildId(beforeCharacter)) preferences.character = planner.metas.find(meta => meta.legacy === beforeCharacter)?.id ?? ''
   mirrorLibrary()
-  savePreferences()
+  pruneBuildCompassStore(planner.metas.map(meta => meta.id), preferences.character)
+  if (preferences.character !== beforeCharacter || JSON.stringify(preferences.characters) !== beforeCharacters) {
+    savePreferences()
+  }
 }
 
-function installOpened(opened: PlannerOpened) {
+export async function recoverDamagedMeta(id: string, name?: string) {
+  const meta = await plannerApi.recoverMeta(id, name)
+  rememberMeta(meta)
+  await refreshLibraryDiagnostics()
+  savePreferences()
+  const opened = await plannerApi.open(meta.id)
+  installOpened(opened)
+  return opened
+}
+
+export async function quarantineCorruptDraft(id: string) {
+  const meta = await plannerApi.quarantineDraft(id)
+  if (meta) rememberMeta(meta)
+  await refreshLibraryDiagnostics()
+  savePreferences()
+  const opened = await plannerApi.open(id)
+  installOpened(opened, true)
+  return opened
+}
+
+const compassNoteRequests = new Map<string, symbol>()
+
+function loadCompassNotes(id: string) {
+  if (!desktop) return
+  const token = Symbol()
+  compassNoteRequests.set(id, token)
+  void plannerApi.notes(id).then(({ text }) => {
+    if (compassNoteRequests.get(id) !== token) return
+    updateBuildCompassNotes(id, text)
+    window.dispatchEvent(new Event('lumina:compass-notes'))
+  }).catch(() => { /* Opening a build does not depend on its cached note. */ }).finally(() => {
+    if (compassNoteRequests.get(id) === token) compassNoteRequests.delete(id)
+  })
+}
+
+function installOpened(opened: PlannerOpened, replaceNotes = false) {
   rememberMeta(opened.meta)
   planner.meta = opened.meta
   preferences.character = opened.meta.id
   intel.report = { id: opened.meta.id, data: opened.report }
+  const { id, updated, dirty } = opened.meta
+  const cached = getBuildCompass(id)
+  const note = !replaceNotes && cached?.updatedAt === updated && cached.dirty === dirty ? cached.noteExcerpt : ''
+  saveBuildCompassSnapshot(buildCompassFromReport(opened.meta, opened.report, note))
+  if (!note) loadCompassNotes(id)
+  planner.syncMode = 'new'
+  if (planner.syncNotice && planner.syncNotice.buildId !== opened.meta.id) {
+    planner.syncNotice = undefined
+  }
   resetCharacterViews()
+}
+
+function summarizeSync(synced: SyncedBuild, wasUpdate: boolean): string {
+  const { opened, previous_version, summary } = synced
+  const meta = opened.meta
+  const base = summary
+    ? [
+        wasUpdate ? 'Updated' : 'Synced',
+        meta.name,
+        `(${[
+          meta.level ? 'Lv. ' + meta.level : '',
+          meta.ascendancy && meta.ascendancy !== 'None' ? meta.ascendancy : meta.class,
+          summary.equipped + ' items',
+          summary.skill_groups + ' skills',
+          summary.passives + ' passives',
+        ].filter(Boolean).join(' · ')})`,
+      ].join(' ')
+    : (wasUpdate ? 'Updated ' : 'Synced ') + meta.name +
+      (meta.source ? ' from ' + sourceLabel(meta.source) : '')
+  return previous_version
+    ? base + '. Saved a "Before sync" snapshot so you can compare or restore anytime.'
+    : base + '.'
+}
+
+function applySyncedResult(synced: SyncedBuild, wasUpdate: boolean) {
+  installOpened(synced.opened, wasUpdate)
+  invalidateWorkbenchBuild(synced.opened.meta.id)
+  planner.syncNotice = {
+    buildId: synced.opened.meta.id,
+    text: summarizeSync(synced, wasUpdate),
+    previousVersion: synced.previous_version,
+  }
+  savePreferences()
+}
+
+export async function syncFromAccount(character: string, targetId?: string, refresh = true) {
+  await ensureLibrary()
+  const synced = await plannerApi.syncAccount(character, targetId, refresh)
+  applySyncedResult(synced, Boolean(targetId))
+  return synced
+}
+
+export async function importFromPobFile(path: string, targetId?: string, name?: string) {
+  await ensureLibrary()
+  const synced = await plannerApi.importPobFile(path, targetId, name)
+  applySyncedResult(synced, Boolean(targetId))
+  return synced
+}
+
+export async function resyncCurrentBuild() {
+  await ensureLibrary()
+  const id = preferences.character
+  if (!id) throw new Error('Open a linked build first.')
+  const synced = await plannerApi.syncSource(id)
+  applySyncedResult(synced, true)
+  return synced
+}
+
+export async function importOrUpdateText(text: string, name = '', targetId?: string) {
+  await ensureLibrary()
+  const trimmedName = name.trim()
+  let synced = await plannerApi.importSync(text, trimmedName, targetId)
+  if (!targetId && !trimmedName && !synced.summary && synced.opened.meta.name === 'Imported build') {
+    const derived = defaultBuildName(synced.opened.meta)
+    if (derived && derived !== synced.opened.meta.name) {
+      const renamed = await plannerApi.rename(synced.opened.meta.id, derived)
+      if (renamed) synced = { ...synced, opened: { ...synced.opened, meta: { ...synced.opened.meta, name: renamed.name } } }
+    }
+  }
+  applySyncedResult(synced, Boolean(targetId))
+  return synced
+}
+
+let pobScanSerial = 0
+export async function scanLocalPobBuilds(refresh: () => void) {
+  const token = ++pobScanSerial
+  planner.pobFilesBusy = true
+  planner.pobFilesError = ''
+  refresh()
+  try {
+    const files = await plannerApi.scanPobBuilds()
+    if (token !== pobScanSerial) return
+    planner.pobFiles = files
+    planner.pobFilesLoaded = true
+  } catch (error) {
+    if (token !== pobScanSerial) return
+    planner.pobFilesError = String(error instanceof Error ? error.message : error)
+  } finally {
+    if (token === pobScanSerial) {
+      planner.pobFilesBusy = false
+      refresh()
+    }
+  }
 }
 
 export async function importCharacter(text: string, name = '') {
@@ -201,8 +381,8 @@ export async function saveVariant(name: string) {
   if (!copy) throw new Error('Could not copy this build.')
   installOpened(await plannerApi.open(copy.id))
   const report = await plannerApi.apply(copy.id, [preview.change], opLabel(preview.change, preview.data))
-  intel.report = { id: copy.id, data: report }
-  rememberMeta(await plannerApi.save(copy.id))
+  installReport(copy.id, report)
+  await saveBuild(copy.id)
   savePreferences()
 }
 
@@ -220,7 +400,13 @@ export async function readCharacter() {
 function installReport(id: string, report: PlannerReport) {
   if (preferences.character !== id) return
   intel.report = { id, data: report }
-  if (planner.meta?.id === id) planner.meta = { ...planner.meta, dirty: report.clean !== true }
+  const dirty = report.clean !== true
+  if (planner.meta?.id === id) planner.meta = { ...planner.meta, dirty }
+  const idx = planner.metas.findIndex(row => row.id === id)
+  if (idx >= 0) planner.metas[idx] = { ...planner.metas[idx], dirty }
+  const meta = planner.metas[idx] ?? (planner.meta?.id === id ? planner.meta : undefined)
+  if (meta) saveBuildCompassSnapshot(buildCompassFromReport(meta, report, getBuildCompass(id)?.noteExcerpt))
+  invalidateWorkbenchBuild(id)
   if (report.restarted) planner.notice = 'The PoB2 engine restarted. Earlier undo steps are no longer available.'
 }
 
@@ -230,6 +416,11 @@ export async function applyOps(ops: PlannerOp[], label?: string) {
   const report = currentPlannerReport()
   if (!id || !report) throw new Error('Open a build first.')
   installReport(id, await plannerApi.apply(id, ops, label ?? opLabel(ops[0], report)))
+  const notes = ops.findLast(op => op.kind === 'notes')
+  if (notes?.kind === 'notes') {
+    compassNoteRequests.delete(id)
+    updateBuildCompassNotes(id, notes.text)
+  }
   intel.scenario = undefined
 }
 
@@ -240,30 +431,39 @@ export async function applyScenario() {
   await applyOps([preview.change], opLabel(preview.change, currentPlannerReport()))
 }
 
-export async function stepHistory(redo: boolean) {
+export async function stepHistory(redo: boolean, steps = 1) {
   const id = preferences.character
   const report = currentPlannerReport()
   if (!id || !report || !(redo ? report.history.redo : report.history.undo).length) return ''
-  const result = await plannerApi.history(id, redo)
+  const count = !redo && steps > 1 ? Math.min(steps, report.history.undo.length) : undefined
+  const result = await plannerApi.history(id, redo, count)
   installReport(id, result)
+  if (preferences.character === id) {
+    updateBuildCompassNotes(id, '')
+    loadCompassNotes(id)
+  }
   intel.scenario = undefined
   return result.label ?? ''
 }
 
-export async function saveBuild() {
-  const id = preferences.character
+export async function saveBuild(id = preferences.character) {
   if (!id) throw new Error('Open a build first.')
+  const report = preferences.character === id ? currentPlannerReport() : undefined
   const meta = await plannerApi.save(id)
   rememberMeta(meta)
-  planner.meta = meta
-  const report = currentPlannerReport()
-  if (report) report.history.original = { ...report.stats }
+  if (preferences.character === id) planner.meta = meta
+  invalidateWorkbenchBuild(id)
+  if (report) {
+    report.history.original = { ...report.stats }
+    saveBuildCompassSnapshot(buildCompassFromReport(meta, report, getBuildCompass(id)?.noteExcerpt))
+  }
 }
 
 export async function discardBuild() {
   const id = preferences.character
   if (!id) throw new Error('Open a build first.')
-  installOpened(await plannerApi.discard(id))
+  invalidateWorkbenchBuild(id)
+  installOpened(await plannerApi.discard(id), true)
 }
 
 export async function saveBuildVersion(label: string) {
@@ -276,7 +476,8 @@ export async function saveBuildVersion(label: string) {
 export async function restoreBuildVersion(version: string) {
   const id = preferences.character
   if (!id) throw new Error('Open a build first.')
-  installOpened(await plannerApi.restoreVersion(id, version))
+  invalidateWorkbenchBuild(id)
+  installOpened(await plannerApi.restoreVersion(id, version), true)
 }
 
 export async function deleteBuildVersion(version: string) {
@@ -287,7 +488,10 @@ export async function deleteBuildVersion(version: string) {
 
 export async function renameBuild(id: string, name: string) {
   const meta = await plannerApi.rename(id, name)
-  if (meta) rememberMeta(meta)
+  if (meta) {
+    rememberMeta(meta)
+    renameBuildCompassSnapshot(id, meta.name)
+  }
   savePreferences()
 }
 
@@ -301,12 +505,17 @@ export async function duplicateBuild(id: string) {
 
 export async function deleteBuild(id: string) {
   await plannerApi.remove(id)
+  compassNoteRequests.delete(id)
+  removeBuildCompassSnapshot(id)
   const index = planner.metas.findIndex(row => row.id === id)
   if (index >= 0) planner.metas.splice(index, 1)
   if (planner.meta?.id === id) planner.meta = undefined
+  if (planner.syncNotice?.buildId === id) planner.syncNotice = undefined
   if (intel.report?.id === id) intel.report = undefined
   mirrorLibrary()
   if (preferences.character === id || !preferences.character) preferences.character = planner.metas[Math.min(Math.max(index, 0), planner.metas.length - 1)]?.id ?? ''
+  setActiveBuildCompass(preferences.character)
+  invalidateWorkbenchBuild(id)
   resetCharacterViews()
   savePreferences()
 }
@@ -329,7 +538,289 @@ export async function compareSavedBuild(otherId: string) {
   const id = preferences.character
   if (!id || !otherId || id === otherId) throw new Error('Choose a different saved build to compare.')
   const data = await native.calculatePob(otherId)
-  if (preferences.character === id) intel.compareBuild = { id, otherId, data }
+  if (preferences.character === id) intel.compareBuild = { id, otherId, kind: 'saved-build', data }
+}
+
+/**
+ * Read-only comparison of the currently open build against its own last save (`current.xml`)
+ * or a named saved version (`versions/<id>.xml`). Never mutates draft, undo, loadout or versions.
+ */
+export async function compareSelfSnapshot(target: 'saved' | 'version', versionId?: string, label?: string) {
+  const id = preferences.character
+  if (!id) throw new Error('Open a build first.')
+  if (target === 'version' && !versionId) throw new Error('Choose a saved version first.')
+  const data = await plannerApi.compareSnapshot(id, target, versionId)
+  if (preferences.character === id) {
+    intel.compareBuild = {
+      id,
+      otherId: target === 'saved' ? '__last_save__' : 'version:' + versionId,
+      kind: target === 'saved' ? 'last-save' : 'version',
+      versionId,
+      name: label ?? (target === 'saved' ? 'Last save' : 'Saved version'),
+      data,
+    }
+  }
+}
+
+/**
+ * Loads the selected build's base snapshot (for slots, active loadout and draft status) and
+ * calculates the inspected item swap in the chosen slot as a pure read-only operation.
+ * Stale responses from earlier targets never take over the screen.
+ */
+export function syncWorkbenchBuildPreview(
+  raw: string,
+  refresh: () => void,
+  opts?: { buildId?: string; source?: BuildComparisonSource; slot?: string; force?: boolean },
+) {
+  const buildId = opts?.buildId ?? preferences.character
+  const source = opts?.source ?? workbenchBuild.source
+  const item = safeItem(raw)
+  if (!buildId) return
+
+  const cachedBase = workbenchBuild.bases.get(baseScopeKey(buildId, source))
+  const resolvedSlot = item && cachedBase
+    ? resolveWorkbenchSlot(item, cachedBase.report.slots, buildId, opts?.slot)
+    : (opts?.slot ?? '')
+
+  // If we already have both base and matching cached swap result and not forcing, nothing to run.
+  if (!opts?.force && cachedBase && item && !item.flags.includes('Unidentified') && resolvedSlot) {
+    const existing = matchingCachedResult({
+      itemRaw: item.raw,
+      buildId,
+      source: cachedBase.sourceUsed,
+      slot: resolvedSlot,
+      revision: cachedBase.revision,
+      loadout: cachedBase.report.loadout,
+    })
+    if (existing) {
+      rememberWorkbenchSlot(buildId, item.itemClass, resolvedSlot)
+      intel.comparisonSlot = resolvedSlot
+      workbenchBuild.error = ''
+      refresh()
+      return
+    }
+  }
+
+  const requestScope = JSON.stringify([buildId, source, resolvedSlot, item ? item.raw : ''])
+  void runWorkbenchPreview(requestScope, async serial => {
+    await ensureLibrary()
+    if (serial !== workbenchBuild.serial) return
+    let base = workbenchBuild.bases.get(baseScopeKey(buildId, source))
+    if (!base || opts?.force) {
+      const baseRes = await plannerApi.gearPreview(buildId, source)
+      base = storePreviewBase(buildId, source, baseRes)
+      if (serial !== workbenchBuild.serial) return
+    }
+    if (!item || item.flags.includes('Unidentified')) return
+    const slot = resolveWorkbenchSlot(item, base.report.slots, buildId, opts?.slot)
+    if (!slot) return
+    rememberWorkbenchSlot(buildId, item.itemClass, slot)
+    intel.comparisonSlot = slot
+
+    const key = comparisonTargetKey({
+      itemRaw: item.raw,
+      buildId,
+      source: base.sourceUsed,
+      slot,
+      revision: base.revision,
+      loadout: base.report.loadout,
+    })
+    if (!opts?.force && matchingCachedResult({
+      itemRaw: item.raw,
+      buildId,
+      source: base.sourceUsed,
+      slot,
+      revision: base.revision,
+      loadout: base.report.loadout,
+    })) {
+      return
+    }
+
+    const previewRes = await plannerApi.gearPreview(buildId, base.sourceUsed, item.raw, slot)
+    // Cache under the exact revision & target it was calculated for, even if user moved on.
+    const actualKey = comparisonTargetKey({
+      itemRaw: item.raw,
+      buildId,
+      source: previewRes.source_used,
+      slot,
+      revision: previewRes.revision,
+      loadout: previewRes.report.loadout,
+    })
+    storePreviewBase(buildId, source, {
+      ...previewRes,
+      report: { ...previewRes.report, replacement: undefined, comparison_base: undefined, pre_equip_shortfalls: undefined, unsupported: undefined },
+    })
+    storePreviewResult({
+      key: actualKey,
+      itemRaw: item.raw,
+      buildId,
+      sourceRequested: source,
+      sourceUsed: previewRes.source_used,
+      hasDraft: previewRes.has_draft,
+      sameAsSaved: previewRes.same_as_saved,
+      slot,
+      revision: previewRes.revision,
+      loadout: previewRes.report.loadout,
+      report: previewRes.report,
+    })
+    if (serial !== workbenchBuild.serial) return
+    if (key !== actualKey) workbenchBuild.error = ''
+  }, refresh)
+}
+
+/**
+ * Evaluates a batch of candidate items (e.g., saved goal candidates when reopening a goal)
+ * sequentially against the active build/source/slot, skipping any already cached.
+ */
+export function syncGoalCandidatesPreview(
+  raws: readonly string[],
+  refresh: () => void,
+  opts?: { buildId?: string; source?: BuildComparisonSource; slot?: string },
+) {
+  const buildId = opts?.buildId ?? preferences.character
+  const source = opts?.source ?? workbenchBuild.source
+  if (!buildId) return
+  const uniqueRaws = [...new Set(raws.filter(r => Boolean(safeItem(r))))]
+  if (!uniqueRaws.length) return
+
+  const cachedBase = workbenchBuild.bases.get(baseScopeKey(buildId, source))
+  if (cachedBase && opts?.slot) {
+    const allCached = uniqueRaws.every(raw => Boolean(matchingCachedResult({
+      itemRaw: raw,
+      buildId,
+      source: cachedBase.sourceUsed,
+      slot: opts.slot!,
+      revision: cachedBase.revision,
+      loadout: cachedBase.report.loadout,
+    })))
+    if (allCached) return
+  }
+
+  const requestScope = JSON.stringify(['goal-batch', buildId, source, opts?.slot ?? '', uniqueRaws.length])
+  void runWorkbenchPreview(requestScope, async serial => {
+    await ensureLibrary()
+    if (serial !== workbenchBuild.serial) return
+    let base = workbenchBuild.bases.get(baseScopeKey(buildId, source))
+    if (!base) {
+      const baseRes = await plannerApi.gearPreview(buildId, source)
+      base = storePreviewBase(buildId, source, baseRes)
+      if (serial !== workbenchBuild.serial) return
+      refresh()
+    }
+    for (const raw of uniqueRaws) {
+      if (serial !== workbenchBuild.serial) return
+      const item = safeItem(raw)
+      if (!item || item.flags.includes('Unidentified')) continue
+      const slot = resolveWorkbenchSlot(item, base.report.slots, buildId, opts?.slot)
+      if (!slot) continue
+      if (matchingCachedResult({
+        itemRaw: item.raw,
+        buildId,
+        source: base.sourceUsed,
+        slot,
+        revision: base.revision,
+        loadout: base.report.loadout,
+      })) continue
+      const previewRes = await plannerApi.gearPreview(buildId, base.sourceUsed, item.raw, slot)
+      const actualKey = comparisonTargetKey({
+        itemRaw: item.raw,
+        buildId,
+        source: previewRes.source_used,
+        slot,
+        revision: previewRes.revision,
+        loadout: previewRes.report.loadout,
+      })
+      base = storePreviewBase(buildId, source, {
+        ...previewRes,
+        report: { ...previewRes.report, replacement: undefined, comparison_base: undefined, pre_equip_shortfalls: undefined, unsupported: undefined },
+      })
+      storePreviewResult({
+        key: actualKey,
+        itemRaw: item.raw,
+        buildId,
+        sourceRequested: source,
+        sourceUsed: previewRes.source_used,
+        hasDraft: previewRes.has_draft,
+        sameAsSaved: previewRes.same_as_saved,
+        slot,
+        revision: previewRes.revision,
+        loadout: previewRes.report.loadout,
+        report: previewRes.report,
+      })
+      if (serial !== workbenchBuild.serial) return
+      refresh()
+    }
+  }, refresh)
+}
+
+/**
+ * Resolves the actual current draft target (equipment, active loadout, and pre-equip check)
+ * before confirming "Try in Planner draft", even when the player previewed against Last save.
+ * Strictly read-only: leaves both `current.xml` and `draft.xml` untouched.
+ */
+export async function resolveDraftApplyTarget(buildId: string, itemRaw: string, slot: string) {
+  await ensureLibrary()
+  const previewRes = await plannerApi.gearPreview(buildId, 'draft', itemRaw, slot)
+  storePreviewBase(buildId, 'draft', {
+    ...previewRes,
+    report: { ...previewRes.report, replacement: undefined, comparison_base: undefined, pre_equip_shortfalls: undefined, unsupported: undefined },
+  })
+  const key = comparisonTargetKey({
+    itemRaw,
+    buildId,
+    source: previewRes.source_used,
+    slot,
+    revision: previewRes.revision,
+    loadout: previewRes.report.loadout,
+  })
+  storePreviewResult({
+    key,
+    itemRaw,
+    buildId,
+    sourceRequested: 'draft',
+    sourceUsed: previewRes.source_used,
+    hasDraft: previewRes.has_draft,
+    sameAsSaved: previewRes.same_as_saved,
+    slot,
+    revision: previewRes.revision,
+    loadout: previewRes.report.loadout,
+    report: previewRes.report,
+  })
+  const live = preferences.character === buildId ? currentPlannerReport() : undefined
+  const loadout = live?.character?.loadout || live?.loadout || previewRes.report.loadout
+  return {
+    report: {
+      ...previewRes.report,
+      equipment: live ? live.equipment : previewRes.report.equipment,
+      slots: live ? live.slots : previewRes.report.slots,
+      loadout,
+      character: live?.character,
+    },
+    hasDraft: previewRes.has_draft || Boolean(live && planner.meta?.dirty),
+  }
+}
+
+/**
+ * Applies a Workbench candidate to the target build's live Planner draft as one undoable edit.
+ * Leaves the build's last saved file (`current.xml`) completely untouched.
+ */
+export async function applyWorkbenchCandidateToDraft(raw: string, buildId: string, slot: string) {
+  const item = safeItem(raw)
+  if (!item || item.flags.includes('Unidentified')) throw new Error('Choose an identified item first.')
+  if (!buildId || !slot) throw new Error('Choose a target build and equipment slot first.')
+  await ensureLibrary()
+  if (preferences.character !== buildId || !currentPlannerReport()) {
+    preferences.character = buildId
+    savePreferences()
+    const opened = await plannerApi.open(buildId)
+    installOpened(opened)
+  }
+  const beforeIds = new Set(currentPlannerReport()?.items.map(row => row.id) ?? [])
+  const label = 'Try ' + item.name + ' · ' + slot
+  await applyOps([{ kind: 'add_item', text: item.raw, slot }], label)
+  const after = currentPlannerReport()
+  const added = after?.items.find(row => !beforeIds.has(row.id))
+  return { addedId: added?.id ?? 0, report: after }
 }
 
 export async function simulateCharacter(data: FormData) {

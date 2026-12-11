@@ -130,8 +130,8 @@ def notes(source):
     start = source.index("\tlocal notesDesc")
     end = source.index("\tself.controls.normal", start)
     source = source[:start] + '''
-    self.controls.notesDesc = new("LabelControl", {"TOPLEFT",self,"TOPLEFT"}, {10, 8, 0, 20}, "^xF0C987Build notes")
-    self.controls.notesHint = new("LabelControl", {"TOPLEFT",self,"TOPLEFT"}, {10, 34, 0, 17},
+    self.controls.notesDesc = new("LabelControl"):LabelControl({"TOPLEFT",self,"TOPLEFT"}, {10, 8, 0, 20}, "^xF0C987Build notes")
+    self.controls.notesHint = new("LabelControl"):LabelControl({"TOPLEFT",self,"TOPLEFT"}, {10, 34, 0, 17},
         "^xC2C0B8Use the color buttons below. Ctrl + mouse wheel changes text size.")
 ''' + source[end:]
     a = source.index("\tself.controls.normal")
@@ -174,13 +174,21 @@ def calculations(source):
 
 
 def calculation_sections(source):
-    return section(source, "function CalcSectionClass:Draw(", "\nfunction CalcSectionClass:", [
+    source = section(source, "function CalcSectionClass:Draw(", "\nfunction CalcSectionClass:", [
         ("SetDrawColor(0.10, 0.10, 0.10)", "SetDrawColor(unpack(ui.panel))"),
+    ])
+    start = source.index("function CalcSectionClass:DrawContent(")
+    section_body = source[start:]
+    for old, new in [
         ('SetDrawColor(rowData.bgCol or "^0")', 'SetDrawColor(rowData.bgCol or "^x0D1114")'),
-        ('"RIGHT_X", 16, "VAR", textColor..rowData.label..":"',
+        ('"RIGHT_X", 16, "VAR", textColor..rowData.label.."^7:"',
          '"RIGHT_X", 16, "VAR", ui.fit(textColor..ui.calcCaption(rowData.label)..":",16,125)'),
         ('local textSize = rowData.textSize or 14', 'local textSize = math.max(rowData.textSize or 16,14)'),
-    ])
+    ]:
+        if old not in section_body:
+            raise ValueError("Unexpected upstream calculation section: " + old)
+        section_body = section_body.replace(old, new)
+    return source[:start] + section_body
 
 
 def comparison(source):

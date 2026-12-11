@@ -15,6 +15,7 @@ export interface TriCurrencyValue {
   stale?: boolean
   rates: Partial<Record<TradeCurrency, number>>
   trend: (number | null)[]
+  trendPair?: string | null
   changePct?: number
   volume?: number | null
   listings?: number | null
@@ -307,12 +308,17 @@ function evaluateNinjaCandidate(
     stale,
     rates,
     trend,
+    trendPair: matchedQuote.trend_pair ?? matchedSnapshot.primary_name,
     changePct: ninjaChangePct(trend),
     volume: matchedQuote.volume ?? null,
     listings: matchedQuote.listings ?? null,
     detailsId: matchedQuote.details_id ?? null,
     ninjaCategory: matchedSnapshot.category,
   }
+}
+
+export function lookupNinjaValuation(name: string, snapshots: EconomySnapshot[], league: string) {
+  return evaluateNinjaCandidate(currencyKey(name), league, snapshots, undefined, Date.now())
 }
 
 function evaluateExchangeCandidate(
@@ -333,6 +339,7 @@ function evaluateExchangeCandidate(
 
   let latestHour = 0
   let bestHistory: ReturnType<typeof pairHistory> = []
+  let bestTrendCurrency: TradeCurrency | undefined
   let bestSpent: number | null = null
   const directCurrencies: TradeCurrency[] = []
 
@@ -351,6 +358,7 @@ function evaluateExchangeCandidate(
       (history.length === bestHistory.length && latest.spent > (bestSpent ?? -1))
     if (betterTrend) {
       bestHistory = history
+      bestTrendCurrency = tc
       bestSpent = latest.spent
     }
   }
@@ -398,6 +406,7 @@ function evaluateExchangeCandidate(
     stale,
     rates,
     trend,
+    trendPair: bestTrendCurrency,
     changePct,
     volume: bestSpent,
     listings: null,
@@ -473,15 +482,41 @@ export function lookupCurrencyValuation(
   }
 }
 
-export function searchAllMarketItems(
+/** Display-only fallback. Conversion, copy, and logging callers use the selected league. */
+export function lookupCurrencyCardValuation(
+  name: string,
+  market: MarketHistory | null | undefined,
+  snapshots: EconomySnapshot[],
+  league: string,
+  preferredFallback = '',
+): TriCurrencyValue {
+  const leagues = new Set([preferredFallback, ...snapshots.map(row => row.league), ...(market?.markets.map(row => row.league) ?? [])])
+  const leagueKey = league.toLowerCase()
+  const exactLeague = [...leagues].find(candidate => candidate.toLowerCase() === leagueKey) ?? league
+  const observed = (value: TriCurrencyValue) => value.source !== 'none' && TRADE_CURRENCIES.some(currency =>
+    currencyKey(currency) !== currencyKey(value.name) && value.rates[currency] !== undefined)
+  const value = lookupCurrencyValuation(name, market, snapshots, exactLeague)
+  if (!league || observed(value)) return value
+  for (const candidate of leagues) {
+    if (!candidate || candidate.toLowerCase() === leagueKey) continue
+    const fallback = lookupCurrencyValuation(name, market, snapshots, candidate)
+    if (observed(fallback)) return fallback
+  }
+  return value
+}
+
+export function rateObservationIsStale(observedAt?: number, stale = false): boolean {
+  return stale || (observedAt !== undefined && Date.now() - observedAt > 2 * 60 * 60 * 1000)
+}
+
+export function marketItemCandidates(
   query: string,
   market: MarketHistory | null | undefined,
   snapshots: EconomySnapshot[],
   league?: string,
-  limit = 24,
-): MarketSearchResult[] {
+  includesCategory?: (category: string) => boolean,
+) {
   const activeLeague = resolveLeague(market, snapshots, league)
-  const maxResults = Math.max(1, Math.min(limit, 100))
 
   interface Candidate {
     key: string
@@ -556,6 +591,7 @@ export function searchAllMarketItems(
 
   const scored: { entry: Candidate; score: number }[] = []
   for (const entry of candidates.values()) {
+    if (includesCategory && !includesCategory(entry.category)) continue
     if (!tokens.length) {
       const score = (entry.priority > 0 ? 500 + entry.priority * 20 : 0) + (entry.priced ? 100 : 0)
       scored.push({ entry, score })
@@ -586,8 +622,19 @@ export function searchAllMarketItems(
   }
 
   scored.sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+  return scored.map(({ entry }) => entry)
+}
 
-  return scored.slice(0, maxResults).map(({ entry }) => {
+export function searchAllMarketItems(
+  query: string,
+  market: MarketHistory | null | undefined,
+  snapshots: EconomySnapshot[],
+  league?: string,
+  limit = 24,
+): MarketSearchResult[] {
+  const activeLeague = resolveLeague(market, snapshots, league)
+  const maxResults = Math.max(1, Math.min(limit, 100))
+  return marketItemCandidates(query, market, snapshots, activeLeague).slice(0, maxResults).map(entry => {
     const valuation = lookupCurrencyValuation(entry.name, market, snapshots, activeLeague)
     const category = valuation.source !== 'none' ? valuation.category : entry.category
     return {
@@ -776,7 +823,7 @@ export function convertBetweenCurrencies(
   }
 }
 
-function buildPriceHistorySeries(
+export function buildPriceHistorySeries(
   trend: (number | null)[],
   currentRate?: number,
   windowDays: PriceHistoryWindow = 7,
@@ -839,7 +886,7 @@ export function priceHistoryChartSvg(
     if (pt.value > max) max = pt.value
   }
   const padSpan = (max - min) * 0.12 || Math.max(Math.abs(max) * 0.05, 0.5)
-  const lo = min - padSpan
+  const lo = useValues ? Math.max(0, min - padSpan) : min - padSpan
   const hi = max + padSpan
   const span = Math.max(1e-9, hi - lo)
 
@@ -981,6 +1028,9 @@ export function formatTriRate(value: number | undefined, multiplier = 1): string
   if (total >= 100) return total.toLocaleString(undefined, { maximumFractionDigits: 1 })
   if (total >= 1) return total.toLocaleString(undefined, { maximumFractionDigits: 2 })
   if (total >= 0.01) return total.toLocaleString(undefined, { maximumFractionDigits: 3 })
-  if (total >= 0.0001) return total.toLocaleString(undefined, { maximumFractionDigits: 4 })
+  if (total >= 0.0001) {
+    const decimals = Math.min(6, Math.max(3, -Math.floor(Math.log10(total)) + 2))
+    return total.toLocaleString(undefined, { maximumFractionDigits: decimals })
+  }
   return total.toExponential(1)
 }

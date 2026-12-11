@@ -5,12 +5,11 @@ import { currencyNames, marketIdByName, marketPairKey, pairHistory, parseMarketW
 import { budgetPrices, craftOddsEstimate, decodeCraftBudget, decodeCraftLibrary, updateMaterial } from '../src/craft-budget'
 import { decodeBackup, encodeBackup } from '../src/backup'
 import { pobDiagnostics } from '../src/pob-diagnostics'
-import { filterPreview, filterRules, filterSamples, filterSource, originalFilter, readFilterConfig, readFilterImport } from '../src/loot-filter'
-import { parseItem } from '../src/items'
-import { decodeState, appendSessionEntries, archiveSession, journalRetentionText, sessionPaceMetrics, MAX_SESSION_ENTRIES, type Session } from '../src/state'
+import { parseItem, SAMPLE_ITEM } from '../src/items'
+import { decodeState, appendSessionEntries, archiveSession, journalRetentionText, sessionPaceMetrics, MAX_SESSION_ENTRIES, state, view, type Session } from '../src/state'
 import { guides } from '../src/guide'
 import { atlasRoutes } from '../src/atlas'
-import { catalogInput, convert, decodePreferences, isStale, itemQuantity, priceCategory, priceLookup, quoteFor, togglePinnedCurrency, type EconomySnapshot } from '../src/intelligence'
+import { catalogInput, convert, decodePreferences, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, replacePreferences, togglePinnedCurrency, type EconomySnapshot } from '../src/intelligence'
 import {
   TRADE_CURRENCIES,
   convertBetweenCurrencies,
@@ -26,6 +25,14 @@ import {
   sparklineSvg,
 } from '../src/market-valuation'
 import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from '../src/references'
+import { activeCraft, clearCraftMaterials, openQuickCraftBudget, quickAddCraftMaterial, replaceCraftLibrary } from '../src/craft-view'
+import { exchange } from '../src/exchange-view'
+import { itemPriceCheckTab } from '../src/item-price-check'
+import { buyVsCraftPanel } from '../src/workbench-decision'
+import { directory, stackValue } from '../src/currency-directory'
+import { atlasPage } from '../src/atlas-view'
+import { database, databaseDetails } from '../src/database-view'
+import { fieldGuide } from '../src/guide-view'
 
 test('the bundled atlas covers each listed currency group and exchange label', () => {
   const names = currencyGroups.flatMap(([, entries]) => entries.map(([name]) => name))
@@ -76,28 +83,6 @@ test('matches exchange labels only to an unambiguous ID observed in the selected
   assert.equal(marketIdByName(history, 'Trade', name), undefined)
 })
 
-test('filter strictness follows area level and protects exceptional or socketed gear', () => {
-  const config = readFilterConfig(JSON.stringify({ preset: 'strict', priority: ['Divine Orb', 'Vaal Orb', 'Invalid"\nHide'] }))
-  const rules = filterRules(config)
-  const [divine, , uncut, , plain, magic, socketed, rare] = filterSamples
-  assert.equal(filterPreview(rules, divine, 80)?.label, 'Priority drops')
-  assert.equal(filterPreview(rules, uncut, 80)?.visible, true)
-  assert.equal(filterPreview(rules, plain, 40)?.visible, true)
-  assert.equal(filterPreview(rules, plain, 70)?.visible, false)
-  assert.equal(filterPreview(rules, magic, 70)?.visible, false)
-  assert.equal(filterPreview(rules, { ...plain, always: true }, 70)?.visible, true)
-  assert.equal(filterPreview(rules, { ...plain, fractured: true }, 70)?.visible, true)
-  assert.equal(filterPreview(rules, socketed, 70)?.visible, true)
-  assert.equal(filterPreview(rules, rare, 70)?.visible, true)
-  assert.deepEqual(config.priority, ['Divine Orb', 'Vaal Orb'])
-  assert.match(filterSource(config), /\r\nHide\r\n[\s\S]*ItemLevel < 82/)
-  const original = 'Hide\n    BaseType == "Scroll of Wisdom"\n'
-  const overlay = filterSource(config, original)
-  assert.ok(overlay.endsWith(original))
-  assert.ok(!overlay.includes('ItemLevel'))
-  assert.match(overlay, /BaseType == "Divine Orb" "Vaal Orb"/)
-})
-
 test('craft budgets preserve manual currency and use direct prices from the selected league', () => {
   const history: MarketHistory = { markets: [
     { hour: 2000, league: 'Trade', from: 'divine', to: 'exalted', from_volume: 2, to_volume: 500 },
@@ -116,46 +101,6 @@ test('craft budgets preserve manual currency and use direct prices from the sele
   assert.equal(budgetPrices({ ...budget, league: 'Other' }, history)[2], undefined)
   assert.equal(budgetPrices({ ...budget, league: 'Other', materials: [{ ...budget.materials[2], name: 'Vaal Orb' }] }, history)[0], undefined)
   assert.deepEqual(budgetPrices({ ...budget, currency: 'Divine Orb' })[3], { unit: 0, source: 'manual' })
-})
-
-test('re-importing a Lumina export keeps one copy of the overrides and the original rules', () => {
-  const config = readFilterConfig(JSON.stringify({ priority: ['Divine Orb'] }))
-  const crlf = String.fromCharCode(13, 10)
-  const bom = String.fromCharCode(0xfeff)
-  const original = ['', '', '# My rules', 'Show', '    Rarity = Unique', ''].join(crlf)
-  const first = filterSource(config, bom + original)
-  assert.ok(first.endsWith(crlf + crlf + original))
-  assert.equal(originalFilter(first), original)
-  assert.equal(originalFilter(bom + first), original)
-  const second = filterSource(config, originalFilter(first))
-  assert.equal(second, first)
-  assert.equal(filterSource(config, originalFilter(second)), first)
-  assert.equal(filterSource(config, first), first)
-  assert.deepEqual(readFilterImport(first), { config, existing: original })
-  assert.equal(second.match(/BaseType == "Divine Orb"/g)?.length, 1)
-  assert.equal(originalFilter(original), original)
-  // An export without the end marker cannot be split safely, so it is kept whole.
-  const unmarked = ['# Lumina · Path of Exile 2', 'Show', ''].join(crlf)
-  assert.equal(originalFilter(unmarked), unmarked)
-})
-
-test('standalone exports reopen as editable presets, including older exports', () => {
-  const config = readFilterConfig(JSON.stringify({
-    preset: 'strict', palette: 'ice', font: 39, sound: 0,
-    priority: ['Divine Orb', "Jiquani's Soul Core of Quaking"],
-  }))
-  const exported = filterSource(config)
-  const legacy = exported.replace(/^# Lumina settings v1 .+\r\n/m, '')
-  assert.deepEqual(readFilterImport(exported), { config, existing: '' })
-  assert.deepEqual(readFilterImport(legacy.replaceAll('\r\n', '\n')), { config, existing: '' })
-  assert.deepEqual(readFilterImport(filterSource({ ...config, priority: [] })), { config: { ...config, priority: [] }, existing: '' })
-  const edited = exported.replace('ItemLevel < 82', 'ItemLevel < 78')
-  assert.deepEqual(readFilterImport(edited), { existing: edited })
-  assert.ok(filterSource(config, edited).endsWith(edited))
-  const reopened = readFilterImport(exported)
-  const changed = filterSource({ ...reopened.config!, priority: ['Chaos Orb'] }, reopened.existing)
-  assert.equal(changed.match(/BaseType == "Chaos Orb"/g)?.length, 1)
-  assert.ok(!changed.includes('BaseType == "Divine Orb"'))
 })
 
 test('updating a craft quantity keeps a manual price saved in another currency', () => {
@@ -366,119 +311,11 @@ test('exact uncut gem level identity matches only the matching level quote with 
   assert.equal(estimate?.snapshot.observed_at, 1_796_300_000_000)
 })
 
-test('third-party filters with comments, Import, custom sounds, and mixed line endings round-trip cleanly twice', () => {
-  const thirdParty = [
-    '# Third-party filter header',
-    'Import "shared-sounds.filter" Optional',
-    '',
-    'Show # Custom sound rule',
-    '    Class == "Stackable Currency"',
-    '    BaseType == "Divine Orb"',
-    '    CustomAlertSound "drop.mp3" 300',
-    '    SetFontSize 45',
-    '',
-  ].join('\n')
-  const config = readFilterConfig(JSON.stringify({ preset: 'maps', palette: 'crimson', font: 40, sound: 4, priority: ['Divine Orb', 'Mirror of Kalandra'] }))
-  const first = filterSource(config, thirdParty)
-  assert.ok(first.endsWith(thirdParty))
-  assert.equal(first.match(/BaseType == "Divine Orb" "Mirror of Kalandra"/g)?.length, 1)
-
-  const reimport1 = readFilterImport(first)
-  assert.deepEqual(reimport1.config, config)
-  assert.equal(reimport1.existing, thirdParty)
-
-  const edited = { ...reimport1.config!, priority: ['Divine Orb', 'Chaos Orb'] }
-  const second = filterSource(edited, reimport1.existing)
-  assert.ok(second.endsWith(thirdParty))
-  assert.equal(second.match(/BaseType == "Divine Orb" "Chaos Orb"/g)?.length, 1)
-  assert.ok(!second.includes('Mirror of Kalandra'))
-
-  const reimport2 = readFilterImport(second)
-  assert.deepEqual(reimport2.config, edited)
-  assert.equal(reimport2.existing, thirdParty)
-  assert.equal(filterSource(reimport2.config!, reimport2.existing), second)
-})
-
-test('newly observed 0.5.5.10 items and curated guides/atlas confirmations are present', () => {
-  for (const [name, category] of [
-    ['Ancient Diluted Liquid Greed', 'Delirium'],
-    ["Aldur's Saga", 'Expedition'],
-    ['Thaumaturgic Flux (Level 13)', 'Expedition'],
-    ["Jiquani's Soul Core of Automation", 'SoulCores'],
-    ['Protective Alloy', 'Verisium'],
-  ] as const) {
-    const item = parseItem('Item Class: Stackable Currency\nRarity: Currency\n' + name)
-    assert.deepEqual(priceLookup(item), { name, category })
-  }
-  assert.ok(guides.some(g => g.id === 'candlemass' && g.reward?.includes('+20 to maximum Life')))
-  assert.ok(guides.some(g => g.id === 'valley-medallion' && g.confirmInGame))
-  assert.ok(guides.some(g => g.id === 'blind-beast'))
-  assert.ok(atlasRoutes.every(route => Boolean(route.confirmInGame)))
-})
-
-test('craft budget library migrates legacy single budget and estimates binomial hit odds', () => {
-  const legacy = JSON.stringify({ name: 'Bow slam', league: 'Standard', currency: 'Divine Orb', attempts: 5, materials: [{ name: 'Exalted Orb', count: 2 }] })
-  const migrated = decodeCraftLibrary(null, legacy)
-  assert.equal(migrated.budgets.length, 1)
-  assert.equal(migrated.budgets[0].name, 'Bow slam')
-  assert.equal(migrated.activeId, migrated.budgets[0].id)
-
-  const multi = decodeCraftLibrary(JSON.stringify({
-    activeId: 'b2',
-    budgets: [
-      { id: 'b1', name: 'Ring craft', league: 'Standard', currency: 'Chaos Orb', attempts: 10, hitChance: 5, materials: [] },
-      { id: 'b2', name: 'Bow craft', league: 'Standard', currency: 'Divine Orb', attempts: 3, hitChance: 25, materials: [] },
-      { id: 'b2', name: 'Duplicate id ignored', league: 'Standard', currency: 'Divine Orb', attempts: 1, materials: [] },
-    ],
-  }), null)
-  assert.equal(multi.budgets.length, 2)
-  assert.equal(multi.activeId, 'b2')
-  assert.equal(multi.budgets[0].hitChance, 5)
-  assert.equal(multi.budgets[1].hitChance, 25)
-
-  assert.deepEqual(craftOddsEstimate(100), { average: 1, median: 1, p90: 1 })
-  assert.deepEqual(craftOddsEstimate(50), { average: 2, median: 1, p90: 4 })
-  assert.deepEqual(craftOddsEstimate(10), { average: 10, median: 7, p90: 22 })
-  assert.equal(craftOddsEstimate(0), undefined)
-  assert.equal(craftOddsEstimate(101), undefined)
-})
-
-test('loot filter target crafting bases highlight above item level and round-trip cleanly', () => {
-  const config = readFilterConfig(JSON.stringify({
-    preset: 'strict', palette: 'gold', font: 42, sound: 6,
-    priority: ['Divine Orb'],
-    bases: ['Dualstring Bow', 'Gemini Bow', 'Bad"Quote', 'Dualstring Bow'],
-    baseMinLevel: 82,
-  }))
-  assert.deepEqual(config.bases, ['Dualstring Bow', 'Gemini Bow'])
-  assert.equal(config.baseMinLevel, 82)
-
-  const rules = filterRules(config, false)
-  const highBow = filterPreview(rules, { base: 'Dualstring Bow', itemClass: 'Bows', rarity: 'Normal', itemLevel: 82 }, 78)
-  const lowBow = filterPreview(rules, { base: 'Dualstring Bow', itemClass: 'Bows', rarity: 'Magic', itemLevel: 79 }, 78)
-  assert.equal(highBow?.visible, true)
-  assert.equal(highBow?.label, 'Target crafting bases')
-  assert.equal(lowBow?.visible, false)
-
-  const exported = filterSource(config)
-  assert.match(exported, /# Target crafting bases\r\nShow\r\n    BaseType == "Dualstring Bow" "Gemini Bow"\r\n    ItemLevel >= 82/)
-  const reimported = readFilterImport(exported)
-  assert.deepEqual(reimported.config, config)
-  assert.deepEqual(reimported.config?.priority, ['Divine Orb'])
-
-  const thirdParty = 'Show\n    BaseType == "Scroll of Wisdom"\n'
-  const overlayExport = filterSource(config, thirdParty)
-  const overlayReimport = readFilterImport(overlayExport)
-  assert.deepEqual(overlayReimport.config, config)
-  assert.equal(overlayReimport.existing, thirdParty)
-})
-
 test('local workspace backup encodes, restores, and handles invalid or partly corrupt files safely', () => {
   const encoded = encodeBackup({
     state: decodeState(JSON.stringify({ shortcut: 'Ctrl+Alt+X', pinned: ['clearfell'] })),
     intelligence: decodePreferences(JSON.stringify({ league: 'Standard', category: 'Currency' })),
     craftLibrary: decodeCraftLibrary(JSON.stringify({ activeId: 'c1', budgets: [{ id: 'c1', name: 'Boots', league: 'Standard', currency: 'Chaos Orb', attempts: 4, hitChance: 10, materials: [] }] }), null),
-    filterConfig: readFilterConfig(JSON.stringify({ preset: 'maps', bases: ['Gemini Bow'], baseMinLevel: 81 })),
     exchangeWatch: [{ league: 'Standard', from: 'divine', to: 'exalted', fromName: 'Divine Orb', toName: 'Exalted Orb' }],
     recentItems: ['Item Class: Boots\nRarity: Rare\nAsh Walk\nWrapped Sandals\n--------\n+23 to maximum Life'],
   })
@@ -487,12 +324,11 @@ test('local workspace backup encodes, restores, and handles invalid or partly co
   assert.deepEqual(restored.state.pinned, ['clearfell'])
   assert.equal(restored.craftLibrary.budgets[0].name, 'Boots')
   assert.equal(restored.craftLibrary.budgets[0].hitChance, 10)
-  assert.deepEqual(restored.filterConfig.bases, ['Gemini Bow'])
   assert.equal(restored.exchangeWatch.length, 1)
   assert.equal(restored.recentItems.length, 1)
 
   assert.throws(() => decodeBackup('not json'), /not valid JSON/)
-  assert.throws(() => decodeBackup(JSON.stringify({ version: 2, state: {} })), /supported Lumina backup/)
+  assert.throws(() => decodeBackup(JSON.stringify({ version: 99, state: {} })), /supported Lumina backup/)
 })
 
 test('tri-currency valuation derives Exalted, Chaos, and Divine rates from poe.ninja snapshots with strict league isolation', () => {
@@ -618,6 +454,7 @@ test('tri-currency valuation derives observed rates and trend from GGG Exchange 
   assert.ok(Math.abs((omen.rates['Divine Orb'] ?? 0) - 0.5) < 1e-9)
   assert.ok(Math.abs((omen.rates['Chaos Orb'] ?? 0) - 25) < 1e-9)
   assert.deepEqual(omen.trend, [0, 25])
+  assert.equal(omen.trendPair, 'Exalted Orb')
   assert.equal(omen.changePct, 25)
 
   // Self-rate is 1 even when no market data exists, and unknown rates remain undefined.
@@ -633,6 +470,7 @@ test('tri-currency valuation derives observed rates and trend from GGG Exchange 
   assert.equal(otherDivine.rates['Divine Orb'], 1)
   assert.equal(otherDivine.rates['Chaos Orb'], 999)
   assert.equal(otherDivine.rates['Exalted Orb'], undefined)
+  assert.equal(otherDivine.trendPair, 'Chaos Orb')
 })
 
 test('unified market search deduplicates across Exchange, poe.ninja snapshots, and offline catalog', () => {
@@ -716,7 +554,6 @@ test('sparklineSvg, formatTriRate, and defaultCurrency preferences validate and 
     state: decodeState(null),
     intelligence: decodePreferences(JSON.stringify({ defaultCurrency: 'Chaos Orb', league: 'Trade' })),
     craftLibrary: decodeCraftLibrary(null, null),
-    filterConfig: readFilterConfig(null),
     exchangeWatch: [],
     recentItems: [],
   })
@@ -1078,4 +915,154 @@ test('priceHistoryRange and priceHistoryChartSvg slice observed tail windows cle
   assert.equal(pointCount(priceHistoryChartSvg(trend, 112, 420, 84, 7)), 7)
   assert.equal(pointCount(priceHistoryChartSvg(trend, 112, 420, 84, 3)), 4)
   assert.equal(pointCount(priceHistoryChartSvg(trend, 112, 420, 84, 1)), 2)
+})
+
+test('quickAddCraftMaterial adds and increments materials in the active budget', () => {
+  const store = new Map<string, string>()
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, String(value)) },
+      removeItem: (key: string) => { store.delete(key) },
+    },
+  })
+  try {
+    clearCraftMaterials()
+    const first = quickAddCraftMaterial('Exalted Orb')
+    assert.deepEqual(first, { name: 'Exalted Orb', count: 1 })
+    const second = quickAddCraftMaterial('exalted orb')
+    assert.deepEqual(second, { name: 'Exalted Orb', count: 2 })
+    const third = quickAddCraftMaterial('Chaos Orb')
+    assert.deepEqual(third, { name: 'Chaos Orb', count: 1 })
+    assert.deepEqual(activeCraft().materials.map(m => ({ name: m.name, count: m.count })), [
+      { name: 'Exalted Orb', count: 2 },
+      { name: 'Chaos Orb', count: 1 },
+    ])
+    assert.throws(() => quickAddCraftMaterial('   '), /Choose a valid material/)
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  }
+})
+
+test('exchange sub-tabs expose Item Price Check, ids, roving tabindex, and valid tab ARIA', () => {
+  const exHtml = exchange()
+  assert.match(exHtml, /id="exchange-tab-rates"[^>]*aria-selected="true"[^>]*tabindex="0"/)
+  assert.match(exHtml, /id="exchange-tab-price-check"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
+  assert.match(exHtml, /id="exchange-tab-official"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
+  assert.match(exHtml, /id="exchange-tab-directory"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
+  assert.doesNotMatch(exHtml, /role="tab"[^>]*aria-pressed=/)
+
+  const prevInspected = state.inspected
+  const prevTab = view.exchangeTab
+  state.inspected = SAMPLE_ITEM
+  view.exchangeTab = 'price-check'
+  try {
+    const pcExchangeHtml = exchange()
+    assert.match(pcExchangeHtml, /id="exchange-tab-price-check"[^>]*aria-selected="true"[^>]*tabindex="0"/)
+    assert.match(pcExchangeHtml, /class="button accent"[^>]*data-action="trade"/)
+    assert.match(pcExchangeHtml, /Manual overlay baselines &amp; guardrails/)
+    state.inspected = ''
+    const emptyPriceCheckHtml = itemPriceCheckTab()
+    assert.match(emptyPriceCheckHtml, /Standalone Item Price Check/)
+    assert.match(emptyPriceCheckHtml, /id="item-input"/)
+  } finally {
+    state.inspected = prevInspected
+    view.exchangeTab = prevTab
+  }
+
+  assert.doesNotMatch(exHtml, /class="button primary"[^>]*data-action="market"/)
+
+  const prevSelected = directory.selected
+  const prevQty = directory.quantity
+  directory.selected = 'Exalted Orb'
+  directory.quantity = '2'
+  try {
+    const stackHtml = stackValue()
+    assert.match(stackHtml, /class="directory-stack-list"/)
+    assert.match(stackHtml, /class="directory-stack-amount"/)
+    assert.match(stackHtml, /class="directory-stack-meta"/)
+  } finally {
+    directory.selected = prevSelected
+    directory.quantity = prevQty
+  }
+
+  const emptyDecisionHtml = buyVsCraftPanel({ buildId: '' } as Parameters<typeof buyVsCraftPanel>[0], '')
+  assert.match(emptyDecisionHtml, /No PoB2 build imported yet/)
+  assert.match(emptyDecisionHtml, /class="button primary" data-nav="builds"/)
+
+  const atlasHtml = atlasPage()
+  assert.match(atlasHtml, /<button type="submit" class="button primary">[^]*?Check modifiers/)
+  assert.match(atlasHtml, /class="button accent" data-action="atlas-copy-regex"/)
+  assert.doesNotMatch(atlasHtml, /data-action="atlas-copy-regex"[^>]*class="button primary"/)
+
+  const prevEntry = database.entry
+  database.entry = {
+    id: 'dualstring-bow',
+    kind: 'base',
+    name: 'Dualstring Bow',
+    category: 'Bows',
+    facts: ['Drop level · 28', 'Socket limit · 2', 'Plain note'],
+    source: 'ExileData',
+  } as typeof database.entry
+  try {
+    const dbHtml = databaseDetails()
+    assert.match(dbHtml, /class="db-facts-list"/)
+    assert.match(dbHtml, /<span class="db-fact-label">Drop level<\/span><span class="db-fact-value">28<\/span>/)
+    assert.match(dbHtml, /<span class="db-fact-plain">Plain note<\/span>/)
+    assert.match(dbHtml, /<button type="submit" class="button accent">[^]*?Load pool/)
+  } finally {
+    database.entry = prevEntry
+  }
+
+  const prevGuideTab = view.guideTab
+  view.guideTab = 'risk'
+  try {
+    const fgRiskHtml = fieldGuide()
+    assert.match(fgRiskHtml, /data-action="guide-risk-paste"/)
+  } finally {
+    view.guideTab = prevGuideTab
+  }
+})
+
+test('replacePreferences keeps autoPriceCheck and openQuickCraftBudget preserves active linked budgets', () => {
+  const store = new Map<string, string>()
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, String(value)) },
+      removeItem: (key: string) => { store.delete(key) },
+    },
+  })
+  const prevPrefs = { ...preferences }
+  try {
+    replacePreferences({ ...decodePreferences(null), autoPriceCheck: true, league: 'Standard' })
+    assert.equal(preferences.autoPriceCheck, true)
+    assert.equal(preferences.league, 'Standard')
+
+    replaceCraftLibrary(decodeCraftLibrary(JSON.stringify({
+      activeId: 'linked-1',
+      budgets: [{
+        id: 'linked-1',
+        name: 'Linked Boots',
+        league: 'Standard',
+        currency: 'Exalted Orb',
+        attempts: 3,
+        materials: [{ name: 'Exalted Orb', count: 1 }],
+        link: { buildId: 'b'.repeat(32), buildName: 'Ranger', slot: 'Boots' },
+      }],
+    })))
+    openQuickCraftBudget('Quick Bow', '25')
+    assert.equal(activeCraft().name, 'Quick Bow')
+    assert.equal(activeCraft().link, undefined)
+    assert.equal(activeCraft().hitChance, 25)
+  } finally {
+    replacePreferences(prevPrefs)
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  }
 })

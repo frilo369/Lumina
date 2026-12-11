@@ -5,6 +5,10 @@ import { fmt } from './settings'
 
 const n = (text: string | number | undefined) => localNumbers(String(text ?? ''))
 const pathParam = (path: string) => encodeURIComponent(path)
+const quickStats = [
+  ['CombinedDPS', 'Skill DPS'], ['Life', 'Life'], ['TotalEHP', 'Effective hit pool'],
+  ['HitChance', 'Hit chance'], ['CritChance', 'Crit chance'], ['EffectiveMovementSpeedMod', 'Movement speed'],
+] as const
 
 function delta(path: string | undefined, text: string) {
   const change = cellDelta(path, text)
@@ -34,7 +38,8 @@ function rowHtml(row: CalcRow) {
 }
 
 function sectionHtml(section: CalcSection, searching: boolean) {
-  return '<section class="calc-section' + (section.width > 1 ? ' is-wide' : '') + '" style="--calc:' + e(section.colour ?? '#c8c8c8') + '" data-calc="' + e(section.id) + '">' +
+  const wide = section.width > 1 || section.groups.some(group => group.rows.some(row => row.cells.length >= 5))
+  return '<section class="calc-section' + (wide ? ' is-wide' : '') + '" style="--calc:' + e(section.colour ?? '#c8c8c8') + '" data-calc="' + e(section.id) + '">' +
     section.groups.map(group => {
       const open = searching || groupOpen(section, group)
       const key = groupKey(section, group)
@@ -42,7 +47,7 @@ function sectionHtml(section: CalcSection, searching: boolean) {
       return '<div class="calc-group"><h4><button type="button" class="calc-group-toggle" data-action="planner-calc-group:' + e(encodeURIComponent(key)) + '"' +
         ' aria-expanded="' + open + '" aria-controls="' + e(id) + '">' + icon('chevron', 13) + '<span>' + e(group.label) + '</span>' +
         (group.extra ? '<small>' + e(n(group.extra)) + '</small>' : '') + '</button></h4>' +
-        '<div class="calc-group-body" id="' + e(id) + '"' + (open ? '' : ' hidden') + '><table class="calc-table"><tbody>' +
+        '<div class="calc-group-body" id="' + e(id) + '" data-scroll-key="calc-group-' + e(group.label) + '"' + (open ? '' : ' hidden') + '><table class="calc-table"><tbody>' +
         group.rows.map(rowHtml).join('') + '</tbody></table></div></div>'
     }).join('') + '</section>'
 }
@@ -60,11 +65,19 @@ function breakdownSection(section: BreakdownSection) {
   if (section.type === 'text') return '<ol class="calc-lines">' + section.lines.map(line => '<li>' + e(n(line)) + '</li>').join('') + '</ol>'
   const nameColumn = section.columns.findIndex(column => /name/i.test(column.label))
   return (section.label ? '<h5>' + e(section.label) + '</h5>' : '') +
-    '<div class="calc-breakdown-table"><table><thead><tr>' + section.columns.map(column => '<th scope="col"' + (column.right ? ' class="num"' : '') + '>' + e(column.label) + '</th>').join('') +
+    '<div class="calc-breakdown-table" data-scroll-key="calc-breakdown-table"><table><thead><tr>' + section.columns.map(column => '<th scope="col"' + (column.right ? ' class="num"' : '') + '>' + e(column.label) + '</th>').join('') +
     '</tr></thead><tbody>' + section.rows.map(row => '<tr>' + section.columns.map((column, index) => {
       const value = n(row.cells[index])
-      const cell = row.node !== undefined && index === nameColumn && value ?
-        '<button type="button" class="link-button" data-action="planner-calc-node:' + row.node + '" title="Show this passive on the tree">' + e(value) + '</button>' : e(value)
+      let cell = e(value)
+      if (index === nameColumn && value) {
+        if (row.node !== undefined) {
+          cell = '<button type="button" class="link-button" data-action="planner-calc-node:' + row.node + '" title="Show this passive on the tree">' + e(value) + '</button>'
+        } else if (row.slot) {
+          cell = '<button type="button" class="link-button" data-action="planner-gear-focus:' + encodeURIComponent(row.slot) + '" title="Inspect ' + e(row.slot) + ' in Gear">' + e(value) + '</button>'
+        } else if (row.skill) {
+          cell = '<button type="button" class="link-button" data-action="pob-tab:skills" title="Open Skills tab">' + e(value) + '</button>'
+        }
+      }
       return '<td' + (column.right ? ' class="num"' : '') + '>' + cell + '</td>'
     }).join('') + '</tr>').join('') + '</tbody></table></div>' +
     (section.total > section.rows.length ? '<p class="fine">Showing ' + section.rows.length + ' of ' + section.total + ' rows.</p>' : '') +
@@ -74,7 +87,9 @@ function breakdownSection(section: BreakdownSection) {
 /** The breakdown pane for the open cell or sidebar stat. */
 export function breakdownHtml(open = calcsState.open) {
   if (!open) {
-    return '<div class="calc-breakdown-empty">' + icon('pulse', 20) + '<p><strong>Pick a value</strong><br>Select any underlined number to see how PoB2 builds it: base values, increases, more multipliers and the modifiers behind them.</p></div>'
+    return '<div class="calc-breakdown-empty">' + icon('pulse', 20) + '<p><strong>Quick inspect</strong><br>Pick a stat below or select an underlined value in the table.</p></div>' +
+      '<div class="quick-chips calc-quick-stats" role="group" aria-label="Quick stat breakdowns">' + quickStats.map(([key, label]) =>
+        '<button type="button" class="chip" data-action="planner-stat:' + key + '">' + label + '</button>').join('') + '</div>'
   }
   const head = (title: string, sub?: string, value?: string) => '<header class="calc-breakdown-head"><div><small>' + e(sub ?? 'Breakdown') + '</small><h4>' + e(title) +
     (value ? ' <b>' + e(n(value)) + '</b>' : '') + '</h4></div><button type="button" class="icon-button" data-action="planner-calc-close" aria-label="Close breakdown" title="Close (Esc)">' +
@@ -111,6 +126,6 @@ export function plannerCalcsTab(busy: boolean) {
     '<input type="search" id="planner-calc-search" value="' + e(calcsState.query) + '" placeholder="Filter calculations… (crit, life, chill)" aria-label="Filter calculations">' +
     (hasDeltas(data) ? '<button type="button" class="button" data-action="planner-calc-baseline" title="Compare later changes with the values shown now">' + icon('refresh', 14) + 'Reset ▲▼</button>' : '')) +
     '<p class="fine planner-calcs-note">The sidebar always uses Effective DPS. ▲▼ compare with the values when you opened this build. Changing the skill or mode here does not change the build.</p>' +
-    '<div class="planner-calcs-body"><div class="planner-calcs-grid" id="planner-calcs-grid">' + calcsGridHtml(data) + '</div>' +
-    '<aside class="planner-breakdown" id="planner-breakdown" tabindex="-1" aria-label="Calculation breakdown" aria-live="polite">' + breakdownHtml() + '</aside></div></div>'
+    '<div class="planner-calcs-body"><div class="planner-calcs-grid" id="planner-calcs-grid" data-scroll-key="planner-calcs-grid">' + calcsGridHtml(data) + '</div>' +
+    '<aside class="planner-breakdown" id="planner-breakdown" data-scroll-key="planner-breakdown" tabindex="-1" aria-label="Calculation breakdown" aria-live="polite">' + breakdownHtml() + '</aside></div></div>'
 }

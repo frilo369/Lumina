@@ -2,57 +2,81 @@ import './pob.css'
 import './player-tools.css'
 import { isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, suggestedPobSlot, tradeCriteria, type Item } from './items'
 import { parseBuild } from './builds'
-import { guides, guideMatches, guidesForZone } from './guide'
-import { desktop, chooseFile, listenNative, native, type GameBatch, type WorkbenchSelection } from './native'
+import { formatRewardProgress, guideSources, guides, guidesForZone, isTrackedReward, searchGuides } from './guide'
+import { desktop, chooseFile, listenNative, native, type GameBatch, type LogStatusUpdate, type TradeLeague, type TradePriceCheckResult, type WorkbenchSelection } from './native'
 import { baselineKey, baselineLabel, baselineSlots, isBaselineSlot, matchingBaseline, sameItemText, saveBaseline, type BaselineSlot } from './gear'
-import { activeCampaign, addCampaign, appendSessionEntries, archiveSession, decodeState, editedBaseline, isOverlaySize, journalSession, preferredBaseline, removeCampaign, renameCampaign, replaceState, state, saveState, view, type JournalEntry } from './state'
-import { amount, e, icon, safeItem } from './ui'
-import { frame, home, homeSessionBar, journal, journalEntries, journalRetentionNotice, journalSummary, journalSummaryText, journalValuation, pages, settings, type Page } from './dashboard'
-import { decodeBackup, encodeBackup } from './backup'
-import { recentItemRow, workbench } from './workbench'
+import { activeCampaign, addCampaign, addFirstBaseline, appendSessionEntries, archiveSession, decodeState, editedBaseline, journalSession, preferredBaseline, readState, removeCampaign, renameCampaign, replaceState, setSidebarCollapsed, state, saveState, saveStateSnapshot, view, type JournalEntry } from './state'
+import { amount, action, e, icon, safeItem } from './ui'
+import { exchangeContextLabel, frame, home, homeSessionBar, journal, journalEntries, journalRetentionNotice, journalSummary, journalSummaryText, journalValuation, pages, settings, type Page } from './dashboard'
+import { applyBackupToStorage, decodeBackup, encodeBackup, MAX_BACKUP_BYTES } from './backup'
+import { recentItemRow } from './item-price-check'
+import { pobDiagnostics } from './pob-diagnostics'
+import { getBuildCompass, pruneBuildCompassStore, setActiveBuildCompass, updateBuildCompassNotes } from './build-compass'
 import { recentItems, rememberItem, saveRecentItems } from './inspection-history'
 import { copyOverlayCriteria, defaultSelectedStatIds, overlayBody, overlayCategoryChips, overlayConversionCopyText, overlayConversionReadout, overlayCurrencyCard, overlayCurrencyDefaultPills, overlayCurrencyGroups, overlayCurrencyPopular, overlayCurrencyRatesHtml, overlayCurrencyResults, overlayFieldFilterChips, overlayFieldGuides, overlayFieldSummary, overlayItemCopyText, overlayItemLogPayload, overlayMarketTools, overlayQuickBagInner, overlayQuickBagLogPayload, overlayRecentCurrencies, overlaySessionBar, overlayValuationForLog, overlayValueCopyText, resolveOverlaySelection, sanitizeOverlayQty, switchOverlayBaseline, type OverlayBuildFilter, type OverlayFieldFilter, type OverlayMarketData, type OverlayQuickBagState, type OverlayTab, type OverlayTradeTuneState } from './overlay'
-import { fieldGuide, guideList, guideRow, builds, riskResult, toggleGuideUnclaimed } from './reference-views'
-import { activeEconomyLeague, activeEconomySnapshots, addBulkBagItem, bulkBag, bulkBagSummaryText, choosePair, clearBulkBag, conversionResult, economyLookup, economyLookupCard, economyLookupResults, exchange, exchangeWatch, officialSpendOptions, removeBulkBagItem, replaceExchangeWatch, updateExchangeWatch } from './exchange-view'
+import { hideOverlayConverterMenu, overlayConverterPair, type OverlayCurrencyState } from './overlay'
+import { fieldGuide, filteredGuides, guideAreaStrip, guideCountText, guideDetailHtml, guideHeaderBar, guideList, guideRow, builds, riskResult, toggleGuideUnclaimed } from './reference-views'
+import { activeEconomyLeague, activeEconomySnapshots, addBulkBagItem, bulkBag, bulkBagSummaryText, choosePair, clearBulkBag, conversionResult, economyLookup, economyLookupCard, economyLookupIsBrowsing, economyLookupMatches, economyLookupQuote, economyLookupResults, economySpotlights, exchange, exchangeWatch, officialSpendOptions, removeBulkBagItem, replaceExchangeWatch, updateExchangeWatch } from './exchange-view'
 import { marketIdByName, type MarketHistory } from './market'
-import { evaluateBulkBag, isTradeCurrency, type PriceHistoryWindow } from './market-valuation'
+import { clearGraphicsHover, createExchangeGraphics, exchangeGraphics, graphicsCategories, graphicsCompareLimit, graphicsHours, graphicsOptions, graphicsPickerPageSize, graphicsPickerRows, graphicsScales, graphicsSources, graphicsTopMovers, keyGraphicsHover, moveGraphicsHover, selectGraphicsSeries } from './exchange-graphics'
+import { evaluateBulkBag, formatTriRate, isTradeCurrency, type PriceHistoryWindow } from './market-valuation'
+import { snapshotTime } from './item-insight-lines'
 import { currencyKey } from './currency-catalog'
-import { decodePreferences, effectiveEconomySource, intel, isCategory, isStale, itemQuantity, preferences, priceLookup, replacePreferences, savePreferences, togglePinnedCurrency, type CatalogEntry } from './intelligence'
-import { applyOps, applyScenario, compareCharacter, compareSavedBuild, createCharacter, currentPlannerReport, deleteBuild, deleteBuildVersion, discardBuild, duplicateBuild, enrichItem, importCharacter, invalidateItem, loadEconomy, priceBuild, readCharacter, refreshItemPrice, renameBuild, restoreBuildVersion, runPob, saveBuild, saveBuildVersion, saveVariant, simulateCharacter, stepHistory } from './intelligence-actions'
+import { decodePreferences, effectiveEconomySource, intel, isCategory, isStale, itemQuantity, preferences, priceLookup, readPreferences, replacePreferences, savePreferences, togglePinnedCurrency, type CatalogEntry } from './intelligence'
+import { applyOps, applyScenario, applyWorkbenchCandidateToDraft, compareCharacter, compareSavedBuild, compareSelfSnapshot, createCharacter, currentPlannerReport, deleteBuild, deleteBuildVersion, discardBuild, duplicateBuild, enrichItem, ensureLibrary, importFromPobFile, importOrUpdateText, invalidateItem, loadEconomy, priceBuild, quarantineCorruptDraft, readCharacter, recoverDamagedMeta, refreshItemPrice, renameBuild, resolveDraftApplyTarget, restoreBuildVersion, resyncCurrentBuild, runPob, saveBuild, saveBuildVersion, saveVariant, scanLocalPobBuilds, simulateCharacter, stepHistory, syncFromAccount, syncGoalCandidatesPreview, syncWorkbenchBuildPreview } from './intelligence-actions'
+import { baseScopeKey, buildDraftApplyConfirm, rememberWorkbenchSlot, removeShortlist, resolveWorkbenchSlot, setShortlistPrice, summarizeBuildGearImpact, upsertShortlist, workbenchBuild } from './workbench-build'
+import { mergedDecisionCandidates, resolveWorkbenchDecisionContext } from './workbench-decision'
+import { findOrphanedGoals, findSavedCandidate, findUpgradeGoal, formatBuildTargets, formatGoalRequirements, readUpgradeGoals, reconnectUpgradeGoal, removeCandidateFromGoal, removeUpgradeGoal, replaceUpgradeGoals, saveCandidateToGoal, saveUpgradeGoals, UPGRADE_REQUIREMENT_META, updateSavedCandidatePrice, upgradeGoalsStore, upsertUpgradeGoal, type UpgradeGoal, type UpgradeRequirement } from './upgrade-goal'
 import { plannerApi } from './planner/api'
-import { planner } from './planner/store'
+import { detectImportFormat, importFormatLabel, isPlannerReport, planner } from './planner/store'
 import { plannerSettings, savePlannerSettings, type PlannerSettings } from './planner/settings'
 import { catalogEntryDetails, economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
 import { account, accountAction, readAccountStatus, saveAccountConfig } from './account'
-import { buildSmartTradeSearch, type TradeTolerance } from './trade-search'
+import {
+  applyPriceCheckDraftControl,
+  buildPriceCheckDraft,
+  buildSmartTradeSearch,
+  buildUpgradeGoalTradeSearch,
+  compilePriceCheckQuery,
+  updatePriceCheckBound,
+  updatePriceCheckCheckbox,
+  type PriceCheckDraft,
+  type TradeTolerance,
+} from './trade-search'
+import { analyzePriceCheck } from './price-check'
+import { renderPriceCheckPanel, type PriceCheckViewModel } from './price-check-view'
 import { accountPage, accountPanel } from './account-view'
 import { currencyLabel } from './currency-view'
 import { directory, directoryName, directoryPair, loadDirectoryFacts, selectCurrencyGroup, stackValue, updateDirectory } from './currency-directory'
-import { calculationRows, choosePobCalcCategory, choosePobTab, currentPobReport, gemOptions, plannerTabs, pobTabKeys, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
-import type { CalcMode, PlannerOp } from './planner/api'
-import { activeOptions, rankSupports, supportRows } from './planner/skills'
-import { anointRows, craftSpecFor, itemsSide, stashList, uniqueRows } from './planner/items'
+import { calculationRows, choosePobCalcCategory, choosePobTab, compareView, currentPobReport, gemOptions, plannerBarHtml, plannerErrorHtml, plannerPanelHtml, plannerSidebarHtml, plannerTabs, plannerTabsHtml, pobTabKeys, pobView, resetPobView, settingEditor, settingResults } from './pob-view'
+import type { CalcMode, PlannerOp, PlannerReport } from './planner/api'
+import {
+  activeGemFilters, activeGems, bestDpsMetricForGroup, bulkGemOps, clearSkillsTransientState, collectEquippedBuffKeys, gemMaxTargetLevel, gemMetrics, gemRank,
+  gemSupportsLevel, gemSupportsQuality, invalidateSupportRank, isGemMaxable, isGemMaxed, matchingGems, rankFresh, rankRequestKey,
+  resolveSupportPickerGroup, skillsState, validGemNumbers, type GemColorFilter, type GemFilter,
+} from './planner/skills-model'
+import { activeOptions, activePickerRows, jumpResultsHtml, newGroupHeadHtml, rankSupports, skillsResultsHtml, supportRows } from './planner/skills'
+import { anointRows, craftAffixRowsHtml, craftPreviewHtml, craftRollValueHtml, craftSpecFor, craftSwapHtml, dollCaption, itemsSide, pasteCompareBody, stashList, uniqueRows } from './planner/items'
 import { configRowsHtml } from './planner/config'
 import { commandRows, matchCommands, plannerCommands, shortcutSheetHtml } from './planner/commands'
-import { compareState, comparedNodeIds } from './planner/compare-model'
+import { compareState, comparedNodeIds, resolveComparisonOrientation } from './planner/compare-model'
 import { notesDirty, notesPreviewHtml, notesState, notesStatusHtml } from './planner/notes'
 import { breakdownHtml, calcsGridHtml } from './planner/calcs'
+import { clearHoverTooltipCache, equippedItemTooltipText, installHoverTooltips, plannerItemTooltipText } from './planner/hover-tooltip'
 import { calcsCache, calcsState, groupKey, keepBaseline, setBaseline, viewKey } from './planner/calcs-model'
-import { configState, parseSetting, settingText } from './planner/config-model'
-import { anointMatches, bestTier, craftState, findTier, itemsCache, itemsState, seriesChoices, withItemClass, type StashFilter, type StashSort } from './planner/items-model'
+import { configState, parseSetting, settingChanged, settingText } from './planner/config-model'
+import { anointMatches, bestTier, craftState, defaultCraftTypeForSlot, defaultSelectedItemId, findTier, firstFittingSlot, formatCraftRoll, itemsCache, itemsState, seriesChoices, withItemClass, type CraftModTag, type StashFilter, type StashSort, type UniqueCategoryFilter } from './planner/items-model'
 import { poe2dbItemReference } from './references'
-import { gemMetrics, gemRank, rankFresh, skillsState, validGemNumbers, type GemFilter } from './planner/skills-model'
-import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, redrawTree, setPowerMetric } from './planner/tree-canvas'
-import { power, treeState, type PowerFilter, type PowerSort } from './planner/tree-model'
+import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, redrawTree, setPowerMetric, syncPlannerTree, zoomTree } from './planner/tree-canvas'
+import { power, TREE_QUICK_FILTERS, treeState, type PowerFilter, type PowerSort } from './planner/tree-model'
 import { panPobTree, passiveResults, resetPobTreeCamera, treeMap, treeView, zoomPobTree } from './pob-tree'
-import { affixPoolRows, browseDatabase, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
+import { affixPoolRows, browseDatabase, catalogVisual, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
 import { activeMapRiskIds, atlasPage, atlasRisk, atlasView } from './atlas-view'
 import { atlasMilestone, atlasRoutes } from './atlas'
-import { addFilterBase, clearFilterImport, filterCurrencyResults, filterPage, filterPreviewPanel, filterView, importFilter, removeFilterBase, replaceFilterConfig, resetFilterPriority, saveFilterToGame, selectFilterPreset, toggleFilterBase, toggleFilterCurrency, updateFilterBaseLevel, updateFilterSetting, workshopExport } from './filter-view'
 import { buildStashRegex, isMapItem, mapRiskRules } from './map-risk'
-import { activeCraft, addCraftBudget, addCraftMaterial, applyCraftTemplate, clearCraftMaterials, craftLibrary, craftMaterialMatches, craftPage, craftSummaryText, craftTotals, craftView, deleteCraftBudget, removeCraftMaterial, replaceCraftLibrary, saveCraftSettings, selectCraftBudget, setCraftMaterial } from './craft-view'
+import { activeCraft, addCraftBudget, addCraftMaterial, applyCraftTemplate, clearCraftMaterials, craftLibrary, craftMaterialMatches, craftPage, craftSummaryText, craftTotals, craftView, deleteCraftBudget, openLinkedCraftBudget, openQuickCraftBudget, quickAddCraftMaterial, removeCraftMaterial, replaceCraftLibrary, saveCraftSettings, selectCraftBudget, setCraftMaterial } from './craft-view'
 import { isBudgetCurrency } from './craft-budget'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
@@ -64,12 +88,15 @@ let overlayComparisonSlot: BaselineSlot | undefined
 let overlayCurrencyQuery = ''
 let overlayCurrencySelected = ''
 let overlayCurrencyQty = 1
+let overlayConvertFrom = ''
 let overlayConvertTo = ''
+let previewConverterMenu: NonNullable<OverlayCurrencyState['convMenuOpen']> = ''
 let previewRecentCurrencies: string[] = []
 let overlayChartWindow: PriceHistoryWindow = 7
 let overlayQuickBag: OverlayQuickBagState = { open: false, items: [] }
 let overlayTradeTune: OverlayTradeTuneState = { open: false, options: {} }
 let overlayFieldFilter: OverlayFieldFilter = 'all'
+let overlayFieldShowAll = false
 let overlayBuildFilter: OverlayBuildFilter = 'All'
 let lookupTimer: number | undefined
 let lookupRevision = 0
@@ -79,7 +106,286 @@ let currentSaveShortcut = false
 let currentSaveEconomyShortcut = false
 let watchId: number | null = null
 let pendingLog: GameBatch[] | undefined
+let pendingLogStatus: LogStatusUpdate | undefined
 let suppressTreeClick = false
+let uniquePickSerial = 0
+let exportingPob = false
+let pricingBuild = false
+let changingLog = false
+
+let wbPcSerial = 0
+let wbPcLeaguePinned = false
+let overlayBundleSerial = 0
+let calcsBreakdownSerial = 0
+let wbPcDraft: PriceCheckDraft | undefined
+let wbPcResult: (TradePriceCheckResult & { draft: PriceCheckDraft }) | null | undefined
+let wbPcLoading = false
+let wbPcLoadingMore = false
+let wbPcError = ''
+let wbPcDirty = false
+let wbPcFiltersOpen = true
+let wbPcExpandedId = ''
+let wbTradeLeagues: TradeLeague[] = []
+let wbTradeLeaguesPromise: Promise<void> | undefined
+let wbCooldownUntil = 0
+let wbCooldownTimer: number | undefined
+
+function resolveWbTradeLeague(): string {
+  const pref = preferences.league.trim()
+  if (pref && (!wbTradeLeagues.length || wbTradeLeagues.some(l => l.id === pref))) return pref
+  const active = activeEconomyLeague().trim()
+  if (active && (!wbTradeLeagues.length || wbTradeLeagues.some(l => l.id === active))) return active
+  return wbTradeLeagues[0]?.id || pref || active || 'Standard'
+}
+
+function wbCooldownRemainingSecs(): number {
+  if (wbCooldownUntil <= Date.now()) return 0
+  return Math.max(1, Math.ceil((wbCooldownUntil - Date.now()) / 1000))
+}
+
+function scheduleWbCooldownTick(secs: number) {
+  if (secs <= 0) return
+  wbCooldownUntil = Math.max(wbCooldownUntil, Date.now() + secs * 1000)
+  if (wbCooldownTimer !== undefined) return
+  wbCooldownTimer = window.setInterval(() => {
+    const left = wbCooldownRemainingSecs()
+    const el = document.querySelector<HTMLElement>('[data-pc-cooldown-text]')
+    if (left > 0 && el) {
+      el.textContent = left + 's'
+      return
+    }
+    const ae = document.activeElement
+    const editingPc = ae instanceof HTMLInputElement && ae.dataset.pcPrefix === 'wb-pc'
+    if (!editingPc) refreshWbPriceCheckDom()
+    if (left <= 0) {
+      window.clearInterval(wbCooldownTimer)
+      wbCooldownTimer = undefined
+    }
+  }, 1000)
+}
+
+function stopWbPriceCheck() {
+  wbPcSerial++
+  wbPcLoading = false
+  wbPcLoadingMore = false
+  wbPcError = ''
+}
+
+function invalidateWbPriceCheck() {
+  stopWbPriceCheck()
+  wbPcLeaguePinned = false
+  wbPcDraft = undefined
+  wbPcResult = undefined
+  wbPcDirty = false
+  wbPcExpandedId = ''
+}
+function ensureWbPriceCheckDraft(item: Item | undefined): PriceCheckDraft | undefined {
+  if (!item || item.flags.includes('Unidentified') || item.rarity === 'Quest') {
+    wbPcDraft = undefined
+    wbPcResult = undefined
+    wbPcLeaguePinned = false
+    return undefined
+  }
+  if (wbPcDraft?.itemKey !== item.raw) {
+    wbPcLeaguePinned = false
+    wbPcDraft = buildPriceCheckDraft(item, resolveWbTradeLeague())
+    wbPcResult = undefined
+    wbPcError = ''
+    wbPcDirty = false
+    wbPcExpandedId = ''
+    wbPcLoading = false
+    wbPcLoadingMore = false
+  }
+  return wbPcDraft
+}
+
+function buildWbPriceCheckVm(item: Item | undefined): PriceCheckViewModel | undefined {
+  const draft = ensureWbPriceCheckDraft(item)
+  if (!draft) return undefined
+  return {
+    prefix: 'wb-pc',
+    mode: 'full',
+    draft,
+    result: wbPcResult,
+    resultDraft: wbPcResult?.draft,
+    leagues: wbTradeLeagues,
+    loading: wbPcLoading,
+    loadingMore: wbPcLoadingMore,
+    error: wbPcError,
+    dirty: wbPcDirty,
+    filtersOpen: wbPcFiltersOpen,
+    expandedListingId: wbPcExpandedId || undefined,
+    cooldownRemainingSecs: wbCooldownRemainingSecs(),
+    desktop,
+    hasActiveSession: Boolean(state.session && !state.session.finishedAt),
+    bundle: previewOverlayBundle(),
+    defaultCurrency: preferences.defaultCurrency,
+  }
+}
+
+function refreshWbPriceCheckDom() {
+  if (page !== 'exchange' || view.exchangeTab !== 'price-check') return
+  const runBtn = document.querySelector<HTMLButtonElement>('button[data-action="wb-pc-run"]')
+  if (runBtn) {
+    runBtn.disabled = wbPcLoading || wbPcLoadingMore
+    runBtn.innerHTML = icon('search', 15) + (wbPcLoading ? 'Checking…' : 'Price Check')
+  }
+  const host = document.getElementById('wb-price-check-host')
+  if (!host) return
+  const snap = captureUiState(host)
+  const vm = buildWbPriceCheckVm(safeItem(state.inspected))
+  host.innerHTML = vm ? renderPriceCheckPanel(vm) : ''
+  restoreUiState(host, snap, false)
+}
+
+function resetBuildCaches(keepTab = false) {
+  const prevTab = pobView.tab
+  hoverTooltipReport = undefined
+  clearHoverTooltipCache()
+  clearSkillsTransientState()
+  inFlightRank = undefined
+  resetPobView()
+  if (keepTab) pobView.tab = prevTab
+  calcsState.view = {}
+  calcsState.open = undefined
+  calcsState.query = ''
+  calcsState.toggled.clear()
+  calcsCache.report = undefined
+  calcsCache.data = undefined
+  calcsCache.failed = undefined
+  calcsCache.serial++
+  calcsBreakdownSerial++
+  clearTimeout(craftRollTimer)
+  craftRangePointer = undefined
+  craftState.serial++
+  craftState.pending = false
+  craftState.result = undefined
+  craftState.error = ''
+  craftState.modQuery = ''
+  craftState.modTag = 'all'
+  skillsState.rankSerial++
+  notesState.report = undefined
+  notesState.build = ''
+  notesState.text = ''
+  notesState.saved = ''
+  notesState.failed = ''
+  itemsState.editing = 0
+  itemsState.paste = ''
+  itemsState.pasteSlot = ''
+  itemsState.selected = 0
+  itemsState.slot = ''
+  itemsState.panel = 'inspect'
+  itemsState.anointQuery = ''
+  itemsState.anointOpen = false
+  itemsCache.info = undefined
+  itemsCache.runes = undefined
+  itemsCache.swap = undefined
+  itemsCache.draftSwap = undefined
+  itemsCache.anoints = undefined
+  itemsCache.anointRank = undefined
+  itemsCache.unique = undefined
+  treeState.selectedNode = undefined
+  treeState.compare = undefined
+  power.report = undefined
+  power.rows = []
+  compareState.code = ''
+  compareState.diffsOnly = false
+  workbenchBuild.results.clear()
+}
+
+function ensureWbTradeLeagues(): Promise<void> {
+  if (!desktop || wbTradeLeagues.length) return Promise.resolve()
+  if (wbTradeLeaguesPromise) return wbTradeLeaguesPromise
+  wbTradeLeaguesPromise = native.tradeLeagues()
+    .then(list => {
+      if (Array.isArray(list) && list.length) {
+        wbTradeLeagues = list
+        if (wbPcDraft && !wbPcLeaguePinned && !wbPcDirty && wbPcResult === undefined) {
+          wbPcDraft = { ...wbPcDraft, league: resolveWbTradeLeague() }
+        }
+        refreshWbPriceCheckDom()
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => { wbTradeLeaguesPromise = undefined })
+  return wbTradeLeaguesPromise
+}
+
+async function runWbPriceCheck(force = false) {
+  if (!desktop) return
+  const item = safeItem(state.inspected)
+  let draft = ensureWbPriceCheckDraft(item)
+  if (!draft || wbPcLoading || wbPcLoadingMore) return
+  if (wbCooldownRemainingSecs() > 0) {
+    refreshWbPriceCheckDom()
+    return
+  }
+  const serial = ++wbPcSerial
+  const itemRaw = item!.raw
+  wbPcLoading = true
+  wbPcLoadingMore = false
+  wbPcError = ''
+  refreshWbPriceCheckDom()
+  if (!wbTradeLeagues.length && !preferences.league.trim() && draft.league === 'Standard') {
+    await Promise.race([ensureWbTradeLeagues(), new Promise<void>(resolve => window.setTimeout(resolve, 1000))])
+    if (serial !== wbPcSerial || state.inspected !== itemRaw || !wbPcDraft) return
+    draft = wbPcDraft
+  }
+  const compiled = compilePriceCheckQuery(draft)
+  try {
+    const res = await native.tradePriceCheck(draft.league, compiled.payload, 10, force)
+    if (serial !== wbPcSerial || state.inspected !== itemRaw) return
+    wbPcLoading = false
+    if (res.rate_limited_secs && res.rate_limited_secs > 0) {
+      scheduleWbCooldownTick(res.rate_limited_secs)
+    } else {
+      wbPcResult = { ...res, draft }
+      wbPcExpandedId = ''
+      wbPcDirty = wbPcDraft !== draft
+    }
+    if (res.rate_limit.cooldown_secs > 0) scheduleWbCooldownTick(res.rate_limit.cooldown_secs)
+  } catch (error) {
+    if (serial !== wbPcSerial || state.inspected !== itemRaw) return
+    wbPcLoading = false
+    wbPcError = error instanceof Error ? error.message : String(error)
+  }
+  refreshWbPriceCheckDom()
+}
+
+async function loadMoreWbListings() {
+  if (!desktop || !wbPcResult || !wbPcResult.more_ids.length || wbPcLoading || wbPcLoadingMore) return
+  if (wbCooldownRemainingSecs() > 0) {
+    refreshWbPriceCheckDom()
+    return
+  }
+  const serial = wbPcSerial
+  const itemRaw = wbPcDraft?.itemKey
+  const batch = wbPcResult.more_ids.slice(0, 10)
+  const remaining = wbPcResult.more_ids.slice(10)
+  wbPcLoadingMore = true
+  refreshWbPriceCheckDom()
+  try {
+    const more = await native.tradeFetchMore(wbPcResult.league, wbPcResult.query_id, batch)
+    if (serial !== wbPcSerial || !itemRaw || state.inspected !== itemRaw || wbPcDraft?.itemKey !== itemRaw) return
+    wbPcLoadingMore = false
+    if (more.rate_limited_secs && more.rate_limited_secs > 0) {
+      scheduleWbCooldownTick(more.rate_limited_secs)
+    } else if (wbPcResult) {
+      wbPcResult = {
+        ...wbPcResult,
+        listings: [...wbPcResult.listings, ...more.listings],
+        more_ids: remaining,
+        rate_limit: more.rate_limit,
+      }
+      if (more.rate_limit.cooldown_secs > 0) scheduleWbCooldownTick(more.rate_limit.cooldown_secs)
+    }
+  } catch (error) {
+    if (serial !== wbPcSerial || !itemRaw || state.inspected !== itemRaw) return
+    wbPcLoadingMore = false
+    notify(error instanceof Error ? error.message : String(error))
+  }
+  refreshWbPriceCheckDom()
+}
 
 function previewOverlayBundle(): OverlayMarketData {
   return {
@@ -90,7 +396,188 @@ function previewOverlayBundle(): OverlayMarketData {
   }
 }
 
+function announceGuideStatus(message: string) {
+  const live = document.getElementById('guide-live-status')
+  if (live) live.textContent = message
+}
+
+function refreshGuidesInPlace(preferTopMatch = false) {
+  const entries = filteredGuides()
+  if (preferTopMatch || !view.guide || !entries.some(entry => entry.id === view.guide?.id)) {
+    view.guide = entries[0]
+  }
+  setHtml('guide-list', guideList(entries))
+  const count = document.getElementById('guide-result-count')
+  if (count) count.textContent = guideCountText(entries)
+  setHtml('guide-detail-host', guideDetailHtml(entries))
+  const clearBtn = document.querySelector<HTMLButtonElement>('[data-action="guide-clear-search"]')
+  const hasQuery = Boolean(view.guideQuery.trim())
+  if (hasQuery && !clearBtn) {
+    document.querySelector('.guide-search-row')?.insertAdjacentHTML('beforeend',
+      '<button type="button" class="icon-button" data-action="guide-clear-search" aria-label="Clear search" title="Clear search">' + icon('close', 15) + '</button>')
+  } else if (!hasQuery && clearBtn) {
+    clearBtn.remove()
+  }
+}
+
+function scrollGuideRowIntoView(id: string) {
+  const list = document.getElementById('guide-list')
+  const row = list?.querySelector<HTMLElement>('[data-guide="' + CSS.escape(id) + '"]')
+  if (!list || !row) return
+  const top = row.offsetTop
+  const bottom = top + row.offsetHeight
+  if (top < list.scrollTop) list.scrollTop = top
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = Math.max(0, bottom - list.clientHeight)
+}
+
+function patchFieldGuideInPlace(opts?: { ensureSelectedVisible?: boolean; focusTarget?: 'detail-check' | 'selected-row' | 'empty-action' }) {
+  const entries = filteredGuides()
+  if (!view.guide || !entries.some(entry => entry.id === view.guide?.id)) {
+    view.guide = entries[0]
+  }
+  const headerHost = document.getElementById('guide-header-host')
+  const listEl = document.getElementById('guide-list')
+  const detailHost = document.getElementById('guide-detail-host')
+  if (!headerHost || !listEl || !detailHost) {
+    render(false)
+    return
+  }
+  const charMenuOpen = Boolean(headerHost.querySelector('.guide-char-menu[open]'))
+  const listScrollTop = listEl.scrollTop
+  const detailScrollTop = detailHost.scrollTop
+  const headerFocus = captureUiState(headerHost)
+  headerHost.innerHTML = guideHeaderBar()
+  if (charMenuOpen) headerHost.querySelector('.guide-char-menu')?.setAttribute('open', '')
+  restoreUiState(headerHost, headerFocus)
+
+  const listFocus = !opts?.focusTarget && document.activeElement instanceof HTMLElement && listEl.contains(document.activeElement)
+    ? captureUiState(listEl) : undefined
+  const detailFocus = !opts?.focusTarget && document.activeElement instanceof HTMLElement && detailHost.contains(document.activeElement)
+    ? captureUiState(detailHost) : undefined
+
+  setHtml('guide-list', guideList(entries))
+  const count = document.getElementById('guide-result-count')
+  if (count) count.textContent = guideCountText(entries)
+  setHtml('guide-detail-host', guideDetailHtml(entries))
+
+  const clearBtn = document.querySelector<HTMLButtonElement>('[data-action="guide-clear-search"]')
+  const hasQuery = Boolean(view.guideQuery.trim())
+  if (hasQuery && !clearBtn) {
+    document.querySelector('.guide-search-row')?.insertAdjacentHTML('beforeend',
+      '<button type="button" class="icon-button" data-action="guide-clear-search" aria-label="Clear search" title="Clear search">' + icon('close', 15) + '</button>')
+  } else if (!hasQuery && clearBtn) {
+    clearBtn.remove()
+  }
+
+  const nextList = document.getElementById('guide-list')
+  const nextDetail = document.getElementById('guide-detail-host')
+  if (nextList) nextList.scrollTop = listScrollTop
+  if (nextDetail) nextDetail.scrollTop = detailScrollTop
+  if (listFocus && nextList) restoreUiState(nextList, listFocus, false)
+  if (detailFocus && nextDetail) restoreUiState(nextDetail, detailFocus, false)
+  if (opts?.ensureSelectedVisible && view.guide) scrollGuideRowIntoView(view.guide.id)
+
+  if (opts?.focusTarget === 'detail-check' && view.guide) {
+    document.querySelector<HTMLElement>('[data-action="guide-check:' + CSS.escape(view.guide.id) + '"], #guide-detail-heading')?.focus({ preventScroll: true })
+  } else if (opts?.focusTarget === 'selected-row' && view.guide) {
+    nextList?.querySelector<HTMLElement>('[data-guide="' + CSS.escape(view.guide.id) + '"]')?.focus({ preventScroll: true })
+  } else if (opts?.focusTarget === 'empty-action') {
+    nextDetail?.querySelector<HTMLElement>('[data-action="guide-scope:all"], [data-action="guide-reset-filters"], [data-action="guide-undo"]')?.focus({ preventScroll: true })
+  }
+}
+
+function undoGuideClaim() {
+  const undo = view.guideUndo
+  const campaign = activeCampaign(state)
+  if (!undo || undo.campaignId !== campaign.id) return
+  const entry = guides.find(guide => guide.id === undo.id && isTrackedReward(guide))
+  if (!entry) return
+  if (campaign.checked.includes(undo.id) !== undo.claimed) {
+    view.guideUndo = undefined
+    return
+  }
+  campaign.checked = toggleEntry(campaign.checked, undo.id)
+  if (view.guideScope !== 'all' && !filteredGuides().some(guide => guide.id === entry.id)) {
+    view.guideScope = 'all'
+  }
+  view.guide = entry
+  view.guideUndo = undefined
+  if (!persist()) return
+  patchFieldGuideInPlace({ ensureSelectedVisible: true, focusTarget: 'detail-check' })
+  const msg = (undo.claimed ? 'Undid claim for ' : 'Restored ') + entry.name + '. ' + formatRewardProgress(campaign.checked) + '.'
+  announceGuideStatus(msg)
+  notify(msg, true)
+}
+
+function selectGuideRow(id: string, focusRow = false) {
+  const picked = guides.find(entry => entry.id === id)
+  if (!picked) return
+  view.guide = picked
+  const entries = filteredGuides()
+  if (!entries.some(entry => entry.id === id)) {
+    view.guideGroup = 'All'
+    view.guideScope = 'all'
+    view.guideQuery = ''
+    render(false)
+    if (focusRow) {
+      root.querySelector<HTMLButtonElement>('#guide-list [data-guide="' + CSS.escape(id) + '"]')?.focus({ preventScroll: true })
+    }
+    return
+  }
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('#guide-list [data-guide]')]
+  for (const row of rows) {
+    const active = row.dataset.guide === id
+    row.classList.toggle('selected', active)
+    row.setAttribute('aria-pressed', String(active))
+    row.setAttribute('tabindex', active ? '0' : '-1')
+  }
+  document.querySelectorAll<HTMLElement>('#guide-area-chip [data-guide]').forEach(chip => {
+    chip.classList.toggle('active', chip.dataset.guide === id)
+  })
+  const detailHost = document.getElementById('guide-detail-host')
+  setHtml('guide-detail-host', guideDetailHtml(entries))
+  if (detailHost) detailHost.scrollTop = 0
+  if (focusRow) {
+    document.querySelector<HTMLButtonElement>('#guide-list [data-guide="' + CSS.escape(id) + '"]')?.focus({ preventScroll: true })
+  }
+}
+
+function toggleGuideClaim(targetId: string) {
+  const entry = guides.find(guide => guide.id === targetId && isTrackedReward(guide))
+  if (!entry) return
+  const campaign = activeCampaign(state)
+  const wasClaimed = campaign.checked.includes(targetId)
+  const entriesBefore = filteredGuides()
+  const idxBefore = entriesBefore.findIndex(item => item.id === targetId)
+  campaign.checked = toggleEntry(campaign.checked, targetId)
+  const nowClaimed = !wasClaimed
+  view.guideUndo = {
+    id: entry.id,
+    name: entry.name,
+    campaignId: campaign.id,
+    campaignName: campaign.name,
+    claimed: nowClaimed,
+  }
+  const removedFromUnclaimed = view.guideScope === 'unclaimed' && nowClaimed
+  if (removedFromUnclaimed) {
+    view.guide = entriesBefore[idxBefore + 1] ?? entriesBefore[idxBefore - 1]
+  } else {
+    view.guide = entry
+  }
+  if (!persist()) return
+  patchFieldGuideInPlace({
+    ensureSelectedVisible: removedFromUnclaimed && Boolean(view.guide),
+    focusTarget: removedFromUnclaimed ? (view.guide ? 'selected-row' : 'empty-action') : 'detail-check',
+  })
+  const prog = formatRewardProgress(campaign.checked)
+  const msg = (nowClaimed ? 'Marked ' + (entry.reward ?? entry.name) + ' claimed for ' : 'Marked ' + (entry.reward ?? entry.name) + ' unclaimed for ') +
+    campaign.name + '. ' + prog + '.'
+  announceGuideStatus(msg)
+  notify(msg, { success: true, actionLabel: 'Undo', onAction: undoGuideClaim, durationMs: 8000 })
+}
+
 function renderPreviewDialog() {
+  if (overlayTab !== 'currency') previewConverterMenu = ''
   const fieldQuery = document.querySelector<HTMLInputElement>('#preview-dialog #overlay-field-query')?.value ?? ''
   return overlayBody(overlayText, overlayTab, view.zone, state, undefined, overlayComparisonSlot, null, overlayCurrencyQuery, fieldQuery, {
     query: overlayCurrencyQuery,
@@ -99,14 +586,18 @@ function renderPreviewDialog() {
     defaultCurrency: preferences.defaultCurrency,
     pinnedCurrencies: preferences.pinnedCurrencies,
     recentCurrencies: previewRecentCurrencies,
+    convertFrom: overlayConvertFrom,
     convertTo: overlayConvertTo,
+    convMenuOpen: previewConverterMenu,
     bundle: previewOverlayBundle(),
     showExternal: true,
     chartWindow: overlayChartWindow,
     quickBag: overlayQuickBag,
     tradeTune: overlayTradeTune,
     fieldFilter: overlayFieldFilter,
+    fieldShowAll: overlayFieldShowAll,
     buildFilter: overlayBuildFilter,
+    showPin: false,
   })
 }
 
@@ -128,8 +619,15 @@ function refreshPreviewCurrencyCard(dialog: HTMLDialogElement) {
       overlayConvertTo,
       overlayChartWindow,
       overlayQuickBag,
+      overlayConvertFrom,
+      previewConverterMenu,
     )
   }
+}
+
+function closePreviewConverterMenu() {
+  previewConverterMenu = ''
+  hideOverlayConverterMenu(root)
 }
 
 function refreshPreviewMarketTools(dialog: HTMLDialogElement) {
@@ -138,32 +636,74 @@ function refreshPreviewMarketTools(dialog: HTMLDialogElement) {
   if (host && parsed) host.innerHTML = overlayMarketTools(parsed, undefined, overlayTradeTune)
 }
 
-function refreshLookupInPlace() {
-  const results = document.getElementById('economy-lookup-results')
+function syncLookupComboboxAria() {
+  const input = document.getElementById('economy-lookup-query')
+  if (!input) return
+  const opts = document.querySelectorAll<HTMLElement>('#economy-lookup-listbox [role="option"]')
+  const expanded = Boolean(economyLookup.query.trim() && opts.length)
+  input.setAttribute('aria-expanded', String(expanded))
+  if (expanded && economyLookup.activeIndex >= 0 && economyLookup.activeIndex < opts.length) {
+    input.setAttribute('aria-activedescendant', 'economy-lookup-opt-' + economyLookup.activeIndex)
+  } else {
+    input.removeAttribute('aria-activedescendant')
+  }
+}
+
+function announceEconomyLookup(prefix = '') {
+  const live = document.getElementById('economy-lookup-live')
+  if (!live) return
+  const result = document.querySelector('#economy-lookup-card .eco-conv-result')?.textContent?.replace(/\s+/g, ' ').trim() || ''
+  const msg = [prefix, result].filter(Boolean).join(' ')
+  live.textContent = ''
+  if (msg) requestAnimationFrame(() => { const el = document.getElementById('economy-lookup-live'); if (el) el.textContent = msg })
+}
+
+function refreshLookupInPlace(refreshSpotlights = false) {
+  const panel = document.getElementById('economy-unified-panel')
+  if (!panel) return
+  const snap = captureUiState(panel)
+  const results = panel.querySelector('#economy-lookup-results')
   if (results) results.innerHTML = economyLookupResults()
-  const card = document.getElementById('economy-lookup-card')
+  syncLookupComboboxAria()
+
+  const card = panel.querySelector('#economy-lookup-card')
   if (card) card.innerHTML = economyLookupCard()
+  const spotlights = panel.querySelector('.exchange-spotlights')
+  const host = panel.querySelector(economyLookupIsBrowsing() ? '.exchange-detail-col' : '.exchange-browse-content')
+  if (spotlights) {
+    if (refreshSpotlights) spotlights.innerHTML = economySpotlights()
+    if (host && spotlights.parentElement !== host) host.append(spotlights)
+  }
+  restoreUiState(panel, snap)
+}
+
+function applyDefaultLeagueFromBundle(league?: string) {
+  if (!league || preferences.league) return
+  try {
+    const fresh = readPreferences()
+    if (fresh.league || fresh.proxy || fresh.characters.length || fresh.watch.length) return
+    fresh.league = league
+    replacePreferences(fresh)
+  } catch { /* ignore */ }
 }
 
 async function hydrateOverlayBundle(refresh = false) {
   if (!desktop) return
+  const serial = ++overlayBundleSerial
   const source = effectiveEconomySource(preferences.proxy)
   try {
     const bundle = await native.overlayMarketBundle(source, activeEconomyLeague() || undefined)
-    if (effectiveEconomySource(preferences.proxy) !== source) return
+    if (serial !== overlayBundleSerial || effectiveEconomySource(preferences.proxy) !== source) return
     intel.overlaySnapshots = bundle.snapshots
-    if (bundle.league && !preferences.league) {
-      preferences.league = bundle.league
-      savePreferences()
-    }
+    applyDefaultLeagueFromBundle(bundle.league)
     if (bundle.market && !view.market) installMarket(bundle.market)
     if (refresh) {
       if (page === 'exchange') {
-        if (document.activeElement?.id === 'economy-lookup-query' || document.activeElement?.id === 'economy-lookup-qty') refreshLookupInPlace()
-        else updateExchange()
-      } else if (page === 'items') {
-        updateItemIntelligence()
-      }
+        const ae = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        if (view.exchangeTab === 'price-check') updateItemIntelligence()
+        else if (ae?.id === 'economy-lookup-query' || ae?.closest('#economy-lookup-card')) refreshLookupInPlace(true)
+        else if (canRefreshExchange()) updateExchange()
+      } else if (page === 'home' && canRefresh()) render()
     }
   } catch { /* Keep existing cached state if bundle read fails. */ }
 }
@@ -193,36 +733,162 @@ function persistPreferences() {
   }
 }
 
-function render(resetScroll = false) {
-  root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
-  const previous = document.querySelector('main')?.scrollTop ?? 0
-  // The tree overlay belongs to the comparison it was made from; a new build or comparison drops it.
-  if (treeState.compare && (intel.compareBuild?.id !== preferences.character || intel.compareBuild.data !== treeState.compare.source)) treeState.compare = undefined
-  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-  const output = { home, items: workbench, database: databasePage, craft: craftPage, guides: fieldGuide, atlas: atlasPage, builds,
-    exchange, filters: filterPage, journal, account: accountPage, settings }[page]()
-  const railScroll = root.querySelector('.sidebar')?.scrollTop ?? 0
-  root.innerHTML = frame(page, output)
-  if (page === 'exchange' && directory.open) void loadDirectoryFacts()
-  if (page === 'builds' && pobView.tab === 'tree') mountTree()
-  if (page === 'builds' && pobView.tab === 'skills') setTimeout(rankOpenPicker)
-  if (page === 'builds' && pobView.tab === 'gear') setTimeout(loadItemsData)
-  if (page === 'builds' && pobView.tab === 'calculations') setTimeout(loadCalcs)
-  if (page === 'builds' && pobView.tab === 'notes') setTimeout(loadNotes)
-  root.querySelector('.sidebar')?.scrollTo(0, railScroll)
-  document.querySelector('main')?.scrollTo(0, resetScroll ? 0 : previous)
+interface UiFocusSnap {
+  id: string
+  focusKey: string
+  scrollKey: string
+  gem: string
+  gemCls: string
+  group: string
+  groupCls: string
+  key: string
+  action: string
+  guide: string
+  atlasStep: string
+  nav: string
+  name: string
+  craftCls: string
+  craftKind: string
+  craftIndex: string
+  selStart: number | null
+  selEnd: number | null
+  selDir: 'forward' | 'backward' | 'none' | null
+}
+
+interface UiStateSnap {
+  scrolls: Map<string, { top: number; left: number }>
+  details: Map<string, boolean>
+  focus?: UiFocusSnap
+}
+
+function captureUiState(container: HTMLElement): UiStateSnap {
+  const scrolls = new Map<string, { top: number; left: number }>()
+  const collectScroll = (el: Element | null) => {
+    if (!(el instanceof HTMLElement)) return
+    const key = el.dataset.scrollKey
+    if (key) scrolls.set(key, { top: el.scrollTop, left: el.scrollLeft })
+  }
+  collectScroll(container)
+  container.querySelectorAll('[data-scroll-key]').forEach(collectScroll)
+
+  const details = new Map<string, boolean>()
+  container.querySelectorAll<HTMLDetailsElement>('[data-details-key]').forEach(el => {
+    const key = el.dataset.detailsKey
+    if (key) details.set(key, el.open)
+  })
+
+  const active = document.activeElement instanceof HTMLElement && container.contains(document.activeElement) && !document.activeElement.closest('dialog')
+    ? document.activeElement
+    : undefined
+  let focus: UiFocusSnap | undefined
+  if (active) {
+    const scrollHost = active.closest<HTMLElement>('[data-scroll-key]')
+    const selectable = (active instanceof HTMLInputElement && (active.type === 'text' || active.type === 'search' || active.type === 'url' || active.type === 'tel' || active.type === 'password')) || active instanceof HTMLTextAreaElement
+    focus = {
+      id: active.id || '',
+      focusKey: active.dataset.focusKey || '',
+      scrollKey: scrollHost?.dataset.scrollKey || '',
+      gem: active.dataset.gem || '',
+      gemCls: ['planner-gem-level', 'planner-gem-quality', 'planner-gem-count', 'planner-gem-part', 'planner-gem-enabled', 'planner-gem-swap-trigger', 'planner-gem-active-trigger'].find(cls => active.classList.contains(cls)) || '',
+      group: active.dataset.group || '',
+      groupCls: ['planner-group-label', 'planner-group-slot'].find(cls => active.classList.contains(cls)) || '',
+      key: active.dataset.key || '',
+      action: active.dataset.action || '',
+      guide: active.dataset.guide || '',
+      atlasStep: active.dataset.atlasStep || '',
+      nav: active.dataset.nav || '',
+      name: active.getAttribute('name') || '',
+      craftCls: ['planner-craft-series', 'planner-craft-tier', 'planner-craft-range'].find(cls => active.classList.contains(cls)) || '',
+      craftKind: active.dataset.kind || '',
+      craftIndex: active.dataset.index || '',
+      selStart: selectable ? active.selectionStart : null,
+      selEnd: selectable ? active.selectionEnd : null,
+      selDir: selectable ? active.selectionDirection : null,
+    }
+  }
+  return { scrolls, details, focus }
+}
+
+function restoreUiState(container: HTMLElement, snap: UiStateSnap, resetScroll = false) {
+  snap.details.forEach((open, key) => {
+    const el = container.querySelector<HTMLDetailsElement>('[data-details-key="' + CSS.escape(key) + '"]')
+    if (el) el.open = open
+  })
+
+  if (!resetScroll) {
+    const applyScroll = (el: Element | null) => {
+      if (!(el instanceof HTMLElement)) return
+      const key = el.dataset.scrollKey
+      const pos = key ? snap.scrolls.get(key) : undefined
+      if (pos) {
+        el.scrollTop = pos.top
+        el.scrollLeft = pos.left
+      }
+    }
+    applyScroll(container)
+    container.querySelectorAll('[data-scroll-key]').forEach(applyScroll)
+  } else {
+    const main = container.querySelector<HTMLElement>('main') ?? (container.matches('main') ? container : null)
+    if (main) main.scrollTop = 0
+    const navRail = container.querySelector<HTMLElement>('.side-nav')
+    const railPos = snap.scrolls.get('nav-sidebar')
+    if (navRail && railPos) navRail.scrollTop = railPos.top
+  }
+
   if (resetScroll) {
-    const heading = root.querySelector<HTMLElement>('main h1')
+    const heading = container.querySelector<HTMLElement>('main h1')
     heading?.setAttribute('tabindex', '-1')
     heading?.focus({ preventScroll: true })
-  } else if (focused && !focused.isConnected && !focused.closest('dialog')) {
-    const dataKey = focused.dataset.action !== undefined ? 'data-action' : focused.dataset.guide !== undefined ? 'data-guide' :
-      focused.dataset.atlasStep !== undefined ? 'data-atlas-step' : 'data-nav'
-    const value = focused.getAttribute(dataKey)
-    const replacement = focused.id ? document.getElementById(focused.id) : value ?
-      root.querySelector<HTMLElement>('[' + dataKey + '="' + CSS.escape(value) + '"]') : undefined
-    replacement?.focus({ preventScroll: true })
+    return
   }
+
+  const f = snap.focus
+  if (!f) return
+  const scope: ParentNode = (f.scrollKey && container.querySelector<HTMLElement>('[data-scroll-key="' + CSS.escape(f.scrollKey) + '"]')) || container
+  const findTarget = (rootNode: ParentNode): HTMLElement | null => {
+    if (f.id) return document.getElementById(f.id)
+    if (f.focusKey) return rootNode.querySelector<HTMLElement>('[data-focus-key="' + CSS.escape(f.focusKey) + '"]')
+    if (f.gem) return rootNode.querySelector<HTMLElement>((f.gemCls ? '.' + f.gemCls : '') + '[data-gem="' + CSS.escape(f.gem) + '"]')
+    if (f.group) return rootNode.querySelector<HTMLElement>((f.groupCls ? '.' + f.groupCls : '') + '[data-group="' + CSS.escape(f.group) + '"]')
+    if (f.key) return rootNode.querySelector<HTMLElement>('.planner-config-input[data-key="' + CSS.escape(f.key) + '"]')
+    if (f.craftCls) return rootNode.querySelector<HTMLElement>('.' + f.craftCls + '[data-kind="' + CSS.escape(f.craftKind) + '"][data-index="' + CSS.escape(f.craftIndex) + '"]')
+    if (f.action) return rootNode.querySelector<HTMLElement>('[data-action="' + CSS.escape(f.action) + '"]')
+    if (f.guide) return rootNode.querySelector<HTMLElement>('[data-guide="' + CSS.escape(f.guide) + '"]')
+    if (f.atlasStep) return rootNode.querySelector<HTMLElement>('[data-atlas-step="' + CSS.escape(f.atlasStep) + '"]')
+    if (f.nav) return rootNode.querySelector<HTMLElement>('[data-nav="' + CSS.escape(f.nav) + '"]')
+    if (f.name) return rootNode.querySelector<HTMLElement>('[name="' + CSS.escape(f.name) + '"]')
+    return null
+  }
+  const target = findTarget(scope) ?? (scope !== container ? findTarget(container) : null)
+  if (!target) return
+  target.focus({ preventScroll: true })
+  if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && f.selStart !== null && f.selEnd !== null) {
+    try { target.setSelectionRange(f.selStart, f.selEnd, f.selDir ?? 'none') } catch { /* ignore */ }
+  }
+}
+
+function render(resetScroll = false) {
+  if (!resetScroll && root.querySelector('#confirm-dialog[open]')) return
+  if (resetScroll) root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
+  // The tree overlay belongs to the comparison it was made from; a new build or comparison drops it.
+  if (treeState.compare && (intel.compareBuild?.id !== preferences.character || intel.compareBuild.data !== treeState.compare.source)) treeState.compare = undefined
+  const snap = captureUiState(root)
+  syncHoverTooltipReport(currentPlannerReport())
+  const output = { home, database: databasePage, craft: craftPage, guides: fieldGuide, atlas: atlasPage, builds,
+    exchange: () => exchange(buildWbPriceCheckVm(safeItem(state.inspected))), journal, account: accountPage, settings }[page]()
+  lastPobReport = undefined
+  lastPobPreview = undefined
+  root.innerHTML = frame(page, output)
+  syncBusyProgress(intel.characterBusy)
+  if (page === 'exchange' && directory.open) void loadDirectoryFacts()
+  if (page === 'builds' && !pobView.home) {
+    if (pobView.tab === 'tree') mountTree()
+    if (pobView.tab === 'skills') setTimeout(rankOpenPicker)
+    if (pobView.tab === 'gear') setTimeout(loadItemsData)
+    if (pobView.tab === 'calculations') setTimeout(loadCalcs)
+    if (pobView.tab === 'notes') setTimeout(loadNotes)
+  }
+  restoreUiState(root, snap, resetScroll)
 }
 
 function nav(next: Page) {
@@ -232,18 +898,23 @@ function nav(next: Page) {
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed || leavingDialog)
   if (next === 'database') browseDatabase()
-  if (desktop && next === 'items') {
+  if (desktop && next === 'exchange' && view.exchangeTab === 'price-check') {
+    ensureWbTradeLeagues()
     void enrichItem(state.inspected, updateItemIntelligence)
     void hydrateOverlayBundle(true)
   }
   if (desktop && next === 'builds' && (!planner.listed || (preferences.character && !currentPobReport())) && !intel.characterBusy) void runPob(readCharacter, refreshPob)
-  if (desktop && next === 'account') void readAccountStatus().then(updateAccount).catch(error => {
-    account.error = String(error)
-    updateAccount()
-  })
+  if (desktop && next === 'builds' && (pobView.library || !preferences.characters.length)) loadSyncSources()
+  if (desktop && next === 'account') {
+    void ensureLibrary().then(updateAccount).catch(() => undefined)
+    void readAccountStatus().then(updateAccount).catch(error => {
+      account.error = String(error)
+      updateAccount()
+    })
+  }
   if (desktop && next === 'exchange') {
     void hydrateOverlayBundle(true)
-    if (changed) void loadEconomy(false, () => { updateExchange(); void hydrateOverlayBundle(false) })
+    if (changed && !intel.economyBusy) void loadEconomy(false, () => { if (canRefreshExchange()) updateExchange(); void hydrateOverlayBundle(false) })
   }
   if (desktop && next === 'settings' && !intel.catalogInfo) {
     void native.catalogInfo().then(info => {
@@ -252,42 +923,299 @@ function nav(next: Page) {
       if (label) label.textContent = 'Local ExileData catalog · PoE2 ' + info.patch + ' · ' + info.records.toLocaleString() + ' records'
     }).catch(() => undefined)
   }
-  if ((next === 'exchange' || next === 'craft') && desktop && !cacheChecked) {
-    cacheChecked = true
-    void native.cachedMarket().then(cache => {
-      if (!cache || view.market) return
-      installMarket(cache)
-      if (page === 'exchange') updateExchange()
-      if (page === 'craft') updateCraftRates()
-    }).catch(() => undefined)
+  if (next === 'home' || next === 'exchange' || next === 'craft') readCachedMarket()
+}
+
+let busyProgressTimer = 0
+let lastPobReport: PlannerReport | undefined
+let lastPobPreview: unknown
+let hoverTooltipReport: PlannerReport | undefined
+
+function syncHoverTooltipReport(report: PlannerReport | undefined) {
+  if (hoverTooltipReport === report) return
+  const ap = skillsState.activePicker
+  if (ap) {
+    ap.selectedId = ''
+    ap.preview = undefined
+    ap.loading = false
+    ap.error = undefined
+  }
+  hoverTooltipReport = report
+  clearHoverTooltipCache()
+}
+
+function plannerHoverItem(key: string) {
+  const comparison = /^compare:(left|right):(.+)$/.exec(key)
+  const equipped = /^equipped:(.+)$/.exec(key)
+  let report = currentPobReport()
+  if (!report) return
+  if (comparison) {
+    const current = currentPlannerReport()
+    const { compared, currentName, currentDirty } = compareView()
+    if (!current || !compared) return
+    const orientation = resolveComparisonOrientation({
+      current, currentName, currentDirty, other: compared.data, otherName: compared.name, kind: compared.kind,
+    })
+    report = comparison[1] === 'left' ? orientation.left : orientation.right
+  }
+  const encodedSlot = comparison?.[2] ?? equipped?.[1]
+  if (encodedSlot) {
+    const name = decodeURIComponent(encodedSlot)
+    const gear = report.equipment.find(row => row.slot === name)
+    if (!gear) return
+    if (isPlannerReport(report)) {
+      const slot = report.item_slots?.find(row => row.name === name)
+      const item = report.items?.find(row => row.id === slot?.item)
+      if (item) return { text: plannerItemTooltipText(item), slot: slot?.label ?? name }
+    }
+    return { text: equippedItemTooltipText(gear), slot: name }
+  }
+  if (!isPlannerReport(report)) return
+  const slot = key.startsWith('slot:') ? report.item_slots.find(row => row.name === key.slice(5)) : undefined
+  const id = key.startsWith('item:') ? Number(key.slice(5)) : slot?.item
+  const item = report.items.find(row => row.id === id)
+  if (item) return { text: plannerItemTooltipText(item), slot: slot?.label ?? item.slots[0] }
+}
+
+function syncBusyProgress(busy: boolean) {
+  const bar = document.getElementById('pob-engine-progress')
+  if (busy) {
+    if (!busyProgressTimer) {
+      busyProgressTimer = window.setTimeout(() => {
+        busyProgressTimer = 0
+        const el = document.getElementById('pob-engine-progress')
+        if (el && intel.characterBusy) el.hidden = false
+      }, 180)
+    }
+  } else {
+    if (busyProgressTimer) {
+      clearTimeout(busyProgressTimer)
+      busyProgressTimer = 0
+    }
+    if (bar) bar.hidden = true
   }
 }
 
 /**
- * Switches the planner tab. A view transition slides the tab indicator and fades the panel,
- * unless the player chose performance mode or reduced motion.
+ * Switches the planner tab without tearing down the outer workstation bar or sidebar.
  */
-function switchPobTab(key: string, focusTab: boolean) {
+function switchPobTab(key: string, focusTab: boolean, after?: () => void) {
   if (key === pobView.tab) {
     if (focusTab) document.getElementById('pob-tab-' + key)?.focus()
+    after?.()
     return
   }
   if (pobView.tab === 'notes' && notesDirty()) void applyNotes()
   const update = () => {
     choosePobTab(key)
-    render()
+    const studio = root.querySelector<HTMLElement>('.pob-studio.is-workstation')
+    if (studio && currentPlannerReport()) refreshPob()
+    else render()
     if (focusTab || document.activeElement === document.body) document.getElementById('pob-tab-' + pobView.tab)?.focus({ preventScroll: true })
+    if (after) after()
+    else if (page === 'builds' && pobView.tab === 'compare' && compareState.source === 'last-save' &&
+      preferences.character && planner.meta?.id === preferences.character && planner.meta.dirty &&
+      !intel.compare && intel.compareBuild?.id !== preferences.character && !intel.characterBusy) {
+      void runPob(() => compareSelfSnapshot('saved', undefined, 'Last save'), refreshPob)
+    }
   }
-  const start = (document as Document & { startViewTransition?: (callback: () => void) => unknown }).startViewTransition
+  const start = (document as Document & {
+    startViewTransition?: (callback: () => void) => { ready?: Promise<unknown>; finished?: Promise<unknown> } | undefined
+  }).startViewTransition
   if (start && !plannerSettings.performance && !matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector('.planner-tabs')) {
-    start.call(document, update)
+    const transition = start.call(document, update)
+    void transition?.ready?.catch(() => {})
+    void transition?.finished?.catch(() => {})
   } else {
     update()
   }
 }
 
+function captureFocusIn(container: HTMLElement) {
+  return captureUiState(container)
+}
+
+function restoreFocusIn(container: HTMLElement, snap: UiStateSnap) {
+  restoreUiState(container, snap, false)
+}
+
+/**
+ * Patches the Build Planner workstation in place so clicks, passive allocations,
+ * and undo/redo never wipe the DOM or flicker the passive tree canvas.
+ */
 function refreshPob() {
-  if (page === 'builds') render()
+  refreshPobImpl(false)
+}
+
+function refreshPobPanel() {
+  refreshPobImpl(true)
+}
+
+function refreshPobImpl(forcePanel: boolean) {
+  syncBusyProgress(intel.characterBusy)
+  if (page !== 'builds') return
+  const studio = root.querySelector<HTMLElement>('.pob-studio.is-workstation')
+  const report = currentPlannerReport()
+  syncHoverTooltipReport(report)
+  if (pobView.home || !studio || !report) {
+    render()
+    return
+  }
+  if (treeState.compare && (intel.compareBuild?.id !== preferences.character || intel.compareBuild.data !== treeState.compare.source)) {
+    treeState.compare = undefined
+  }
+  const barWrap = document.getElementById('planner-bar-wrap')
+  const errSlot = document.getElementById('planner-error-slot')
+  const sideWrap = document.getElementById('planner-sidebar-wrap')
+  const tabsWrap = document.getElementById('planner-tabs-wrap')
+  const panel = document.getElementById('pob-panel')
+  if (!barWrap || !sideWrap || !tabsWrap || !panel) {
+    render()
+    return
+  }
+
+  const prevTab = panel.dataset.tab || ''
+  const previewNow = intel.scenario?.id === preferences.character ? intel.scenario.data : undefined
+  const stayingOnTreeBusy = !forcePanel && pobView.tab === 'tree' && prevTab === 'tree' &&
+    intel.characterBusy && lastPobReport === report && lastPobPreview === previewNow
+
+  // 1. Top workstation bar (preserve open dropdowns, focus, and avoid rebuilding mid-click on Tree).
+  if (stayingOnTreeBusy) {
+    barWrap.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>('.planner-bar button, .planner-bar select, .planner-bar input')
+      .forEach(el => { el.disabled = true })
+  } else {
+    const openChar = Boolean(document.getElementById('planner-character')?.hasAttribute('open'))
+    const openBuildMenu = Boolean(barWrap.querySelector('.planner-menu:not(#planner-character)')?.hasAttribute('open'))
+    const barFocus = captureFocusIn(barWrap)
+    barWrap.innerHTML = plannerBarHtml(report)
+    if (openChar) document.getElementById('planner-character')?.setAttribute('open', '')
+    if (openBuildMenu) barWrap.querySelector('.planner-menu:not(#planner-character)')?.setAttribute('open', '')
+    restoreFocusIn(barWrap, barFocus)
+  }
+
+  if (errSlot) errSlot.innerHTML = plannerErrorHtml()
+
+  // 2. Stats sidebar (preserve scrollTop; skip rebuilding on mid-click Tree busy transition).
+  studio.querySelector('.planner-layout')?.classList.toggle('is-collapsed', !plannerSettings.sidebar)
+  if (!stayingOnTreeBusy) {
+    const sidebarScroll = sideWrap.querySelector('.planner-sidebar')?.scrollTop ?? 0
+    sideWrap.innerHTML = plannerSidebarHtml(report)
+    sideWrap.querySelector('.planner-sidebar')?.scrollTo(0, sidebarScroll)
+  }
+
+  // 3. Workspace tab strip.
+  if (prevTab !== pobView.tab) {
+    tabsWrap.innerHTML = plannerTabsHtml()
+  }
+
+  // 4. Active workspace panel.
+  panel.setAttribute('aria-labelledby', 'pob-tab-' + pobView.tab)
+
+  if (!forcePanel && prevTab === 'gear' && pobView.tab === 'gear' && lastPobReport === report &&
+    craftRangePointer && panel.contains(craftRangePointer.input)) return
+
+  if (pobView.tab === 'tree' && prevTab === 'tree' && !forcePanel) {
+    panel.classList.toggle('is-busy', intel.characterBusy)
+    if (syncPlannerTree(report, preferences.character, intel.characterBusy)) {
+      lastPobReport = report
+      lastPobPreview = previewNow
+      return
+    }
+    // Geometry still async-loading inside an existing #planner-tree host: keep the canvas host alive.
+    if (document.getElementById('planner-tree')) {
+      lastPobReport = report
+      lastPobPreview = previewNow
+      return
+    }
+  }
+
+  // On fast non-tree operations (busy-start), do not replace the panel before the updated report returns.
+  if (!forcePanel && intel.characterBusy && prevTab === pobView.tab && lastPobReport === report && lastPobPreview === previewNow) {
+    panel.classList.add('is-busy')
+    return
+  }
+
+  const panelSnap = captureUiState(panel)
+
+  const tabChanged = prevTab !== pobView.tab
+  panel.dataset.tab = pobView.tab
+  panel.dataset.scrollKey = 'pob-panel-' + pobView.tab
+  panel.classList.toggle('is-busy', intel.characterBusy)
+  panel.innerHTML = plannerPanelHtml(report)
+  lastPobReport = report
+  lastPobPreview = previewNow
+
+  if (pobView.tab === 'tree') mountTree()
+  else if (pobView.tab === 'skills') setTimeout(rankOpenPicker)
+  else if (pobView.tab === 'gear') setTimeout(loadItemsData)
+  else if (pobView.tab === 'calculations') setTimeout(loadCalcs)
+  else if (pobView.tab === 'notes') setTimeout(loadNotes)
+
+  if (tabChanged) {
+    panel.scrollTop = 0
+    panel.scrollLeft = 0
+  }
+  restoreUiState(panel, panelSnap, tabChanged)
+}
+
+async function selectPobBuild(id: string) {
+  if (intel.characterBusy || (id && !preferences.characters.some(build => build.id === id))) return
+  if (id === preferences.character && currentPobReport()) {
+    pobView.home = pobView.library = pobView.newBuild = false
+    render()
+    root.querySelector<HTMLElement>('.planner-library-button')?.focus({ preventScroll: true })
+    return
+  }
+  await runPob(async () => {
+    if (id !== preferences.character) {
+      await applyPendingNotes()
+      preferences.character = id
+      planner.syncMode = 'new'
+      planner.syncNotice = undefined
+      intel.compare = undefined
+      intel.compareBuild = undefined
+      intel.comparisonSlot = ''
+      intel.scenario = undefined
+      intel.scenarioDrafts = {}
+      resetBuildCaches()
+      persistPreferences()
+    }
+    await readCharacter()
+    pobView.home = pobView.library = pobView.newBuild = false
+  }, refreshPob)
+  if (!intel.characterError) root.querySelector<HTMLElement>('.planner-library-button')?.focus({ preventScroll: true })
+}
+
+function loadSyncSources() {
+  if (!desktop) return
+  if (!planner.pobFilesLoaded && !planner.pobFilesBusy) void scanLocalPobBuilds(refreshPob)
+  if (!account.status) void readAccountStatus().then(refreshPob).catch(() => undefined)
+}
+
+async function pasteClipboardInto(boxId: string, onText: (text: string) => void) {
+  try {
+    const clip = await navigator.clipboard.readText()
+    if (!clip.trim()) return notify('Clipboard is empty.')
+    onText(clip)
+    const box = document.getElementById(boxId) as HTMLTextAreaElement | HTMLInputElement | null
+    if (box) {
+      box.value = clip
+      box.focus()
+    }
+  } catch {
+    notify('Lumina could not read the clipboard. Paste directly into the box.')
+  }
+}
+
+async function confirmSyncReplace(targetId: string | undefined) {
+  if (!targetId) return true
+  const meta = planner.meta?.id === targetId ? planner.meta : planner.metas.find(row => row.id === targetId)
+  if (!meta?.dirty && (notesState.build !== targetId || !notesDirty())) return true
+  return confirmAction(
+    'Update build with current character?',
+    (meta?.name ?? 'This build') + ' has unsaved edits. Lumina will save those edits as a "Before sync" version snapshot before replacing the build.',
+    'Save snapshot & sync',
+  )
 }
 
 function mountTree() {
@@ -300,17 +1228,152 @@ function mountTree() {
   })
 }
 
-/** Ranks supports for the open picker once per report and metric. */
+function refreshTreeControls() {
+  const report = currentPlannerReport()
+  if (!report || !syncPlannerTree(report, preferences.character, intel.characterBusy)) refreshPobPanel()
+}
+
+function runTreePower(announce = false) {
+  const report = currentPlannerReport()
+  const id = preferences.character
+  if (intel.characterBusy || !report || !id) return
+  power.measuring = true
+  return runPob(async () => {
+    try {
+      const count = await measureNodePower(id, report, power.metric)
+      if (announce) notify('Measured ' + count + ' passives with PoB2.', true)
+    } finally {
+      power.measuring = false
+    }
+  }, refreshPob)
+}
+
+let lastDispatchedFocusKey = ''
+
+function focusSkillsPicker(searchId: string, rowsId: string) {
+  const side = document.getElementById('planner-skills-side')
+  if (!side) return
+  side.scrollTop = 0
+  resetPickerScroll(rowsId)
+  if (window.matchMedia('(max-width: 1100px)').matches) side.scrollIntoView({ block: 'start', behavior: 'instant' })
+  document.getElementById(searchId)?.focus({ preventScroll: true })
+}
+
+function resetPickerScroll(rowsId: string) {
+  const rows = document.getElementById(rowsId)
+  if (rows) rows.scrollTop = 0
+}
+
+function updatePickerRows(id: string, html: string) {
+  setHtml(id, html)
+  resetPickerScroll(id)
+}
+
+function restoreSkillsPickerFocus(key: string) {
+  if (!key) return
+  const target = root.querySelector<HTMLElement>('[data-focus-key="' + CSS.escape(key) + '"]') ??
+    document.getElementById('planner-skills-search')
+  if (window.matchMedia('(max-width: 1100px)').matches) target?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  target?.focus({ preventScroll: true })
+}
+
+function closeSupportPicker(restoreFocus: boolean) {
+  const returnKey = skillsState.pickerReturnFocusKey
+  const report = currentPlannerReport()
+  skillsState.picker = report ? resolveSupportPickerGroup(report, skillsState.picker) : 0
+  skillsState.replaceIndex = 0
+  skillsState.query = ''
+  skillsState.pickerCursor = 0
+  skillsState.pickerReturnFocusKey = ''
+  skillsState.rankSerial++
+  refreshPob()
+  if (restoreFocus) restoreSkillsPickerFocus(returnKey)
+}
+
+function closeActivePicker(restoreFocus: boolean) {
+  const returnKey = skillsState.activePicker?.returnFocusKey || ''
+  skillsState.activePicker = undefined
+  skillsState.rankSerial++
+  refreshPob()
+  if (restoreFocus) restoreSkillsPickerFocus(returnKey)
+}
+
+function selectActiveCandidate(gemId: string) {
+  const report = currentPlannerReport()
+  const buildId = preferences.character
+  const ap = skillsState.activePicker
+  if (!report || !buildId || !ap) return
+  ap.selectedId = gemId
+  ap.loading = true
+  ap.error = undefined
+  ap.preview = undefined
+  const serial = ++skillsState.rankSerial
+  ap.serial = serial
+  refreshPob()
+  void plannerApi.activeReplacePreview(buildId, ap.group, ap.index, gemId).then(preview => {
+    if (skillsState.activePicker !== ap || ap.serial !== serial || preferences.character !== buildId || currentPlannerReport() !== report) return
+    ap.preview = preview
+    ap.loading = false
+    refreshPob()
+  }, error => {
+    if (skillsState.activePicker !== ap || ap.serial !== serial || preferences.character !== buildId || currentPlannerReport() !== report) return
+    ap.loading = false
+    ap.error = failure(error)
+    refreshPob()
+  })
+}
+
+let inFlightRank: { key: string; report: PlannerReport } | undefined
+
+/** Ranks supports for the open picker once per report, group, socket and metric. */
 function rankOpenPicker() {
   const report = currentPlannerReport()
   const id = preferences.character
-  if (!report || !id || intel.characterBusy || !skillsState.picker || page !== 'builds' || pobView.tab !== 'skills') return
-  if (!report.skill_groups.some(group => group.id === skillsState.picker && group.editable)) {
-    skillsState.picker = 0
-    return render()
+  if (!report || !id || intel.characterBusy || page !== 'builds' || pobView.home || pobView.tab !== 'skills') return
+  const prevPicker = skillsState.picker
+  const resolved = resolveSupportPickerGroup(report, skillsState.picker)
+  if (resolved !== skillsState.picker) {
+    skillsState.picker = resolved
+    skillsState.replaceIndex = 0
+    if (resolved && !prevPicker) skillsState.metric = bestDpsMetricForGroup(report, resolved)
   }
-  if (rankFresh(report, skillsState.picker) || gemRank.failed === report) return
-  void runPob(async () => { await rankSupports(id, report) }, refreshPob)
+  if (!skillsState.picker) return
+  const replaceIdx = skillsState.replaceIndex || 0
+  const reqKey = rankRequestKey(report, skillsState.picker, skillsState.metric, replaceIdx)
+  const fullKey = id + '|' + reqKey
+  if (rankFresh(report, skillsState.picker, skillsState.metric, replaceIdx) || gemRank.failedKey === reqKey ||
+    (inFlightRank?.key === fullKey && inFlightRank.report === report)) return
+  const request = { key: fullKey, report }
+  inFlightRank = request
+  void rankSupports(id, report, () => preferences.character).then(
+    applied => {
+      if (inFlightRank === request) inFlightRank = undefined
+      if (applied && page === 'builds' && pobView.tab === 'skills') refreshPob()
+      else if (!applied) rankOpenPicker()
+    },
+    () => {
+      if (inFlightRank === request) inFlightRank = undefined
+      if (page === 'builds' && pobView.tab === 'skills') refreshPob()
+    },
+  )
+}
+
+function jumpToPlannerGem(groupId: number, gemIndex: number) {
+  skillsState.collapsed.delete(groupId)
+  skillsState.groupFilter = 'all'
+  skillsState.groupQuery = ''
+  skillsState.jumpIndex = 0
+  refreshPob()
+  const key = groupId + ':' + gemIndex
+  const target = root.querySelector<HTMLElement>(
+    '.planner-gem-level[data-gem="' + key + '"], ' +
+    '.planner-gem-swap-trigger[data-gem="' + key + '"], ' +
+    '.planner-gem-active-trigger[data-gem="' + key + '"], ' +
+    '.planner-gem-enabled[data-gem="' + key + '"], ' +
+    '.planner-gem[data-gem="' + key + '"]',
+  )
+  target?.scrollIntoView({ block: 'center' })
+  target?.focus({ preventScroll: true })
 }
 
 function gemKey(target: string, extra: string) {
@@ -323,6 +1386,16 @@ function gemKey(target: string, extra: string) {
 
 function applyPlanner(op: PlannerOp, label?: string) {
   void runPob(() => applyOps([op], label), refreshPob)
+}
+
+function gemBuffSettings(keys: string[], active: boolean): PlannerOp {
+  return { kind: 'settings', changes: keys.map(key => ({ key, value: active ? true : undefined })) }
+}
+
+function applyRankedSupport(op: PlannerOp, buffKeys: string[] | undefined, label: string) {
+  const ops = [op]
+  if (skillsState.assumeBuffs && buffKeys?.length) ops.push(gemBuffSettings(buffKeys, true))
+  return runPob(() => applyOps(ops, label), refreshPob)
 }
 
 /** Applies one crafting editor control to the craft spec. Returns true when PoB2 should rebuild the item. */
@@ -344,22 +1417,23 @@ function changeCraft(input: HTMLSelectElement) {
     spec[kind][index] = { ...spec[kind][index], id: value }
     return true
   }
-  if (input.classList.contains('planner-craft-range')) {
-    if (!spec[kind][index] || !Number.isFinite(number)) return false
-    spec[kind][index] = { ...spec[kind][index], range: Math.min(1, Math.max(0, number)) }
-    return true
-  }
   switch (input.id) {
     case 'planner-craft-type': {
       const type = itemsCache.bases?.types.find(row => row.type === value)
       if (!type) return false
       craftState.type = type.type
+      craftState.sourceName = ''
+      craftState.unmatched = []
       spec.base = type.bases[0]?.name ?? ''
       spec.prefixes = []
       spec.suffixes = []
       return true
     }
-    case 'planner-craft-base': spec.base = value; return true
+    case 'planner-craft-base':
+      craftState.sourceName = ''
+      craftState.unmatched = []
+      spec.base = value
+      return true
     case 'planner-craft-rarity': if (value === 'NORMAL' || value === 'MAGIC' || value === 'RARE') spec.rarity = value; return true
     case 'planner-craft-name': spec.name = value.slice(0, 60); return true
     case 'planner-craft-ilvl': if (Number.isFinite(number)) spec.ilvl = Math.min(100, Math.max(1, Math.round(number))); return true
@@ -371,20 +1445,56 @@ function changeCraft(input: HTMLSelectElement) {
   return false
 }
 
-/** Redraws only the Items side pane, keeping focus in a search box the player is typing in. */
+let craftRollTimer: ReturnType<typeof setTimeout> | undefined
+let craftRangePointer: { input: HTMLInputElement; id: number } | undefined
+
+function updateCraftRange(input: HTMLInputElement) {
+  const kind = input.dataset.kind === 'suffixes' ? 'suffixes' : 'prefixes'
+  const affix = craftState.spec[kind][Number(input.dataset.index)]
+  const range = input.valueAsNumber
+  const template = input.dataset.template
+  const control = input.closest('.planner-craft-roll')
+  if (!affix?.id || !Number.isFinite(range) || template === undefined || !control) return false
+  affix.range = range
+  const roll = formatCraftRoll(template, range)
+  const percent = roll.percent + '%'
+  const pct = control.querySelector('.planner-craft-roll-pct')
+  const value = control.querySelector('.planner-craft-roll-value')
+  if (pct) pct.textContent = percent
+  if (value) value.innerHTML = craftRollValueHtml(template, range)
+  input.setAttribute('aria-valuetext', percent + ' · ' + roll.text)
+  return true
+}
+
+function syncCraftActions() {
+  const disabled = intel.characterBusy || craftState.pending || !craftState.result || !!craftState.error
+  root.querySelectorAll<HTMLButtonElement>('.planner-craft-actions button').forEach(button => { button.disabled = disabled })
+}
+
+function redrawCraftPreview(report: PlannerReport) {
+  setHtml('planner-craft-preview', craftPreviewHtml())
+  setHtml('planner-craft-dps', craftSwapHtml(report))
+  syncCraftActions()
+}
+
+/** Redraws only the Items side pane, keeping scroll, keyboard focus, and caret stable across async PoB2 answers. */
 function redrawItemsSide() {
   const report = currentPlannerReport()
-  if (!report || !document.getElementById('planner-items-side')) return
-  const focused = document.activeElement instanceof HTMLInputElement && document.activeElement.closest('#planner-items-side') ? document.activeElement : undefined
-  const caret = focused?.type === 'search' ? focused.selectionStart : null
-  setHtml('planner-items-side', itemsSide(report, intel.characterBusy))
-  if (focused?.id) {
-    const next = document.getElementById(focused.id)
-    if (next instanceof HTMLInputElement) {
-      next.focus({ preventScroll: true })
-      if (caret !== null) next.setSelectionRange(caret, caret)
-    }
+  const side = document.getElementById('planner-items-side')
+  if (!report || !side) return
+  const activeRange = document.activeElement?.matches('.planner-craft-range') && side.contains(document.activeElement)
+  const draggingRange = craftRangePointer && side.contains(craftRangePointer.input)
+  if (itemsState.panel === 'craft' && (activeRange || draggingRange)) {
+    redrawCraftPreview(report)
+    return
   }
+  const snap = captureUiState(side)
+  setHtml('planner-items-side', itemsSide(report, intel.characterBusy))
+  restoreUiState(side, snap, false)
+}
+
+function activeIn(container: HTMLElement, el: HTMLElement) {
+  return container.contains(el)
 }
 
 const itemLoads = new Set<string>()
@@ -404,7 +1514,7 @@ const failure = (error: unknown) => error instanceof Error ? error.message : Str
 function loadCalcs(force = false) {
   const report = currentPlannerReport()
   const id = preferences.character
-  if (!report || !id || page !== 'builds' || pobView.tab !== 'calculations') return
+  if (!report || !id || page !== 'builds' || pobView.home || pobView.tab !== 'calculations') return
   const key = viewKey(calcsState.view)
   if (!force && calcsCache.report === report && calcsCache.key === key) return
   calcsCache.report = report
@@ -421,7 +1531,7 @@ function loadCalcs(force = false) {
     if (serial !== calcsCache.serial) return
     calcsCache.failed = failure(error)
   }).finally(() => {
-    if (serial === calcsCache.serial && page === 'builds' && pobView.tab === 'calculations') render()
+    if (serial === calcsCache.serial && page === 'builds' && pobView.tab === 'calculations') refreshPob()
   })
 }
 
@@ -429,13 +1539,14 @@ function loadCalcs(force = false) {
 function loadNotes() {
   const report = currentPlannerReport()
   const id = preferences.character
-  if (!report || !id || page !== 'builds' || pobView.tab !== 'notes' || notesState.report === report) return
+  if (!report || !id || page !== 'builds' || pobView.home || pobView.tab !== 'notes' || notesState.report === report) return
   if (notesState.build === id && notesDirty()) return
   notesState.report = report
   notesState.loading = true
   notesState.failed = ''
   void plannerApi.notes(id).then(({ text }) => {
-    if (notesState.report !== report) return
+    if (notesState.report !== report || currentPlannerReport() !== report || preferences.character !== id) return
+    updateBuildCompassNotes(id, text)
     notesState.build = id
     notesState.saved = notesState.text = text
   }, error => {
@@ -443,19 +1554,22 @@ function loadNotes() {
   }).finally(() => {
     if (notesState.report !== report) return
     notesState.loading = false
-    if (page === 'builds' && pobView.tab === 'notes') render()
+    if (page === 'builds' && pobView.tab === 'notes') refreshPob()
   })
 }
 
 /** Applies edited notes to the build as one undoable change. */
+async function applyPendingNotes() {
+  if (notesState.build !== preferences.character || !notesDirty() || !currentPlannerReport()) return
+  const text = notesState.text
+  await applyOps([{ kind: 'notes', text }], 'Edit notes')
+  notesState.saved = text
+  notesState.report = currentPlannerReport()
+}
+
 function applyNotes() {
   if (!notesDirty() || intel.characterBusy || !currentPlannerReport()) return Promise.resolve()
-  const text = notesState.text
-  return runPob(async () => {
-    await applyOps([{ kind: 'notes', text }], 'Edit notes')
-    notesState.saved = text
-    notesState.report = currentPlannerReport()
-  }, refreshPob)
+  return runPob(applyPendingNotes, refreshPob)
 }
 
 function syncNotes() {
@@ -471,15 +1585,17 @@ function syncNotes() {
 function loadBreakdown() {
   const open = calcsState.open
   const id = preferences.character
+  const targetReport = currentPlannerReport()
   if (!open || !id) return
+  const serial = ++calcsBreakdownSerial
   open.data = open.failed = undefined
   setHtml('planner-breakdown', breakdownHtml())
   void plannerApi.breakdown(id, open.target, calcsState.view).then(data => {
-    if (calcsState.open === open) open.data = data
+    if (calcsState.open === open && serial === calcsBreakdownSerial && preferences.character === id && currentPlannerReport() === targetReport) open.data = data
   }, error => {
-    if (calcsState.open === open) open.failed = failure(error)
+    if (calcsState.open === open && serial === calcsBreakdownSerial && preferences.character === id && currentPlannerReport() === targetReport) open.failed = failure(error)
   }).finally(() => {
-    if (calcsState.open !== open) return
+    if (calcsState.open !== open || serial !== calcsBreakdownSerial || preferences.character !== id || currentPlannerReport() !== targetReport) return
     setHtml('planner-breakdown', breakdownHtml())
     syncCalcCells()
   })
@@ -501,20 +1617,73 @@ function openBreakdown(target: { path: string } | { stat: string }) {
   if (pane && pane.getBoundingClientRect().top > window.innerHeight) pane.scrollIntoView({ behavior: plannerSettings.performance ? 'auto' : 'smooth', block: 'start' })
 }
 
+function loadItemRunes(report: PlannerReport, id: string, itemId: number) {
+  const cached = itemsCache.runes
+  if (cached && cached.report === report && cached.id === itemId) return
+  const entry: NonNullable<typeof itemsCache.runes> = { report, id: itemId }
+  itemsCache.runes = entry
+  void plannerApi.itemRunes(id, { id: itemId }).then(
+    data => { if (itemsCache.runes === entry && preferences.character === id) entry.data = data },
+    () => { if (itemsCache.runes === entry && preferences.character === id) entry.failed = true },
+  ).finally(() => {
+    if (itemsCache.runes === entry && preferences.character === id) redrawItemsSide()
+  })
+}
+
+function loadRankedAnoints(report: PlannerReport, id: string) {
+  const metric = itemsState.anointMetric
+  const cached = itemsCache.anointRank
+  if (cached && cached.report === report && cached.metric === metric) return
+  const entry: NonNullable<typeof itemsCache.anointRank> = { report, metric }
+  itemsCache.anointRank = entry
+  void plannerApi.rankAnoints(id, metric).then(
+    result => { if (itemsCache.anointRank === entry && preferences.character === id) entry.result = result },
+    () => { if (itemsCache.anointRank === entry && preferences.character === id) entry.failed = true },
+  ).finally(() => {
+    if (itemsCache.anointRank === entry && preferences.character === id) {
+      const current = currentPlannerReport()
+      if (current) setHtml('planner-anoint-rows', anointRows(current, intel.characterBusy))
+    }
+  })
+}
+
 function loadItemsData() {
   const report = currentPlannerReport()
   const id = preferences.character
-  if (!report || !id || page !== 'builds' || pobView.tab !== 'gear') return
-  const item = report.items.find(row => row.id === itemsState.selected)
+  if (!report || !id || page !== 'builds' || pobView.home || pobView.tab !== 'gear') return
+  let item = report.items.find(row => row.id === itemsState.selected)
   if (!item && itemsState.selected) itemsState.selected = 0
+  if (itemsState.panel === 'inspect' && !item && !itemsState.pasteSlot && report.items.length) {
+    const nextId = defaultSelectedItemId(report)
+    const nextItem = report.items.find(row => row.id === nextId)
+    if (nextItem) {
+      itemsState.selected = nextItem.id
+      itemsState.slot = nextItem.slots[0] ?? ''
+      item = nextItem
+      redrawItemsSide()
+    }
+  }
   if (itemsState.panel === 'inspect' && item) {
     const cached = itemsCache.info
     if (!cached || cached.report !== report || cached.id !== item.id) {
       const entry: NonNullable<typeof itemsCache.info> = { report, id: item.id }
       itemsCache.info = entry
-      void plannerApi.itemInfo(id, { id: item.id }).then(info => { entry.info = info }, () => { entry.failed = true }).finally(redrawItemsSide)
+      void plannerApi.itemInfo(id, { id: item.id }).then(
+        info => {
+          if (itemsCache.info === entry && preferences.character === id) {
+            entry.info = info
+            if ((info.socket_limit ?? 0) > 0) loadItemRunes(report, id, entry.id)
+          }
+        },
+        () => { if (itemsCache.info === entry && preferences.character === id) entry.failed = true },
+      ).finally(() => { if (itemsCache.info === entry && preferences.character === id) redrawItemsSide() })
+    } else if ((cached.info?.socket_limit ?? 0) > 0) {
+      loadItemRunes(report, id, item.id)
     }
-    if (item.anointable && !itemsCache.anoints) loadOnce('anoints', async () => { itemsCache.anoints = (await plannerApi.anoints(id)).anoints })
+    if (item.anointable) {
+      if (!itemsCache.anoints) loadOnce('anoints', async () => { itemsCache.anoints = (await plannerApi.anoints(id)).anoints })
+      if (itemsState.anointOpen || itemsState.anointQuery) loadRankedAnoints(report, id)
+    }
   }
   if (itemsState.panel === 'unique' && !itemsCache.uniques) loadOnce('uniques', async () => { itemsCache.uniques = (await plannerApi.uniques(id)).uniques })
   if (itemsState.panel === 'craft') {
@@ -522,54 +1691,92 @@ function loadItemsData() {
       loadOnce('bases', async () => {
         const bases = await plannerApi.itemBases(id)
         itemsCache.bases = bases
-        if (!craftState.spec.base) {
-          const type = bases.types.find(row => row.type === 'Ring') ?? bases.types[0]
+        if (!craftState.spec.base && !craftState.pending) {
+          const typeName = defaultCraftTypeForSlot(itemsState.pasteSlot || itemsState.slot, bases.types)
+          const type = bases.types.find(row => row.type === typeName) ?? bases.types[0]
           craftState.type = type?.type ?? ''
           craftState.spec.base = type?.bases[0]?.name ?? ''
+          runCraft()
         }
-        runCraft()
       })
-    } else if (!craftState.result && !craftState.error && !craftPending) runCraft()
+    } else if (!craftState.result && !craftState.error && !craftState.pending) runCraft()
   }
 }
 
-let craftPending = false
+function requestCraftSwap(report: PlannerReport, id: string, slot: string) {
+  const result = craftState.result
+  if (!result) return
+  const entry: NonNullable<typeof itemsCache.draftSwap> = { report, key: 'craft:' + craftState.serial, slot, title: result.name }
+  itemsCache.draftSwap = entry
+  const current = () => itemsCache.draftSwap === entry && entry.key === 'craft:' + craftState.serial &&
+    preferences.character === id && currentPlannerReport() === report
+  setHtml('planner-craft-dps', craftSwapHtml(report))
+  void plannerApi.preview(id, { kind: 'gear', slot, item: result.text }).then(
+    preview => { if (current()) entry.preview = preview },
+    error => { if (current()) entry.failed = failure(error) },
+  ).finally(() => { if (current()) setHtml('planner-craft-dps', craftSwapHtml(report)) })
+}
+
 /** Asks PoB2 to build the item in the crafting editor; only the newest answer is kept. */
-function runCraft() {
+function runCraft(roll?: 'live' | 'commit') {
+  clearTimeout(craftRollTimer)
   const id = preferences.character
   if (!id || !craftState.spec.base) return
+  if (!roll && itemsCache.draftSwap?.key.startsWith('craft:')) itemsCache.draftSwap = undefined
   const serial = ++craftState.serial
-  craftPending = true
+  craftState.pending = true
+  syncCraftActions()
   const spec = JSON.parse(JSON.stringify(craftState.spec)) as typeof craftState.spec
   spec.prefixes = spec.prefixes.filter(row => row.id)
   spec.suffixes = spec.suffixes.filter(row => row.id)
   void plannerApi.craft(id, spec).then(result => {
-    if (serial !== craftState.serial) return
+    if (serial !== craftState.serial || preferences.character !== id) return
     craftState.result = result
     craftState.error = ''
-    craftSpecFor(result)
+    if (!roll) craftSpecFor(result)
   }, error => {
-    if (serial !== craftState.serial) return
-    craftState.result = undefined
-    craftState.error = String(error instanceof Error ? error.message : error)
+    if (serial !== craftState.serial || preferences.character !== id) return
+    if (!roll) craftState.result = undefined
+    craftState.error = failure(error)
   }).finally(() => {
-    if (serial !== craftState.serial) return
-    craftPending = false
-    redrawItemsSide()
+    if (serial !== craftState.serial || preferences.character !== id) return
+    craftState.pending = false
+    const report = currentPlannerReport()
+    if (roll && report) redrawCraftPreview(report)
+    else redrawItemsSide()
+    const draft = itemsCache.draftSwap
+    const hasAffixes = craftState.spec.prefixes.some(a => a.id) || craftState.spec.suffixes.some(a => a.id)
+    if (roll === 'commit' && report && draft?.report === report && draft.key.startsWith('craft:') && !craftState.error) {
+      requestCraftSwap(report, id, draft.slot)
+    } else if (!roll && report && !craftState.error && hasAffixes) {
+      const fitSlot = firstFittingSlot(report, craftState.type, [itemsState.pasteSlot, itemsState.slot])
+      if (fitSlot) requestCraftSwap(report, id, fitSlot)
+    }
   })
 }
 
 /** Adds an item (and equips it when a slot is chosen), then shows it in the inspector. */
-function addPlannerItem(text: string, slot: string, label: string) {
+function addPlannerItem(text: string, slot: string, label: string, successToast = '') {
   const before = new Set(currentPlannerReport()?.items.map(row => row.id) ?? [])
   void runPob(async () => {
     await applyOps([slot ? { kind: 'add_item', text, slot } : { kind: 'add_item', text }], label)
-    const added = currentPlannerReport()?.items.find(row => !before.has(row.id))
+    const nextReport = currentPlannerReport()
+    const added = nextReport?.items.find(row => !before.has(row.id))
     itemsState.panel = 'inspect'
     itemsState.selected = added?.id ?? itemsState.selected
     itemsState.paste = ''
     itemsState.pasteSlot = ''
     itemsState.editing = 0
+    if (added && !slot && nextReport) {
+      const fit = firstFittingSlot(nextReport, added.type, [itemsState.slot])
+      if (fit) {
+        itemsState.slot = fit
+        itemsState.stash = 'fits'
+      }
+    } else if (slot) {
+      itemsState.slot = slot
+    }
+    if (successToast) notify(successToast, true)
   }, refreshPob)
 }
 
@@ -580,16 +1787,26 @@ function selectedPlannerItem() {
 function toggleTreeFullscreen(next = !treeState.fullscreen) {
   if (treeState.fullscreen === next) return
   treeState.fullscreen = next
-  render()
+  const shell = document.querySelector<HTMLElement>('.planner-tree-shell')
+  const btn = document.querySelector<HTMLButtonElement>('[data-action="planner-tree-fullscreen"]')
+  if (shell && btn) {
+    shell.classList.toggle('is-fullscreen', next)
+    btn.setAttribute('aria-pressed', String(next))
+    btn.innerHTML = icon(next ? 'close' : 'map', 15) + (next ? 'Exit' : 'Fullscreen')
+  } else {
+    refreshPobPanel()
+  }
   document.getElementById('planner-tree')?.focus({ preventScroll: true })
 }
 
-function plannerHistory(redo: boolean) {
+function plannerHistory(redo: boolean, steps = 1) {
   const report = currentPlannerReport()
   if (intel.characterBusy || !report || !(redo ? report.history.redo : report.history.undo).length) return
   return runPob(async () => {
-    const label = await stepHistory(redo)
-    if (label) notify((redo ? 'Redid ' : 'Undid ') + label + '.', true)
+    const label = await stepHistory(redo, steps)
+    if (label) {
+      notify((redo ? 'Redid ' : steps > 1 ? 'Undid ' + steps + ' steps · ' : 'Undid ') + label + '.', true)
+    }
   }, refreshPob)
 }
 
@@ -619,20 +1836,34 @@ function updateAccount() {
   else if (action) panel.querySelector<HTMLElement>('[data-action="' + CSS.escape(action) + '"]')?.focus({ preventScroll: true })
 }
 
+function updateWorkbenchView() {
+  if (page === 'builds' && pobView.tab === 'gear') {
+    const host = document.getElementById('planner-paste-compare-host')
+    if (host && itemsState.panel === 'paste' && !itemsState.editing) {
+      host.innerHTML = pasteCompareBody()
+      return
+    }
+    refreshPob()
+    return
+  }
+  if (page !== 'exchange' || view.exchangeTab !== 'price-check') return
+  const active = document.activeElement
+  if (active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.type !== 'checkbox')) {
+    updateItemIntelligence()
+    return
+  }
+  render()
+}
+
 function updateItemIntelligence() {
-  const current = page === 'items' ? document.getElementById('item-intelligence') : null
+  const current = page === 'exchange' && view.exchangeTab === 'price-check' ? document.getElementById('item-intelligence') : null
   if (!current) return
   const item = safeItem(state.inspected)
   if (!item) return
-  const focused = document.activeElement
-  const id = focused instanceof HTMLElement && current.contains(focused) ? focused.id : ''
-  const action = focused instanceof HTMLElement && current.contains(focused) ? focused.dataset.action : undefined
-  const open = Array.from(current.querySelectorAll('details[open] > summary'), summary => summary.textContent)
-  current.outerHTML = itemIntelligence(item)
+  const snap = captureUiState(current)
+  current.outerHTML = itemIntelligence(item, 'market', buildWbPriceCheckVm(item))
   const panel = document.getElementById('item-intelligence')
-  panel?.querySelectorAll('details').forEach(details => { if (open.includes(details.firstElementChild?.textContent ?? '')) details.open = true })
-  if (id) document.getElementById(id)?.focus({ preventScroll: true })
-  else if (action) panel?.querySelector<HTMLElement>('[data-action="' + CSS.escape(action) + '"]')?.focus({ preventScroll: true })
+  if (panel) restoreUiState(panel, snap, false)
 }
 
 function searchResults(query: string) {
@@ -643,8 +1874,8 @@ function searchResults(query: string) {
     icon(link.icon) + '<span>' + e(link.label) + '</span>' + icon('arrow')).join('')
   const recent = recentItems().map((item, index) => ({ item, index })).filter(({ item }) => matches([item.name, item.base, item.itemClass].join(' ')))
     .slice(0, q ? 5 : 3).map(({ item, index }) => recentItemRow(item, index)).join('')
-  const references = q ? guides.filter(guide => guideMatches(guide, q)).slice(0, 8).map(guideRow).join('') : ''
-  const commands = page === 'builds' && currentPlannerReport() ? commandRows(matchCommands(plannerCommands(plannerTabs, Boolean(planner.meta?.dirty)), query)) : ''
+  const references = q ? searchGuides(q).slice(0, 8).map(guideRow).join('') : ''
+  const commands = page === 'builds' && !pobView.home && currentPlannerReport() ? commandRows(matchCommands(plannerCommands(plannerTabs, Boolean(planner.meta?.dirty), Boolean(planner.meta?.source)), query)) : ''
   return (commands ? '<p class="eyebrow padded">Build Planner</p>' + commands : '') +
     (destinations ? '<p class="eyebrow padded">Go to</p>' + destinations : '') +
     (recent ? '<p class="eyebrow padded">Recent inspections</p>' + recent : '') +
@@ -672,7 +1903,7 @@ function searchCatalog(input: HTMLInputElement) {
       if (rows.length) {
         status.remove()
         results.insertAdjacentHTML('beforeend', '<p class="eyebrow padded">Local game catalog</p>' + rows.map((row, index) =>
-          '<button class="result-row" data-action="catalog:' + index + '">' + icon('journal', 17) +
+          '<button class="result-row" data-action="catalog:' + index + '">' + (catalogVisual(row, 'sm') || icon('journal', 17)) +
           '<span>' + currencyLabel(row.name, row.kind === 'currency') + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
       } else if (!local) status.textContent = 'No matching results.'
       else status.hidden = true
@@ -704,6 +1935,51 @@ function confirmAction(title: string, detail: string, label: string) {
   return new Promise<boolean>(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }))
 }
 
+/** Like confirmAction with several choices; resolves to the chosen value, or '' when cancelled. */
+function chooseAction(title: string, detail: string, choices: [value: string, label: string][]) {
+  const dialog = root.querySelector<HTMLDialogElement>('#confirm-dialog')!
+  if (root.querySelector('dialog[open]')) return Promise.resolve('')
+  dialog.innerHTML = '<form method="dialog" class="padded"><h2 id="confirm-title">' + e(title) + '</h2><p id="confirm-detail" class="muted">' + e(detail) +
+    '</p><div class="actions controls"><button class="button" value="cancel" autofocus>Cancel</button>' + choices.map(([value, label], index) =>
+      '<button class="button' + (index === choices.length - 1 ? ' primary' : '') + '" value="choice:' + e(value) + '">' + e(label) + '</button>').join('') + '</div></form>'
+  dialog.returnValue = ''
+  dialog.showModal()
+  return new Promise<string>(resolve => dialog.addEventListener('close', () =>
+    resolve(dialog.returnValue.startsWith('choice:') ? dialog.returnValue.slice('choice:'.length) : ''), { once: true }))
+}
+
+/** Applies a character panel change and returns focus to its control once PoB2 has recalculated. */
+function applyCharacter(op: PlannerOp, focusId: string, label?: string) {
+  void runPob(() => applyOps([op], label), refreshPob).then(() => document.getElementById(focusId)?.focus({ preventScroll: true }))
+}
+
+/** PoB2's class dropdown: a tree that does not reach the new class is connected or reset, as the player chooses. */
+async function changeClass(select: HTMLSelectElement) {
+  const report = currentPlannerReport()
+  const name = select.value
+  if (!report || intel.characterBusy || name === report.class) return
+  let connect = false
+  try {
+    const check = await plannerApi.classCheck(preferences.character, name)
+    if (!check.connected) {
+      const passives = check.passives + (check.passives === 1 ? ' allocated passive does' : ' allocated passives do')
+      const choice = await chooseAction('Change class to ' + name + '?', 'Your ' + passives + ' not reach the ' + name +
+        ' start. Connect them with the shortest path of passives, or reset the tree to the ' + name + ' start. Undo with Ctrl+Z.',
+        [['reset', 'Reset tree'], ['connect', 'Connect path']])
+      if (!choice) {
+        select.value = report.class
+        select.focus()
+        return
+      }
+      connect = choice === 'connect'
+    }
+  } catch (error) {
+    select.value = report.class
+    return notify(error instanceof Error ? error.message : String(error))
+  }
+  applyCharacter({ kind: 'class', class: name, connect }, 'planner-class')
+}
+
 function recordEvents(entries: JournalEntry[]) {
   const session = state.session
   if (!session || session.finishedAt) return false
@@ -719,7 +1995,11 @@ function recordEvents(entries: JournalEntry[]) {
     const valEl = document.getElementById('journal-valuation')
     if (valEl) valEl.innerHTML = journalValuation(session)
     const entriesEl = document.getElementById('journal-entries')
-    if (entriesEl) entriesEl.innerHTML = journalEntries(session)
+    if (entriesEl) {
+      const snap = captureUiState(entriesEl)
+      entriesEl.innerHTML = journalEntries(session)
+      restoreUiState(entriesEl, snap, false)
+    }
     const undoBtn = document.getElementById('journal-undo-btn')
     if (undoBtn) undoBtn.hidden = !session.entries.length
   }
@@ -743,7 +2023,13 @@ function addEvent(kind: JournalEntry['kind'], text: string) {
 }
 
 function canRefresh() {
-  return !root.querySelector('dialog[open]') && !document.activeElement?.matches('input, textarea, select')
+  return !root.querySelector('dialog[open]') &&
+    !document.activeElement?.matches('input, textarea, select') &&
+    !root.querySelector('details.planner-menu[open], details.guide-char-menu[open], details#pob-checkpoints-drawer[open], details#atlas-regex-panel[open]')
+}
+
+function canRefreshExchange() {
+  return canRefresh() || (page === 'exchange' && document.activeElement?.id === 'gfx-search' && !root.querySelector('dialog[open]'))
 }
 
 async function acceptBuild(text: string) {
@@ -756,15 +2042,70 @@ async function acceptBuild(text: string) {
   if (saved) notify('Imported ' + build.name + '.', true)
 }
 
-function selectItem(item: Item, slot?: BaselineSlot) {
+function selectItem(
+  item: Item,
+  slot?: BaselineSlot,
+  forcePriceCheck = false,
+  opts?: { league?: string; dest?: 'price-check' | 'gear' | 'baselines' },
+) {
   state.inspected = view.itemDraft = item.raw
+  view.workbenchPasteOpen = false
   if (slot !== undefined && matchingBaseline(state.gear, item, slot)) state.comparisonSlots[itemClassKey(item)] = slot
   view.itemError = ''
+  if (isComparableGear(item) && !item.flags.includes('Unidentified')) {
+    workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, item)
+  }
   const saved = persist()
   if (state.keepRecentItems) {
     try { saveRecentItems(rememberItem(recentItems(), item)) } catch { notify('Lumina could not save the recent inspection list.') }
   }
-  nav('items')
+  const forceExchange = forcePriceCheck || opts?.dest === 'price-check' || opts?.dest === 'baselines'
+  const explicitGear = opts?.dest === 'gear'
+  if (explicitGear || (!forceExchange && !(page === 'exchange' && view.exchangeTab === 'price-check'))) {
+    if (isMapItem(item)) {
+      atlasView.copy = item.raw
+      atlasView.checkedCopy = true
+      nav('atlas')
+      return saved
+    }
+    if ((explicitGear || (desktop && preferences.character)) && isComparableGear(item) && !item.flags.includes('Unidentified')) {
+      const compassId = explicitGear ? getBuildCompass()?.id : undefined
+      const knownCompass = compassId && (
+        planner.metas.some(meta => meta.id === compassId) ||
+        preferences.characters.some(row => row.id === compassId)
+      )
+      if (knownCompass && compassId !== preferences.character) {
+        preferences.character = compassId
+        resetBuildCaches()
+        persistPreferences()
+      }
+      itemsState.editing = 0
+      itemsState.pasteSlot = ''
+      itemsState.paste = item.raw
+      itemsState.panel = 'paste'
+      choosePobTab('gear')
+      nav('builds')
+      if (desktop) syncWorkbenchBuildPreview(item.raw, updateWorkbenchView, { force: true })
+      return saved
+    }
+  }
+  directory.open = false
+  view.exchangeTab = 'price-check'
+  if (opts?.dest === 'baselines') view.thresholdsOpen = true
+  ensureWbTradeLeagues()
+  ensureWbPriceCheckDraft(item)
+  if (opts?.league) {
+    wbPcLeaguePinned = true
+    if (wbPcDraft && wbPcDraft.league !== opts.league) {
+      wbPcDraft = { ...wbPcDraft, league: opts.league }
+      wbPcResult = undefined
+    }
+  }
+  nav('exchange')
+  if (opts?.dest === 'baselines') {
+    document.querySelector('.wb-baseline-drawer')?.scrollIntoView({ block: 'start' })
+  }
+  if (desktop) void enrichItem(item.raw, updateItemIntelligence)
   return saved
 }
 
@@ -807,10 +2148,18 @@ function exportJournal() {
   const session = journalSession()
   if (!session) return
   const literal = (value: string) => '"' + (/^\s*[=+@-]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"'
-  const rows = session.entries.map(entry => [new Date(entry.at).toISOString(), entry.kind, entry.text, entry.value?.league ?? '',
-    entry.value?.currency ?? '', String(entry.value?.amount ?? ''), entry.value ? new Date(entry.value.observedAt).toISOString() : ''].map(literal).join(','))
+  const rows = session.entries.map(entry => [
+    new Date(entry.at).toISOString(),
+    entry.kind,
+    entry.text,
+    entry.value?.league ?? '',
+    entry.value?.currency ?? '',
+    String(entry.value?.amount ?? ''),
+    entry.value?.source ?? '',
+    entry.value ? new Date(entry.value.observedAt).toISOString() : '',
+  ].map(literal).join(','))
   downloadText('lumina-session-' + new Date(session.startedAt).toISOString().slice(0, 10) + '.csv',
-    ['Time (UTC),Type,Event,League,Currency,Amount,Valuation timestamp (UTC)', ...rows].join('\r\n'), 'text/csv;charset=utf-8')
+    ['Time (UTC),Type,Event,League,Currency,Amount,Basis,Valuation timestamp (UTC)', ...rows].join('\r\n'), 'text/csv;charset=utf-8')
 }
 
 function downloadText(name: string, content: string, type = 'text/plain;charset=utf-8') {
@@ -832,25 +2181,97 @@ function selectMarketItem(name: string) {
 function installMarket(data: MarketHistory) {
   view.market = data
   const names = [...new Set(data.markets.map(row => row.league))]
-  if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
+  if (preferences.league && names.includes(preferences.league)) view.league = preferences.league
+  else if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
   if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
   else choosePair()
 }
 
+function readCachedMarket() {
+  if (!desktop || cacheChecked) return
+  cacheChecked = true
+  void native.cachedMarket().then(cache => {
+    if (!cache || view.market) return
+    installMarket(cache)
+    if (!canRefreshExchange()) return
+    if (page === 'home') render()
+    if (page === 'exchange') updateExchange()
+    if (page === 'craft') updateCraftRates()
+  }).catch(() => undefined)
+}
+
 function updateExchange() {
-  const main = root.querySelector('main')
+  const main = root.querySelector<HTMLElement>('main')
   if (page !== 'exchange' || !main) return
-  const focused = document.activeElement
-  main.innerHTML = exchange()
+  const snap = captureUiState(main)
+  main.innerHTML = exchange(buildWbPriceCheckVm(safeItem(state.inspected)))
+  updateExchangeContext()
   if (directory.open) void loadDirectoryFacts()
-  if (focused && main !== focused && !focused.isConnected) {
-    if (focused.id) document.getElementById(focused.id)?.focus({ preventScroll: true })
-    else main.querySelector<HTMLElement>('[data-action="market"]')?.focus({ preventScroll: true })
+  restoreUiState(main, snap, false)
+}
+
+function updateExchangeContext() {
+  const badge = root.querySelector('.topbar-chip.is-context-league')
+  if (badge) badge.innerHTML = exchangeContextLabel()
+}
+
+function loadGraphicsCache() {
+  view.exchangeTab = 'graphics'
+  directory.open = false
+  updateExchange()
+  if (!desktop) return
+  readCachedMarket()
+  if (!activeEconomySnapshots().some(snapshot => snapshot.league === activeEconomyLeague()) && !intel.economyBusy && !view.graphicsBusy) {
+    void loadEconomy(false, () => { if (canRefreshExchange()) updateExchange() })
+  }
+  void hydrateOverlayBundle(true)
+}
+
+function updateGraphicsPicker(resetScroll = false) {
+  const list = document.getElementById('gfx-picker-list')
+  if (!list) return
+  list.innerHTML = graphicsPickerRows(exchangeGraphics, view.market, activeEconomySnapshots(), activeEconomyLeague())
+  if (resetScroll) list.scrollTop = 0
+}
+
+async function refreshGraphics() {
+  if (view.graphicsBusy || view.marketBusy) return
+  if (!desktop) {
+    view.graphicsNotice = 'Live market connections are available in the Windows app.'
+    return updateExchange()
+  }
+  view.graphicsBusy = true
+  view.graphicsNotice = ''
+  updateExchange()
+  const provider = effectiveEconomySource(preferences.proxy)
+  const league = activeEconomyLeague()
+  const selectedLeague = preferences.league
+  const refreshSource = exchangeGraphics.source
+  try {
+    const ninjaRefresh = refreshSource !== 'ggg' ? native.refreshOverlayEconomy(provider, league || undefined, true) : undefined
+    const [ninjaResult, gggResult] = await Promise.allSettled([ninjaRefresh, refreshSource !== 'ninja' ? refreshMarket(false) : undefined])
+    if (effectiveEconomySource(preferences.proxy) !== provider || preferences.league !== selectedLeague) return
+    const notices: string[] = []
+    if (ninjaResult.status === 'fulfilled' && ninjaResult.value) {
+      ++overlayBundleSerial
+      const bundle = ninjaResult.value
+      intel.overlaySnapshots = bundle.snapshots
+      applyDefaultLeagueFromBundle(bundle.league)
+      if (bundle.market && !view.market) installMarket(bundle.market)
+      if (bundle.warning) notices.push(bundle.warning)
+    } else if (ninjaResult.status === 'rejected') {
+      notices.push(String(ninjaResult.reason))
+    }
+    if (gggResult.status === 'rejected') notices.push(String(gggResult.reason))
+    view.graphicsNotice = notices.join(' · ')
+  } finally {
+    view.graphicsBusy = false
+    if (canRefreshExchange()) updateExchange()
   }
 }
 
 function updateCraftRates() {
-  if (page !== 'craft') return
+  if (page !== 'craft' || !canRefresh()) return
   const pending = [...root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, [data-craft-material]')].map(form => new FormData(form))
   render()
   root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, [data-craft-material]').forEach((form, index) => {
@@ -862,12 +2283,12 @@ function updateCraftRates() {
   })
 }
 
-async function refreshMarket() {
+async function refreshMarket(hydrate = true) {
   if (view.marketBusy) return
   if (!desktop) throw new Error('The GGG exchange connection is available in the Windows app.')
   view.marketBusy = true
   view.marketError = ''
-  updateExchange()
+  if (canRefreshExchange()) updateExchange()
   updateCraftRates()
   try {
     installMarket(await native.market())
@@ -875,9 +2296,10 @@ async function refreshMarket() {
     view.marketError = String(error)
   } finally {
     view.marketBusy = false
-    updateExchange()
+    if (canRefreshExchange()) updateExchange()
     updateCraftRates()
-    void hydrateOverlayBundle(true)
+    if (page === 'home' && canRefresh()) render()
+    if (hydrate) void hydrateOverlayBundle(true)
   }
 }
 
@@ -885,8 +2307,104 @@ function toggleEntry(entries: string[], id: string) {
   return entries.includes(id) ? entries.filter(entry => entry !== id) : [...entries, id]
 }
 
-async function dispatch(id: string) {
-  const [name, target, extra] = id.split(':')
+function selectDiagnosticGearSlot(slot: string, report: PlannerReport) {
+  itemsState.slot = slot
+  const equipped = report.item_slots.find(row => row.name === slot)?.item
+  itemsState.selected = equipped || 0
+  itemsState.pasteSlot = equipped ? '' : slot
+  itemsState.panel = equipped ? 'inspect' : 'paste'
+}
+
+async function dispatch(id: string, compassFocus = '') {
+  const colonIdx = id.indexOf(':')
+  const [name, target, ...rest] = id.split(':')
+  const extra = rest.join(':')
+  const rawTarget = colonIdx >= 0 ? id.slice(colonIdx + 1) : ''
+  if (name.startsWith('wb-pc-')) {
+    const sub = name.slice('wb-pc-'.length)
+    switch (name) {
+      case 'wb-pc-cancel':
+        stopWbPriceCheck()
+        refreshWbPriceCheckDom()
+        document.querySelector<HTMLButtonElement>('#wb-price-check-host [data-action="wb-pc-run"], #wb-price-check-host [data-action="wb-pc-refresh"]')?.focus({ preventScroll: true })
+        return
+      case 'wb-pc-clear':
+        stopWbPriceCheck()
+        wbPcResult = undefined
+        wbPcExpandedId = ''
+        wbPcDirty = false
+        wbPcFiltersOpen = true
+        refreshWbPriceCheckDom()
+        document.querySelector<HTMLButtonElement>('#wb-price-check-host [data-action="wb-pc-filters"]')?.focus({ preventScroll: true })
+        return
+    }
+    const inspected = safeItem(state.inspected)
+    const draft = ensureWbPriceCheckDraft(inspected)
+    if (sub === 'run' || sub === 'refresh') return runWbPriceCheck(sub === 'refresh')
+    if (sub === 'more') return loadMoreWbListings()
+    if (sub === 'filters') {
+      wbPcFiltersOpen = !wbPcFiltersOpen
+      refreshWbPriceCheckDom()
+      return
+    }
+    if (sub === 'expand') {
+      const listingId = decodeURIComponent(rawTarget)
+      wbPcExpandedId = wbPcExpandedId === listingId ? '' : listingId
+      refreshWbPriceCheckDom()
+      return
+    }
+    if (sub === 'whisper') {
+      const listingId = decodeURIComponent(rawTarget)
+      const listing = wbPcResult?.listings.find(l => l.id === listingId)
+      if (!listing?.whisper) return notify('No whisper available for this listing.')
+      await navigator.clipboard.writeText(listing.whisper)
+      return notify('Whisper copied.', true)
+    }
+    if (sub === 'copy' && draft && wbPcResult) {
+      const analysis = analyzePriceCheck(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency)
+      if (!analysis.copyText) return notify('No price summary to copy.')
+      await navigator.clipboard.writeText(analysis.copyText)
+      return notify('Price estimate copied.', true)
+    }
+    if (sub === 'log' && draft && wbPcResult) {
+      const analysis = analyzePriceCheck(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency)
+      const payload = analysis.logPayload
+      if (!payload) return notify('No convertible market estimate to log.')
+      if (!state.session || state.session.finishedAt) {
+        return notify('Start an active session in Session Journal before logging.')
+      }
+      if (recordEvents([{
+        at: Date.now(),
+        kind: 'loot',
+        text: payload.text,
+        value: {
+          league: payload.league,
+          currency: payload.currency,
+          amount: payload.amount,
+          observedAt: payload.observedAt,
+          source: payload.source,
+        },
+      }])) {
+        refreshWbPriceCheckDom()
+        return notify('Logged price check to session.', true)
+      }
+      return
+    }
+    if (sub === 'open-trade' && draft) {
+      const tradeUrl = (!wbPcDirty && wbPcResult?.trade_url) || compilePriceCheckQuery(draft).fallbackUrl
+      return native.reference(tradeUrl)
+    }
+    if (draft && (sub === 'tol' || sub === 'boundMode' || sub === 'bulk' || sub === 'row-snap' || sub === 'origin' || sub === 'status' || sub === 'currency' || sub === 'corrupted' || sub === 'opt' || sub === 'relax' || sub === 'reset')) {
+      const updated = applyPriceCheckDraftControl(draft, inspected, sub, rawTarget)
+      if (!updated) return
+      wbPcDraft = updated.draft
+      wbPcDirty = true
+      refreshWbPriceCheckDom()
+      if (updated.shouldSearch) return runWbPriceCheck(false)
+      return
+    }
+    return
+  }
   switch (name) {
     case 'database-find':
       Object.assign(database, { query: decodeURIComponent(target).slice(0, 110), kind: '', offset: 0 })
@@ -897,15 +2415,30 @@ async function dispatch(id: string) {
       render()
       browseDatabase()
       return document.getElementById('database-query')?.focus({ preventScroll: true })
+    case 'database-kind':
+      Object.assign(database, { kind: target, offset: 0 })
+      selectDatabaseEntry(undefined)
+      render()
+      return browseDatabase()
+    case 'database-copy-name': {
+      const entry = database.entry
+      if (!entry) return
+      await navigator.clipboard.writeText(entry.name)
+      return notify('Copied ' + entry.name + '.', true)
+    }
     case 'database-page':
       database.offset = Math.max(0, Math.min(database.total - 1, database.offset + (target === 'next' ? 24 : -24)))
-      browseDatabase()
-      return document.getElementById('database-query')?.focus({ preventScroll: true })
+      browseDatabase(0, () => {
+        const control = document.querySelector<HTMLElement>('[data-action="' + CSS.escape(id) + '"]') ?? document.getElementById('database-query')
+        control?.focus({ preventScroll: true })
+      })
+      return
     case 'database-entry': {
       selectDatabaseEntry(database.rows[Number(target)])
       const details = document.getElementById('database-details')
       if (!details || !database.entry) return
       details.innerHTML = databaseDetails()
+      details.scrollTop = 0
       document.querySelectorAll('[data-action^="database-entry:"]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.getAttribute('data-action') === id))
       })
@@ -927,19 +2460,604 @@ async function dispatch(id: string) {
       const baseName = decodeURIComponent(target ?? '').trim().slice(0, 100)
       const pct = extra ?? ''
       if (!baseName) return
-      const current = activeCraft()
-      saveCraftSettings(baseName, current.league, current.currency, current.attempts, pct)
+      openQuickCraftBudget(baseName, pct)
       nav('craft')
       return notify('Loaded ' + baseName + ' with ~' + pct + '% estimated hit chance.', true)
     }
-    case 'exchange-tab':
-      directory.open = target === 'directory'
+    case 'toggle-sidebar':
+      setSidebarCollapsed(!view.sidebarCollapsed)
       render()
       return
+    case 'settings-tab':
+      if (target === 'overlay' || target === 'log' || target === 'market' || target === 'backup') {
+        view.settingsTab = target
+        render()
+      }
+      return
+    case 'open-build-library':
+      pobView.home = true
+      nav('builds')
+      document.getElementById('pob-library-title')?.focus({ preventScroll: true })
+      return
+    case 'home-resume-build': {
+      if (target && target !== preferences.character) {
+        if (intel.characterBusy) return
+        preferences.character = target
+        resetBuildCaches()
+        persistPreferences()
+      }
+      pobView.home = false
+      if (pobView.tab === 'compare') choosePobTab('gear')
+      nav('builds')
+      if (desktop && preferences.character && !intel.characterBusy && currentPobReport() === undefined) {
+        void runPob(readCharacter, refreshPob)
+      }
+      return
+    }
+    case 'home-build-tab': {
+      const buildId = decodeURIComponent(target ?? '')
+      const tab = extra
+      if (!buildId || !pobTabKeys.some(key => key === tab) || intel.characterBusy) return
+      if (buildId !== preferences.character) {
+        preferences.character = buildId
+        resetBuildCaches()
+        persistPreferences()
+      }
+      pobView.home = pobView.library = pobView.newBuild = false
+      choosePobTab(tab)
+      const focus = compassFocus
+      if (tab === 'tree' && focus) treeState.query = focus
+      const selectSlot = () => {
+        const report = currentPlannerReport()
+        if (tab === 'gear' && focus && report?.item_slots.some(row => row.name === focus)) selectDiagnosticGearSlot(focus, report)
+      }
+      if (desktop && !currentPobReport()) {
+        return runPob(async () => {
+          nav('builds')
+          await readCharacter()
+          if (page === 'builds' && preferences.character === buildId && pobView.tab === tab) selectSlot()
+        }, refreshPob)
+      }
+      selectSlot()
+      return nav('builds')
+    }
+    case 'home-open-market-rates':
+      directory.open = false
+      view.exchangeTab = 'live'
+      return nav('exchange')
+    case 'home-open-reward': {
+      const reward = guides.find(guide => guide.id === target && isTrackedReward(guide))
+      if (!reward) return
+      view.guideTab = 'guides'
+      view.guide = reward
+      view.guideScope = 'all'
+      view.guideGroup = reward.group
+      view.guideQuery = ''
+      return nav('guides')
+    }
+    case 'home-compare-draft': {
+      if (target && target !== preferences.character) {
+        preferences.character = target
+        resetBuildCaches()
+        persistPreferences()
+      }
+      pobView.home = false
+      compareState.source = 'last-save'
+      choosePobTab('compare')
+      if (desktop && preferences.character) {
+        void runPob(async () => {
+          nav('builds')
+          await readCharacter()
+          await compareSelfSnapshot('saved', undefined, 'Last save')
+        }, refreshPob)
+      } else {
+        nav('builds')
+      }
+      return
+    }
+    case 'home-resync-build': {
+      const id = target || preferences.character
+      if (!desktop || !id || intel.characterBusy) return
+      await ensureLibrary()
+      if (!await confirmSyncReplace(id)) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        if (preferences.character !== id) {
+          preferences.character = id
+          resetBuildCaches()
+          persistPreferences()
+        }
+        pobView.home = false
+        choosePobTab('gear')
+        nav('builds')
+        await resyncCurrentBuild()
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+      }, refreshPob)
+    }
+    case 'home-open-zone-guide': {
+      if (!view.zone) return nav('guides')
+      const matches = guidesForZone(view.zone)
+      if (matches.length) {
+        view.guideScope = 'zone'
+        view.guideGroup = 'All'
+        view.guideQuery = ''
+        view.guide = matches[0]
+      }
+      return nav('guides')
+    }
+    case 'wb-compare-in-gear': {
+      const item = safeItem(state.inspected)
+      if (!item) return
+      if (!preferences.character) {
+        const firstId = preferences.characters[0]?.id
+        if (!firstId) return
+        preferences.character = firstId
+        resetBuildCaches()
+        persistPreferences()
+      }
+      itemsState.editing = 0
+      itemsState.pasteSlot = ''
+      itemsState.paste = item.raw
+      itemsState.panel = 'paste'
+      if (isComparableGear(item) && !item.flags.includes('Unidentified')) {
+        workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, item)
+      }
+      choosePobTab('gear')
+      nav('builds')
+      if (desktop && !currentPobReport() && !intel.characterBusy) {
+        void runPob(readCharacter, refreshPob)
+      }
+      if (desktop) syncWorkbenchBuildPreview(item.raw, updateWorkbenchView, { force: true })
+      return
+    }
+    case 'wb-price-check': {
+      const item = safeItem(state.inspected)
+      if (!item) return
+      directory.open = false
+      view.exchangeTab = 'price-check'
+      ensureWbTradeLeagues()
+      ensureWbPriceCheckDraft(item)
+      nav('exchange')
+      return runWbPriceCheck(false)
+    }
+    case 'open-item-price-check': {
+      directory.open = false
+      view.exchangeTab = 'price-check'
+      return nav('exchange')
+    }
+    case 'wb-goal-toggle':
+      upgradeGoalsStore.editorOpen = !upgradeGoalsStore.editorOpen
+      render()
+      if (upgradeGoalsStore.editorOpen) document.getElementById('wb-goal-budget')?.focus()
+      return
+    case 'wb-goal-delete': {
+      if (!target) return
+      upgradeGoalsStore.list = removeUpgradeGoal(upgradeGoalsStore.list, target)
+      upgradeGoalsStore.editorOpen = false
+      const saved = saveUpgradeGoals(upgradeGoalsStore.list)
+      render()
+      return notify(saved ? 'Upgrade goal removed.' : 'Windows could not save the upgrade goal.', saved)
+    }
+    case 'wb-goal-trade': {
+      const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+      const form = document.querySelector<HTMLFormElement>('#wb-goal-form')
+      let goalForSearch = ctx.goal
+      if (form) {
+        const fd = new FormData(form)
+        const budgetAmount = Number(fd.get('budgetAmount') ?? 0)
+        const budgetCurrency = String(fd.get('budgetCurrency') ?? 'Exalted Orb')
+        const reqs: UpgradeRequirement[] = []
+        for (const meta of UPGRADE_REQUIREMENT_META) {
+          const v = Number(String(fd.get('req_' + meta.key) ?? '').trim())
+          if (Number.isFinite(v) && v > 0) reqs.push({ key: meta.key, min: Math.round(v) })
+        }
+        goalForSearch = {
+          id: ctx.goal?.id ?? 'temp',
+          buildId: ctx.buildId,
+          buildName: ctx.buildName,
+          loadout: ctx.loadout,
+          slot: ctx.slot || 'Boots',
+          league: ctx.league,
+          budgetAmount: Number.isFinite(budgetAmount) && budgetAmount >= 0 ? budgetAmount : 0,
+          budgetCurrency: isBudgetCurrency(budgetCurrency) ? budgetCurrency : 'Exalted Orb',
+          requirements: reqs,
+          updatedAt: Date.now(),
+        }
+      }
+      if (!goalForSearch) return notify('Set an upgrade goal first to open a filtered trade search.')
+      const search = buildUpgradeGoalTradeSearch(goalForSearch, ctx.league)
+      void navigator.clipboard.writeText(search.summary).catch(() => undefined)
+      notify('Goal trade filters copied — opening PoE2 Trade.', true)
+      return native.reference(search.url)
+    }
+    case 'wb-price-clear': {
+      if (!target) return
+      workbenchBuild.shortlist = setShortlistPrice(workbenchBuild.shortlist, target, undefined)
+      const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+      let saved = true
+      if (ctx.goal?.savedCandidates?.some(c => c.id === target)) {
+        const updated = updateSavedCandidatePrice(ctx.goal, target, undefined)
+        upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+        saved = saveUpgradeGoals(upgradeGoalsStore.list)
+      }
+      render()
+      return notify(saved ? 'Recorded asking price cleared.' : 'Windows could not save the upgrade goal.', saved)
+    }
+    case 'wb-goal-save-candidate': {
+      if (!target) return
+      const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+      if (!ctx.goal) return notify('Save an upgrade goal for this slot first.')
+      const cand = mergedDecisionCandidates(ctx.goal).find(c => c.id === target)
+      if (!cand) return
+      const updated = saveCandidateToGoal(ctx.goal, {
+        id: cand.id,
+        raw: cand.raw,
+        name: cand.name,
+        ...(cand.base ? { base: cand.base } : {}),
+        rarity: cand.rarity,
+        itemClass: cand.itemClass,
+        ...(cand.askingPrice ? { askingPrice: { ...cand.askingPrice, league: cand.askingPrice.league || ctx.league, recordedAt: cand.askingPrice.recordedAt || Date.now() } } : {}),
+        savedAt: Date.now(),
+      })
+      upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+      const saved = saveUpgradeGoals(upgradeGoalsStore.list)
+      render()
+      return notify(saved ? 'Saved ' + cand.name + ' to upgrade goal.' : 'Windows could not save the candidate.', saved)
+    }
+    case 'wb-goal-unsave-candidate': {
+      if (!target) return
+      const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+      if (!ctx.goal) return
+      const updated = removeCandidateFromGoal(ctx.goal, target)
+      upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+      const saved = saveUpgradeGoals(upgradeGoalsStore.list)
+      render()
+      return notify(saved ? 'Removed candidate from upgrade goal.' : 'Windows could not update the upgrade goal.', saved)
+    }
+    case 'wb-candidate-inspect': {
+      if (!target) return
+      const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+      const candidate = mergedDecisionCandidates(ctx.goal).find(row => row.id === target)
+      if (!candidate) return
+      state.inspected = view.itemDraft = candidate.raw
+      itemsState.editing = 0
+      itemsState.paste = candidate.raw
+      itemsState.panel = 'paste'
+      view.itemError = ''
+      persist()
+      if (page !== 'builds') {
+        choosePobTab('gear')
+        nav('builds')
+      } else {
+        refreshPob()
+      }
+      if (desktop && preferences.character) {
+        syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView)
+      }
+      return
+    }
+    case 'wb-plan-craft': {
+      const slotHint = page === 'builds' ? itemsState.slot || undefined : undefined
+      const preCtx = resolveWorkbenchDecisionContext(safeItem(state.inspected), slotHint)
+      const cand = target ? mergedDecisionCandidates(preCtx.goal).find(row => row.id === target) : undefined
+      const item = safeItem(cand ? cand.raw : state.inspected)
+      const ctx = resolveWorkbenchDecisionContext(item, slotHint)
+      const targetMods = [
+        ...(ctx.goal?.requirements.length ? formatGoalRequirements(ctx.goal.requirements) : []),
+        ...(ctx.goal?.buildTargets?.length ? formatBuildTargets(ctx.goal.buildTargets) : []),
+      ]
+      const finalMods = targetMods.length ? targetMods : (item?.modifiers.slice(0, 4) ?? [])
+      const baseLabel = item?.base || item?.name || ctx.slot || 'Craft'
+      const budgetName = ctx.slot && item?.base ? ctx.slot + ' · ' + item.base : baseLabel
+      try {
+        const linked = openLinkedCraftBudget({
+          name: budgetName,
+          league: ctx.league,
+          currency: ctx.goal?.budgetCurrency ?? activeCraft().currency,
+          link: {
+            ...(ctx.goal ? { goalId: ctx.goal.id } : {}),
+            ...(ctx.buildId ? { buildId: ctx.buildId, buildName: ctx.buildName } : {}),
+            ...(ctx.loadout ? { loadout: ctx.loadout } : {}),
+            ...(ctx.slot ? { slot: ctx.slot } : {}),
+            ...(item?.base ? { itemBase: item.base } : {}),
+            ...(item?.itemLevel ? { itemLevel: Math.round(item.itemLevel) } : {}),
+            ...(finalMods.length ? { targetMods: finalMods } : {}),
+          },
+        })
+        if (ctx.goal && linked.id && ctx.goal.craftBudgetId !== linked.id) {
+          const updated: UpgradeGoal = { ...ctx.goal, craftBudgetId: linked.id, updatedAt: Date.now() }
+          upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+          saveUpgradeGoals(upgradeGoalsStore.list)
+        }
+        nav('craft')
+        return notify('Opened linked craft budget for ' + budgetName + '.', true)
+      } catch (error) {
+        return notify(error instanceof Error ? error.message : String(error))
+      }
+    }
+    case 'wb-open-linked-craft': {
+      if (target) selectCraftBudget(target)
+      return nav('craft')
+    }
+    case 'craft-return-workbench': {
+      const link = activeCraft().link
+      if (link?.buildId && preferences.characters.some(c => c.id === link.buildId) && preferences.character !== link.buildId) {
+        preferences.character = link.buildId
+        resetBuildCaches()
+        persistPreferences()
+      }
+      if (link?.slot) {
+        intel.comparisonSlot = link.slot
+        itemsState.slot = link.slot
+      }
+      itemsState.panel = 'inspect'
+      upgradeGoalsStore.editorOpen = true
+      choosePobTab('gear')
+      nav('builds')
+      if (desktop && preferences.character && !currentPobReport() && !intel.characterBusy) {
+        void runPob(readCharacter, refreshPob)
+      }
+      if (desktop && preferences.character) {
+        const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), itemsState.slot || undefined)
+        const raws = mergedDecisionCandidates(ctx.goal).map(c => c.raw)
+        if (raws.length) {
+          syncGoalCandidatesPreview(raws, updateWorkbenchView, { source: workbenchBuild.source, slot: ctx.slot || undefined })
+        }
+      }
+      return
+    }
+    case 'wb-apply-candidate': {
+      const slotHint = page === 'builds' ? itemsState.slot || undefined : undefined
+      const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), slotHint)
+      const cand = mergedDecisionCandidates(ctx.goal).find(row => row.id === target)
+      if (!cand) return
+      state.inspected = view.itemDraft = cand.raw
+      if (ctx.slot) intel.comparisonSlot = ctx.slot
+      view.itemError = ''
+      persist()
+      return dispatch('wb-apply-draft')
+    }
+    case 'wb-shortlist-pick': {
+      const candidate = workbenchBuild.shortlist.find(row => row.id === target)
+      if (!candidate) return
+      state.inspected = view.itemDraft = candidate.raw
+      itemsState.paste = candidate.raw
+      view.itemError = ''
+      persist()
+      if (page === 'builds') {
+        refreshPob()
+        if (desktop && preferences.character) syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView)
+      } else {
+        render()
+        if (desktop) {
+          void enrichItem(state.inspected, updateItemIntelligence)
+          if (preferences.character) syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView)
+        }
+      }
+      return
+    }
+    case 'wb-shortlist-remove': {
+      workbenchBuild.shortlist = removeShortlist(workbenchBuild.shortlist, target)
+      render()
+      return
+    }
+    case 'wb-shortlist-clear': {
+      workbenchBuild.shortlist = []
+      render()
+      return
+    }
+    case 'wb-paste-focus': {
+      const box = document.getElementById('item-input') as HTMLTextAreaElement | null
+      if (box) {
+        box.focus()
+        box.select()
+      }
+      return
+    }
+    case 'wb-paste-expand':
+      view.workbenchPasteOpen = true
+      render()
+      document.getElementById('item-input')?.focus()
+      return
+    case 'wb-paste-collapse':
+      view.workbenchPasteOpen = false
+      render()
+      return
+    case 'wb-build-source': {
+      if (target !== 'draft' && target !== 'saved') return
+      workbenchBuild.source = target
+      render()
+      if (desktop && preferences.character) {
+        const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+        const raws = mergedDecisionCandidates(ctx.goal).map(c => c.raw)
+        if (raws.length) {
+          syncGoalCandidatesPreview(raws, updateWorkbenchView, { source: target, slot: ctx.slot || undefined })
+          return
+        }
+        if (state.inspected) {
+          syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView, { source: target })
+        }
+      }
+      return
+    }
+    case 'wb-open-planner': {
+      if (preferences.character) {
+        choosePobTab('gear')
+      }
+      nav('builds')
+      return
+    }
+    case 'wb-apply-draft': {
+      if (!desktop || intel.characterBusy) return
+      const item = safeItem(state.inspected)
+      const build = preferences.characters.find(row => row.id === preferences.character)
+      const previewSnap = build ? workbenchBuild.bases.get(baseScopeKey(build.id, workbenchBuild.source)) : undefined
+      const fallbackReport = previewSnap?.report ?? (build && intel.report?.id === build.id ? intel.report.data : undefined)
+      if (!item || !build || !fallbackReport) return notify('Choose a build and inspect a valid item first.')
+      const slot = resolveWorkbenchSlot(item, fallbackReport.slots, build.id, intel.comparisonSlot)
+      if (!slot) return notify('Choose a target equipment slot first.')
+
+      // Always verify the ACTUAL current draft target (its real equipped item, active loadout, and pre-equip check),
+      // even when the Workbench preview source is currently set to Last save.
+      let targetDraft: Awaited<ReturnType<typeof resolveDraftApplyTarget>>
+      try {
+        intel.characterBusy = true
+        render()
+        targetDraft = await resolveDraftApplyTarget(build.id, item.raw, slot)
+      } catch (error) {
+        return notify(error instanceof Error ? error.message : String(error))
+      } finally {
+        intel.characterBusy = false
+        render()
+      }
+      if (!targetDraft.report.slots.includes(slot)) {
+        return notify(slot + ' is not active in ' + build.name + '’s current draft.')
+      }
+      const draftImpact = summarizeBuildGearImpact(targetDraft.report, item)
+      const confirm = buildDraftApplyConfirm({
+        item,
+        buildName: build.name,
+        slot,
+        draftReport: targetDraft.report,
+        previewSource: workbenchBuild.source,
+        hasDraft: targetDraft.hasDraft,
+        draftImpact,
+      })
+      if (!await confirmAction(confirm.title, confirm.detail, confirm.confirmLabel)) return
+      return runPob(async () => {
+        const { addedId } = await applyWorkbenchCandidateToDraft(item.raw, build.id, slot)
+        itemsState.panel = 'inspect'
+        if (addedId) itemsState.selected = addedId
+        choosePobTab('gear')
+        nav('builds')
+        notify('Equipped ' + item.name + ' in ' + slot + ' in ' + build.name + ' draft. Press Ctrl+Z to undo — Save stays separate.', true)
+      }, refreshPob)
+    }
+    case 'guide-tab':
+      if (target === 'guides' || target === 'risk') {
+        view.guideTab = target
+        render()
+      }
+      return
+    case 'journal-cost-toggle':
+      view.journalCostOpen = !view.journalCostOpen
+      render()
+      return
+    case 'exchange-bag-toggle':
+      view.bulkBagOpen = !view.bulkBagOpen
+      updateExchange()
+      if (view.bulkBagOpen) document.getElementById('bulk-bag-panel')?.scrollIntoView({ block: 'nearest' })
+      return
+    case 'exchange-tab':
+      if (target === 'graphics') return loadGraphicsCache()
+      directory.open = target === 'directory'
+      if (target === 'official') view.exchangeTab = 'official'
+      else if (target === 'directory') view.exchangeTab = 'directory'
+      else if (target === 'price-check') {
+        view.exchangeTab = 'price-check'
+        if (desktop) {
+          ensureWbTradeLeagues()
+          if (state.inspected) void enrichItem(state.inspected, updateItemIntelligence)
+        }
+      }
+      else view.exchangeTab = 'live'
+      render()
+      return
+    case 'exchange-open-chart': {
+      const currency = decodeURIComponent(target ?? '').trim()
+      if (!currency) return
+      selectGraphicsSeries(exchangeGraphics, [currency])
+      exchangeGraphics.hidden.clear()
+      exchangeGraphics.quoteCurrency = preferences.defaultCurrency
+      if (currencyKey(currency) === currencyKey(exchangeGraphics.quoteCurrency)) {
+        exchangeGraphics.quoteCurrency = exchangeGraphics.quoteCurrency === 'Exalted Orb' ? 'Chaos Orb' : 'Exalted Orb'
+      }
+      loadGraphicsCache()
+      document.getElementById('exchange-tab-graphics')?.focus({ preventScroll: true })
+      return
+    }
+    case 'gfx-toggle':
+    case 'gfx-remove':
+    case 'gfx-toggle-vis': {
+      const clicked = decodeURIComponent(target ?? '').trim()
+      if (!clicked) return
+      const key = currencyKey(clicked)
+      const selected = exchangeGraphics.series.some(currency => currencyKey(currency) === key)
+      if (name === 'gfx-toggle-vis' && selected) {
+        if (!exchangeGraphics.hidden.delete(key)) exchangeGraphics.hidden.add(key)
+      } else if (selected && name !== 'gfx-toggle-vis') {
+        selectGraphicsSeries(exchangeGraphics, exchangeGraphics.series.filter(currency => currencyKey(currency) !== key))
+      } else if (!selected && name === 'gfx-toggle' && exchangeGraphics.series.length < graphicsCompareLimit) {
+        selectGraphicsSeries(exchangeGraphics, [...exchangeGraphics.series, clicked])
+      }
+      updateExchange()
+      if (name === 'gfx-remove') {
+        const next = root.querySelector<HTMLElement>('.gfx-compared-row [data-action^="gfx-remove:"]') ?? document.getElementById('gfx-search')
+        next?.focus({ preventScroll: true })
+      }
+      return
+    }
+    case 'gfx-preset':
+      if (target === 'reset') Object.assign(exchangeGraphics, createExchangeGraphics(preferences.defaultCurrency))
+      else if (target === 'trio') selectGraphicsSeries(exchangeGraphics, ['Divine Orb', 'Chaos Orb', 'Orb of Annulment'])
+      else if (target === 'movers') {
+        const movers = graphicsTopMovers(exchangeGraphics, view.market, activeEconomySnapshots(), activeEconomyLeague())
+        if (!movers.length) return notify('No moves of at least 0.5% in this range and source.')
+        selectGraphicsSeries(exchangeGraphics, movers)
+      }
+      exchangeGraphics.hidden.clear()
+      updateExchange()
+      return
+    case 'gfx-quote':
+      if (isTradeCurrency(target)) return dispatch('default-currency:' + target)
+      return
+    case 'gfx-scale': {
+      const scale = graphicsScales.find(([key]) => key === target)?.[0]
+      if (scale) exchangeGraphics.scale = scale
+      updateExchange()
+      return
+    }
+    case 'gfx-window':
+      if (exchangeGraphics.source === 'ggg') {
+        const window = graphicsHours.find(key => key === target)
+        if (window) exchangeGraphics.hourlyWindow = window
+      } else if (target === '1' || target === '3' || target === '7') {
+        exchangeGraphics.windowDays = target === '1' ? 1 : target === '3' ? 3 : 7
+      }
+      updateExchange()
+      return
+    case 'gfx-source': {
+      const source = graphicsSources.find(([key]) => key === target)?.[0]
+      if (source) exchangeGraphics.source = source
+      updateExchange()
+      return
+    }
+    case 'gfx-opt': {
+      const option = graphicsOptions.find(([key]) => key === target)?.[0]
+      if (option) exchangeGraphics[option] = !exchangeGraphics[option]
+      updateExchange()
+      return
+    }
+    case 'gfx-cat': {
+      const category = graphicsCategories.find(key => key === target)
+      if (category) exchangeGraphics.category = category
+      exchangeGraphics.pickerLimit = graphicsPickerPageSize
+      updateExchange()
+      const list = document.getElementById('gfx-picker-list')
+      if (list) list.scrollTop = 0
+      return
+    }
+    case 'gfx-more':
+      exchangeGraphics.pickerLimit += graphicsPickerPageSize
+      updateGraphicsPicker()
+      root.querySelectorAll<HTMLElement>('.gfx-picker-row .chip')[exchangeGraphics.pickerLimit - graphicsPickerPageSize]?.focus({ preventScroll: false })
+      return
+    case 'gfx-refresh': return refreshGraphics()
     case 'directory-feature':
       selectCurrencyGroup(target)
       render()
-      return document.getElementById('directory-item')?.focus()
+      return document.getElementById('directory-item')?.focus({ preventScroll: true })
     case 'directory-craft':
       craftView.material = directory.selected
       craftView.count = directory.quantity
@@ -949,6 +3067,7 @@ async function dispatch(id: string) {
       const pair = directoryPair(decodeURIComponent(target))
       if (!pair) return
       directory.open = false
+      view.exchangeTab = 'official'
       Object.assign(view, { spend: pair.from, receive: pair.to, quantity: directory.quantity, exchangeQuery: '', exchangeTarget: '' })
       render()
       return document.getElementById('quantity')?.focus({ preventScroll: true })
@@ -958,17 +3077,20 @@ async function dispatch(id: string) {
       const name = item && directoryName(priceLookup(item).name ?? '')
       if (!item || !name) return
       Object.assign(directory, { open: true, selected: name, group: '', query: '', quantity: String(itemQuantity(item)) })
+      view.exchangeTab = 'directory'
       return nav('exchange')
     }
     case 'exchange-find': {
       const name = decodeURIComponent(target)
-      const entry = directoryName(name)
+      const entry = page !== 'exchange' ? directoryName(name) : undefined
       if (entry) {
         Object.assign(directory, { open: true, selected: entry, group: '', query: '', quantity: '1' })
+        view.exchangeTab = 'directory'
         nav('exchange')
-        return document.getElementById('directory-item')?.focus()
+        return document.getElementById('directory-item')?.focus({ preventScroll: true })
       }
       directory.open = false
+      view.exchangeTab = 'official'
       view.exchangeQuery = name
       view.exchangeTarget = name
       if (view.market) selectMarketItem(name)
@@ -1005,8 +3127,7 @@ async function dispatch(id: string) {
       return
     }
     case 'craft-for': {
-      const current = activeCraft()
-      saveCraftSettings(decodeURIComponent(target).slice(0, 100), current.league, current.currency, current.attempts, current.hitChance !== undefined ? String(current.hitChance) : '')
+      openQuickCraftBudget(decodeURIComponent(target).slice(0, 100))
       return nav('craft')
     }
     case 'craft-template': {
@@ -1039,6 +3160,11 @@ async function dispatch(id: string) {
       if (matches) matches.innerHTML = craftMaterialMatches()
       return
     }
+    case 'craft-quick-material': {
+      const added = quickAddCraftMaterial(decodeURIComponent(target))
+      render()
+      return notify(added.count + '× ' + added.name + ' in craft budget.', true)
+    }
     case 'craft-remove':
       removeCraftMaterial(Number(target))
       return render()
@@ -1053,18 +3179,27 @@ async function dispatch(id: string) {
     case 'craft-log': {
       if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
       const current = activeCraft()
-      const { total, allUnavailable } = craftTotals()
-      if (allUnavailable || !Number.isFinite(total) || total <= 0 || total > 1e9) throw new Error('Enter valid material costs before recording.')
-      const league = current.league || (view.market ? view.league : preferences.league) || 'Standard'
+      const { total, incomplete, prices, baseResolved } = craftTotals()
+      if (incomplete || !Number.isFinite(total) || total <= 0 || total > 1e9) throw new Error('Finish pricing the budget before recording its cost.')
+      const league = current.league || preferences.league || (view.market ? view.league : '') || 'Standard'
       const at = Date.now()
+      const costs = [...prices, baseResolved].filter(row => row !== undefined)
+      const hours = costs.flatMap(row => 'hour' in row && row.hour ? [row.hour] : [])
+      const source = !hours.length ? 'manual' : costs.some(row => row.source === 'manual' || row.source === 'manual-exchange') ? 'mixed' : 'exchange'
+      const observedAt = hours.length ? Math.min(...hours) * 1000 : at
       const label = 'Craft · ' + current.name + (current.attempts > 1 ? ' (' + current.attempts + ' attempts)' : '')
-      if (recordEvents([{ at, kind: 'expense', text: label.slice(0, 240), value: { league, currency: current.currency, amount: total, observedAt: at } }])) {
+      if (recordEvents([{ at, kind: 'expense', text: label.slice(0, 240), value: { league, currency: current.currency, amount: total, observedAt, source } }])) {
         notify('Craft cost recorded in the active session.', true)
       }
       return
     }
     case 'atlas-route':
-      if (atlasRoutes.some(route => route.id === target)) { atlasView.route = target; render() }
+      if (atlasView.route !== target && atlasRoutes.some(route => route.id === target)) {
+        atlasView.route = target
+        const checklist = root.querySelector<HTMLElement>('[data-scroll-key="atlas-checklist"]')
+        if (checklist) checklist.scrollTop = 0
+        render()
+      }
       return
     case 'atlas-quick-run': {
       const label = decodeURIComponent(target ?? '').trim().slice(0, 160)
@@ -1079,9 +3214,18 @@ async function dispatch(id: string) {
       atlasView.copy = ''
       atlasView.checkedCopy = false
       return render()
+    case 'atlas-paste-check':
+      return pasteClipboardInto('atlas-copy', clip => {
+        atlasView.copy = clip
+        atlasView.checkedCopy = true
+        render()
+        document.getElementById('atlas-copy')?.focus({ preventScroll: true })
+        const parsed = safeItem(clip)
+        notify(parsed ? 'Checked ' + parsed.name + '.' : 'Map modifiers checked.', true)
+      })
     case 'atlas-copy-last': {
       const item = safeItem(state.inspected)
-      if (!item || !isMapItem(item)) throw new Error('Inspect a Waystone or Tablet in Item Workbench first.')
+      if (!item || !isMapItem(item)) throw new Error('Inspect a Waystone or Tablet in Exchange → Item Price Check (or the overlay) first.')
       atlasView.copy = state.inspected
       atlasView.checkedCopy = true
       return render()
@@ -1111,57 +3255,23 @@ async function dispatch(id: string) {
       await navigator.clipboard.writeText(built.regex)
       return notify('PoE2 stash regex copied (' + built.length + ' chars).', true)
     }
-    case 'filter-preset':
-      selectFilterPreset(target)
-      return render()
-    case 'filter-currency':
-      toggleFilterCurrency(decodeURIComponent(target))
-      return render()
-    case 'filter-base-remove':
-      removeFilterBase(Number(target))
-      return render()
-    case 'filter-base-quick': {
-      const base = decodeURIComponent(target ?? '')
-      const added = toggleFilterBase(base, filterView.config.baseMinLevel)
-      render()
-      return notify((added ? 'Added ' : 'Removed ') + base + (added ? ' to target bases.' : ' from target bases.'), true)
-    }
-    case 'filter-add-base': {
-      const base = decodeURIComponent(target ?? '')
-      const parsedLevel = extra ? Number(extra) : undefined
-      const level = parsedLevel !== undefined && Number.isInteger(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 100
-        ? parsedLevel : 80
-      addFilterBase(base, level)
-      if (page === 'filters') render()
-      return notify('Added ' + base + ' (iLvl ' + level + '+) to Loot Filter Workshop.', true)
-    }
-    case 'filter-clear':
-      clearFilterImport()
-      return render()
-    case 'filter-reset-priority':
-      resetFilterPriority()
-      render()
-      return notify('Priority drops restored to defaults.', true)
-    case 'filter-copy':
-      await navigator.clipboard.writeText(workshopExport().content)
-      return notify('Generated filter text copied.', true)
-    case 'filter-export': {
-      const output = workshopExport()
-      downloadText(output.name, output.content)
-      filterView.status = 'Export started for ' + output.name + '.'
-      const filterStatus = document.getElementById('filter-export-status')
-      if (filterStatus) filterStatus.textContent = filterView.status
-      notify(filterView.status, true)
-      return
-    }
-    case 'filter-save':
-      return void saveFilterToGame().then(status => {
-        const line = document.getElementById('filter-export-status')
-        if (line) line.textContent = status
-        notify('Filter saved for PoE2.', true)
-      }).catch(error => notify(error instanceof Error ? error.message : String(error)))
     case 'quit': return desktop ? native.quit() : undefined
     case 'account': return accountAction(target, updateAccount)
+    case 'account-sync-build': {
+      if (!desktop || intel.characterBusy) return
+      const name = account.data.character?.data.character.name || account.character
+      if (!name || !account.status?.scopes.length) return
+      await ensureLibrary()
+      const existing = planner.metas.find(row => row.source?.kind === 'ggg_account' && row.source.character.toLowerCase() === name.toLowerCase())
+      if (existing && !await confirmSyncReplace(existing.id)) return
+      return runPob(async () => {
+        nav('builds')
+        await applyPendingNotes()
+        await syncFromAccount(name, existing?.id, true)
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+      }, refreshPob)
+    }
     case 'account-checklist': {
       const name = account.data.character?.data.character.name
       if (!name || !account.status?.scopes.length) return
@@ -1231,6 +3341,14 @@ async function dispatch(id: string) {
       invalidateItem()
       persist()
       return render()
+    case 'wb-open-baseline': {
+      const drawer = document.querySelector<HTMLDetailsElement>('.wb-baseline-drawer')
+      if (drawer) drawer.open = true
+      const input = document.getElementById('baseline-input')
+      input?.scrollIntoView({ block: 'nearest' })
+      input?.focus()
+      return
+    }
     case 'baseline': return inspect(true)
     case 'recent-item': {
       const index = Number(target)
@@ -1265,10 +3383,26 @@ async function dispatch(id: string) {
         state.gear = saveBaseline(state.gear, parseItem(SAMPLE_CURRENT))
         view.baselineDraft = undefined
         persist()
+      } else if (!state.inspected) {
+        state.inspected = SAMPLE_ITEM
+        persist()
       }
-      if (name === 'quickstart-sample') return nav('items')
+      {
+        const sampleParsed = safeItem(SAMPLE_ITEM)
+        if (sampleParsed) workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, sampleParsed)
+      }
+      if (name === 'quickstart-sample') {
+        directory.open = false
+        view.exchangeTab = 'price-check'
+        ensureWbTradeLeagues()
+        ensureWbPriceCheckDraft(safeItem(state.inspected))
+        return nav('exchange')
+      }
       render()
-      if (desktop) void enrichItem(state.inspected, updateItemIntelligence)
+      if (desktop) {
+        void enrichItem(state.inspected, updateItemIntelligence)
+        if (preferences.character) syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView)
+      }
       return
     case 'baseline-item': {
       const item = safeItem(state.inspected)
@@ -1278,6 +3412,8 @@ async function dispatch(id: string) {
       view.baselineSlot = baselineSlots.find(slot => !matchingBaseline(state.gear, item, slot)) ?? preferredBaseline(state, item)?.slot
       view.baselineError = ''
       render()
+      const drawer = document.querySelector<HTMLDetailsElement>('.wb-baseline-drawer')
+      if (drawer) drawer.open = true
       document.getElementById('baseline-slot')?.focus()
       return
     }
@@ -1360,17 +3496,6 @@ async function dispatch(id: string) {
       if (dialog) refreshPreviewMarketTools(dialog)
       return
     }
-    case 'overlay-size': {
-      if (!isOverlaySize(target)) return
-      state.overlaySize = target
-      const saved = persist()
-      if (desktop) void native.setOverlaySize(target).catch(error => notify(String(error)))
-      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
-      if (dialog) dialog.dataset.overlaySize = target
-      if (page === 'settings') render()
-      if (saved) notify('Overlay size set to ' + target + '.', true)
-      return
-    }
     case 'record-shortcut': {
       const input = document.getElementById(target) as HTMLInputElement | null
       if (input) {
@@ -1402,7 +3527,7 @@ async function dispatch(id: string) {
     }
     case 'exchange-source': return native.reference('https://www.pathofexile.com/developer/docs/reference#currencyexchange')
     case 'preview': {
-      const text = safeItem(state.inspected)?.raw ?? SAMPLE_ITEM
+      const text = safeItem(state.inspected)?.raw ?? null
       if (desktop) return native.preview(text)
       overlayText = text
       overlayTab = 'item'
@@ -1410,18 +3535,17 @@ async function dispatch(id: string) {
       overlayTradeTune = { open: false, options: {} }
       overlayFieldFilter = 'all'
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
-      dialog.dataset.overlaySize = state.overlaySize
       dialog.innerHTML = renderPreviewDialog()
       return dialog.showModal()
     }
     case 'preview-economy': {
       if (desktop) return native.openOverlayTab('currency')
-      overlayText = safeItem(state.inspected)?.raw ?? SAMPLE_ITEM
+      previewConverterMenu = ''
+      overlayText = safeItem(state.inspected)?.raw ?? null
       overlayTab = 'currency'
       overlayComparisonSlot = undefined
       overlayTradeTune = { open: false, options: {} }
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
-      dialog.dataset.overlaySize = state.overlaySize
       dialog.innerHTML = renderPreviewDialog()
       dialog.showModal()
       dialog.querySelector<HTMLInputElement>('#overlay-currency-query')?.focus()
@@ -1430,30 +3554,83 @@ async function dispatch(id: string) {
     case 'default-currency': {
       if (!isTradeCurrency(target)) return
       preferences.defaultCurrency = target
+      exchangeGraphics.quoteCurrency = target
       const saved = persistPreferences()
-      if (page === 'exchange') updateExchange()
-      else if (page === 'items') updateItemIntelligence()
+      if (page === 'exchange') {
+        if (view.exchangeTab === 'price-check') {
+          updateExchangeContext()
+          updateItemIntelligence()
+        } else updateExchange()
+      }
       else render()
       if (saved) notify('Default currency set to ' + target + '.', true)
       return
     }
+    case 'economy-lookup-category': {
+      const nextCat = decodeURIComponent(target ?? '')
+      const previous = economyLookup.category
+      economyLookup.category = economyLookup.category === nextCat ? '' : nextCat
+      refreshLookupInPlace()
+      if (!nextCat && previous) {
+        const action = CSS.escape('economy-lookup-category:' + encodeURIComponent(previous))
+        document.querySelector<HTMLElement>('[data-action="' + action + '"]')?.focus({ preventScroll: true })
+      }
+      return
+    }
     case 'economy-lookup-pick': {
       economyLookup.selected = decodeURIComponent(target ?? '')
-      refreshLookupInPlace()
+      economyLookup.convertFrom = ''
+      economyLookup.convertTo = ''
+      refreshLookupInPlace(true)
+      announceEconomyLookup('Selected ' + economyLookup.selected + '.')
+      return
+    }
+    case 'economy-conv-swap': {
+      const fromEl = document.getElementById('economy-conv-from') as HTMLSelectElement | null
+      const toEl = document.getElementById('economy-conv-to') as HTMLSelectElement | null
+      const nextFrom = toEl?.value || economyLookup.convertTo || preferences.defaultCurrency
+      const nextTo = fromEl?.value || economyLookup.convertFrom || economyLookup.selected || 'Divine Orb'
+      economyLookup.convertFrom = nextFrom
+      economyLookup.convertTo = nextTo
+      const card = document.getElementById('economy-lookup-card')
+      if (card) {
+        card.innerHTML = economyLookupCard()
+        card.querySelector<HTMLElement>('[data-action="economy-conv-swap"]')?.focus({ preventScroll: true })
+      }
+      announceEconomyLookup('Swapped direction: ' + nextFrom + ' to ' + nextTo + '.')
       return
     }
     case 'economy-lookup-qty': {
       const numeric = Number(target)
       if (!target || !Number.isFinite(numeric) || numeric <= 0) return
       economyLookup.quantity = target
-      const card = document.getElementById('economy-lookup-card')
-      if (card) card.innerHTML = economyLookupCard()
+      refreshLookupInPlace()
+      return
+    }
+    case 'economy-lookup-copy': {
+      const quote = economyLookupQuote()
+      if (!quote) return notify('No observed rate in the selected league and default currency.')
+      const source = quote.source === 'exchange' ? 'GGG Exchange' : 'poe.ninja'
+      await navigator.clipboard.writeText('1 ' + quote.name + ' ≈ ' + formatTriRate(quote.rate) + ' ' + quote.currency +
+        ' · ' + quote.league + ' · ' + source + ' · ' + snapshotTime(quote.observedAt))
+      return notify('Rate copied.', true)
+    }
+    case 'economy-lookup-log': {
+      if (!state.session || state.session.finishedAt) return
+      const quote = economyLookupQuote()
+      if (!quote || !Number.isFinite(quote.total) || quote.total <= 0 || quote.total > 1e15) {
+        return notify('No valid stack value in the selected league and default currency.')
+      }
+      const { quantity, name, league, currency, source, observedAt, total } = quote
+      if (recordEvents([{ at: Date.now(), kind: 'loot', text: quantity + ' × ' + name,
+        value: { league, currency, source, observedAt, amount: total } }])) notify('Stack value logged in the session journal.', true)
       return
     }
     case 'economy-lookup-open': {
       const itemName = decodeURIComponent(target ?? '').trim()
       if (!itemName) return
       directory.open = false
+      view.exchangeTab = 'live'
       economyLookup.selected = itemName
       economyLookup.query = ''
       updateExchange()
@@ -1464,6 +3641,7 @@ async function dispatch(id: string) {
       const itemName = economyLookup.selected.trim() || 'Divine Orb'
       const qty = Number(economyLookup.quantity)
       addBulkBagItem(itemName, Number.isFinite(qty) && qty > 0 ? qty : 1)
+      view.bulkBagOpen = true
       updateExchange()
       return notify('Added ' + (Number.isFinite(qty) && qty > 0 ? qty : 1) + ' × ' + itemName + ' to bulk bag.', true)
     }
@@ -1485,8 +3663,22 @@ async function dispatch(id: string) {
       const total = summary.totals[currency]
       if (total === undefined || !Number.isFinite(total) || total <= 0 || total > 1e15) throw new Error('No priced total in ' + currency + ' to log.')
       const at = Date.now()
-      const label = 'Bulk loot · ' + summary.rows.length + (summary.rows.length === 1 ? ' item' : ' items')
-      if (recordEvents([{ at, kind: 'loot', text: label, value: { league: summary.league || 'Standard', currency, amount: total, observedAt: at } }])) {
+      const excluded = summary.missingByCurrency[currency]
+      const observedTimes = summary.rows
+        .filter(row => row.valuation.rates[currency] !== undefined)
+        .map(row => row.valuation.observedAt)
+        .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && ts > 0)
+      const observedAt = observedTimes.length ? Math.min(...observedTimes) : at
+      const pricedSources = new Set(summary.rows
+        .filter(row => row.valuation.rates[currency] !== undefined)
+        .map(row => row.valuation.source)
+        .filter((s): s is 'exchange' | 'poe.ninja' => s === 'exchange' || s === 'poe.ninja'))
+      const bagSource = pricedSources.size > 1 ? 'mixed'
+        : pricedSources.has('exchange') ? 'exchange'
+          : pricedSources.has('poe.ninja') ? 'poe.ninja' : 'manual'
+      const label = 'Bulk loot · ' + summary.rows.length + (summary.rows.length === 1 ? ' item' : ' items') +
+        (excluded ? ' (' + excluded + ' unpriced excluded)' : '')
+      if (recordEvents([{ at, kind: 'loot', text: label, value: { league: summary.league || 'Standard', currency, amount: total, observedAt, source: bagSource } }])) {
         notify('Logged bulk bag total to active session.', true)
       }
       return
@@ -1513,7 +3705,9 @@ async function dispatch(id: string) {
     case 'overlay-default-currency': {
       if (!isTradeCurrency(target)) return
       preferences.defaultCurrency = target
+      exchangeGraphics.quoteCurrency = target
       persistPreferences()
+      updateExchangeContext()
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
       if (dialog?.open) {
         const bundle = previewOverlayBundle()
@@ -1523,13 +3717,15 @@ async function dispatch(id: string) {
         const pop = dialog.querySelector('#overlay-currency-popular')
         if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
         const res = dialog.querySelector('#overlay-currency-results')
-        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results) : ''
+        if (res) res.innerHTML = overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results)
         refreshPreviewCurrencyCard(dialog)
         const slot = dialog.querySelector('#overlay-session-slot')
         if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
       }
-      if (page === 'exchange') updateExchange()
-      else if (page === 'items') updateItemIntelligence()
+      if (page === 'exchange') {
+        if (view.exchangeTab === 'price-check') updateItemIntelligence()
+        else updateExchange()
+      }
       return
     }
     case 'overlay-cat': {
@@ -1547,7 +3743,8 @@ async function dispatch(id: string) {
         const pop = dialog.querySelector('#overlay-currency-popular')
         if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
         const res = dialog.querySelector('#overlay-currency-results')
-        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results) : ''
+        if (res) res.innerHTML = overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results)
+        dialog.querySelector('.overlay-currency-directory')?.scrollTo(0, 0)
         refreshPreviewCurrencyCard(dialog)
         input?.focus()
       }
@@ -1555,11 +3752,8 @@ async function dispatch(id: string) {
     }
     case 'overlay-copy-conv': {
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
-      const bundle = previewOverlayBundle()
-      const resolved = resolveOverlaySelection(overlayCurrencyQuery, overlayCurrencySelected, overlayText, bundle)
-      const from = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')?.value || resolved.selected
-      const to = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-to')?.value || overlayConvertTo || preferences.defaultCurrency
-      const text = overlayConversionCopyText(from, to, overlayCurrencyQty, bundle)
+      const pair = dialog && overlayConverterPair(dialog)
+      const text = pair && overlayConversionCopyText(pair.from, pair.to, overlayCurrencyQty, previewOverlayBundle())
       if (!text) return notify('No cached conversion to copy.')
       return navigator.clipboard.writeText(text).then(() => notify('Conversion copied.', true))
     }
@@ -1615,7 +3809,7 @@ async function dispatch(id: string) {
         at: Date.now(),
         kind: 'loot',
         text: payload.text,
-        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt },
+        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt, source: payload.source },
       }])) {
         overlayQuickBag = { ...overlayQuickBag, items: [] }
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
@@ -1629,15 +3823,54 @@ async function dispatch(id: string) {
       return
     }
     case 'overlay-field-filter': {
-      if (target !== 'all' && target !== 'unclaimed' && target !== 'bosses' && target !== 'endgame') return
+      if (target !== 'all' && target !== 'unclaimed' && target !== 'pinned' && target !== 'bosses' && target !== 'endgame') return
       overlayFieldFilter = target
+      overlayFieldShowAll = false
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
       if (dialog) {
         const filtersEl = dialog.querySelector('#overlay-field-filters')
         const list = dialog.querySelector('#overlay-field-list')
         const query = dialog.querySelector<HTMLInputElement>('#overlay-field-query')?.value ?? ''
-        if (filtersEl) filtersEl.innerHTML = overlayFieldFilterChips(overlayFieldFilter)
-        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter)
+        if (filtersEl) filtersEl.innerHTML = overlayFieldFilterChips(overlayFieldFilter, state)
+        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter, overlayFieldShowAll)
+      }
+      return
+    }
+    case 'overlay-field-more':
+    case 'overlay-field-less': {
+      overlayFieldShowAll = name === 'overlay-field-more'
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      const list = dialog?.querySelector('#overlay-field-list')
+      const query = dialog?.querySelector<HTMLInputElement>('#overlay-field-query')?.value ?? ''
+      if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter, overlayFieldShowAll)
+      return
+    }
+    case 'overlay-field-reset': {
+      overlayFieldFilter = 'all'
+      overlayFieldShowAll = false
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) {
+        const input = dialog.querySelector<HTMLInputElement>('#overlay-field-query')
+        if (input) input.value = ''
+        const filtersEl = dialog.querySelector('#overlay-field-filters')
+        const list = dialog.querySelector('#overlay-field-list')
+        if (filtersEl) filtersEl.innerHTML = overlayFieldFilterChips(overlayFieldFilter, state)
+        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, '', overlayFieldFilter, overlayFieldShowAll)
+      }
+      return
+    }
+    case 'overlay-pin-guide': {
+      const guideId = decodeURIComponent(target ?? '')
+      if (!guides.some(guide => guide.id === guideId)) return
+      state.pinned = toggleEntry(state.pinned, guideId)
+      if (!persist()) return
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) {
+        const filtersEl = dialog.querySelector('#overlay-field-filters')
+        const list = dialog.querySelector('#overlay-field-list')
+        const query = dialog.querySelector<HTMLInputElement>('#overlay-field-query')?.value ?? ''
+        if (filtersEl) filtersEl.innerHTML = overlayFieldFilterChips(overlayFieldFilter, state)
+        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter, overlayFieldShowAll)
       }
       return
     }
@@ -1670,7 +3903,7 @@ async function dispatch(id: string) {
         at: Date.now(),
         kind: 'loot',
         text: payload.text,
-        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt },
+        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt, source: payload.source },
       }])) {
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
         const slot = dialog?.querySelector('#overlay-session-slot')
@@ -1692,21 +3925,40 @@ async function dispatch(id: string) {
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
       if (dialog) dialog.innerHTML = renderPreviewDialog()
       if (page === 'exchange') updateExchange()
-      notify('poe.ninja prices refreshed.', true)
+      if (bundle.warning) notify(bundle.warning)
+      else notify('poe.ninja prices refreshed.', true)
+      return
+    }
+    case 'overlay-conv-menu': {
+      if (target !== 'from' && target !== 'to') return
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (!dialog) return
+      if (previewConverterMenu === target) closePreviewConverterMenu()
+      else {
+        previewConverterMenu = target
+        refreshPreviewCurrencyCard(dialog)
+      }
+      return
+    }
+    case 'overlay-conv-pick': {
+      if (target !== 'from' && target !== 'to') return
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      const picked = decodeURIComponent(extra).trim()
+      if (!dialog || !picked) return
+      if (target === 'from') overlayConvertFrom = picked
+      else overlayConvertTo = picked
+      closePreviewConverterMenu()
+      refreshPreviewCurrencyCard(dialog)
       return
     }
     case 'overlay-conv-swap': {
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
-      const fromEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')
-      const toEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-to')
-      const readout = dialog?.querySelector('#overlay-conv-readout')
-      if (fromEl && toEl && readout) {
-        const nextFrom = toEl.value
-        const nextTo = fromEl.value
-        fromEl.value = nextFrom
-        toEl.value = nextTo
-        overlayConvertTo = nextTo
-        readout.innerHTML = overlayConversionReadout(nextFrom, nextTo, overlayCurrencyQty, previewOverlayBundle())
+      if (!dialog) return
+      const pair = overlayConverterPair(dialog)
+      if (pair) {
+        overlayConvertFrom = pair.to
+        overlayConvertTo = pair.from
+        refreshPreviewCurrencyCard(dialog)
       }
       return
     }
@@ -1714,7 +3966,9 @@ async function dispatch(id: string) {
       const picked = decodeURIComponent(target ?? '').trim()
       if (!picked) return
       overlayCurrencySelected = picked
+      overlayConvertFrom = ''
       overlayConvertTo = ''
+      closePreviewConverterMenu()
       previewRecentCurrencies = [picked, ...previewRecentCurrencies.filter(row => row.toLowerCase() !== picked.toLowerCase())].slice(0, 6)
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
       if (dialog?.open) {
@@ -1722,7 +3976,7 @@ async function dispatch(id: string) {
         const pop = dialog.querySelector('#overlay-currency-popular')
         if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, picked, preferences.pinnedCurrencies)
         const res = dialog.querySelector('#overlay-currency-results')
-        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, picked) : ''
+        if (res) res.innerHTML = overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, picked)
         const recent = dialog.querySelector('#overlay-currency-recent')
         if (recent) recent.innerHTML = overlayRecentCurrencies(previewRecentCurrencies, picked)
         refreshPreviewCurrencyCard(dialog)
@@ -1749,7 +4003,7 @@ async function dispatch(id: string) {
         at: Date.now(),
         kind: 'loot',
         text: payload.text,
-        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt },
+        value: { league: payload.league, currency: payload.currency, amount: payload.amount, observedAt: payload.observedAt, source: payload.source },
       }])) {
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
         const slot = dialog?.querySelector('#overlay-session-slot')
@@ -1760,7 +4014,7 @@ async function dispatch(id: string) {
     }
     case 'overlay-check-guide': {
       const guideId = decodeURIComponent(target ?? '')
-      if (!guides.some(guide => guide.id === guideId && guide.reward)) return
+      if (!guides.some(guide => guide.id === guideId && isTrackedReward(guide))) return
       const campaign = activeCampaign(state)
       campaign.checked = toggleEntry(campaign.checked, guideId)
       if (!persist()) return
@@ -1770,7 +4024,7 @@ async function dispatch(id: string) {
         const list = dialog.querySelector('#overlay-field-list')
         const query = dialog.querySelector<HTMLInputElement>('#overlay-field-query')?.value ?? ''
         if (summary) summary.innerHTML = overlayFieldSummary(view.zone, state)
-        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter)
+        if (list) list.innerHTML = overlayFieldGuides(view.zone, state, query, overlayFieldFilter, overlayFieldShowAll)
       }
       return
     }
@@ -1795,10 +4049,9 @@ async function dispatch(id: string) {
         const rates = dialog.querySelector('#overlay-currency-rates')
         if (rates) rates.innerHTML = overlayCurrencyRatesHtml(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency)
         const readout = dialog.querySelector('#overlay-conv-readout')
-        const fromEl = dialog.querySelector<HTMLSelectElement>('#overlay-conv-from')
-        const toEl = dialog.querySelector<HTMLSelectElement>('#overlay-conv-to')
-        if (readout && fromEl && toEl) {
-          readout.innerHTML = overlayConversionReadout(fromEl.value, toEl.value, overlayCurrencyQty, bundle)
+        const pair = overlayConverterPair(dialog)
+        if (readout && pair) {
+          readout.innerHTML = overlayConversionReadout(pair.from, pair.to, overlayCurrencyQty, bundle)
         }
         const bagEl = dialog.querySelector('#overlay-quick-bag')
         if (bagEl && overlayQuickBag.open) {
@@ -1815,6 +4068,7 @@ async function dispatch(id: string) {
     }
     case 'overlay-tab':
       if (target === 'item' || target === 'currency' || target === 'field' || target === 'build') {
+        closePreviewConverterMenu()
         overlayTab = target
         const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
         if (dialog?.open) {
@@ -1828,46 +4082,227 @@ async function dispatch(id: string) {
       if (dialog) overlayComparisonSlot = switchOverlayBaseline(dialog, overlayText, state, target) ?? overlayComparisonSlot
       return
     }
+    case 'overlay-try-sample': {
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (!dialog) return
+      overlayText = SAMPLE_ITEM
+      overlayTab = 'item'
+      overlayComparisonSlot = undefined
+      overlayTradeTune = { open: false, options: {} }
+      dialog.innerHTML = renderPreviewDialog()
+      return
+    }
+    case 'overlay-save-baseline': {
+      const item = overlayText ? safeItem(overlayText) : undefined
+      if (!item) return
+      const latest = readState()
+      const didSave = addFirstBaseline(latest, item, overlayComparisonSlot)
+      if (didSave) saveStateSnapshot(latest)
+      state.gear = latest.gear
+      state.comparisonSlots = latest.comparisonSlots
+      if (page === 'exchange') updateItemIntelligence()
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
+      if (didSave) notify('Saved ' + item.name + ' as your baseline.', true)
+      return
+    }
+    case 'overlay-ignore-risk':
+    case 'overlay-unignore-risk': {
+      const id = decodeURIComponent(target ?? '')
+      if (!id) return
+      const rule = mapRiskRules.find(r => r.id === id)
+      const ignoreNow = name === 'overlay-ignore-risk'
+      const exists = state.ignoredMapRisks.includes(id)
+      if ((ignoreNow && exists) || (!ignoreNow && !exists)) return
+      state.ignoredMapRisks = ignoreNow
+        ? [...state.ignoredMapRisks, id]
+        : state.ignoredMapRisks.filter(entry => entry !== id)
+      if (!persist()) return
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
+      if (page === 'atlas' || page === 'guides') render()
+      notify((ignoreNow ? 'Ignored risk: ' : 'Restored risk: ') + (rule?.shortLabel ?? id), true)
+      return
+    }
+    case 'overlay-save-goal': {
+      const parsed = overlayText ? safeItem(overlayText) : undefined
+      if (!parsed) return
+      const goalId = decodeURIComponent(target ?? '')
+      const goals = readUpgradeGoals()
+      const goal = goals.find(g => g.id === goalId)
+      if (!goal) return
+      const existing = findSavedCandidate(goal, parsed.raw)
+      const nextGoal = existing
+        ? removeCandidateFromGoal(goal, existing.id)
+        : saveCandidateToGoal(goal, {
+            id: 'cand-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+            raw: parsed.raw,
+            name: parsed.name,
+            ...(parsed.base ? { base: parsed.base } : {}),
+            rarity: parsed.rarity,
+            itemClass: parsed.itemClass,
+            savedAt: Date.now(),
+          })
+      const updated = upsertUpgradeGoal(goals, nextGoal)
+      if (!saveUpgradeGoals(updated)) {
+        notify('Windows could not save Lumina’s upgrade goal.')
+        return
+      }
+      replaceUpgradeGoals(updated, false)
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
+      if (page === 'builds' || page === 'exchange' || page === 'home') render()
+      notify(existing ? 'Removed item from ' + goal.slot + ' goal.' : 'Saved item to ' + goal.slot + ' goal.', true)
+      return
+    }
+    case 'overlay-goal-trade': {
+      const goal = readUpgradeGoals().find(entry => entry.id === decodeURIComponent(target))
+      if (goal) return native.reference(buildUpgradeGoalTradeSearch(goal, activeEconomyLeague()).url)
+      return
+    }
+    case 'overlay-goal-planner':
+      return nav('builds')
     case 'overlay-page':
       if (target === 'guides' || target === 'builds' || target === 'exchange' || target === 'settings') return nav(target)
       return
     case 'close-overlay':
       return document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
+    case 'overlay-clear-item': {
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (!dialog) return
+      overlayText = null
+      overlayComparisonSlot = undefined
+      overlayTradeTune = { open: false, options: {} }
+      dialog.innerHTML = renderPreviewDialog()
+      dialog.querySelector<HTMLButtonElement>('[data-action="overlay-try-sample"]')?.focus({ preventScroll: true })
+      return
+    }
     case 'overlay-workbench':
       if (!overlayText) return
       return selectItem(parseItem(overlayText), overlayComparisonSlot)
+    case 'overlay-compare-open': {
+      if (!overlayText) return
+      const item = safeItem(overlayText)
+      if (!item) return
+      document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
+      return selectItem(item, overlayComparisonSlot, true, { dest: 'baselines' })
+    }
+    case 'overlay-compare-planner': {
+      const item = overlayText ? safeItem(overlayText) : undefined
+      if (!item) return
+      document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
+      return selectItem(item, overlayComparisonSlot, false, { dest: 'gear' })
+    }
     case 'overlay-criteria': {
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
       if (dialog && await copyOverlayCriteria(dialog, overlayText)) notify('Trade criteria copied.', true)
       return
     }
-    case 'group':
+    case 'group': {
       view.guideGroup = target
+      const visible = filteredGuides()
+      if (!visible.some(entry => entry.id === view.guide?.id)) view.guide = visible[0]
       return render()
-    case 'guide-unclaimed':
+    }
+    case 'guide-scope':
+      if (target === 'all' || target === 'unclaimed' || target === 'pinned' || target === 'zone') {
+        view.guideScope = target
+        const visible = filteredGuides()
+        if (!visible.some(entry => entry.id === view.guide?.id)) view.guide = visible[0]
+        return render()
+      }
+      return
+    case 'guide-unclaimed': {
       toggleGuideUnclaimed()
+      const visible = filteredGuides()
+      if (!visible.some(entry => entry.id === view.guide?.id)) view.guide = visible[0]
       return render()
+    }
+    case 'guide-clear-search': {
+      view.guideQuery = ''
+      const input = document.getElementById('guide-search') as HTMLInputElement | null
+      if (input) input.value = ''
+      refreshGuidesInPlace()
+      document.getElementById('guide-search')?.focus()
+      return
+    }
+    case 'guide-reset-filters':
+      view.guideQuery = ''
+      view.guideGroup = 'All'
+      view.guideScope = 'all'
+      render()
+      document.getElementById('guide-search')?.focus()
+      return
+    case 'guide-back-to-list': {
+      const activeId = view.guide?.id ?? filteredGuides()[0]?.id
+      const targetRow = activeId
+        ? root.querySelector<HTMLButtonElement>('#guide-list [data-guide="' + CSS.escape(activeId) + '"]')
+        : undefined
+      ;(targetRow ?? document.getElementById('guide-search'))?.focus({ preventScroll: false })
+      return
+    }
     case 'delete-campaign': {
       if (state.campaigns.length <= 1 || !await confirmAction('Delete character checklist?', 'Claimed rewards and Atlas progress for ' + activeCampaign(state).name + ' will be removed from Lumina.', 'Delete checklist')) return
       removeCampaign(state)
       view.campaignError = ''
+      view.guideUndo = undefined
       persist()
       render()
       root.querySelector<HTMLElement>('#campaign-select')?.focus()
       return
     }
+    case 'guide-undo': {
+      undoGuideClaim()
+      return
+    }
     case 'guide-check':
+      return toggleGuideClaim(target)
     case 'pin': {
-      const campaign = activeCampaign(state)
-      if (name === 'pin') state.pinned = toggleEntry(state.pinned, target)
-      else if (guides.some(guide => guide.id === target && guide.reward)) campaign.checked = toggleEntry(campaign.checked, target)
-      persist()
-      return render()
+      const entry = guides.find(guide => guide.id === target)
+      if (!entry) return
+      const entriesBefore = filteredGuides()
+      const idxBefore = entriesBefore.findIndex(item => item.id === target)
+      const wasPinned = state.pinned.includes(target)
+      state.pinned = toggleEntry(state.pinned, target)
+      const nowPinned = !wasPinned
+      if (view.guideScope === 'pinned' && !nowPinned) {
+        view.guide = entriesBefore[idxBefore + 1] ?? entriesBefore[idxBefore - 1]
+      } else {
+        view.guide = entry
+      }
+      if (!persist()) return
+      render()
+      const msg = (nowPinned ? 'Pinned ' : 'Unpinned ') + entry.name + '.'
+      announceGuideStatus(msg)
+      notify(msg, true)
+      if (view.guideScope === 'pinned' && !nowPinned) {
+        root.querySelector<HTMLElement>('#guide-detail-heading, [data-action="guide-scope:all"]')?.focus({ preventScroll: true })
+      }
+      return
     }
     case 'wiki': {
       const entry = guides.find(guide => guide.id === target)
-      if (entry) return native.reference(entry.source ?? 'https://www.poe2wiki.net/wiki/' + encodeURIComponent(entry.wiki))
+      if (entry) {
+        const url = guideSources(entry)[0]?.url ?? 'https://www.poe2wiki.net/wiki/' + encodeURIComponent(entry.wiki)
+        return native.reference(url)
+      }
       return
+    }
+    case 'guide-risk-paste':
+      return pasteClipboardInto('risk-input', clip => {
+        view.riskDraft = clip
+        view.riskChecked = true
+        render()
+        document.getElementById('risk-input')?.focus()
+        const parsed = safeItem(clip)
+        notify(parsed ? 'Checked ' + parsed.name + '.' : 'Map modifiers checked.', true)
+      })
+    case 'guide-risk-last': {
+      const item = safeItem(state.inspected)
+      if (!item || !isMapItem(item)) return notify('Inspect a Waystone or Tablet in Exchange → Item Price Check (or the overlay) first.')
+      view.riskDraft = state.inspected
+      view.riskChecked = true
+      return render()
     }
     case 'risk': {
       view.riskChecked = true
@@ -1884,10 +4319,15 @@ async function dispatch(id: string) {
       const path = await chooseFile('build')
       if (typeof path === 'string') {
         const text = await native.build(path)
-        if (/\.(?:xml|txt)$/i.test(path) || text.trimStart().startsWith('<')) {
+        const format = detectImportFormat(text)
+        if (format || /\.(?:xml|txt)$/i.test(path) || text.trimStart().startsWith('<')) {
+          const targetId = preferences.character && planner.syncMode === 'update' ? preferences.character : undefined
+          if (!await confirmSyncReplace(targetId)) return
+          const derivedName = path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') ?? ''
           return runPob(async () => {
-            await importCharacter(text)
-            resetPobView()
+            await applyPendingNotes()
+            await importOrUpdateText(text, targetId ? '' : derivedName, targetId)
+            resetBuildCaches()
             pobView.library = pobView.newBuild = false
           }, refreshPob)
         }
@@ -1899,35 +4339,155 @@ async function dispatch(id: string) {
       const resume = page
       return runPob(readCharacter, () => { if (page === resume) render() })
     }
+    case 'pob-retry-library': {
+      planner.listed = false
+      return runPob(ensureLibrary, () => {
+        if (page === 'builds') render()
+      })
+    }
+    case 'pob-recover-meta': {
+      if (!target) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        await recoverDamagedMeta(target)
+        resetBuildCaches()
+        notify('Recovered build from saved XML.', true)
+      }, () => {
+        if (page === 'builds') render()
+      })
+    }
+    case 'pob-quarantine-draft': {
+      if (!target) return
+      if (!await confirmAction('Quarantine unreadable draft and open last save?', 'The damaged draft file will be moved aside so your last saved XML can open cleanly.', 'Quarantine draft')) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        await quarantineCorruptDraft(target)
+        resetBuildCaches()
+        notify('Quarantined damaged draft and loaded last saved build.', true)
+      }, () => {
+        if (page === 'builds') render()
+      })
+    }
+    case 'pob-export-saved': {
+      const id = target || preferences.character
+      if (!id) return
+      const xml = await plannerApi.exportSaved(id, false)
+      const hint = planner.issues.find(i => i.id === id)?.name_hint ?? planner.metas.find(m => m.id === id)?.name ?? 'lumina-build'
+      downloadText(hint.replace(/[^a-z0-9-_]+/gi, '_').slice(0, 48) + '.xml', xml, 'application/xml;charset=utf-8')
+      return notify('Exported intact saved XML.', true)
+    }
     case 'pob-tab':
       return switchPobTab(target, false)
+    case 'planner-poeninja':
+      return native.reference('https://poe.ninja/poe2/builds')
+    case 'pob-home':
+      if (target === 'close') pobView.home = false
+      else if (target === 'open') pobView.home = true
+      else pobView.home = !pobView.home
+      if (!pobView.home) pobView.library = pobView.newBuild = false
+      render()
+      if (pobView.home) document.getElementById('pob-library-title')?.focus({ preventScroll: true })
+      else root.querySelector<HTMLElement>('.planner-library-button')?.focus({ preventScroll: true })
+      return
+    case 'pob-open-build':
+      if (target) return selectPobBuild(target)
+      return
     case 'pob-library':
       if (target === 'import') {
-        pobView.library = !pobView.library || pobView.newBuild
+        pobView.library = !pobView.library || pobView.newBuild || !preferences.characters.length
         pobView.newBuild = false
+        if (pobView.library) loadSyncSources()
       } else {
         pobView.newBuild = !pobView.newBuild
         pobView.library = false
       }
       render()
-      document.getElementById(pobView.newBuild ? 'pob-new-class' : 'pob-text')?.focus()
+      if (pobView.newBuild) {
+        document.getElementById('pob-new-class')?.focus()
+      } else if (pobView.library) {
+        (document.getElementById('pob-library-forms-title')
+          ?? document.getElementById('pob-sync-character')
+          ?? document.querySelector<HTMLElement>('[data-action="pob-scan-pob"]')
+          ?? document.getElementById('pob-text'))?.focus()
+      }
       return
+    case 'pob-sync-mode':
+      if (target === 'new' || target === 'update') {
+        planner.syncMode = target
+        render()
+      }
+      return
+    case 'pob-sync-notice-clear':
+      planner.syncNotice = undefined
+      return render()
+    case 'pob-resync': {
+      const id = preferences.character
+      if (!desktop || !id || intel.characterBusy) return
+      if (!await confirmSyncReplace(id)) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        await resyncCurrentBuild()
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+      }, refreshPob)
+    }
+    case 'pob-sync-account': {
+      if (!desktop || intel.characterBusy) return
+      const select = document.getElementById('pob-sync-character') as HTMLSelectElement | null
+      const chosen = select?.value || account.character
+      if (!chosen) return notify('Select a PoE2 character first.')
+      const targetId = preferences.character && planner.syncMode === 'update' ? preferences.character : undefined
+      if (!await confirmSyncReplace(targetId)) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        await syncFromAccount(chosen, targetId, true)
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+      }, refreshPob)
+    }
+    case 'pob-sync-account-connect':
+      return accountAction('connect', refreshPob)
+    case 'pob-sync-account-refresh':
+      return accountAction('refresh', refreshPob)
+    case 'pob-sync-open-account':
+      return nav('account')
+    case 'pob-scan-pob':
+      return desktop ? scanLocalPobBuilds(refreshPob) : undefined
+    case 'pob-import-file': {
+      if (!desktop || !target || intel.characterBusy) return
+      const filePath = decodeURIComponent(target)
+      const targetId = preferences.character && planner.syncMode === 'update' ? preferences.character : undefined
+      if (!await confirmSyncReplace(targetId)) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        await importFromPobFile(filePath, targetId)
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+      }, refreshPob)
+    }
+    case 'pob-paste-clipboard':
+      return pasteClipboardInto('pob-text', clip => {
+        intel.importText = clip
+        const hint = document.getElementById('pob-format-hint')
+        if (hint) hint.textContent = importFormatLabel(detectImportFormat(clip)) || 'Pasted from clipboard.'
+      })
     case 'pob-share':
     case 'pob-export': {
-      const build = preferences.characters.find(row => row.id === preferences.character)
+      if (exportingPob || intel.characterBusy) return
+      const build = preferences.characters.find(row => row.id === (target || preferences.character))
       if (!build) return
-      const share = name === 'pob-share'
-      const data = await plannerApi.export(build.id, share)
-      if (share) {
-        await navigator.clipboard.writeText(data)
-        return notify('PoB2 share code copied.', true)
+      exportingPob = true
+      try {
+        const share = name === 'pob-share'
+        const data = await plannerApi.export(build.id, share)
+        if (share) {
+          await navigator.clipboard.writeText(data)
+          return notify('PoB2 share code copied.', true)
+        }
+        downloadText(build.name.replace(/[^\p{L}\p{N}._ -]/gu, '-') + '.xml', data, 'application/xml;charset=utf-8')
+      } finally {
+        exportingPob = false
       }
-      const url = URL.createObjectURL(new Blob([data], { type: 'application/xml;charset=utf-8' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = build.name.replace(/[^\p{L}\p{N}._ -]/gu, '-') + '.xml'
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500)
       return
     }
     case 'pob-editor': {
@@ -1938,7 +4498,7 @@ async function dispatch(id: string) {
       refreshPob()
       try {
         await native.openPobEditor(build?.id, build?.name)
-        updatePobEditorStatus(build ? 'Opened an editable copy. Export it from PoB2 and import it here to bring back changes.' : 'Opened the full PoB2 editor.')
+        updatePobEditorStatus(build ? 'Opened an editable copy. Save it in PoB2, then click Refresh list in Sync to bring back changes.' : 'Opened the full PoB2 editor.')
       } catch (error) {
         updatePobEditorStatus(String(error))
       } finally {
@@ -1960,22 +4520,33 @@ async function dispatch(id: string) {
       treeView.mode = target
       resetPobTreeCamera()
       return render()
-    case 'pob-delete': {
-      const current = preferences.characters.find(row => row.id === preferences.character)
-      if (!current || intel.characterBusy) return
-      if (!await confirmAction('Delete saved build?', current.name + ', its unsaved edits and its saved versions will be removed from Lumina on this PC.', 'Delete build')) return
-      intel.characterError = ''
-      resetPobView()
+    case 'pob-delete':
+    case 'pob-delete-id': {
+      const build = preferences.characters.find(row => row.id === (name === 'pob-delete-id' ? target : preferences.character))
+      if (!build || intel.characterBusy) return
+      if (!await confirmAction('Delete saved build?', build.name + ', its unsaved edits and its saved versions will be removed from Lumina on this PC.', 'Delete build')) return
       return runPob(async () => {
-        await deleteBuild(current.id)
-        notify('Removed ' + current.name + '.', true)
-        if (preferences.character) await readCharacter()
+        const previous = preferences.character
+        await deleteBuild(build.id)
+        if (preferences.character !== previous) {
+          resetBuildCaches()
+          pobView.home = name === 'pob-delete-id'
+          if (preferences.character) await readCharacter()
+        }
+        if (!preferences.characters.length) loadSyncSources()
+        notify('Removed ' + build.name + '.', true)
       }, refreshPob)
     }
     case 'pob-duplicate': {
-      const current = preferences.characters.find(row => row.id === preferences.character)
-      if (!current || intel.characterBusy) return
-      return runPob(async () => notify('Opened ' + await duplicateBuild(current.id) + '.', true), refreshPob)
+      const build = preferences.characters.find(row => row.id === (target || preferences.character))
+      if (!build || intel.characterBusy) return
+      return runPob(async () => {
+        await applyPendingNotes()
+        const copyName = await duplicateBuild(build.id)
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+        notify('Opened ' + copyName + '.', true)
+      }, refreshPob)
     }
     case 'pob-apply':
       if (intel.characterBusy) return
@@ -1991,7 +4562,19 @@ async function dispatch(id: string) {
     case 'pob-discard': {
       if (intel.characterBusy || !planner.meta?.dirty) return
       if (!await confirmAction('Discard unsaved changes?', 'The build returns to its last save. Undo history for this session is cleared.', 'Discard changes')) return
-      return runPob(discardBuild, refreshPob)
+      return runPob(async () => {
+        await discardBuild()
+        resetBuildCaches(true)
+      }, refreshPob)
+    }
+    case 'pob-version-compare': {
+      const version = planner.meta?.versions.find(row => row.id === target)
+      if (!version || intel.characterBusy) return
+      compareState.source = 'version'
+      compareState.versionId = version.id
+      choosePobTab('compare')
+      render()
+      return runPob(() => compareSelfSnapshot('version', version.id, version.label), refreshPob)
     }
     case 'pob-version-restore': {
       const version = planner.meta?.versions.find(row => row.id === target)
@@ -1999,6 +4582,7 @@ async function dispatch(id: string) {
       if (planner.meta?.dirty && !await confirmAction('Restore ' + version.label + '?', 'Your unsaved changes will be replaced by this version. Save afterwards to keep it.', 'Restore version')) return
       return runPob(async () => {
         await restoreBuildVersion(version.id)
+        resetBuildCaches(true)
         notify('Restored ' + version.label + ' as unsaved changes.', true)
       }, refreshPob)
     }
@@ -2010,21 +4594,63 @@ async function dispatch(id: string) {
     }
     case 'planner-sidebar': {
       const saved = savePlannerSettings({ sidebar: !plannerSettings.sidebar })
-      render()
-      document.querySelector<HTMLElement>('[data-action="planner-sidebar"]')?.focus()
+      refreshPob()
+      document.querySelector<HTMLElement>('[data-action="planner-sidebar"]')?.focus({ preventScroll: true })
       if (!saved) notify('Windows could not save the display settings. They apply until Lumina closes.')
       return
     }
     case 'planner-tree-attr': {
       const value = Number(target)
       if (value === 1 || value === 2 || value === 3) treeState.attribute = value
+      const buttons = [...document.querySelectorAll<HTMLElement>('[data-action^="planner-tree-attr:"]')]
+      if (buttons.length) {
+        for (const button of buttons) {
+          const active = button.dataset.action === 'planner-tree-attr:' + treeState.attribute
+          button.classList.toggle('active', active)
+          button.setAttribute('aria-pressed', String(active))
+        }
+        const report = currentPlannerReport()
+        if (report && pobView.tab === 'tree') syncPlannerTree(report, preferences.character, intel.characterBusy)
+        return
+      }
       return render()
+    }
+    case 'planner-loadout': {
+      const character = currentPlannerReport()?.character
+      if (!character?.loadout || intel.characterBusy) return
+      if (target === 'cancel') {
+        planner.loadoutForm = ''
+        render()
+        return document.getElementById('planner-loadout')?.focus()
+      }
+      if (target === 'copy' || target === 'rename') {
+        planner.loadoutForm = target
+        render()
+        const field = document.getElementById('planner-loadout-name') as HTMLInputElement | null
+        field?.focus()
+        field?.select()
+        return
+      }
+      if (target !== 'delete') return
+      const name = character.loadout
+      const next = character.loadouts.find(other => other !== name)
+      if (!next) return
+      if (!await confirmAction('Delete loadout?', 'Delete “' + name + '”: its passive tree and the gear, skill and config sets named for it. Lumina switches to “' +
+        next + '”. Undo with Ctrl+Z until you leave the build.', 'Delete loadout')) return
+      planner.loadoutForm = ''
+      return applyCharacter({ kind: 'loadout', action: 'delete', name, next }, 'planner-loadout')
     }
     case 'planner-spec': {
       const report = currentPlannerReport()
       if (intel.characterBusy || !report) return
       const id = report.sets.tree.active
       if (target === 'new' || target === 'copy') return runPob(() => applyOps([{ kind: 'spec', action: target }]), refreshPob)
+      if (target === 'reset') {
+        if (!await confirmAction('Reset all passives?', 'Refund the passives in this tree, including ascendancy and weapon-set allocations. You can undo the reset with Ctrl+Z.', 'Reset all passives')) return
+        if (currentPlannerReport() !== report || intel.characterBusy) return
+        document.querySelector('.planner-spec-bar details')?.removeAttribute('open')
+        return runPob(() => applyOps([{ kind: 'passive_reset' }], 'Reset all passives'), refreshPob)
+      }
       if (target !== 'delete' || report.sets.tree.choices.length < 2) return
       const name = report.sets.tree.choices.find(row => row.id === id)?.name ?? 'this tree'
       if (!await confirmAction('Delete passive tree?', 'Delete “' + name + '” from this build. Undo with Ctrl+Z until you leave the build.', 'Delete tree')) return
@@ -2033,6 +4659,193 @@ async function dispatch(id: string) {
     case 'planner-skill-main':
       if (!intel.characterBusy && Number(target) > 0) applyPlanner({ kind: 'skill', group: Number(target) })
       return
+    case 'pob-diag-jump': {
+      const report = currentPobReport()
+      const idx = Number(target)
+      const diag = report && Number.isInteger(idx) ? pobDiagnostics(report)[idx] : undefined
+      const jump = diag?.action
+      if (!jump) return
+      const planned = currentPlannerReport()
+      if (jump.tab === 'gear' && jump.slot && planned) {
+        selectDiagnosticGearSlot(jump.slot, planned)
+      } else if (jump.tab === 'skills') {
+        const groupId = jump.gem?.group ?? jump.group
+        if (groupId) {
+          skillsState.collapsed.delete(groupId)
+          skillsState.groupFilter = 'all'
+          skillsState.groupQuery = ''
+        }
+      } else if (jump.tab === 'tree' && jump.treeQuery) {
+        if (planned) treeState.query = jump.treeQuery
+        else treeView.query = jump.treeQuery
+      } else if (jump.tab === 'calculations' && jump.stat) {
+        calcsState.query = jump.stat
+      } else if (jump.tab === 'config' && jump.configSection) {
+        configState.section = jump.configSection
+        configState.query = ''
+        configState.changedOnly = false
+      }
+      switchPobTab(jump.tab, false, () => {
+        if (jump.tab === 'gear' && jump.slot) {
+          const slotTarget = document.querySelector<HTMLElement>('[data-slot="' + CSS.escape(jump.slot) + '"]')
+          slotTarget?.scrollIntoView({ block: 'nearest' })
+          slotTarget?.focus({ preventScroll: true })
+        } else if (jump.tab === 'skills') {
+          const groupId = jump.gem?.group ?? jump.group
+          if (jump.gem) {
+            const gemEl = document.querySelector<HTMLElement>('[data-focus-key="gem-row:' + jump.gem.group + ':' + jump.gem.index + '"]')
+            gemEl?.scrollIntoView({ block: 'nearest' })
+            gemEl?.focus({ preventScroll: true })
+          } else if (groupId) {
+            document.querySelector<HTMLElement>('.planner-group[data-group="' + groupId + '"]')?.scrollIntoView({ block: 'nearest' })
+          }
+        } else if (jump.tab === 'tree' && jump.treeQuery) {
+          (document.getElementById('planner-tree-search') ?? document.getElementById('pob-tree-search'))?.focus({ preventScroll: true })
+        } else if (jump.tab === 'calculations') {
+          if (planned) void loadCalcs()
+          document.getElementById('planner-calc-search')?.focus({ preventScroll: true })
+        } else if (jump.tab === 'config') {
+          document.getElementById('planner-config-search')?.focus({ preventScroll: true })
+        }
+      })
+      return
+    }
+    case 'planner-skills-add-toggle':
+      skillsState.addOpen = !skillsState.addOpen
+      refreshPob()
+      if (skillsState.addOpen) document.getElementById('planner-active-search')?.focus({ preventScroll: true })
+      return
+    case 'planner-skills-active-level': {
+      const lvl = Number(target)
+      if (Number.isInteger(lvl) && lvl >= 1 && lvl <= 40) {
+        skillsState.activeLevel = lvl
+        refreshPob()
+      }
+      return
+    }
+    case 'planner-skills-filter': {
+      if (target === 'all' || target === 'enabled' || target === 'dps' || target === 'set1' || target === 'set2') {
+        skillsState.groupFilter = target
+        refreshPob()
+      }
+      return
+    }
+    case 'planner-group-collapse': {
+      const id = Number(target)
+      if (id > 0) {
+        if (skillsState.collapsed.has(id)) skillsState.collapsed.delete(id)
+        else skillsState.collapsed.add(id)
+        refreshPob()
+      }
+      return
+    }
+    case 'planner-skills-collapse-all': {
+      const report = currentPlannerReport()
+      if (report) {
+        for (const g of report.skill_groups) skillsState.collapsed.add(g.id)
+        refreshPob()
+      }
+      return
+    }
+    case 'planner-skills-expand-all':
+      skillsState.collapsed.clear()
+      refreshPob()
+      return
+    case 'planner-gem-max': {
+      const found = gemKey(target, extra)
+      if (!found || !isGemMaxable(found.gem)) return
+      const level = gemSupportsLevel(found.gem) ? gemMaxTargetLevel(found.gem) : (found.gem.level ?? 1)
+      const quality = gemSupportsQuality(found.gem) ? 20 : 0
+      applyPlanner({ kind: 'gem', group: found.gem.group, index: found.gem.index, level, quality, enabled: found.gem.enabled })
+      return
+    }
+    case 'planner-skills-buffs-toggle': {
+      const report = currentPlannerReport()
+      if (!report || intel.characterBusy) return
+      const { keys, active, total } = collectEquippedBuffKeys(report)
+      const nextOn = total ? active !== total : !skillsState.assumeBuffs
+      skillsState.buffManual = true
+      skillsState.lastSyncedBuffReport = report
+      skillsState.assumeBuffs = nextOn
+      invalidateSupportRank()
+      inFlightRank = undefined
+      if (keys.length) {
+        return applyPlanner({ kind: 'smart_buffs', active: nextOn }, nextOn ? 'Enable skill & support buffs' : 'Disable skill & support buffs')
+      }
+      return refreshPob()
+    }
+    case 'planner-spirit-toggle':
+      skillsState.spiritBreakdownOpen = !skillsState.spiritBreakdownOpen
+      return refreshPob()
+    case 'planner-skills-bulk': {
+      const report = currentPlannerReport()
+      const level = Number(target)
+      const quality = Number(extra ?? 0)
+      if (!report || intel.characterBusy || !Number.isInteger(level) || !Number.isInteger(quality)) return
+      const ops = bulkGemOps(report, level, quality)
+      if (!ops.length) {
+        notify('All active gems are already at Lv ' + level + (quality ? ' · ' + quality + '% quality.' : '.'))
+        return
+      }
+      const label = 'Set active gems Lv ' + level + (quality ? ' · ' + quality + '% Q' : '')
+      return runPob(() => applyOps(ops, label), refreshPob)
+    }
+    case 'planner-group-move': {
+      const report = currentPlannerReport()
+      const from = Number(target)
+      const delta = Number(extra)
+      const to = from + delta
+      if (!report || intel.characterBusy || !Number.isInteger(from) || !Number.isInteger(delta)) return
+      if (to < 1 || to > report.skill_groups.length || to === from) return
+      const moveIdx = (id: number) => id === from ? to : id === to ? from : id
+      if (skillsState.picker) skillsState.picker = moveIdx(skillsState.picker)
+      if (skillsState.activePicker) skillsState.activePicker.group = moveIdx(skillsState.activePicker.group)
+      const nextCollapsed = new Set<number>()
+      for (const cid of skillsState.collapsed) nextCollapsed.add(moveIdx(cid))
+      skillsState.collapsed = nextCollapsed
+      skillsState.rankSerial++
+      return applyPlanner({ kind: 'move_group', from, to })
+    }
+    case 'planner-group-duplicate': {
+      const group = currentPlannerReport()?.skill_groups.find(row => row.id === Number(target))
+      if (!group || !group.editable || intel.characterBusy) return
+      if (skillsState.picker > group.id) skillsState.picker++
+      if (skillsState.activePicker && skillsState.activePicker.group > group.id) skillsState.activePicker.group++
+      const nextCollapsed = new Set<number>()
+      for (const cid of skillsState.collapsed) nextCollapsed.add(cid > group.id ? cid + 1 : cid)
+      skillsState.collapsed = nextCollapsed
+      skillsState.rankSerial++
+      return applyPlanner({ kind: 'duplicate_group', group: group.id })
+    }
+    case 'planner-gem-buff': {
+      const gem = gemKey(target, extra)?.gem
+      if (!gem?.buff_keys?.length) return
+      const nextOn = !gem.buff_active
+      return applyPlanner({ kind: 'smart_buffs', active: nextOn, group: gem.group, index: gem.index }, (nextOn ? 'Enable ' : 'Disable ') + gem.name + ' buff')
+    }
+    case 'planner-gem-toggle': {
+      const found = gemKey(target, extra)
+      if (found) applyPlanner({
+        kind: 'gem', group: found.gem.group, index: found.gem.index,
+        level: found.gem.support ? 1 : (found.gem.level ?? 1),
+        quality: found.gem.support ? 0 : (found.gem.quality ?? 0),
+        enabled: !found.gem.enabled,
+      })
+      return
+    }
+    case 'planner-group-max': {
+      const report = currentPlannerReport()
+      const groupId = Number(target)
+      if (!report || intel.characterBusy || !groupId) return
+      const gems = report.gems.filter(g => g.group === groupId && isGemMaxable(g) && !isGemMaxed(g))
+      if (!gems.length) return
+      return runPob(() => applyOps(gems.map(g => ({
+        kind: 'gem', group: g.group, index: g.index,
+        level: gemSupportsLevel(g) ? gemMaxTargetLevel(g) : (g.level ?? 1),
+        quality: gemSupportsQuality(g) ? 20 : 0,
+        enabled: g.enabled,
+      }))), refreshPob)
+    }
     case 'planner-group-dps':
     case 'planner-group-enable': {
       const group = currentPlannerReport()?.skill_groups.find(row => row.id === Number(target))
@@ -2043,7 +4856,23 @@ async function dispatch(id: string) {
       const group = currentPlannerReport()?.skill_groups.find(row => row.id === Number(target))
       if (!group || !group.editable || intel.characterBusy) return
       if (!await confirmAction('Remove skill group?', 'Remove “' + group.name + '” and its gems from this build. Undo with Ctrl+Z until you leave the build.', 'Remove group')) return
-      if (skillsState.picker === group.id) skillsState.picker = 0
+      if (skillsState.picker === group.id) {
+        skillsState.picker = 0
+        skillsState.replaceIndex = 0
+      } else if (skillsState.picker > group.id) {
+        skillsState.picker--
+      }
+      if (skillsState.activePicker) {
+        if (skillsState.activePicker.group === group.id) skillsState.activePicker = undefined
+        else if (skillsState.activePicker.group > group.id) skillsState.activePicker.group--
+      }
+      const nextCollapsed = new Set<number>()
+      for (const cid of skillsState.collapsed) {
+        if (cid < group.id) nextCollapsed.add(cid)
+        else if (cid > group.id) nextCollapsed.add(cid - 1)
+      }
+      skillsState.collapsed = nextCollapsed
+      skillsState.rankSerial++
       return applyPlanner({ kind: 'remove_group', group: group.id })
     }
     case 'planner-gem-up':
@@ -2052,50 +4881,239 @@ async function dispatch(id: string) {
       if (!found) return
       const to = found.gem.index + (name === 'planner-gem-up' ? -1 : 1)
       if (to < 1 || !found.report.gems.some(row => row.group === found.gem.group && row.index === to)) return
+      if (skillsState.picker === found.gem.group && skillsState.replaceIndex) {
+        if (skillsState.replaceIndex === found.gem.index) skillsState.replaceIndex = to
+        else if (skillsState.replaceIndex === to) skillsState.replaceIndex = found.gem.index
+      }
+      if (skillsState.activePicker?.group === found.gem.group) {
+        if (skillsState.activePicker.index === found.gem.index) skillsState.activePicker.index = to
+        else if (skillsState.activePicker.index === to) skillsState.activePicker.index = found.gem.index
+      }
+      skillsState.rankSerial++
       return applyPlanner({ kind: 'move_gem', group: found.gem.group, index: found.gem.index, to })
+    }
+    case 'planner-gem-jump': {
+      const found = gemKey(target, extra)
+      if (found) jumpToPlannerGem(found.gem.group, found.gem.index)
+      return
     }
     case 'planner-gem-remove': {
       const found = gemKey(target, extra)
-      if (found) applyPlanner({ kind: 'remove_gem', group: found.gem.group, index: found.gem.index })
+      if (found) {
+        if (skillsState.picker === found.gem.group && skillsState.replaceIndex) {
+          if (skillsState.replaceIndex === found.gem.index) {
+            skillsState.replaceIndex = 0
+          } else if (skillsState.replaceIndex > found.gem.index) {
+            skillsState.replaceIndex--
+          }
+        }
+        if (skillsState.activePicker?.group === found.gem.group) {
+          if (skillsState.activePicker.index === found.gem.index) skillsState.activePicker = undefined
+          else if (skillsState.activePicker.index > found.gem.index) skillsState.activePicker.index--
+        }
+        skillsState.rankSerial++
+        applyPlanner({ kind: 'remove_gem', group: found.gem.group, index: found.gem.index })
+      }
       return
     }
+    case 'planner-skills-clear-filter':
+      skillsState.groupFilter = 'all'
+      skillsState.groupQuery = ''
+      skillsState.jumpIndex = 0
+      return refreshPob()
     case 'planner-weapon-set': {
       const set = Number(target)
       const report = currentPlannerReport()
       if ((set === 1 || set === 2) && report && report.weapon_set !== set && !intel.characterBusy) applyPlanner({ kind: 'weapon_set', set })
       return
     }
+    case 'planner-gear-focus': {
+      const slot = decodeURIComponent(target ?? '')
+      const report = currentPobReport()
+      if (!report?.equipment.some(item => item.slot === slot)) return
+      const planned = currentPlannerReport()
+      if (planned) {
+        itemsState.editing = 0
+        if (itemsState.narrowPane === 'side') itemsState.narrowPane = 'all'
+        selectDiagnosticGearSlot(slot, planned)
+      } else {
+        pobView.gearSlot = slot
+      }
+      if (pobView.tab === 'gear') refreshPobPanel()
+      return switchPobTab('gear', false, () => {
+        const selector = planned ? 'button[data-slot="' + CSS.escape(slot) + '"]' :
+          '[data-action="pob-slot-pick:' + CSS.escape(encodeURIComponent(slot)) + '"]'
+        const button = document.querySelector<HTMLElement>(selector)
+        button?.scrollIntoView({ block: 'nearest' })
+        button?.focus({ preventScroll: true })
+      })
+    }
     case 'planner-items-view':
       if (target === 'doll' || target === 'list') itemsState.view = target
-      return render()
+      return refreshPob()
+    case 'planner-items-narrow-pane':
+      if (target === 'all' || target === 'gear' || target === 'side') itemsState.narrowPane = target
+      return refreshPob()
     case 'planner-items-panel':
       if (target === 'inspect' || target === 'paste' || target === 'craft' || target === 'unique') {
-        if (target === 'paste' && itemsState.panel !== 'paste') { itemsState.editing = 0; itemsState.paste = '' }
+        if (target === 'paste' && itemsState.editing) { itemsState.editing = 0; itemsState.paste = '' }
         itemsState.panel = target
       }
-      render()
-      if (target === 'paste') document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
+      refreshPob()
+      if (target === 'paste') {
+        document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
+        const cand = safeItem(itemsState.paste.trim() || state.inspected)
+        if (desktop && preferences.character && cand && isComparableGear(cand) && !cand.flags.includes('Unidentified')) {
+          syncWorkbenchBuildPreview(cand.raw, updateWorkbenchView)
+        }
+      }
       if (target === 'unique') document.getElementById('planner-unique-search')?.focus({ preventScroll: true })
       return
-    case 'planner-item-select':
-      itemsState.selected = Number(target) || 0
-      itemsState.panel = 'inspect'
-      itemsState.anointQuery = ''
-      itemsState.slot = selectedPlannerItem()?.slots[0] ?? ''
-      return render()
-    case 'planner-item-slot': {
-      const slot = decodeURIComponent(target ?? '')
-      itemsState.panel = 'paste'
-      itemsState.editing = 0
-      itemsState.pasteSlot = slot
-      itemsState.selected = 0
-      render()
-      document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
+    case 'planner-paste-compare': {
+      const cand = safeItem(itemsState.paste)
+      if (!cand) return notify('Paste a valid Path of Exile 2 item first.')
+      state.inspected = view.itemDraft = cand.raw
+      if (isComparableGear(cand) && !cand.flags.includes('Unidentified')) {
+        workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, cand)
+      }
+      persist()
+      const host = document.getElementById('planner-paste-compare-host')
+      if (host) host.innerHTML = pasteCompareBody()
+      else refreshPob()
+      if (desktop && preferences.character && isComparableGear(cand) && !cand.flags.includes('Unidentified')) {
+        syncWorkbenchBuildPreview(cand.raw, updateWorkbenchView, { slot: itemsState.pasteSlot || itemsState.slot || undefined, force: true })
+      }
       return
     }
+    case 'planner-paste-price-check': {
+      const cand = safeItem(itemsState.paste.trim() || state.inspected)
+      if (!cand) return notify('Paste or select a valid item to price check.')
+      return selectItem(cand, undefined, true)
+    }
+    case 'planner-items-paste-clip':
+      return pasteClipboardInto('planner-paste-text', clip => {
+        itemsState.paste = clip
+      })
+    case 'planner-item-select': {
+      const id = Number(target) || 0
+      itemsState.selected = id
+      itemsState.panel = 'inspect'
+      itemsState.anointQuery = ''
+      const chosen = selectedPlannerItem()
+      const slot = chosen?.slots[0] ?? ''
+      itemsState.slot = slot
+      const mainPane = page === 'builds' && pobView.tab === 'gear' ? document.querySelector<HTMLElement>('.planner-items-main') : null
+      if (mainPane) {
+        mainPane.querySelectorAll<HTMLElement>('.planner-doll-slot').forEach(el => {
+          const active = Boolean(slot) && el.dataset.slot === slot
+          el.classList.toggle('is-picked', active)
+          el.querySelector<HTMLButtonElement>('.planner-doll-btn')?.setAttribute('aria-pressed', String(active))
+        })
+        mainPane.querySelectorAll<HTMLElement>('.planner-slot').forEach(el => {
+          const active = Boolean(slot) && el.dataset.slot === slot
+          el.classList.toggle('is-picked', active)
+          el.querySelector<HTMLButtonElement>('.planner-slot-main')?.setAttribute('aria-pressed', String(active))
+        })
+        mainPane.querySelectorAll<HTMLElement>('.planner-stash-item').forEach(el => {
+          const active = el.dataset.action === 'planner-item-select:' + id
+          el.classList.toggle('is-picked', active)
+          el.setAttribute('aria-pressed', String(active))
+        })
+        const caption = mainPane.querySelector<HTMLElement>('.planner-doll-caption')
+        const report = currentPlannerReport()
+        if (caption && report) {
+          caption.outerHTML = dollCaption(report, preferences.character)
+        }
+        redrawItemsSide()
+        loadItemsData()
+        return
+      }
+      return refreshPob()
+    }
+    case 'planner-item-slot':
+    case 'planner-empty-slot': {
+      const slot = decodeURIComponent(target ?? '')
+      itemsState.panel = 'inspect'
+      itemsState.editing = 0
+      itemsState.pasteSlot = slot
+      itemsState.slot = slot
+      itemsState.selected = 0
+      if (slot) {
+        itemsState.stash = 'fits'
+        itemsState.uniqueCategory = 'slot'
+      }
+      if (itemsCache.bases && slot) {
+        const typeName = defaultCraftTypeForSlot(slot, itemsCache.bases.types)
+        const type = itemsCache.bases.types.find(row => row.type === typeName)
+        if (type) {
+          craftState.type = type.type
+          craftState.spec.base = type.bases[0]?.name ?? ''
+          craftState.spec.prefixes = []
+          craftState.spec.suffixes = []
+          craftState.result = undefined
+          craftState.error = ''
+        }
+      }
+      refreshPob()
+      return
+    }
+    case 'planner-clear-target-slot':
+      itemsState.pasteSlot = ''
+      if (itemsState.uniqueCategory === 'slot') itemsState.uniqueCategory = 'all'
+      if (itemsState.stash === 'fits' && !itemsState.slot) itemsState.stash = 'all'
+      return refreshPob()
     case 'planner-stash-filter':
-      if (target === 'all' || target === 'equipped' || target === 'unused') itemsState.stash = target as StashFilter
-      return render()
+      if (target === 'all' || target === 'equipped' || target === 'unused' || target === 'fits') itemsState.stash = target as StashFilter
+      return refreshPob()
+    case 'planner-stash-reset':
+      itemsState.stash = 'all'
+      itemsState.query = ''
+      return refreshPob()
+    case 'planner-unique-reset':
+      itemsState.uniqueCategory = 'all'
+      itemsState.uniqueQuery = ''
+      redrawItemsSide()
+      return
+    case 'planner-stash-quick-equip': {
+      const itemId = Number(target)
+      const slot = itemsState.pasteSlot || itemsState.slot || ''
+      if (itemId && slot && !intel.characterBusy) {
+        itemsState.selected = itemId
+        itemsState.slot = slot
+        itemsState.pasteSlot = ''
+        applyPlanner({ kind: 'equip', id: itemId, slot })
+      }
+      return
+    }
+    case 'planner-pool-equip': {
+      const itemId = Number(target)
+      const slot = decodeURIComponent(extra ?? '') || itemsState.pasteSlot || itemsState.slot || ''
+      const report = currentPlannerReport()
+      const item = report?.items.find(r => r.id === itemId)
+      if (!item || !slot || intel.characterBusy) return
+      itemsState.selected = item.id
+      itemsState.slot = slot
+      itemsState.pasteSlot = ''
+      return applyPlanner({ kind: 'equip', id: item.id, slot }, 'Equip ' + item.name + ' in ' + slot)
+    }
+    case 'planner-pool-preview': {
+      const report = currentPlannerReport()
+      const itemId = Number(target)
+      const slot = decodeURIComponent(extra ?? '') || itemsState.pasteSlot || itemsState.slot || ''
+      const item = report?.items.find(r => r.id === itemId)
+      const id = preferences.character
+      if (!report || !item || !slot || !id) return
+      itemsState.selected = item.id
+      itemsState.slot = slot
+      const entry: NonNullable<typeof itemsCache.swap> = { report, id: item.id, slot }
+      itemsCache.swap = entry
+      redrawItemsSide()
+      void plannerApi.preview(id, { kind: 'gear', slot, item: item.text }).then(
+        preview => { if (itemsCache.swap === entry && preferences.character === id) entry.preview = preview },
+        error => { if (itemsCache.swap === entry && preferences.character === id) entry.failed = String(error instanceof Error ? error.message : error) },
+      ).finally(() => { if (itemsCache.swap === entry && preferences.character === id) redrawItemsSide() })
+      return
+    }
     case 'planner-item-equip': {
       const item = selectedPlannerItem()
       const slot = document.querySelector<HTMLSelectElement>('#planner-item-slot')?.value ?? ''
@@ -2114,8 +5132,175 @@ async function dispatch(id: string) {
       const entry: NonNullable<typeof itemsCache.swap> = { report, id: item.id, slot }
       itemsCache.swap = entry
       redrawItemsSide()
-      void plannerApi.preview(id, { kind: 'gear', slot, item: item.text }).then(preview => { entry.preview = preview },
-        error => { entry.failed = String(error instanceof Error ? error.message : error) }).finally(redrawItemsSide)
+      void plannerApi.preview(id, { kind: 'gear', slot, item: item.text }).then(
+        preview => { if (itemsCache.swap === entry && preferences.character === id) entry.preview = preview },
+        error => { if (itemsCache.swap === entry && preferences.character === id) entry.failed = String(error instanceof Error ? error.message : error) },
+      ).finally(() => { if (itemsCache.swap === entry && preferences.character === id) redrawItemsSide() })
+      return
+    }
+    case 'planner-item-impact': {
+      const report = currentPlannerReport()
+      const item = selectedPlannerItem()
+      const slot = decodeURIComponent(target ?? '') || item?.slots[0] || ''
+      const id = preferences.character
+      if (!report || !item || !slot || !id) return
+      itemsState.slot = slot
+      const entry: NonNullable<typeof itemsCache.swap> = { report, id: item.id, slot, kind: 'impact' }
+      itemsCache.swap = entry
+      redrawItemsSide()
+      void plannerApi.preview(id, { kind: 'unequip', slot }).then(
+        preview => { if (itemsCache.swap === entry && preferences.character === id) entry.preview = preview },
+        error => { if (itemsCache.swap === entry && preferences.character === id) entry.failed = String(error instanceof Error ? error.message : error) },
+      ).finally(() => { if (itemsCache.swap === entry && preferences.character === id) redrawItemsSide() })
+      return
+    }
+    case 'planner-item-price-check': {
+      const item = selectedPlannerItem()
+      const report = currentPlannerReport()
+      const buildId = preferences.character
+      if (!item) return
+      const raw = withItemClass(item)
+      const parsed = safeItem(raw)
+      if (!parsed) return notify('Lumina could not parse this item for price check.')
+      const slot = itemsState.slot || item.slots[0] || ''
+      view.itemDraft = raw
+      state.inspected = raw
+      if (isComparableGear(parsed) && !parsed.flags.includes('Unidentified')) {
+        workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, parsed)
+      }
+      if (buildId && slot && report?.slots.includes(slot)) {
+        rememberWorkbenchSlot(buildId, itemClassKey(parsed), slot)
+      }
+      directory.open = false
+      view.exchangeTab = 'price-check'
+      ensureWbTradeLeagues()
+      ensureWbPriceCheckDraft(parsed)
+      nav('exchange')
+      void runWbPriceCheck(false)
+      return
+    }
+    case 'planner-item-plan-craft': {
+      const item = selectedPlannerItem()
+      const report = currentPlannerReport()
+      const buildId = preferences.character
+      const build = preferences.characters.find(row => row.id === buildId)
+      if (!item || !report || !buildId || !build) return
+      const slot = (itemsState.slot || item.slots[0] || 'Gear').replace(/ Swap$/, '')
+      const goal = findUpgradeGoal(upgradeGoalsStore.list, buildId, report.character?.loadout, slot)
+      const info = itemsCache.info?.id === item.id ? itemsCache.info.info : undefined
+      const budgetName = slot + ' · ' + (item.base || item.name)
+      try {
+        const linked = openLinkedCraftBudget({
+          name: budgetName,
+          league: activeEconomyLeague(),
+          currency: goal?.budgetCurrency ?? activeCraft().currency,
+          link: {
+            ...(goal ? { goalId: goal.id } : {}),
+            buildId,
+            buildName: build.name,
+            ...(report.character?.loadout ? { loadout: report.character.loadout } : {}),
+            slot,
+            ...(item.base ? { itemBase: item.base } : {}),
+            ...(info?.level ? { itemLevel: info.level } : {}),
+            targetMods: info?.lines.filter(l => l.kind === 'explicit').slice(0, 4).map(l => l.text) ?? [],
+          },
+        })
+        if (goal && linked.id && goal.craftBudgetId !== linked.id) {
+          const updated: UpgradeGoal = { ...goal, craftBudgetId: linked.id, updatedAt: Date.now() }
+          upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+          saveUpgradeGoals(upgradeGoalsStore.list)
+        }
+        nav('craft')
+        notify('Opened Craft Bench budget linked to ' + build.name + ' (' + slot + ').', true)
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+    case 'planner-item-craft-slot': {
+      const item = selectedPlannerItem()
+      const slot = decodeURIComponent(target ?? '') || item?.slots[0] || itemsState.slot || ''
+      const report = currentPlannerReport()
+      const id = preferences.character
+      itemsState.pasteSlot = slot
+      itemsState.slot = slot
+      itemsState.panel = 'craft'
+      itemsCache.draftSwap = undefined
+      craftState.modQuery = ''
+      craftState.modTag = 'all'
+      craftState.unmatched = []
+      craftState.sourceName = ''
+      craftState.error = ''
+      if (item && id) {
+        const serial = ++craftState.serial
+        craftState.pending = true
+        craftState.result = undefined
+        craftState.sourceName = item.name || item.base
+        refreshPob()
+        const basesReady = itemsCache.bases
+          ? Promise.resolve(itemsCache.bases)
+          : plannerApi.itemBases(id).then(bases => {
+              if (preferences.character === id) itemsCache.bases = bases
+              return bases
+            })
+        void Promise.all([plannerApi.craftFromItem(id, item.id), basesReady]).then(([res]) => {
+          if (serial !== craftState.serial || preferences.character !== id) return
+          craftState.type = res.type
+          craftState.spec = { ...res.spec }
+          craftState.result = res.result
+          craftSpecFor(res.result)
+          craftState.unmatched = res.unmatched ?? []
+          craftState.sourceName = item.name || item.base
+          craftState.error = ''
+          craftState.pending = false
+          redrawItemsSide()
+          const liveReport = currentPlannerReport()
+          if (liveReport) {
+            const fitSlot = firstFittingSlot(liveReport, craftState.type, [slot, itemsState.pasteSlot, itemsState.slot])
+            if (fitSlot) requestCraftSwap(liveReport, id, fitSlot)
+          }
+        }, error => {
+          if (serial !== craftState.serial || preferences.character !== id) return
+          craftState.pending = false
+          craftState.error = failure(error)
+          redrawItemsSide()
+        })
+        return
+      }
+      if (itemsCache.bases) {
+        const typeName = defaultCraftTypeForSlot(slot, itemsCache.bases.types)
+        const type = itemsCache.bases.types.find(row => row.type === typeName) ?? itemsCache.bases.types[0]
+        if (type) {
+          craftState.type = type.type
+          craftState.spec.base = type.bases[0]?.name ?? ''
+          craftState.spec.prefixes = []
+          craftState.spec.suffixes = []
+          craftState.result = undefined
+        }
+        runCraft()
+      } else if (report) {
+        craftState.spec.base = ''
+        craftState.spec.prefixes = []
+        craftState.spec.suffixes = []
+        craftState.result = undefined
+        refreshPob()
+        return
+      }
+      return refreshPob()
+    }
+    case 'planner-item-duplicate': {
+      const item = selectedPlannerItem()
+      if (!item || intel.characterBusy) return
+      return addPlannerItem(item.text, '', 'Duplicate ' + item.name)
+    }
+    case 'planner-item-return-slot': {
+      const slot = decodeURIComponent(target ?? '')
+      if (!slot) return
+      const btn = document.querySelector<HTMLElement>('.planner-doll-btn[data-slot="' + CSS.escape(slot) + '"], .planner-slot-main[data-slot="' + CSS.escape(slot) + '"]')
+      if (btn) {
+        btn.scrollIntoView({ block: 'center' })
+        btn.focus()
+      }
       return
     }
     case 'planner-item-unequip': {
@@ -2129,7 +5314,7 @@ async function dispatch(id: string) {
       itemsState.editing = item.id
       itemsState.paste = item.text
       itemsState.panel = 'paste'
-      render()
+      refreshPob()
       document.getElementById('planner-paste-text')?.focus({ preventScroll: true })
       return
     }
@@ -2166,16 +5351,76 @@ async function dispatch(id: string) {
       const item = selectedPlannerItem()
       const node = Number(target)
       if (!item || intel.characterBusy || !Number.isInteger(node)) return
-      const name = itemsCache.anoints?.find(row => row.id === node)?.name
+      const name = itemsCache.anoints?.find(row => row.id === node)?.name ?? itemsCache.anointRank?.result?.rows.find(row => row.id === node)?.name
       itemsState.anointQuery = ''
       return applyPlanner({ kind: 'anoint', id: item.id, node }, node ? 'Anoint ' + item.name + ' · ' + (name ?? 'notable') : 'Remove anoint · ' + item.name)
+    }
+    case 'planner-anoint-metric': {
+      itemsState.anointMetric = target === 'TotalEHP' ? 'TotalEHP' : 'FullDPS'
+      itemsState.anointOpen = true
+      const report = currentPlannerReport()
+      const id = preferences.character
+      if (report && id) loadRankedAnoints(report, id)
+      redrawItemsSide()
+      return
+    }
+    case 'planner-rune-sockets': {
+      const item = selectedPlannerItem()
+      const sockets = Number(target)
+      if (!item || intel.characterBusy || !Number.isInteger(sockets) || sockets < 0) return
+      const currentRunes = [...root.querySelectorAll<HTMLSelectElement>('.planner-rune-select')]
+        .sort((a, b) => Number(a.dataset.runeSlot) - Number(b.dataset.runeSlot))
+        .map(sel => sel.value)
+      const runes = Array.from({ length: sockets }, (_, i) => currentRunes[i] ?? '')
+      return applyPlanner({ kind: 'socket_runes', id: item.id, sockets, runes }, 'Set ' + item.name + ' to ' + sockets + ' sockets')
+    }
+    case 'planner-craft-mod-tag': {
+      craftState.modTag = (target || 'all') as CraftModTag
+      if (craftState.result) {
+        setHtml('planner-craft-affix-rows', craftAffixRowsHtml(craftState.result, intel.characterBusy))
+      }
+      root.querySelectorAll<HTMLButtonElement>('[data-action^="planner-craft-mod-tag:"]').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.action === 'planner-craft-mod-tag:' + craftState.modTag))
+      })
+      return
+    }
+    case 'planner-unique-cat': {
+      const cat = (target ?? 'all') as UniqueCategoryFilter
+      itemsState.uniqueCategory = cat
+      redrawItemsSide()
+      return
     }
     case 'planner-unique-pick': {
       const unique = decodeURIComponent(target ?? '')
       const id = preferences.character
       if (!unique || !id) return
-      void plannerApi.unique(id, unique).then(result => { itemsCache.unique = { id: unique, name: result.name, text: result.text } },
-        error => notify(String(error instanceof Error ? error.message : error))).finally(redrawItemsSide)
+      const serial = ++uniquePickSerial
+      itemsCache.draftSwap = undefined
+      void plannerApi.unique(id, unique).then(result => {
+        if (serial !== uniquePickSerial || preferences.character !== id) return
+        itemsCache.unique = { id: unique, name: result.name, text: result.text }
+      }, error => {
+        if (serial === uniquePickSerial) notify(String(error instanceof Error ? error.message : error))
+      }).finally(() => {
+        if (serial === uniquePickSerial) redrawItemsSide()
+      })
+      return
+    }
+    case 'planner-unique-preview': {
+      const report = currentPlannerReport()
+      const unique = itemsCache.unique
+      const slot = document.querySelector<HTMLSelectElement>('#planner-unique-slot')?.value || itemsState.pasteSlot || itemsState.slot || ''
+      const id = preferences.character
+      if (!report || !unique || !id) return
+      if (!slot) return notify('Choose a target slot in the dropdown to preview on your build.')
+      itemsState.pasteSlot = slot
+      const entry: NonNullable<typeof itemsCache.draftSwap> = { report, key: 'unique:' + unique.id, slot, title: unique.name }
+      itemsCache.draftSwap = entry
+      redrawItemsSide()
+      void plannerApi.preview(id, { kind: 'gear', slot, item: unique.text }).then(
+        preview => { if (itemsCache.draftSwap === entry && preferences.character === id) entry.preview = preview },
+        error => { if (itemsCache.draftSwap === entry && preferences.character === id) entry.failed = String(error instanceof Error ? error.message : error) },
+      ).finally(() => { if (itemsCache.draftSwap === entry && preferences.character === id) redrawItemsSide() })
       return
     }
     case 'planner-unique-add': {
@@ -2183,51 +5428,315 @@ async function dispatch(id: string) {
       const slot = document.querySelector<HTMLSelectElement>('#planner-unique-slot')?.value ?? ''
       if (!unique || intel.characterBusy) return
       itemsState.pasteSlot = slot
+      itemsCache.draftSwap = undefined
       return addPlannerItem(unique.text, slot, (slot ? 'Equip ' : 'Add ') + unique.name)
     }
+    case 'planner-craft-best-tiers': {
+      const result = craftState.result
+      if (!result || !result.crafted) return
+      for (const kind of ['prefixes', 'suffixes'] as const) {
+        craftState.spec[kind] = craftState.spec[kind].map(affix => {
+          if (!affix.id) return affix
+          const found = findTier(result, affix.id)
+          if (!found) return affix
+          return { ...affix, id: bestTier(found.series, craftState.spec.ilvl).id }
+        })
+      }
+      runCraft()
+      redrawItemsSide()
+      return
+    }
+    case 'planner-craft-max-rolls': {
+      if (!craftState.result?.crafted) return
+      for (const kind of ['prefixes', 'suffixes'] as const) {
+        craftState.spec[kind] = craftState.spec[kind].map(affix => (affix.id ? { ...affix, range: 1 } : affix))
+      }
+      runCraft()
+      redrawItemsSide()
+      return
+    }
+    case 'planner-craft-clear': {
+      if (!craftState.result?.crafted) return
+      craftState.spec.prefixes = craftState.spec.prefixes.map(() => ({ id: '', range: 0.5 }))
+      craftState.spec.suffixes = craftState.spec.suffixes.map(() => ({ id: '', range: 0.5 }))
+      itemsCache.draftSwap = undefined
+      runCraft()
+      redrawItemsSide()
+      return
+    }
+    case 'planner-craft-preview': {
+      const report = currentPlannerReport()
+      const slot = decodeURIComponent(target ?? '') || itemsState.pasteSlot || itemsState.slot || ''
+      const id = preferences.character
+      if (!report || !craftState.result || !id || craftState.pending || craftState.error) return
+      if (!slot) return notify('Select an equipment slot first to preview stats.')
+      itemsState.pasteSlot = slot
+      requestCraftSwap(report, id, slot)
+      redrawItemsSide()
+      return
+    }
+    case 'planner-craft-add-pool':
     case 'planner-craft-add': {
       const result = craftState.result
-      const slot = document.querySelector<HTMLSelectElement>('#planner-craft-slot')?.value ?? ''
-      if (!result || intel.characterBusy) return
-      itemsState.pasteSlot = slot
-      return addPlannerItem(result.text, slot, (slot ? 'Equip crafted ' : 'Add crafted ') + result.name)
+      if (!result || intel.characterBusy || craftState.pending || craftState.error) return
+      itemsCache.draftSwap = undefined
+      return addPlannerItem(
+        result.text,
+        '',
+        'Craft ' + result.name,
+        'Crafted ' + result.name + ' — added to your build item pool.',
+      )
     }
-    case 'planner-support-open':
-      skillsState.picker = Number(target) || 0
+    case 'planner-craft-equip': {
+      const result = craftState.result
+      const slot = decodeURIComponent(target ?? '') || itemsState.pasteSlot || itemsState.slot || ''
+      if (!result || !slot || intel.characterBusy || craftState.pending || craftState.error) return
+      itemsCache.draftSwap = undefined
+      return addPlannerItem(
+        result.text,
+        slot,
+        'Craft & equip ' + result.name + ' · ' + slot,
+        'Crafted and equipped ' + result.name + ' in ' + slot + '.',
+      )
+    }
+    case 'planner-support-open': {
+      const group = Number(target) || 0
+      const report = currentPlannerReport()
+      skillsState.activePicker = undefined
+      if (!group) {
+        closeSupportPicker(true)
+        return
+      }
+      skillsState.pickerReturnFocusKey = lastDispatchedFocusKey ||
+        (skillsState.picker === group && skillsState.pickerReturnFocusKey) || ('add-support:' + group)
+      skillsState.picker = group
+      skillsState.replaceIndex = 0
       skillsState.query = ''
-      render()
-      if (skillsState.picker) document.getElementById('planner-support-search')?.focus({ preventScroll: true })
+      skillsState.pickerCursor = 0
+      skillsState.rankSerial++
+      if (report) skillsState.metric = bestDpsMetricForGroup(report, group)
+      refreshPob()
+      focusSkillsPicker('planner-support-search', 'planner-support-rows')
       return
+    }
+    case 'planner-support-cancel-replace': {
+      const returnKey = skillsState.pickerReturnFocusKey
+      skillsState.replaceIndex = 0
+      skillsState.query = ''
+      skillsState.pickerCursor = 0
+      skillsState.pickerReturnFocusKey = ''
+      skillsState.rankSerial++
+      refreshPob()
+      if (returnKey) restoreSkillsPickerFocus(returnKey)
+      else focusSkillsPicker('planner-support-search', 'planner-support-rows')
+      return
+    }
+    case 'planner-support-replace': {
+      const group = Number(target) || 0
+      const gemIndex = Number(extra) || 0
+      const report = currentPlannerReport()
+      if (!group || !gemIndex || !report) return
+      skillsState.activePicker = undefined
+      if (skillsState.picker === group && skillsState.replaceIndex === gemIndex) {
+        closeSupportPicker(true)
+        return
+      }
+      skillsState.pickerReturnFocusKey = lastDispatchedFocusKey || ('gem-row:' + group + ':' + gemIndex)
+      skillsState.picker = group
+      skillsState.replaceIndex = gemIndex
+      skillsState.query = ''
+      skillsState.pickerCursor = 0
+      skillsState.sort = 'gain'
+      skillsState.rankSerial++
+      skillsState.metric = bestDpsMetricForGroup(report, group)
+      refreshPob()
+      focusSkillsPicker('planner-support-search', 'planner-support-rows')
+      return
+    }
     case 'planner-support-filter':
-      if (['all', 'lineage', 'normal', 'legacy'].includes(target)) skillsState.filter = target as GemFilter
-      return render()
+      if (['all', 'lineage', 'normal', 'legacy', 'utility'].includes(target)) {
+        skillsState.filter = target as GemFilter
+        skillsState.pickerCursor = 0
+      }
+      refreshPob()
+      return resetPickerScroll('planner-support-rows')
+    case 'planner-support-color':
+      if (['all', '1', '2', '3'].includes(target)) {
+        skillsState.colorFilter = target as GemColorFilter
+        skillsState.pickerCursor = 0
+      }
+      refreshPob()
+      return resetPickerScroll('planner-support-rows')
     case 'planner-support-sort':
-      if (target === 'gain' || target === 'name') skillsState.sort = target
-      return render()
+      if (target === 'gain' || target === 'name') {
+        skillsState.sort = target
+        skillsState.pickerCursor = 0
+      }
+      refreshPob()
+      return resetPickerScroll('planner-support-rows')
     case 'planner-support-add': {
       const report = currentPlannerReport()
       const group = Number(target)
       const gemId = decodeURIComponent(extra ?? '')
+      if (!report || intel.characterBusy || !rankFresh(report, group, skillsState.metric, 0)) return
       const row = gemRank.rows.find(entry => entry.id === gemId)
-      if (!report || intel.characterBusy || !row || !report.skill_groups.some(entry => entry.id === group && entry.editable)) return
-      return applyPlanner({ kind: 'add_gem', id: row.id, group, level: Math.min(40, Math.max(1, row.level || 1)), quality: 0 }, 'Add ' + row.name)
+      if (!row || !report.skill_groups.some(entry => entry.id === group && entry.editable)) return
+      skillsState.rankSerial++
+      return applyRankedSupport({ kind: 'add_gem', id: row.id, group, level: 1, quality: 0 }, row.buff_keys, 'Add ' + row.name)
+    }
+    case 'planner-support-pick-replace': {
+      const parts = (extra ?? '').split(':')
+      const group = Number(target)
+      const gemIndex = Number(parts[0])
+      const gemId = decodeURIComponent(parts.slice(1).join(':'))
+      const report = currentPlannerReport()
+      if (!report || intel.characterBusy || !rankFresh(report, group, skillsState.metric, gemIndex)) return
+      const row = gemRank.rows.find(entry => entry.id === gemId)
+      const oldGem = report.gems.find(g => g.group === group && g.index === gemIndex)
+      if (!row || !oldGem || !report.skill_groups.some(entry => entry.id === group && entry.editable)) return
+      const returnKey = skillsState.pickerReturnFocusKey || ('gem-row:' + group + ':' + gemIndex)
+      skillsState.picker = group
+      skillsState.replaceIndex = 0
+      skillsState.query = ''
+      skillsState.pickerCursor = 0
+      skillsState.pickerReturnFocusKey = ''
+      skillsState.rankSerial++
+      void applyRankedSupport(
+        { kind: 'replace_gem', group, index: gemIndex, id: row.id, role: 'support', level: 1, quality: 0, enabled: true },
+        row.buff_keys, 'Replace ' + oldGem.name + ' → ' + row.name,
+      ).then(() => restoreSkillsPickerFocus(returnKey))
+      return
+    }
+    case 'planner-active-replace': {
+      const group = Number(target) || 0
+      const gemIndex = Number(extra) || 0
+      const report = currentPlannerReport()
+      if (!group || !gemIndex || !report) {
+        closeActivePicker(true)
+        return
+      }
+      if (skillsState.activePicker?.group === group && skillsState.activePicker?.index === gemIndex) {
+        closeActivePicker(true)
+        return
+      }
+      skillsState.replaceIndex = 0
+      skillsState.query = ''
+      skillsState.activePicker = {
+        group,
+        index: gemIndex,
+        query: '',
+        filter: 'all',
+        selectedId: '',
+        cursor: 0,
+        loading: false,
+        serial: ++skillsState.rankSerial,
+        returnFocusKey: lastDispatchedFocusKey || ('gem-row:' + group + ':' + gemIndex),
+      }
+      refreshPob()
+      focusSkillsPicker('planner-active-replace-search', 'planner-active-replace-rows')
+      return
+    }
+    case 'planner-active-filter': {
+      const ap = skillsState.activePicker
+      const filter = activeGemFilters.find(([id]) => id === target)?.[0]
+      if (!ap || !filter) return
+      ap.filter = filter
+      ap.cursor = 0
+      refreshPob()
+      resetPickerScroll('planner-active-replace-rows')
+      return
+    }
+    case 'planner-active-candidate': {
+      const gemId = decodeURIComponent(target ?? '')
+      if (gemId) selectActiveCandidate(gemId)
+      return
+    }
+    case 'planner-active-commit': {
+      const ap = skillsState.activePicker
+      const report = currentPlannerReport()
+      const oldGem = ap && report?.gems.find(g => g.group === ap.group && g.index === ap.index)
+      if (!ap || !ap.preview || !oldGem || intel.characterBusy) return
+      const candidate = ap.preview.candidate
+      const removeIncompatible = target === 'remove'
+      const returnKey = ap.returnFocusKey || ('gem-row:' + ap.group + ':' + ap.index)
+      const group = ap.group
+      const index = ap.index
+      skillsState.activePicker = undefined
+      skillsState.rankSerial++
+      void runPob(
+        () => applyOps(
+          [{ kind: 'replace_gem', group, index, id: candidate.id, role: 'active', remove_incompatible: removeIncompatible }],
+          'Replace ' + oldGem.name + ' → ' + candidate.name,
+        ),
+        refreshPob,
+      ).then(() => restoreSkillsPickerFocus(returnKey))
+      return
+    }
+    case 'planner-jump-source-slot': {
+      const slot = decodeURIComponent(target ?? '')
+      choosePobTab('gear')
+      if (slot) {
+        itemsState.panel = 'inspect'
+        itemsState.slot = slot
+        itemsState.pasteSlot = slot
+        const report = currentPlannerReport()
+        const slotItem = report?.item_slots.find(s => s.name === slot)?.item
+        if (slotItem) itemsState.selected = slotItem
+      }
+      refreshPob()
+      return
     }
     case 'planner-tree-fit':
       return fitTree()
+    case 'planner-tree-zoom':
+      return zoomTree(target === 'in' ? 1.25 : 1 / 1.25)
+    case 'planner-config-quick': {
+      const row = currentPlannerReport()?.settings.find(setting => setting.key === target)
+      if (!row || intel.characterBusy) return
+      const current = row.value ?? row.default
+      const next = row.kind === 'check' && extra === 'toggle' ? !Boolean(current) :
+        row.kind === 'list' ? row.choices?.find(choice => String(choice.value) === extra)?.value : undefined
+      if (next === undefined || next === current) return
+      const value = next === (row.kind === 'check' ? Boolean(row.default) : row.default) ? undefined : next
+      return applyPlanner({ kind: 'settings', changes: [{ key: row.key, value }] }, row.label + ' → ' + settingText(row, next))
+    }
     case 'planner-config-section':
       configState.section = decodeURIComponent(target)
-      render()
-      document.querySelector<HTMLElement>('[data-action="planner-config-section:' + CSS.escape(target) + '"]')?.focus()
+      refreshPob()
+      document.querySelector<HTMLElement>('[data-action="planner-config-section:' + CSS.escape(target) + '"]')?.focus({ preventScroll: true })
       return
     case 'planner-config-changed':
       configState.changedOnly = !configState.changedOnly
-      render()
-      document.querySelector<HTMLElement>('[data-action="planner-config-changed"]')?.focus()
+      refreshPob()
+      document.querySelector<HTMLElement>('[data-action="planner-config-changed"]')?.focus({ preventScroll: true })
       return
+    case 'planner-config-custom': {
+      configState.section = 'Custom Modifiers'
+      configState.changedOnly = false
+      configState.query = ''
+      refreshPob()
+      const field = document.querySelector<HTMLElement>('.planner-config-input[data-key="customMods"]')
+      field?.scrollIntoView({ block: 'nearest' })
+      field?.focus({ preventScroll: true })
+      return
+    }
+    case 'planner-undo-to': {
+      const steps = Number(target)
+      if (Number.isInteger(steps) && steps >= 1) return plannerHistory(false, steps)
+      return
+    }
     case 'planner-config-reset': {
       const key = decodeURIComponent(target)
       const row = currentPlannerReport()?.settings.find(setting => setting.key === key)
       if (row && !intel.characterBusy) applyPlanner({ kind: 'settings', changes: [{ key }] }, row.label + ' → default')
+      return
+    }
+    case 'planner-config-reset-all': {
+      const report = currentPlannerReport()
+      const changed = report?.settings.filter(settingChanged) ?? []
+      if (changed.length && !intel.characterBusy) {
+        applyPlanner({ kind: 'settings', changes: changed.map(r => ({ key: r.key })) }, 'Reset all config options (' + changed.length + ')')
+      }
       return
     }
     case 'planner-tree-rings':
@@ -2236,16 +5745,44 @@ async function dispatch(id: string) {
       return redrawTree()
     case 'planner-tree-sigma':
       treeState.sigma = !treeState.sigma
-      return render()
-    case 'planner-tree-heat':
+      return refreshTreeControls()
+    case 'planner-tree-heat': {
+      const stale = power.report !== currentPlannerReport()
+      if (!treeState.heat && stale && intel.characterBusy && !power.measuring) return
       treeState.heat = !treeState.heat
-      render()
-      document.querySelector<HTMLElement>('[data-action="planner-tree-heat"]')?.focus()
-      return
+      if (treeState.heat && stale && !power.measuring) return runTreePower()
+      return refreshTreeControls()
+    }
+    case 'planner-heat-mode':
+      if (target !== 'per' && target !== 'total') return
+      treeState.heatMode = target
+      return refreshTreeControls()
+    case 'planner-heat-taken':
+      treeState.heatTaken = !treeState.heatTaken
+      return refreshTreeControls()
+    case 'planner-tree-mode': {
+      const mode = Number(target)
+      if (mode !== 0 && mode !== 1 && mode !== 2) return
+      treeState.allocMode = mode
+      return refreshTreeControls()
+    }
+    case 'planner-tree-filter':
+      if (!TREE_QUICK_FILTERS.some(filter => filter.query === rawTarget)) return
+      treeState.quickFilter = treeState.quickFilter === rawTarget ? '' : rawTarget
+      return refreshTreeControls()
+    case 'planner-tree-jewel': {
+      const report = currentPlannerReport()
+      const jewel = report?.jewels.find(row => row.item === Number(target))
+      if (!jewel || !report) return
+      selectDiagnosticGearSlot(jewel.slot, report)
+      itemsState.narrowPane = 'side'
+      treeState.fullscreen = false
+      return switchPobTab('gear', true)
+    }
     case 'planner-tree-power':
       treeState.powerOpen = !treeState.powerOpen
-      render()
-      if (treeState.powerOpen) document.querySelector('.planner-power')?.scrollIntoView({ block: 'nearest' })
+      refreshTreeControls()
+      if (treeState.powerOpen && !treeState.fullscreen) document.querySelector('.planner-power')?.scrollIntoView({ block: 'nearest' })
       return
     case 'planner-tree-fullscreen':
       return toggleTreeFullscreen()
@@ -2268,10 +5805,10 @@ async function dispatch(id: string) {
       calcsState.open = { target: { stat: target } }
       if (pobView.tab !== 'calculations') {
         choosePobTab('calculations')
-        render()
+        refreshPob()
       }
       loadBreakdown()
-      return document.getElementById('planner-breakdown')?.focus()
+      return document.getElementById('planner-breakdown')?.focus({ preventScroll: true })
     }
     case 'planner-calc-group': {
       const key = decodeURIComponent(target ?? '')
@@ -2301,7 +5838,7 @@ async function dispatch(id: string) {
       return loadCalcs()
     case 'planner-calc-baseline':
       if (calcsCache.data && preferences.character) setBaseline(preferences.character, calcsCache.data)
-      return render()
+      return refreshPob()
     case 'planner-calc-retry':
       return loadCalcs(true)
     case 'planner-note-colour': {
@@ -2314,17 +5851,51 @@ async function dispatch(id: string) {
     }
     case 'planner-notes-preview':
       notesState.preview = !notesState.preview
-      return render()
+      return refreshPob()
     case 'planner-notes-reset':
       notesState.text = notesState.saved
-      return render()
+      return refreshPob()
     case 'planner-notes-apply':
       return applyNotes()
+    case 'planner-compare-open-draft': {
+      if (intel.characterBusy || !preferences.character) return
+      compareState.source = 'last-save'
+      return switchPobTab('compare', false, () => {
+        void runPob(() => compareSelfSnapshot('saved', undefined, 'Last save'), refreshPob)
+      })
+    }
+    case 'planner-compare-last-save': {
+      if (intel.characterBusy || !preferences.character) return
+      compareState.source = 'last-save'
+      return runPob(() => compareSelfSnapshot('saved', undefined, 'Last save'), refreshPob)
+    }
+    case 'planner-compare-version': {
+      if (intel.characterBusy || !preferences.character) return
+      const versions = planner.meta?.versions ?? []
+      const vid = document.querySelector<HTMLSelectElement>('#pob-compare-version')?.value || compareState.versionId || versions.at(-1)?.id || ''
+      const version = versions.find(row => row.id === vid)
+      if (!version) return notify('Choose a saved version to compare.')
+      compareState.source = 'version'
+      compareState.versionId = version.id
+      return runPob(() => compareSelfSnapshot('version', version.id, version.label), refreshPob)
+    }
+    case 'planner-compare-diffs':
+      compareState.diffsOnly = !compareState.diffsOnly
+      return refreshPob()
     case 'planner-compare-source':
-      if (target === 'saved' || target === 'code') compareState.source = target
-      render()
-      document.getElementById(compareState.source === 'code' ? 'planner-compare-input' : 'pob-compare-build')?.focus()
+      if (target === 'last-save' || target === 'version' || target === 'saved' || target === 'code') compareState.source = target
+      refreshPob()
+      document.getElementById(
+        compareState.source === 'code' ? 'planner-compare-input'
+          : compareState.source === 'version' ? 'pob-compare-version'
+            : compareState.source === 'saved' ? 'pob-compare-build'
+              : 'pob-tab-compare',
+      )?.focus({ preventScroll: true })
       return
+    case 'planner-compare-paste':
+      return pasteClipboardInto('planner-compare-input', clip => {
+        compareState.code = clip
+      })
     case 'planner-compare-section': {
       if (!target) return
       if (compareState.closed.has(target)) compareState.closed.delete(target)
@@ -2340,7 +5911,7 @@ async function dispatch(id: string) {
       const compared = intel.compareBuild?.id === preferences.character ? intel.compareBuild : undefined
       if (treeState.compare || !compared) {
         treeState.compare = undefined
-        return render()
+        return refreshPobPanel()
       }
       const name = compared.name ?? preferences.characters.find(row => row.id === compared.otherId)?.name ?? 'Other build'
       treeState.compare = { name, nodes: comparedNodeIds(compared.data), source: compared.data }
@@ -2348,11 +5919,15 @@ async function dispatch(id: string) {
     }
     case 'planner-compare-item': {
       const slot = decodeURIComponent(target ?? '')
-      const gear = intel.compareBuild?.id === preferences.character ? intel.compareBuild.data.equipment.find(row => row.slot === slot) : undefined
+      const compared = intel.compareBuild?.id === preferences.character ? intel.compareBuild : undefined
+      const gear = compared?.data.equipment.find(row => row.slot === slot)
       if (!gear?.text || intel.characterBusy) return
+      const isHistory = compared?.kind === 'last-save' || compared?.kind === 'version'
+      const verb = isHistory ? 'Restore ' : 'Use '
+      const fromText = isHistory ? ' from ' + (compared?.name ?? 'saved snapshot') : ' from comparison'
       return runPob(async () => {
-        await applyOps([{ kind: 'add_item', text: gear.text!, slot }], 'Use ' + (gear.name || 'item') + ' from comparison')
-        notify('Equipped ' + (gear.name || 'the item') + ' in ' + slot + '. Undo with Ctrl+Z.', true)
+        await applyOps([{ kind: 'add_item', text: gear.text!, slot }], verb + (gear.name || 'item') + fromText)
+        notify((isHistory ? 'Restored ' : 'Equipped ') + (gear.name || 'the item') + ' in ' + slot + '. Undo with Ctrl+Z.', true)
       }, refreshPob)
     }
     case 'planner-calc-node': {
@@ -2362,31 +5937,33 @@ async function dispatch(id: string) {
       focusTreeNode(node)
       return render()
     }
-    case 'planner-tree-focus':
-      return focusTreeNode(Number(target))
-    case 'planner-power-run': {
-      const report = currentPlannerReport()
-      const id = preferences.character
-      if (intel.characterBusy || !report || !id) return
-      return runPob(async () => {
-        const count = await measureNodePower(id, report, power.metric)
-        notify('Measured ' + count + ' passives with PoB2.', true)
-      }, refreshPob)
+    case 'planner-tree-focus': {
+      const id = Number(target)
+      if (!Number.isSafeInteger(id) || id <= 0) return
+      if (!currentPlannerReport()) {
+        if (!currentPobReport()?.tree_nodes.some(node => node.id === target)) return
+        treeView.selected = target
+        return switchPobTab('tree', true)
+      }
+      if (pobView.tab === 'tree') return focusTreeNode(id)
+      return switchPobTab('tree', true, () => focusTreeNode(id))
     }
+    case 'planner-power-run':
+      return runTreePower(true)
     case 'planner-power-filter':
       if (['untaken', 'notable', 'keystone', 'small', 'taken'].includes(target)) treeState.powerFilter = target as PowerFilter
-      return render()
+      return refreshTreeControls()
     case 'planner-power-sort':
       if (['value', 'per', 'name', 'points'].includes(target)) treeState.powerSort = target as PowerSort
-      return render()
+      return refreshTreeControls()
     case 'planner-display':
       planner.display = !planner.display
-      render()
-      ;(planner.display ? document.getElementById('planner-number-format') : document.querySelector<HTMLElement>('[data-action="planner-display"]'))?.focus()
+      refreshPob()
+      ;(planner.display ? document.getElementById('planner-number-format') : document.querySelector<HTMLElement>('[data-action="planner-display"]'))?.focus({ preventScroll: true })
       return
     case 'pob-notice-clear':
       planner.notice = ''
-      return render()
+      return refreshPob()
     case 'pob-tree-zoom':
       if (target === 'reset') resetPobTreeCamera()
       else zoomPobTree(target === 'in' ? 1.3 : 1 / 1.3)
@@ -2416,7 +5993,7 @@ async function dispatch(id: string) {
       }
       const raw = /^Item Class:/im.test(gear.text) ? gear.text : (classBySlot[slot] ? 'Item Class: ' + classBySlot[slot] + '\n' + gear.text : gear.text)
       const parsed = safeItem(raw)
-      if (!parsed || !isComparableGear(parsed)) throw new Error('This PoB2 item text cannot be saved directly as a Workbench baseline.')
+      if (!parsed || !isComparableGear(parsed)) throw new Error('This PoB2 item text cannot be saved directly as an overlay baseline.')
       const destSlot: BaselineSlot = slot === 'Ring 2' || slot === 'Weapon 2' ? 2 : 1
       const existing = matchingBaseline(state.gear, parsed, destSlot)
       const replaces = existing && !sameItemText(existing.text, parsed.raw)
@@ -2425,7 +6002,7 @@ async function dispatch(id: string) {
         (resetThresholds ? ' This slot’s thresholds will be cleared.' : ''), 'Replace baseline')) return
       state.gear = saveBaseline(state.gear, parsed, destSlot)
       state.comparisonSlots[itemClassKey(parsed)] = destSlot
-      if (persist()) notify('Saved ' + parsed.name + ' to Workbench Slot ' + destSlot + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
+      if (persist()) notify('Saved ' + parsed.name + ' to overlay baseline Slot ' + destSlot + '.' + (resetThresholds ? ' Set new thresholds for this baseline.' : ''), true)
       return
     }
     case 'pob-slot-pick': {
@@ -2482,20 +6059,28 @@ async function dispatch(id: string) {
       return
     }
     case 'pob-compare': {
-      const slot = document.querySelector<HTMLSelectElement>('#pob-slot')?.value ?? ''
+      const slot = document.querySelector<HTMLSelectElement>('#pob-slot')?.value ?? intel.comparisonSlot
       const raw = state.inspected
-      if (intel.characterBusy) return
+      if (!raw || !preferences.character) return
       intel.comparisonSlot = slot
-      intel.compare = undefined
-      return runPob(() => compareCharacter(raw, slot), updateItemIntelligence)
+      const parsed = safeItem(raw)
+      if (parsed && slot) rememberWorkbenchSlot(preferences.character, parsed.itemClass, slot)
+      syncWorkbenchBuildPreview(raw, updateWorkbenchView, { slot, force: true })
+      return
     }
     case 'pob-cost': {
+      if (pricingBuild) return
       const note = document.querySelector('#pob-cost-result')
       if (!note) return
+      pricingBuild = true
       note.textContent = 'Checking saved market estimates…'
-      const result = await priceBuild()
-      if (typeof result === 'string') note.textContent = result
-      else note.innerHTML = [...result.totals].map(([currency, value]) => '≈ ' + e(amount(value)) + ' ' + currencyLabel(currency, true)).join(' · ') + e(result.detail)
+      try {
+        const result = await priceBuild()
+        if (typeof result === 'string') note.textContent = result
+        else note.innerHTML = [...result.totals].map(([currency, value]) => '≈ ' + e(amount(value)) + ' ' + currencyLabel(currency, true)).join(' · ') + e(result.detail)
+      } finally {
+        pricingBuild = false
+      }
       return
     }
     case 'ninja-refresh': return loadEconomy(true, () => { updateExchange(); void hydrateOverlayBundle(true) })
@@ -2538,10 +6123,12 @@ async function dispatch(id: string) {
       const row = preferences.watch[Number(target)]
       if (!row) return
       preferences.league = row.league
+      view.league = row.league
       preferences.category = row.category
       intel.priceQuery = ''
       persistPreferences()
       invalidateItem()
+      invalidateWbPriceCheck()
       return loadEconomy(false, updateExchange, row.id)
     }
     case 'record-quote': {
@@ -2552,7 +6139,7 @@ async function dispatch(id: string) {
       const value = estimate.quote.price * quantity
       if (!Number.isFinite(value) || value <= 0 || value > 1e15) throw new Error('The estimate is outside the supported range.')
       if (recordEvents([{ at: Date.now(), kind: 'loot', text: 'Market estimate · ' + quantity + ' × ' + estimate.quote.name,
-        value: { league: estimate.snapshot.league, currency: estimate.snapshot.primary_name, amount: value, observedAt: estimate.snapshot.observed_at } }])) {
+        value: { league: estimate.snapshot.league, currency: estimate.snapshot.primary_name, amount: value, observedAt: estimate.snapshot.observed_at, source: 'poe.ninja' } }])) {
         notify('Loot estimate added to the current session.', true)
       }
       return
@@ -2582,10 +6169,35 @@ async function dispatch(id: string) {
         render()
       }
       return
+    case 'settings-open-overlay':
+    case 'settings-open-log':
+      view.settingsTab = name === 'settings-open-overlay' ? 'overlay' : 'log'
+      nav('settings')
+      return
+    case 'journal-quick-start': {
+      const name = decodeURIComponent(target).trim() || 'Mapping session'
+      if (state.session && !state.session.finishedAt) return
+      let archivedDropped = 0
+      if (state.session) {
+        const archived = archiveSession(state.journalArchive, state.session)
+        state.journalArchive = archived.archive
+        archivedDropped = archived.dropped
+      }
+      view.archiveIndex = -1
+      state.session = { name, startedAt: Date.now(), entries: [] }
+      const saved = persist()
+      render()
+      if (saved && archivedDropped > 0) {
+        notify(archivedDropped + ' oldest archived ' + (archivedDropped === 1 ? 'session was' : 'sessions were') + ' removed to stay within Lumina’s local history limit.')
+      }
+      return
+    }
     case 'map-event': return addEvent('map', view.zone ? 'Map attempt · ' + view.zone : 'Map attempt')
     case 'death-event': return addEvent('death', 'Death recorded manually')
     case 'journal-filter':
       if (target === 'all' || target === 'maps' || target === 'deaths' || target === 'valued' || target === 'log' || target === 'notes') {
+        const entries = document.getElementById('journal-entries')
+        if (entries && view.journalFilter !== target) entries.scrollTop = 0
         view.journalFilter = target
         render()
       }
@@ -2626,62 +6238,178 @@ async function dispatch(id: string) {
       return
     }
     case 'backup-export': {
-      const payload = encodeBackup({
-        state,
-        intelligence: preferences,
-        craftLibrary,
-        filterConfig: filterView.config,
-        exchangeWatch,
-        recentItems: recentItems().map(item => item.text),
-      })
-      downloadText('lumina-backup-' + new Date().toISOString().slice(0, 10) + '.json', payload, 'application/json;charset=utf-8')
-      return notify('Local backup export started.', true)
+      try {
+        const payload = encodeBackup({
+          state,
+          intelligence: preferences,
+          craftLibrary,
+          exchangeWatch,
+          recentItems: recentItems().map(item => item.text),
+          upgradeGoals: upgradeGoalsStore.list,
+          plannerSettings: { ...plannerSettings },
+          ui: { sidebarCollapsed: view.sidebarCollapsed },
+        })
+        downloadText('lumina-backup-' + new Date().toISOString().slice(0, 10) + '.json', payload, 'application/json;charset=utf-8')
+        return notify('Local backup export started.', true)
+      } catch (error) {
+        return notify(error instanceof Error ? error.message : String(error))
+      }
     }
     case 'export-journal': return exportJournal()
+    case 'detect-log': {
+      if (!desktop) throw new Error('Log watching is available in the Windows app.')
+      if (changingLog) return
+      changingLog = true
+      try {
+        const found = await native.detectLog()
+        if (!found.length) {
+          return notify('No Path of Exile 2 Client.txt found in standard Steam, Standalone, or Epic folders. Use Select Client.txt to browse manually.')
+        }
+        const chosen = found[0]
+        await switchLog(chosen.path)
+        state.logPath = chosen.path
+        const saved = persist()
+        render()
+        if (saved) notify('Connected Client.txt (' + chosen.label + ').', true)
+      } finally {
+        changingLog = false
+      }
+      return
+    }
     case 'select-log': {
       if (!desktop) throw new Error('Log watching is available in the Windows app.')
-      const path = await chooseFile('log')
-      if (typeof path !== 'string') return
-      await switchLog(path)
-      state.logPath = path
-      persist()
-      return render()
+      if (changingLog) return
+      changingLog = true
+      try {
+        const path = await chooseFile('log')
+        if (typeof path !== 'string') return
+        await switchLog(path)
+        state.logPath = path
+        persist()
+        return render()
+      } finally {
+        changingLog = false
+      }
+    }
+    case 'reconnect-log': {
+      if (!desktop) throw new Error('Log watching is available in the Windows app.')
+      if (!state.logPath || changingLog) return
+      changingLog = true
+      try {
+        await switchLog(state.logPath)
+        render()
+        if (view.logStatus === 'watching') notify('Reconnected Client.txt.', true)
+        else if (view.logStatus === 'waiting') notify('Watching the log folder until Client.txt appears.', true)
+      } finally {
+        changingLog = false
+      }
+      return
     }
     case 'disconnect-log':
-      if (desktop) await switchLog(null)
-      state.logPath = ''
-      persist()
-      return render()
+      if (changingLog) return
+      changingLog = true
+      try {
+        if (desktop) await switchLog(null)
+        state.logPath = ''
+        persist()
+        return render()
+      } finally {
+        changingLog = false
+      }
   }
 }
 
 root.addEventListener('click', event => {
+  if (previewConverterMenu && !(event.target as Element).closest('.overlay-conv-pick-wrap')) closePreviewConverterMenu()
+  const skip = (event.target as Element).closest<HTMLAnchorElement>('a.skip-link')
+  if (skip) {
+    event.preventDefault()
+    const main = root.querySelector<HTMLElement>('main#main')
+    const heading = main?.querySelector<HTMLElement>('h1')
+    if (heading) {
+      heading.setAttribute('tabindex', '-1')
+      heading.focus({ preventScroll: false })
+    } else {
+      main?.focus({ preventScroll: false })
+    }
+    return
+  }
   if (suppressTreeClick && (event.target as Element).closest('svg.pob-tree-map')) {
     suppressTreeClick = false
     event.preventDefault()
     event.stopPropagation()
     return
   }
-  const button = (event.target as Element).closest<HTMLElement>('[data-nav], [data-action], [data-guide]')
+  const target = event.target as Element
+  const button = target.closest<HTMLElement>('[data-nav], [data-action], [data-guide]') ??
+    target.closest('[data-active-row]')?.querySelector<HTMLButtonElement>('.planner-active-opt')
   if (!button) return
+  if (button.classList.contains('planner-active-opt')) {
+    const cursor = button.closest<HTMLElement>('[data-active-row]')?.dataset.activeRow
+    if (skillsState.activePicker && cursor !== undefined) skillsState.activePicker.cursor = Number(cursor)
+    if (!button.contains(target)) button.focus({ preventScroll: true })
+  }
   event.preventDefault()
   if (button.dataset.nav) return nav(button.dataset.nav as Page)
   if (button.dataset.guide) {
-    if (button.closest('#search-dialog')) { view.guideQuery = ''; view.guideGroup = 'All' }
-    view.guide = guides.find(entry => entry.id === button.dataset.guide)
-    return nav('guides')
+    if (button.closest('#search-dialog') || page !== 'guides') {
+      view.guideQuery = ''
+      view.guideGroup = 'All'
+      view.guideScope = 'all'
+      view.guide = guides.find(entry => entry.id === button.dataset.guide)
+      return nav('guides')
+    }
+    const stackedGuide = matchMedia('(max-width: 800px)').matches
+    selectGuideRow(button.dataset.guide, !stackedGuide && Boolean(button.closest('#guide-list')))
+    if (stackedGuide) document.getElementById('guide-detail-heading')?.focus()
+    return
   }
-  if (button.dataset.action) void dispatch(button.dataset.action).catch(error => notify(error instanceof Error ? error.message : String(error)))
+  // A menu command closes its menu; the character panel stays open for its next edit.
+  const menu = button.closest<HTMLDetailsElement>('details.planner-menu')
+  if (menu && menu.id !== 'planner-character' && button.closest('.planner-menu-list')) menu.open = false
+  if (button.dataset.action) {
+    lastDispatchedFocusKey = button.dataset.focusKey || ''
+    void dispatch(button.dataset.action, button.dataset.compassFocus).catch(error => notify(error instanceof Error ? error.message : String(error)))
+  }
 })
+
+// Planner menus close on Escape or a click elsewhere. The character panel remembers that it is
+// open, so its edits can recalculate (which redraws the page) without closing it.
+root.addEventListener('toggle', event => {
+  const details = event.target
+  if (!(details instanceof HTMLDetailsElement) || details.id !== 'planner-character') return
+  planner.character = details.open
+  if (!details.open) planner.loadoutForm = ''
+}, true)
+document.addEventListener('pointerdown', event => {
+  const target = event.target instanceof Element ? event.target : undefined
+  if (!target || target.closest('dialog')) return
+  root.querySelectorAll<HTMLDetailsElement>('details.planner-menu[open]').forEach(menu => {
+    if (!menu.contains(target)) menu.open = false
+  })
+}, true)
 
 let treePan: { svg: SVGSVGElement; pointerId: number; lastX: number; lastY: number; moved: number } | undefined
 root.addEventListener('pointerdown', event => {
   if (event.button !== 0) return
+  if (event.target instanceof HTMLInputElement && event.target.matches('.planner-craft-range')) {
+    craftRangePointer = { input: event.target, id: event.pointerId }
+    return
+  }
   const svg = (event.target as Element).closest<SVGSVGElement>('svg.pob-tree-map[data-pob-pan]')
   if (!svg) return
   treePan = { svg, pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY, moved: 0 }
 })
+function endCraftRangePointer(event: PointerEvent) {
+  if (craftRangePointer?.id === event.pointerId) craftRangePointer = undefined
+}
+window.addEventListener('pointerup', endCraftRangePointer, true)
+window.addEventListener('pointercancel', endCraftRangePointer, true)
+window.addEventListener('blur', () => { craftRangePointer = undefined })
+
 root.addEventListener('pointermove', event => {
+  const chart = (event.target as Element).closest<SVGSVGElement>('#gfx-chart')
+  if (chart) moveGraphicsHover(chart, event)
   if (!treePan || event.pointerId !== treePan.pointerId || !treePan.svg.isConnected) return
   const dx = event.clientX - treePan.lastX
   const dy = event.clientY - treePan.lastY
@@ -2696,6 +6424,12 @@ root.addEventListener('pointermove', event => {
     suppressTreeClick = true
     panPobTree(dx, dy)
   }
+})
+root.addEventListener('pointerleave', event => {
+  if (event.target instanceof SVGSVGElement && event.target.id === 'gfx-chart') clearGraphicsHover(event.target)
+}, true)
+root.addEventListener('focusout', event => {
+  if (event.target instanceof SVGSVGElement && event.target.id === 'gfx-chart') clearGraphicsHover(event.target)
 })
 const endTreePan = (event: PointerEvent) => {
   if (!treePan || event.pointerId !== treePan.pointerId) return
@@ -2716,13 +6450,33 @@ root.addEventListener('wheel', event => {
 
 root.addEventListener('paste', event => {
   const field = event.target
-  if (!state.inspectOnPaste || !(field instanceof HTMLTextAreaElement) || field.id !== 'item-input') return
-  if (!isFullItemPaste(field.value, field.selectionStart, field.selectionEnd)) return
-  const text = event.clipboardData?.getData('text/plain')
-  const item = text && safeItem(text)
-  if (!item) return
-  event.preventDefault()
-  if (selectItem(item)) notify('Inspected ' + item.name + '.', true)
+  if (!state.inspectOnPaste || !(field instanceof HTMLTextAreaElement)) return
+  if (field.id === 'item-input') {
+    if (!isFullItemPaste(field.value, field.selectionStart, field.selectionEnd)) return
+    const text = event.clipboardData?.getData('text/plain')
+    const item = text && safeItem(text)
+    if (!item) return
+    event.preventDefault()
+    if (selectItem(item)) notify('Inspected ' + item.name + '.', true)
+    return
+  }
+  if (field.id === 'atlas-copy' || field.id === 'risk-input') {
+    if (!isFullItemPaste(field.value, field.selectionStart, field.selectionEnd)) return
+    const text = event.clipboardData?.getData('text/plain')
+    if (!text?.trim()) return
+    event.preventDefault()
+    if (field.id === 'atlas-copy') {
+      atlasView.copy = text
+      atlasView.checkedCopy = true
+    } else {
+      view.riskDraft = text
+      view.riskChecked = true
+    }
+    render()
+    document.getElementById(field.id)?.focus({ preventScroll: true })
+    const parsed = safeItem(text)
+    notify(parsed ? 'Checked ' + parsed.name + '.' : 'Map modifiers checked.', true)
+  }
 })
 
 root.addEventListener('toggle', event => {
@@ -2730,10 +6484,88 @@ root.addEventListener('toggle', event => {
   if (event.target.id === 'recent-items') view.recentOpen = event.target.open
   if (event.target.id === 'comparison-thresholds') view.thresholdsOpen = event.target.open
   if (event.target.id === 'atlas-regex-panel') atlasView.regexOpen = event.target.open
+  if (event.target.id === 'planner-craft-more') craftState.moreOpen = event.target.open
+  if (event.target.id === 'planner-anoint-box') {
+    itemsState.anointOpen = event.target.open
+    const report = currentPlannerReport()
+    const id = preferences.character
+    if (event.target.open && report && id) {
+      loadRankedAnoints(report, id)
+      setHtml('planner-anoint-rows', anointRows(report, intel.characterBusy))
+    }
+  }
 }, true)
+
+root.addEventListener('dblclick', event => {
+  const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.planner-stash-item[data-quick-equip]')
+  if (!btn) return
+  const itemId = Number(btn.dataset.quickEquip)
+  const slot = itemsState.pasteSlot || itemsState.slot || ''
+  if (itemId && slot && !intel.characterBusy) {
+    itemsState.selected = itemId
+    itemsState.slot = slot
+    itemsState.pasteSlot = ''
+    applyPlanner({ kind: 'equip', id: itemId, slot })
+  }
+})
+
+root.addEventListener('wheel', event => {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  if (document.activeElement !== input || input.dataset.pcPrefix !== 'wb-pc' || !input.dataset.pcBound || !wbPcDraft) return
+  event.preventDefault()
+  const step = input.dataset.pcStep === 'decimal' ? 0.1 : 1
+  const current = Number(input.value.trim() === '' ? '0' : input.value)
+  if (!Number.isFinite(current)) return
+  const next = current + (event.deltaY < 0 ? step : -step)
+  const rounded = step < 1 ? Math.round(next * 100) / 100 : Math.round(next)
+  input.value = String(rounded)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}, { passive: false })
 
 root.addEventListener('input', event => {
   const input = event.target as HTMLInputElement
+  if (input.id === 'gfx-search') {
+    exchangeGraphics.query = input.value
+    exchangeGraphics.pickerLimit = graphicsPickerPageSize
+    updateGraphicsPicker(true)
+    return
+  }
+  if (input instanceof HTMLInputElement && input.matches('.planner-craft-range')) {
+    if (!updateCraftRange(input)) return
+    // Invalidate an in-flight answer now, before the debounce starts a new request.
+    const serial = ++craftState.serial
+    craftState.pending = true
+    syncCraftActions()
+    setHtml('planner-craft-dps', '')
+    clearTimeout(craftRollTimer)
+    craftRollTimer = setTimeout(() => {
+      if (serial === craftState.serial) runCraft('live')
+    }, 120)
+    return
+  }
+  if (input.dataset.pcPrefix === 'wb-pc' && input.dataset.pcBound && wbPcDraft) {
+    const kind = input.dataset.pcKind === 'prop' ? 'prop' : 'stat'
+    const key = input.dataset.pcKey || ''
+    const bound = input.dataset.pcBound === 'max' ? 'max' : 'min'
+    wbPcDraft = updatePriceCheckBound(wbPcDraft, kind, key, bound, input.value)
+    wbPcDirty = true
+    if (input.value.trim()) {
+      const rowEl = input.closest('.pc-filter-row')
+      const chk = rowEl?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+      if (chk && !chk.checked) {
+        chk.checked = true
+        rowEl?.classList.add('is-checked')
+      }
+    }
+    const countEl = root.querySelector<HTMLElement>('[data-pc-active-count]')
+    if (countEl) {
+      const activeCount = compilePriceCheckQuery(wbPcDraft).activeFilterCount
+      countEl.textContent = `${activeCount} ${activeCount === 1 ? 'filter' : 'filters'} active · Changed`
+    }
+    root.querySelector<HTMLButtonElement>('[data-action="wb-pc-refresh"], [data-action="wb-pc-run"]')?.classList.add('is-accent-glow')
+    return
+  }
   switch (input.id) {
     case 'directory-query':
       directory.query = input.value
@@ -2752,6 +6584,7 @@ root.addEventListener('input', event => {
       break
     case 'database-query':
       Object.assign(database, { query: input.value, offset: 0 })
+      setHtml('database-reset-wrap', database.query || database.kind ? action('Reset', 'database-reset', 'close') : '')
       browseDatabase(180)
       break
     case 'database-mod-search':
@@ -2761,26 +6594,28 @@ root.addEventListener('input', event => {
     case 'atlas-copy':
       atlasView.copy = input.value
       atlasView.checkedCopy = false
+      setHtml('atlas-clear-wrap', atlasView.copy.trim() ? action('Clear', 'atlas-clear-copy', 'close') : '')
       document.getElementById('atlas-risk-result')?.replaceChildren()
       break
-    case 'filter-query':
-      filterView.query = input.value
-      setHtml('filter-currency-results', filterCurrencyResults())
+    case 'item-input': view.itemDraft = input.value; break
+    case 'pob-library-search':
+      pobView.libraryQuery = input.value
+      render()
       break
-    case 'filter-area': {
-      filterView.area = input.valueAsNumber
-      const out = document.getElementById('filter-area-value')
-      if (out) out.textContent = input.value
-      setHtml('filter-preview', filterPreviewPanel())
+    case 'pob-name': intel.importName = input.value; break
+    case 'pob-text': {
+      intel.importText = input.value
+      const hint = document.getElementById('pob-format-hint')
+      if (hint) {
+        hint.textContent = importFormatLabel(detectImportFormat(input.value)) || 'Supports PoB2 codes, pobb.in links, XML, and GGG character JSON.'
+      }
       break
     }
-    case 'item-input': view.itemDraft = input.value; break
-    case 'pob-name': intel.importName = input.value; break
-    case 'pob-text': intel.importText = input.value; break
     case 'pob-new-level': pobView.creation.level = input.value; break
     case 'pob-new-name': pobView.creation.name = input.value; break
     case 'economy-lookup-query': {
       economyLookup.query = input.value
+      economyLookup.activeIndex = -1
       refreshLookupInPlace()
       break
     }
@@ -2793,11 +6628,15 @@ root.addEventListener('input', event => {
         tpl.innerHTML = economyLookupCard()
         const nextGrid = tpl.content.querySelector('.tri-rates-grid')
         if (nextGrid) currentGrid.innerHTML = nextGrid.innerHTML
+        const curConv = card?.querySelector('.eco-conv-readout')
+        const nextConv = tpl.content.querySelector('.eco-conv-readout')
+        if (curConv && nextConv) curConv.innerHTML = nextConv.innerHTML
         card?.querySelectorAll<HTMLButtonElement>('[data-action^="economy-lookup-qty:"]').forEach(button => {
           const active = button.dataset.action === 'economy-lookup-qty:' + input.value.trim()
           button.classList.toggle('active', active)
           button.setAttribute('aria-pressed', String(active))
         })
+        announceEconomyLookup()
       }
       break
     }
@@ -2811,10 +6650,10 @@ root.addEventListener('input', event => {
       const pop = document.getElementById('overlay-currency-popular')
       if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, resolved.selected, preferences.pinnedCurrencies)
       const res = document.getElementById('overlay-currency-results')
-      if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results) : ''
-      const card = document.getElementById('overlay-currency-card')
-      const hasSession = Boolean(state.session && !state.session.finishedAt)
-      if (card) card.innerHTML = overlayCurrencyCard(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency, true, hasSession, preferences.pinnedCurrencies, overlayConvertTo, overlayChartWindow, overlayQuickBag)
+      if (res) res.innerHTML = overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, resolved.selected, resolved.results)
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      dialog?.querySelector('.overlay-currency-directory')?.scrollTo(0, 0)
+      if (dialog) refreshPreviewCurrencyCard(dialog)
       const groups = document.getElementById('overlay-currency-groups')
       if (groups) groups.innerHTML = overlayCurrencyGroups(input.value)
       break
@@ -2826,10 +6665,9 @@ root.addEventListener('input', event => {
       const rates = document.getElementById('overlay-currency-rates')
       if (rates) rates.innerHTML = overlayCurrencyRatesHtml(resolved.selected, overlayCurrencyQty, bundle, preferences.defaultCurrency)
       const readout = document.getElementById('overlay-conv-readout')
-      const fromEl = document.getElementById('overlay-conv-from') as HTMLSelectElement | null
-      const toEl = document.getElementById('overlay-conv-to') as HTMLSelectElement | null
-      if (readout && fromEl && toEl) {
-        readout.innerHTML = overlayConversionReadout(fromEl.value, toEl.value, overlayCurrencyQty, bundle)
+      const pair = overlayConverterPair(root)
+      if (readout && pair) {
+        readout.innerHTML = overlayConversionReadout(pair.from, pair.to, overlayCurrencyQty, bundle)
       }
       const bagEl = document.getElementById('overlay-quick-bag')
       if (bagEl && overlayQuickBag.open) {
@@ -2844,8 +6682,9 @@ root.addEventListener('input', event => {
       break
     }
     case 'overlay-field-query': {
+      overlayFieldShowAll = false
       const list = document.getElementById('overlay-field-list')
-      if (list) list.innerHTML = overlayFieldGuides(view.zone, state, input.value, overlayFieldFilter)
+      if (list) list.innerHTML = overlayFieldGuides(view.zone, state, input.value, overlayFieldFilter, overlayFieldShowAll)
       break
     }
     case 'pob-preview-item': {
@@ -2862,8 +6701,32 @@ root.addEventListener('input', event => {
     }
     case 'planner-support-search': {
       skillsState.query = input.value
+      skillsState.pickerCursor = 0
       const report = currentPlannerReport()
-      if (report && skillsState.picker) setHtml('planner-support-rows', supportRows(report, skillsState.picker))
+      if (report && skillsState.picker) updatePickerRows('planner-support-rows', supportRows(report, skillsState.picker))
+      break
+    }
+    case 'planner-active-replace-search': {
+      if (skillsState.activePicker) {
+        skillsState.activePicker.query = input.value
+        skillsState.activePicker.cursor = 0
+        const report = currentPlannerReport()
+        if (report) updatePickerRows('planner-active-replace-rows', activePickerRows(report))
+      }
+      break
+    }
+    case 'planner-skills-search': {
+      skillsState.groupQuery = input.value
+      skillsState.jumpIndex = 0
+      const report = currentPlannerReport()
+      if (report) {
+        const matches = matchingGems(report, skillsState.groupQuery)
+        input.setAttribute('aria-expanded', String(Boolean(skillsState.groupQuery.trim() && matches.length)))
+        if (matches.length) input.setAttribute('aria-activedescendant', 'planner-gem-jump-opt-0')
+        else input.removeAttribute('aria-activedescendant')
+        setHtml('planner-gem-jump-results', jumpResultsHtml(report))
+        setHtml('planner-skills-groups', skillsResultsHtml(report, intel.characterBusy))
+      }
       break
     }
     case 'planner-notes-text': {
@@ -2890,20 +6753,43 @@ root.addEventListener('input', event => {
     }
     case 'planner-anoint-search': {
       itemsState.anointQuery = input.value
-      setHtml('planner-anoint-rows', anointRows(itemsCache.anoints ? anointMatches(itemsCache.anoints, input.value) : [], itemsCache.anoints !== undefined, intel.characterBusy))
+      itemsState.anointOpen = true
+      setHtml('planner-anoint-rows', anointRows(currentPlannerReport(), intel.characterBusy))
+      break
+    }
+    case 'planner-craft-mod-search': {
+      craftState.modQuery = input.value
+      if (craftState.result) setHtml('planner-craft-affix-rows', craftAffixRowsHtml(craftState.result, intel.characterBusy))
       break
     }
     case 'planner-unique-search':
       itemsState.uniqueQuery = input.value
       setHtml('planner-unique-rows', uniqueRows(intel.characterBusy))
       break
-    case 'planner-paste-text':
+    case 'planner-paste-text': {
       itemsState.paste = input.value
+      if (!itemsState.editing && isFullItemPaste(input.value, 0, input.value.length)) {
+        const parsed = safeItem(input.value)
+        if (parsed && isComparableGear(parsed) && !parsed.flags.includes('Unidentified')) {
+          state.inspected = view.itemDraft = parsed.raw
+          workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, parsed)
+          setHtml('planner-paste-compare-host', pasteCompareBody())
+          if (desktop && preferences.character) {
+            syncWorkbenchBuildPreview(parsed.raw, updateWorkbenchView, { slot: itemsState.pasteSlot || itemsState.slot || undefined })
+          }
+        }
+      }
       break
+    }
     case 'planner-active-search': {
       skillsState.activeQuery = input.value
       const report = currentPlannerReport()
-      if (report) setHtml('planner-active-gem', activeOptions(report))
+      if (report) {
+        setHtml('planner-active-gem', activeOptions(report))
+        const parts = newGroupHeadHtml(report, intel.characterBusy)
+        setHtml('planner-new-group-head', parts.head)
+        setHtml('planner-active-level-wrap', parts.levelWrap)
+      }
       break
     }
     case 'pob-gem-search': {
@@ -2946,14 +6832,18 @@ root.addEventListener('input', event => {
       if (isBaselineSlot(slot)) view.baselineSlot = slot
       break
     }
-    case 'risk-input':
+    case 'risk-input': {
       view.riskDraft = input.value
       view.riskChecked = false
+      const hasRiskText = Boolean(view.riskDraft.trim())
+      root.querySelector('[data-action="risk"]')?.classList.toggle('primary', hasRiskText)
+      root.querySelector('[data-action="guide-risk-paste"]')?.classList.toggle('primary', !hasRiskText)
       document.getElementById('risk-result')?.replaceChildren()
       break
+    }
     case 'guide-search':
       view.guideQuery = input.value
-      setHtml('guide-list', guideList())
+      refreshGuidesInPlace(true)
       break
     case 'global-search':
       searchCatalog(input)
@@ -2987,7 +6877,43 @@ root.addEventListener('input', event => {
 })
 
 root.addEventListener('change', event => {
+  if (event.target instanceof HTMLInputElement && event.target.matches('.planner-craft-range')) {
+    if (updateCraftRange(event.target)) runCraft('commit')
+    return
+  }
   const input = event.target as HTMLSelectElement
+  if (input.id === 'economy-conv-from' || input.id === 'economy-conv-to') {
+    if (input.id === 'economy-conv-from') economyLookup.convertFrom = input.value
+    else economyLookup.convertTo = input.value
+    const card = document.getElementById('economy-lookup-card')
+    if (card) {
+      card.innerHTML = economyLookupCard()
+      document.getElementById(input.id)?.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (input.id === 'planner-class') return void changeClass(input)
+  if (input.id === 'planner-ascendancy') {
+    const report = currentPlannerReport()
+    const id = Number(input.value)
+    if (report && !intel.characterBusy && Number.isInteger(id) && id !== report.ascendancies.active) applyCharacter({ kind: 'ascendancy', id }, input.id)
+    return
+  }
+  if (input.id === 'planner-level-auto') {
+    const report = currentPlannerReport()
+    if (report?.character && !intel.characterBusy && (input as unknown as HTMLInputElement).checked !== report.character.auto) {
+      applyCharacter({ kind: 'level_mode', auto: (input as unknown as HTMLInputElement).checked }, input.id)
+    }
+    return
+  }
+  if (input.id === 'planner-loadout') {
+    const report = currentPlannerReport()
+    if (report?.character && !intel.characterBusy && input.value && input.value !== report.character.loadout) {
+      planner.loadoutForm = ''
+      applyCharacter({ kind: 'loadout', action: 'select', name: input.value }, input.id)
+    }
+    return
+  }
   if (input.id === 'planner-main-skill') {
     const group = Number(input.value)
     if (!intel.characterBusy && Number.isInteger(group)) void runPob(() => applyOps([{ kind: 'skill', group }]), refreshPob)
@@ -3006,7 +6932,7 @@ root.addEventListener('change', event => {
     if (parsed.value === row.value || (parsed.value === undefined && row.value === undefined)) return
     const selector = '.planner-config-input[data-key="' + CSS.escape(key) + '"]'
     void runPob(() => applyOps([{ kind: 'settings', changes: [{ key, value: parsed.value }] }], row.label + ' → ' + settingText(row, parsed.value)), refreshPob)
-      .then(() => document.querySelector<HTMLElement>(selector)?.focus())
+      .then(() => document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
     return
   }
   if (input.id === 'planner-calc-skill' || input.id === 'planner-calc-active') {
@@ -3053,9 +6979,23 @@ root.addEventListener('change', event => {
     if (report) setHtml('planner-stash-rows', stashList(report))
     return
   }
-  if (input.id === 'planner-item-slot') { itemsState.slot = input.value; return }
-  if (input.id === 'planner-paste-slot' || input.id === 'planner-unique-slot' || input.id === 'planner-craft-slot') { itemsState.pasteSlot = input.value; return }
-  if (input.id.startsWith('planner-craft-') || input.classList.contains('planner-craft-series') || input.classList.contains('planner-craft-tier') || input.classList.contains('planner-craft-range')) {
+  if (input.classList.contains('planner-rune-select')) {
+    const item = selectedPlannerItem()
+    const itemId = Number(input.dataset.itemId) || item?.id
+    if (!item || !itemId || intel.characterBusy) return
+    const selects = [...root.querySelectorAll<HTMLSelectElement>('.planner-rune-select')]
+      .sort((a, b) => Number(a.dataset.runeSlot) - Number(b.dataset.runeSlot))
+    const runes = selects.map(sel => sel.value)
+    return void applyPlanner({ kind: 'socket_runes', id: itemId, sockets: runes.length, runes }, 'Socket runes · ' + item.name)
+  }
+  if (input.id === 'planner-item-slot') { itemsState.slot = input.value; redrawItemsSide(); return }
+  if (input.id === 'planner-paste-slot' || input.id === 'planner-unique-slot' || input.id === 'planner-craft-slot') {
+    itemsState.pasteSlot = input.value
+    itemsCache.draftSwap = undefined
+    redrawItemsSide()
+    return
+  }
+  if (input.id.startsWith('planner-craft-') || input.classList.contains('planner-craft-series') || input.classList.contains('planner-craft-tier')) {
     if (changeCraft(input)) {
       runCraft()
       redrawItemsSide()
@@ -3065,14 +7005,36 @@ root.addEventListener('change', event => {
     }
     return
   }
+  if (input.id === 'planner-support-group') {
+    const group = Number(input.value) || 0
+    const report = currentPlannerReport()
+    if (group && report?.skill_groups.some(row => row.id === group && row.editable)) {
+      skillsState.picker = group
+      skillsState.replaceIndex = 0
+      skillsState.pickerCursor = 0
+      skillsState.rankSerial++
+      skillsState.metric = bestDpsMetricForGroup(report, group)
+    }
+    refreshPob()
+    document.getElementById(input.id)?.focus({ preventScroll: true })
+    resetPickerScroll('planner-support-rows')
+    return
+  }
   if (input.id === 'planner-support-metric') {
-    if (gemMetrics.some(row => row[0] === input.value)) skillsState.metric = input.value
-    render()
-    document.getElementById(input.id)?.focus()
+    if (gemMetrics.some(row => row[0] === input.value)) {
+      skillsState.metric = input.value
+      skillsState.pickerCursor = 0
+      skillsState.rankSerial++
+    }
+    refreshPob()
+    document.getElementById(input.id)?.focus({ preventScroll: true })
+    resetPickerScroll('planner-support-rows')
     return
   }
   if (input.id === 'planner-active-gem') {
     skillsState.activeGem = input.value
+    refreshPob()
+    document.getElementById(input.id)?.focus({ preventScroll: true })
     return
   }
   if (input.classList.contains('planner-group-slot') || input.classList.contains('planner-group-label')) {
@@ -3086,21 +7048,57 @@ root.addEventListener('change', event => {
     }
     return
   }
-  if (input.classList.contains('planner-gem-level') || input.classList.contains('planner-gem-quality') || input.classList.contains('planner-gem-enabled')) {
+  if (input.classList.contains('planner-gem-level') || input.classList.contains('planner-gem-quality') ||
+    input.classList.contains('planner-gem-count') || input.classList.contains('planner-gem-part') ||
+    input.classList.contains('planner-gem-enabled')) {
     const [group, index] = (input.dataset.gem ?? '').split(':')
     const found = gemKey(group, index)
     if (!found) return
     const row = input.closest('.planner-gem')
-    const level = Number(row?.querySelector<HTMLInputElement>('.planner-gem-level')?.value)
-    const quality = Number(row?.querySelector<HTMLInputElement>('.planner-gem-quality')?.value)
+    const levelInput = row?.querySelector<HTMLInputElement>('.planner-gem-level')
+    const qualityInput = row?.querySelector<HTMLInputElement>('.planner-gem-quality')
+    const countInput = row?.querySelector<HTMLInputElement>('.planner-gem-count')
+    const partSelect = row?.querySelector<HTMLSelectElement>('.planner-gem-part')
+    const level = levelInput ? Number(levelInput.value) : (found.gem.support ? 1 : (found.gem.level ?? 1))
+    const quality = qualityInput ? Number(qualityInput.value) : (found.gem.support ? 0 : (found.gem.quality ?? 0))
+    const count = countInput ? Number(countInput.value) : (found.gem.count ?? 1)
+    const skillPart = partSelect ? Number(partSelect.value) : found.gem.skill_part
     const enabled = row?.querySelector<HTMLInputElement>('.planner-gem-enabled')?.checked ?? found.gem.enabled
-    if (!validGemNumbers(level, quality)) {
+    if ((levelInput || qualityInput) && !validGemNumbers(level, quality)) {
       notify('Gem level is 1 to 40 and quality 0 to 100.')
-      return render()
+      refreshPob()
+      return
     }
-    if (level === found.gem.level && quality === found.gem.quality && enabled === found.gem.enabled) return
-    applyPlanner({ kind: 'gem', group: found.gem.group, index: found.gem.index, level, quality, enabled },
-      found.gem.name + (enabled !== found.gem.enabled ? (enabled ? ' on' : ' off') : ' level ' + level + (quality ? ' · ' + quality + '% quality' : '')))
+    if (countInput && (!Number.isInteger(count) || count < 1 || count > 50)) {
+      notify('Active skill count is 1 to 50.')
+      refreshPob()
+      return
+    }
+    const countChanged = Boolean(countInput && count !== (found.gem.count ?? 1))
+    const partChanged = Boolean(partSelect && Number.isInteger(skillPart) && skillPart !== (found.gem.skill_part ?? 1))
+    if (level === (found.gem.level ?? 1) && quality === (found.gem.quality ?? 0) &&
+      enabled === found.gem.enabled && !countChanged && !partChanged) return
+    const focusSelector = (input.classList.contains('planner-gem-level') ? '.planner-gem-level' :
+      input.classList.contains('planner-gem-quality') ? '.planner-gem-quality' :
+      input.classList.contains('planner-gem-count') ? '.planner-gem-count' :
+      input.classList.contains('planner-gem-part') ? '.planner-gem-part' : '.planner-gem-enabled') +
+      '[data-gem="' + CSS.escape(input.dataset.gem ?? '') + '"]'
+    const label = found.gem.name + (enabled !== found.gem.enabled ? (enabled ? ' on' : ' off') :
+      partChanged ? ' · ' + (partSelect?.selectedOptions[0]?.textContent?.trim() || ('Part ' + skillPart)) :
+      countChanged ? ' ×' + count :
+      (gemSupportsLevel(found.gem) ? ' level ' + level : '') + (gemSupportsQuality(found.gem) && quality ? ' · ' + quality + '% quality' : ''))
+    const op: PlannerOp = {
+      kind: 'gem',
+      group: found.gem.group,
+      index: found.gem.index,
+      level,
+      quality,
+      enabled,
+      ...(countInput ? { count } : {}),
+      ...(partSelect && Number.isInteger(skillPart) ? { skill_part: skillPart } : {}),
+    }
+    void runPob(() => applyOps([op], label),
+      refreshPob).then(() => root.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true }))
     return
   }
   if (input.id === 'planner-spec') {
@@ -3113,14 +7111,20 @@ root.addEventListener('change', event => {
     return
   }
   if (input.id === 'planner-power-metric' || input.id === 'planner-heat-metric') {
-    if (setPowerMetric(input.value)) render()
-    document.getElementById(input.id)?.focus()
+    if (intel.characterBusy || input.value === power.metric || !setPowerMetric(input.value)) return
+    const focus = () => {
+      if (document.activeElement === document.body || document.activeElement?.id === input.id) {
+        document.getElementById(input.id)?.focus({ preventScroll: true })
+      }
+    }
+    if (input.id === 'planner-heat-metric' || treeState.heat) void runTreePower()?.then(focus)
+    else { refreshTreeControls(); focus() }
     return
   }
   if (input.id === 'planner-heat-side') {
     if (input.value === 'offence' || input.value === 'defence' || input.value === 'both') treeState.heatSide = input.value
-    render()
-    document.getElementById(input.id)?.focus()
+    refreshTreeControls()
+    document.getElementById(input.id)?.focus({ preventScroll: true })
     return
   }
   if (input.id === 'planner-number-format' || input.id === 'planner-text-size' || input.id === 'planner-palette' || input.id === 'planner-performance') {
@@ -3128,44 +7132,25 @@ root.addEventListener('change', event => {
       input.id === 'planner-text-size' ? { textSize: input.value as PlannerSettings['textSize'] } :
       input.id === 'planner-palette' ? { palette: input.value as PlannerSettings['palette'] } :
       { performance: (input as unknown as HTMLInputElement).checked })
-    render()
-    document.getElementById(input.id)?.focus()
+    refreshPob()
+    document.getElementById(input.id)?.focus({ preventScroll: true })
     if (!saved) notify('Windows could not save the display settings. They apply until Lumina closes.')
-    return
-  }
-  if (input.id === 'overlay-conv-from' || input.id === 'overlay-conv-to') {
-    const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
-    const fromEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-from')
-    const toEl = dialog?.querySelector<HTMLSelectElement>('#overlay-conv-to')
-    const readout = dialog?.querySelector('#overlay-conv-readout')
-    if (input.id === 'overlay-conv-to') overlayConvertTo = input.value
-    if (fromEl && toEl && readout) {
-      readout.innerHTML = overlayConversionReadout(fromEl.value, toEl.value, overlayCurrencyQty, previewOverlayBundle())
-    }
     return
   }
   if (input.id === 'craft-budget-select') {
     try { selectCraftBudget(input.value); render() } catch { notify('Windows could not save the craft budget.') }
   }
   if (input.id === 'database-kind') {
-    Object.assign(database, { kind: input.value, offset: 0 })
-    render()
-    browseDatabase()
+    void dispatch('database-kind:' + input.value)
+    return
   }
-  if (input.id === 'database-side' && database.pool !== undefined) {
-    void loadAffixPool(database.level, input.value)
-  }
-  if (input.id === 'filter-palette' || input.id === 'filter-font' || input.id === 'filter-sound') {
-    try {
-      updateFilterSetting(input.id, input.value)
-      setHtml('filter-preview', filterPreviewPanel())
-    } catch { notify('Windows could not save the filter settings.') }
-  }
-  if (input.id === 'filter-base-level') {
-    try {
-      updateFilterBaseLevel(Number(input.value))
-      if (filterView.config.bases?.length) render()
-    } catch { notify('Windows could not save the filter settings.') }
+  if (input.id === 'database-side') {
+    database.side = input.value === 'suffix' ? 'suffix' : 'prefix'
+    const levelEl = document.getElementById('database-level') as HTMLInputElement | null
+    const parsedLevel = levelEl ? Number(levelEl.value) : database.level
+    const level = Number.isInteger(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 100 ? parsedLevel : database.level
+    database.level = level
+    if (database.pool !== undefined) void loadAffixPool(level, database.side)
   }
   if (input.id === 'account-character' && input.value) void accountAction('character', updateAccount, input.value)
   if (input.id === 'account-filter') {
@@ -3180,33 +7165,55 @@ root.addEventListener('change', event => {
       persist()
       render()
     }
-    if (input.id === 'filter-import' && event.target.files?.[0]) {
-      void importFilter(event.target.files[0]).catch(error => notify(error instanceof Error ? error.message : String(error))).finally(() => {
-        if (page === 'filters') render()
-      })
-    }
     if (input.id === 'backup-import' && event.target.files?.[0]) {
       const file = event.target.files[0]
       const fileInput = event.target
       void (async () => {
         try {
-          if (file.size === 0 || file.size > 3_000_000) throw new Error('Choose a Lumina backup JSON file up to 3 MB.')
+          if (file.size === 0 || file.size > MAX_BACKUP_BYTES) throw new Error('Choose a Lumina backup JSON file up to 3 MB.')
           const decoded = decodeBackup(await file.text())
-          if (!await confirmAction('Restore Lumina backup?', 'Your saved gear baselines, checklists, craft budgets, filter settings, watchlists, journal history, and preferences will be replaced by this backup.', 'Restore backup')) return
-          replaceState(decoded.state)
-          replacePreferences(decoded.intelligence)
-          replaceCraftLibrary(decoded.craftLibrary)
-          replaceFilterConfig(decoded.filterConfig)
-          replaceExchangeWatch(decoded.exchangeWatch)
-          saveRecentItems(decoded.recentItems)
+          if (!await confirmAction('Restore Lumina backup?', 'Your saved gear baselines, upgrade goals, saved candidates, recent inspections, checklists, craft budgets, watchlists, journal history, and preferences will be replaced by this backup. PoB2 builds stored in Build Planner are separate and stay intact.', 'Restore backup')) return
+          applyBackupToStorage(decoded)
+          replaceState(decoded.state, false)
+          replacePreferences(decoded.intelligence, false)
+          exchangeGraphics.quoteCurrency = preferences.defaultCurrency
+          replaceCraftLibrary(decoded.craftLibrary, false)
+          replaceExchangeWatch(decoded.exchangeWatch, false)
+          saveRecentItems(decoded.recentItems, false)
+          replaceUpgradeGoals(decoded.upgradeGoals, false)
+          if (decoded.plannerSettings) savePlannerSettings(decoded.plannerSettings, false)
+          if (decoded.ui) setSidebarCollapsed(decoded.ui.sidebarCollapsed, false)
+          workbenchBuild.shortlist = []
+          workbenchBuild.bases.clear()
+          workbenchBuild.results.clear()
+          clearBulkBag()
+          view.league = preferences.league
+          view.guide = undefined
+          view.guideUndo = undefined
+          if (view.market) installMarket(view.market)
+          resetBuildCaches()
           invalidateItem()
+          invalidateWbPriceCheck()
           intel.report = undefined
           intel.compare = undefined
           intel.compareBuild = undefined
           intel.scenario = undefined
           intel.economy = undefined
           intel.overlaySnapshots = []
+          if (!desktop) {
+            pruneBuildCompassStore(preferences.characters.map(c => c.id), preferences.character)
+          }
+          let missingGoalBuilds = 0
+          const warnings: string[] = []
           if (desktop) {
+            planner.listed = false
+            try {
+              await ensureLibrary()
+              const knownBuildIds = new Set(planner.metas.map(m => m.id))
+              missingGoalBuilds = findOrphanedGoals(upgradeGoalsStore.list, knownBuildIds).length
+            } catch {
+              warnings.push('build library could not be verified')
+            }
             await (async () => {
               // Clear economy shortcut first so swapped capture/economy shortcuts never self-conflict.
               await native.setEconomyShortcut('').catch(() => undefined)
@@ -3215,22 +7222,36 @@ root.addEventListener('change', event => {
                 view.bindingError = ''
               } catch (error) {
                 view.bindingError = String(error)
+                warnings.push('capture shortcut unavailable')
               }
               try {
                 await native.setEconomyShortcut(state.economyShortcut)
                 view.economyBindingError = ''
               } catch (error) {
                 view.economyBindingError = String(error)
+                warnings.push('economy shortcut unavailable')
               }
               try {
                 await switchLog(state.logPath || null)
               } catch {
-                notify('Lumina could not reopen the restored client log.')
+                await switchLog(null).catch(() => undefined)
+                warnings.push('client log could not be reopened')
               }
             })()
           }
           render()
-          notify('Lumina backup restored.', true)
+          const extra: string[] = []
+          if (warnings.length) extra.push('Warnings: ' + warnings.join(', '))
+          if (missingGoalBuilds > 0) {
+            extra.push(missingGoalBuilds + ' upgrade ' + (missingGoalBuilds === 1 ? 'goal references' : 'goals reference') + ' a Planner build not in this profile — import the build and reconnect in Build Planner → Gear')
+          }
+          if (warnings.length) {
+            notify('Backup restored. ' + extra.join('. ') + '.')
+          } else if (missingGoalBuilds > 0) {
+            notify('Backup restored. ' + extra.join('. ') + '.', true)
+          } else {
+            notify('Lumina backup restored.', true)
+          }
         } catch (error) {
           notify(error instanceof Error ? error.message : String(error))
         } finally {
@@ -3239,8 +7260,30 @@ root.addEventListener('change', event => {
       })()
     }
     if (input.id === 'account-include-filters') account.includeFilters = event.target.checked
+    if (input.id === 'auto-price-check') { preferences.autoPriceCheck = event.target.checked; persistPreferences() }
     if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
     if (input.id === 'keep-recent-items') { state.keepRecentItems = event.target.checked; persist() }
+    if (input.dataset.pcPrefix === 'wb-pc' && wbPcDraft) {
+      const kind = input.dataset.pcKind === 'prop' ? 'prop' : 'stat'
+      const key = input.dataset.pcKey || ''
+      wbPcDraft = updatePriceCheckCheckbox(wbPcDraft, kind, key, event.target.checked)
+      wbPcDirty = true
+      refreshWbPriceCheckDom()
+      return
+    }
+  }
+  if (input.id === 'wb-pc-league' && wbPcDraft) {
+    wbPcLeaguePinned = true
+    wbPcDraft = { ...wbPcDraft, league: input.value }
+    wbPcDirty = true
+    refreshWbPriceCheckDom()
+    return
+  }
+  if (input.id === 'wb-pc-currency' && wbPcDraft) {
+    wbPcDraft = { ...wbPcDraft, currency: input.value as PriceCheckDraft['currency'] }
+    wbPcDirty = true
+    refreshWbPriceCheckDom()
+    return
   }
   if (input.id === 'gear-editor') {
     view.gearEditor = input.value === 'match' ? undefined : input.value
@@ -3265,11 +7308,17 @@ root.addEventListener('change', event => {
   if (input.id === 'campaign-select' && state.campaigns.some(entry => entry.id === input.value)) {
     state.campaignId = input.value
     view.campaignError = ''
+    view.guideUndo = undefined
+    const visible = filteredGuides()
+    if (!visible.some(entry => entry.id === view.guide?.id)) view.guide = visible[0]
     persist()
     render()
   }
   if (input.id === 'league') {
     view.league = input.value
+    preferences.league = input.value
+    persistPreferences()
+    invalidateWbPriceCheck()
     if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
     else choosePair()
     render()
@@ -3279,30 +7328,64 @@ root.addEventListener('change', event => {
   if (input.id === 'directory-item') { directory.selected = input.value; updateDirectory(false) }
   if (input.id === 'directory-league') {
     view.league = input.value
+    preferences.league = input.value
+    persistPreferences()
+    invalidateWbPriceCheck()
     if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
     else choosePair()
     setHtml('directory-value', stackValue())
+    updateExchangeContext()
+    void hydrateOverlayBundle(true)
   }
   if (input.id === 'spend') { view.exchangeTarget = ''; view.spend = input.value; choosePair(); render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
-  if (input.id === 'session-timeline') { view.archiveIndex = Number(input.value); render() }
+  if (input.id === 'session-timeline') {
+    const entries = document.getElementById('journal-entries')
+    if (entries) entries.scrollTop = 0
+    view.archiveIndex = Number(input.value)
+    render()
+  }
+  if (input.id === 'pob-sync-character') {
+    account.character = input.value
+    return
+  }
   if (input.id === 'pob-character') {
-    if (intel.characterBusy) return
-    preferences.character = input.value
-    intel.compare = undefined
-    intel.compareBuild = undefined
-    intel.comparisonSlot = ''
-    intel.scenario = undefined
-    intel.scenarioDrafts = {}
-    intel.characterError = ''
-    resetPobView()
-    persistPreferences()
-    void runPob(readCharacter, refreshPob)
+    return void selectPobBuild(input.value)
   }
   if (input.id === 'pob-compare-build') {
     intel.compareBuildId = input.value
     if (intel.compareBuild?.otherId !== input.value) intel.compareBuild = undefined
     render()
+  }
+  if (input.id === 'pob-compare-version') {
+    compareState.versionId = input.value
+    if (intel.compareBuild?.versionId !== input.value) intel.compareBuild = undefined
+    render()
+  }
+  if (input.id === 'overview-main-skill') {
+    const groupId = Number(input.value)
+    if (!intel.characterBusy && groupId > 0) void applyPlanner({ kind: 'skill', group: groupId })
+  }
+  if (input.id === 'wb-build-select') {
+    if (page === 'builds' && intel.characterBusy) return
+    preferences.character = input.value
+    intel.comparisonSlot = ''
+    intel.compare = undefined
+    intel.compareBuild = undefined
+    intel.scenario = undefined
+    intel.scenarioDrafts = {}
+    intel.characterError = ''
+    if (page === 'builds') resetBuildCaches()
+    setActiveBuildCompass(preferences.character)
+    persistPreferences()
+    if (page === 'builds') {
+      void runPob(readCharacter, refreshPob)
+    } else {
+      render()
+    }
+    if (desktop && input.value && state.inspected) {
+      syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView, { buildId: input.value })
+    }
   }
   if (input.id === 'pob-preview-slot') pobView.gearSlot = input.value
   if (input.id === 'pob-new-class') pobView.creation.class = input.value
@@ -3314,7 +7397,15 @@ root.addEventListener('change', event => {
   if (input.id === 'pob-slot') {
     intel.comparisonSlot = input.value
     intel.characterError = ''
-    updateItemIntelligence()
+    const parsed = safeItem(state.inspected)
+    if (parsed && preferences.character && input.value) {
+      rememberWorkbenchSlot(preferences.character, parsed.itemClass, input.value)
+    }
+    if (desktop && preferences.character && state.inspected && input.value) {
+      syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView, { slot: input.value })
+    } else {
+      updateItemIntelligence()
+    }
   }
   if (input.id === 'scenario-gem') {
     const gem = intel.report?.data.gems.find(gem => gem.group + ':' + gem.index === input.value)
@@ -3328,8 +7419,11 @@ root.addEventListener('change', event => {
     }
   }
   if (input.id === 'ninja-league' || input.id === 'ninja-category') {
-    if (input.id === 'ninja-league') preferences.league = input.value
-    else if (isCategory(input.value)) preferences.category = input.value
+    if (input.id === 'ninja-league') {
+      preferences.league = input.value
+      view.league = input.value
+      invalidateWbPriceCheck()
+    } else if (isCategory(input.value)) preferences.category = input.value
     intel.economy = undefined
     intel.priceQuery = ''
     persistPreferences()
@@ -3347,21 +7441,146 @@ root.addEventListener('submit', event => {
   if (form.method === 'dialog') return
   event.preventDefault()
   const data = new FormData(form)
+  if (form.classList.contains('wb-goal-reconnect-form')) {
+    const goalId = form.dataset.goalId ?? ''
+    const buildId = String(data.get('buildId') ?? '').trim()
+    const loadout = String(data.get('loadout') ?? '').trim()
+    const match = (planner.listed ? planner.metas : preferences.characters).find(b => b.id === buildId)
+    if (!goalId || !match) return notify('Choose a Planner build to reconnect this goal.')
+    const res = reconnectUpgradeGoal(upgradeGoalsStore.list, craftLibrary.budgets, goalId, {
+      buildId: match.id,
+      buildName: match.name,
+      loadout,
+    })
+    if (!res.reconnected) return notify('Upgrade goal not found.')
+    upgradeGoalsStore.list = res.goals
+    const savedGoals = saveUpgradeGoals(upgradeGoalsStore.list)
+    let savedCraft = true
+    try {
+      replaceCraftLibrary({ activeId: craftLibrary.activeId, budgets: res.craftBudgets })
+    } catch {
+      savedCraft = false
+    }
+    if (preferences.character !== match.id) {
+      preferences.character = match.id
+      resetBuildCaches()
+    }
+    const savedPrefs = persistPreferences()
+    intel.comparisonSlot = res.reconnected.slot
+    itemsState.slot = res.reconnected.slot
+    itemsState.panel = 'inspect'
+    upgradeGoalsStore.editorOpen = true
+    choosePobTab('gear')
+    if (page !== 'builds') nav('builds')
+    else refreshPob()
+    if (desktop && preferences.character !== intel.report?.id && !intel.characterBusy) {
+      void runPob(readCharacter, refreshPob)
+    }
+    if (desktop) {
+      const raws = mergedDecisionCandidates(res.reconnected).map(c => c.raw)
+      if (raws.length) {
+        syncGoalCandidatesPreview(raws, updateWorkbenchView, { buildId: match.id, source: workbenchBuild.source, slot: res.reconnected.slot })
+      }
+    }
+    const ok = savedGoals && savedCraft && savedPrefs
+    return notify(ok ? 'Reconnected ' + res.reconnected.slot + ' goal to ' + match.name + (loadout ? ' (' + loadout + ')' : '') + '.' : 'Windows could not save all reconnected goal changes.', ok)
+  }
+  if (form.id === 'wb-goal-form') {
+    const item = safeItem(state.inspected)
+    const ctx = resolveWorkbenchDecisionContext(item, page === 'builds' ? itemsState.slot || undefined : undefined)
+    if (!ctx.buildId || !ctx.slot) return notify('Choose a build and target slot first.')
+    const budgetAmount = Number(String(data.get('budgetAmount') ?? '').trim())
+    const budgetCurrency = String(data.get('budgetCurrency') ?? 'Exalted Orb')
+    if (!Number.isFinite(budgetAmount) || budgetAmount < 0 || budgetAmount > 1e9 || !isBudgetCurrency(budgetCurrency)) {
+      return notify('Enter a valid budget amount and currency.')
+    }
+    const requirements: UpgradeRequirement[] = []
+    const buildTargets: UpgradeRequirement[] = []
+    for (const meta of UPGRADE_REQUIREMENT_META) {
+      const rawVal = String(data.get('req_' + meta.key) ?? '').trim()
+      if (rawVal) {
+        const num = Number(rawVal)
+        if (!Number.isFinite(num) || num <= 0 || num > 5000) return notify('Check the ' + meta.label + ' item filter minimum.')
+        requirements.push({ key: meta.key, min: Math.round(num) })
+      }
+      const rawTarget = String(data.get('target_' + meta.key) ?? '').trim()
+      if (rawTarget) {
+        const num = Number(rawTarget)
+        if (!Number.isFinite(num) || num < -100 || num > 5000) return notify('Check the ' + meta.label + ' build target value.')
+        buildTargets.push({ key: meta.key, min: Math.round(num) })
+      }
+    }
+    const nextGoal: UpgradeGoal = {
+      id: ctx.goal?.id ?? crypto.randomUUID(),
+      buildId: ctx.buildId,
+      buildName: ctx.buildName,
+      loadout: ctx.loadout,
+      slot: ctx.slot,
+      league: ctx.league,
+      budgetAmount,
+      budgetCurrency,
+      requirements,
+      ...(buildTargets.length ? { buildTargets } : {}),
+      ...(ctx.goal?.savedCandidates?.length ? { savedCandidates: ctx.goal.savedCandidates } : {}),
+      ...(ctx.goal?.craftBudgetId ? { craftBudgetId: ctx.goal.craftBudgetId } : ctx.linkedCraft?.id ? { craftBudgetId: ctx.linkedCraft.id } : {}),
+      updatedAt: Date.now(),
+    }
+    upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, nextGoal)
+    upgradeGoalsStore.editorOpen = false
+    const saved = saveUpgradeGoals(upgradeGoalsStore.list)
+    render()
+    return notify(saved ? 'Upgrade goal saved for ' + ctx.slot + '.' : 'Windows could not save the upgrade goal.', saved)
+  }
+  if (form.id === 'wb-price-form') {
+    const cid = form.dataset.candidateId ?? ''
+    const rawAmt = String(data.get('amount') ?? '').trim()
+    const currency = String(data.get('currency') ?? 'Exalted Orb')
+    const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
+    if (!rawAmt) {
+      workbenchBuild.shortlist = setShortlistPrice(workbenchBuild.shortlist, cid, undefined)
+      let savedGoal = true
+      if (ctx.goal?.savedCandidates?.some(c => c.id === cid)) {
+        const updated = updateSavedCandidatePrice(ctx.goal, cid, undefined)
+        upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+        savedGoal = saveUpgradeGoals(upgradeGoalsStore.list)
+      }
+      render()
+      return notify(savedGoal ? 'Recorded asking price cleared.' : 'Windows could not save the upgrade goal.', savedGoal)
+    }
+    const num = Number(rawAmt)
+    if (!Number.isFinite(num) || num < 0 || num > 1e9 || !isBudgetCurrency(currency)) {
+      return notify('Enter a valid recorded asking price and currency.')
+    }
+    const recordedPrice = { amount: num, currency, league: ctx.league, recordedAt: Date.now() }
+    workbenchBuild.shortlist = setShortlistPrice(workbenchBuild.shortlist, cid, recordedPrice)
+    let syncedGoal = false
+    let savedGoal = true
+    if (ctx.goal?.savedCandidates?.some(c => c.id === cid)) {
+      const updated = updateSavedCandidatePrice(ctx.goal, cid, recordedPrice)
+      upgradeGoalsStore.list = upsertUpgradeGoal(upgradeGoalsStore.list, updated)
+      savedGoal = saveUpgradeGoals(upgradeGoalsStore.list)
+      syncedGoal = true
+    }
+    render()
+    return notify(savedGoal ? (syncedGoal ? 'Recorded asking price updated on saved goal candidate.' : 'Recorded asking price for this session.') : 'Windows could not save the upgrade goal.', savedGoal)
+  }
   if (form.id === 'craft-plan-form' || form.id === 'craft-material-form' || form.dataset.craftMaterial !== undefined) {
     try {
       const price = String(data.get('price') ?? '')
-      if (form.id === 'craft-plan-form') saveCraftSettings(String(data.get('name')), String(data.get('league')), String(data.get('currency')), Number(data.get('attempts')), String(data.get('hitChance') ?? ''))
+      if (form.id === 'craft-plan-form') {
+        saveCraftSettings(
+          String(data.get('name')),
+          String(data.get('league')),
+          String(data.get('currency')),
+          Number(data.get('attempts')),
+          String(data.get('hitChance') ?? ''),
+          String(data.get('baseCost') ?? ''),
+          String(data.get('baseCurrency') ?? ''),
+        )
+      }
       else if (form.id === 'craft-material-form') addCraftMaterial(String(data.get('name')), Number(data.get('count')), price ? Number(price) : undefined)
       else setCraftMaterial(Number(form.dataset.craftMaterial), Number(data.get('count')), price)
       render()
-    } catch (error) { notify(error instanceof Error ? error.message : String(error)) }
-    return
-  }
-  if (form.id === 'filter-base-form') {
-    try {
-      addFilterBase(String(data.get('base') ?? ''), Number(data.get('level')))
-      render()
-      document.getElementById('filter-base-name')?.focus()
     } catch (error) { notify(error instanceof Error ? error.message : String(error)) }
     return
   }
@@ -3369,6 +7588,7 @@ root.addEventListener('submit', event => {
   if (form.id === 'atlas-risk-form') {
     atlasView.copy = String(data.get('map'))
     atlasView.checkedCopy = true
+    setHtml('atlas-clear-wrap', atlasView.copy.trim() ? action('Clear', 'atlas-clear-copy', 'close') : '')
     setHtml('atlas-risk-result', atlasRisk() || '<p class="callout">Paste a Waystone, Tablet, or modifier first.</p>')
     return
   }
@@ -3383,21 +7603,28 @@ root.addEventListener('submit', event => {
   if (form.id === 'pob-form') {
     const code = String(data.get('code') ?? '')
     const name = String(data.get('name') ?? '')
+    const targetId = preferences.character && planner.syncMode === 'update' ? preferences.character : undefined
     intel.importName = name
     intel.importText = code
-    void runPob(async () => {
-      await importCharacter(code, name)
-      if (intel.importText === code) intel.importText = ''
-      if (intel.importName === name) intel.importName = ''
-      resetPobView()
-      pobView.library = false
-    }, refreshPob)
+    void (async () => {
+      if (!await confirmSyncReplace(targetId)) return
+      await runPob(async () => {
+        await applyPendingNotes()
+        await importOrUpdateText(code, name, targetId)
+        if (intel.importText === code) intel.importText = ''
+        if (intel.importName === name) intel.importName = ''
+        resetBuildCaches()
+        pobView.library = pobView.newBuild = false
+      }, refreshPob)
+    })()
+    return
   }
   if (form.id === 'pob-new-form') {
     void runPob(async () => {
+      await applyPendingNotes()
       await createCharacter(data)
-      resetPobView()
-      pobView.newBuild = false
+      resetBuildCaches()
+      pobView.library = pobView.newBuild = false
       pobView.creation.name = ''
     }, refreshPob)
   }
@@ -3445,8 +7672,32 @@ root.addEventListener('submit', event => {
     if (!id || intel.characterBusy) return
     void runPob(async () => {
       const report = await native.comparePob(code)
-      if (preferences.character === id) intel.compareBuild = { id, otherId: 'code', name: 'Pasted build', data: report }
+      if (preferences.character === id) intel.compareBuild = { id, otherId: 'code', kind: 'code', name: 'Pasted build', data: report }
     }, refreshPob)
+    return
+  }
+  if (form.id === 'planner-level-form') {
+    const report = currentPlannerReport()
+    const level = Number(data.get('level'))
+    if (!report || intel.characterBusy) return
+    if (!Number.isInteger(level) || level < 1 || level > 100) return notify('Enter a character level from 1 to 100.')
+    if (level === report.level && !report.character?.auto) return
+    applyCharacter({ kind: 'level', level }, 'planner-level')
+    return
+  }
+  if (form.id === 'planner-loadout-form') {
+    const loadout = currentPlannerReport()?.character?.loadout
+    const name = String(data.get('name') ?? '').replace(/\p{Cc}/gu, '').trim().slice(0, 100)
+    const mode = planner.loadoutForm
+    if (!loadout || !mode || intel.characterBusy) return
+    if (!name) return notify('Enter a loadout name.')
+    if (/[{}]/.test(name) || name.startsWith('^')) return notify('Loadout names cannot use braces or start with ^.')
+    if (mode === 'rename' && name === loadout) {
+      planner.loadoutForm = ''
+      return render()
+    }
+    planner.loadoutForm = ''
+    applyCharacter({ kind: 'loadout', action: mode, from: loadout, name }, 'planner-loadout')
     return
   }
   if (form.id === 'planner-spec-form') {
@@ -3457,12 +7708,12 @@ root.addEventListener('submit', event => {
     void runPob(() => applyOps([{ kind: 'spec', action: 'rename', id: report.sets.tree.active, name }]), refreshPob)
     return
   }
-  if (form.id === 'pob-rename-form') {
-    const current = preferences.characters.find(row => row.id === preferences.character)
+  if (form.id === 'pob-rename-form' || form.dataset.pobRenameId) {
+    const build = preferences.characters.find(row => row.id === (form.dataset.pobRenameId ?? preferences.character))
     const label = String(data.get('name') ?? '').trim().slice(0, 80)
-    if (!current || !label) return notify('Enter a build name up to 80 characters.')
+    if (!build || !label) return notify('Enter a build name up to 80 characters.')
     void runPob(async () => {
-      await renameBuild(current.id, label)
+      await renameBuild(build.id, label)
       notify('Build renamed to ' + label + '.', true)
     }, refreshPob)
     return
@@ -3500,7 +7751,7 @@ root.addEventListener('submit', event => {
     if (!label || label.length > 100 || !league || league.length > 80 || !isBudgetCurrency(currency) ||
       !Number.isFinite(value) || value < 0.000001 || value > 1e9) return notify('Enter a league, currency, description, and valid amount.')
     const at = Date.now()
-    if (recordEvents([{ at, kind, text: label, value: { league, currency, amount: value, observedAt: at } }])) {
+    if (recordEvents([{ at, kind, text: label, value: { league, currency, amount: value, observedAt: at, source: 'manual' } }])) {
       form.querySelector<HTMLInputElement>('#expense-note')!.value = ''
       form.querySelector<HTMLInputElement>('#expense-amount')!.value = ''
       form.querySelector<HTMLInputElement>('#expense-note')!.focus()
@@ -3525,6 +7776,7 @@ root.addEventListener('submit', event => {
       intel.economyError = ''
       intel.proxyStatus = ''
       invalidateItem()
+      invalidateWbPriceCheck()
     }
     const saved = persistPreferences()
     render()
@@ -3685,8 +7937,32 @@ root.addEventListener('focusout', event => {
   }
 })
 
+window.addEventListener('pointerdown', () => {
+  delete document.documentElement.dataset.input
+}, { capture: true })
+
 window.addEventListener('keydown', event => {
   if (event.isComposing) return
+  if (event.key === 'Tab' || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End' ||
+    event.key === 'Enter' || event.key === ' ' || event.key === 'Escape' ||
+    event.ctrlKey || event.altKey || event.metaKey) {
+    document.documentElement.dataset.input = 'keyboard'
+  }
+  if (event.target instanceof SVGSVGElement && event.target.id === 'gfx-chart') {
+    keyGraphicsHover(event.target, event)
+    if (event.defaultPrevented) return
+  }
+  if (event.key === 'Escape' && !root.querySelector('dialog[open]')) {
+    const active = document.activeElement
+    const menus = [...root.querySelectorAll<HTMLDetailsElement>('details.planner-menu[open]')]
+    const menu = menus.find(entry => active && entry.contains(active)) ?? menus[0]
+    if (menu) {
+      event.preventDefault()
+      menu.open = false
+      menu.querySelector<HTMLElement>('summary')?.focus()
+      return
+    }
+  }
   if (event.target instanceof HTMLInputElement && event.target.classList.contains('shortcut-recorder')) {
     const kind = event.target.dataset.recordTarget === 'economy' ? 'economy' : 'capture'
     if (event.key === 'Escape') {
@@ -3714,13 +7990,39 @@ window.addEventListener('keydown', event => {
     }
     return
   }
+  if (event.target instanceof HTMLInputElement && event.key === 'Enter' && event.target.dataset.pcPrefix === 'wb-pc') {
+    event.preventDefault()
+    if (!event.repeat) void runWbPriceCheck(false)
+    return
+  }
   if (event.target instanceof HTMLElement && event.ctrlKey && event.key === 'Enter' &&
     (event.target.id === 'item-input' || event.target.id === 'baseline-input')) {
     event.preventDefault()
     if (!event.repeat) void inspect(event.target.id === 'baseline-input')
     return
   }
-  if (page === 'builds' && (event.ctrlKey || event.metaKey) && !event.altKey && !root.querySelector('dialog[open]')) {
+  const subTablist = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'tab'
+    ? event.target.closest('.sub-tabs[role="tablist"]')
+    : null
+  if (subTablist && !event.altKey && !event.ctrlKey && !event.metaKey &&
+    ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) &&
+    event.target instanceof HTMLElement) {
+    const tabs = [...subTablist.querySelectorAll<HTMLElement>('[role="tab"]')]
+    const index = tabs.indexOf(event.target)
+    if (index >= 0 && tabs.length) {
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+      const nextTab = tabs[next]
+      const nextAction = nextTab?.dataset.action
+      const nextId = nextTab?.id
+      if (nextAction) {
+        event.preventDefault()
+        void dispatch(nextAction).catch(error => notify(error instanceof Error ? error.message : String(error)))
+        if (nextId) document.getElementById(nextId)?.focus()
+        return
+      }
+    }
+  }
+  if (page === 'builds' && !pobView.home && (event.ctrlKey || event.metaKey) && !event.altKey && !root.querySelector('dialog[open]')) {
     const key = event.key.toLowerCase()
     const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]')
     if (key === 's' && !event.shiftKey) {
@@ -3730,11 +8032,151 @@ window.addEventListener('keydown', event => {
     }
     if (!typing && (key === 'z' || key === 'y')) {
       event.preventDefault()
+      if (pobView.tab === 'tree' && document.activeElement?.closest('#planner-tree-inspector')) {
+        treeState.restoreInspectorFocus = true
+      }
       if (!event.repeat) void plannerHistory(key === 'y' || event.shiftKey)
       return
     }
+    if (typing && (key === 'z' || key === 'y') && event.target instanceof HTMLInputElement &&
+      (event.target.classList.contains('planner-gem-level') || event.target.classList.contains('planner-gem-quality'))) {
+      const [g, idx] = (event.target.dataset.gem ?? '').split(':')
+      const found = gemKey(g, idx)
+      const committed = found ? (event.target.classList.contains('planner-gem-level') ? found.gem.level : found.gem.quality) : undefined
+      if (committed !== undefined && event.target.value.trim() === String(committed)) {
+        const focusSel = (event.target.classList.contains('planner-gem-level') ? '.planner-gem-level' : '.planner-gem-quality') +
+          '[data-gem="' + CSS.escape(event.target.dataset.gem ?? '') + '"]'
+        event.preventDefault()
+        if (!event.repeat) {
+          void plannerHistory(key === 'y' || event.shiftKey)?.then(() =>
+            root.querySelector<HTMLElement>(focusSel)?.focus({ preventScroll: true }))
+        }
+        return
+      }
+    }
   }
-  if (page === 'builds' && currentPlannerReport() && !root.querySelector('dialog[open]')) {
+  if (page === 'builds' && pobView.tab === 'skills' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+    !root.querySelector('dialog[open]')) {
+    const inSupportPicker = event.target instanceof HTMLElement && event.target.closest('#planner-support-picker')
+    const supportPickerEl = document.getElementById('planner-support-picker')
+    if (!skillsState.activePicker && skillsState.picker && supportPickerEl && event.key === 'Escape' &&
+      (skillsState.query || skillsState.replaceIndex > 0)) {
+      event.preventDefault()
+      if (inSupportPicker && event.target instanceof HTMLInputElement && event.target.id === 'planner-support-search' && skillsState.query) {
+        skillsState.query = ''
+        skillsState.pickerCursor = 0
+        event.target.value = ''
+        const report = currentPlannerReport()
+        if (report && skillsState.picker) updatePickerRows('planner-support-rows', supportRows(report, skillsState.picker))
+      } else if (skillsState.replaceIndex > 0) {
+        closeSupportPicker(true)
+      }
+      return
+    }
+    if (inSupportPicker) {
+      const pickerRows = [...document.querySelectorAll<HTMLTableRowElement>('#planner-support-rows tr[data-support-row]')]
+      if (event.target instanceof HTMLElement && event.target.id === 'planner-support-search' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        if (!pickerRows.length) return
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        const next = (skillsState.pickerCursor + delta + pickerRows.length) % pickerRows.length
+        skillsState.pickerCursor = next
+        pickerRows.forEach((tr, i) => tr.classList.toggle('is-cursor', i === next))
+        pickerRows[next]?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      if (event.target instanceof HTMLElement && event.target.id === 'planner-support-search' && event.key === 'Enter') {
+        const targetRow = pickerRows[skillsState.pickerCursor] ?? pickerRows[0]
+        const pickBtn = targetRow?.querySelector<HTMLButtonElement>('.planner-support-pick-btn')
+        if (pickBtn) {
+          event.preventDefault()
+          pickBtn.click()
+        }
+        return
+      }
+    }
+    const ap = skillsState.activePicker
+    const inActivePicker = event.target instanceof HTMLElement && event.target.closest('#planner-active-picker')
+    const activePickerEl = document.getElementById('planner-active-picker')
+    if (ap && activePickerEl && event.key === 'Escape') {
+      event.preventDefault()
+      if (inActivePicker && event.target instanceof HTMLInputElement && event.target.id === 'planner-active-replace-search' && ap.query) {
+        ap.query = ''
+        ap.cursor = 0
+        event.target.value = ''
+        const report = currentPlannerReport()
+        if (report) updatePickerRows('planner-active-replace-rows', activePickerRows(report))
+      } else {
+        closeActivePicker(true)
+      }
+      return
+    }
+    if (inActivePicker && ap) {
+      const rows = [...document.querySelectorAll<HTMLTableRowElement>('#planner-active-replace-rows tr[data-active-row]')]
+      if (event.target instanceof HTMLElement && event.target.id === 'planner-active-replace-search' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        if (!rows.length) return
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        const next = (ap.cursor + delta + rows.length) % rows.length
+        ap.cursor = next
+        rows.forEach((row, i) => row.classList.toggle('is-cursor', i === next))
+        rows[next]?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      if (event.target instanceof HTMLElement && event.target.id === 'planner-active-replace-search' && event.key === 'Enter') {
+        const pickedBtn = (rows[ap.cursor] ?? rows[0])?.querySelector<HTMLButtonElement>('.planner-active-opt')
+        if (pickedBtn) {
+          event.preventDefault()
+          pickedBtn.click()
+        }
+        return
+      }
+    }
+  }
+  if (page === 'builds' && pobView.tab === 'skills' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+    !root.querySelector('dialog[open]') && event.target instanceof HTMLInputElement && event.target.id === 'planner-skills-search') {
+    const opts = [...root.querySelectorAll<HTMLButtonElement>('#planner-gem-jump-list [role="option"]')]
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!opts.length) return
+      event.preventDefault()
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      const next = (skillsState.jumpIndex + delta + opts.length) % opts.length
+      skillsState.jumpIndex = next
+      opts.forEach((opt, i) => {
+        opt.classList.toggle('is-active-opt', i === next)
+        opt.setAttribute('aria-selected', String(i === next))
+      })
+      event.target.setAttribute('aria-activedescendant', 'planner-gem-jump-opt-' + next)
+      opts[next]?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    if (event.key === 'Enter') {
+      const report = currentPlannerReport()
+      const matches = report ? matchingGems(report, skillsState.groupQuery) : []
+      if (!matches.length) return
+      event.preventDefault()
+      const idx = Math.min(Math.max(0, skillsState.jumpIndex), matches.length - 1)
+      const picked = matches[idx]
+      if (picked) jumpToPlannerGem(picked.gem.group, picked.gem.index)
+      return
+    }
+    if (event.key === 'Escape' && skillsState.groupQuery) {
+      event.preventDefault()
+      skillsState.groupQuery = ''
+      skillsState.jumpIndex = 0
+      refreshPob()
+      document.getElementById('planner-skills-search')?.focus({ preventScroll: true })
+      return
+    }
+  }
+  if (page === 'builds' && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Enter' &&
+    event.target instanceof HTMLInputElement &&
+    (event.target.classList.contains('planner-gem-level') || event.target.classList.contains('planner-gem-quality') || event.target.classList.contains('planner-gem-count'))) {
+    event.preventDefault()
+    event.target.dispatchEvent(new Event('change', { bubbles: true }))
+    return
+  }
+  if (page === 'builds' && !pobView.home && currentPlannerReport() && !root.querySelector('dialog[open]')) {
     const tab = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'tab' ? event.target : undefined
     // Alt+1–9 open the workspace tabs from anywhere on the page.
     if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-9]$/.test(event.key)) {
@@ -3780,9 +8222,17 @@ window.addEventListener('keydown', event => {
       return
     }
   }
-  if (page === 'builds' && pobView.tab === 'tree' && currentPlannerReport() && !event.ctrlKey && !event.altKey && !event.metaKey &&
-    !root.querySelector('dialog[open]') && !(event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]'))) {
-    if (event.key === 'f' || event.key === 'F') {
+  if (page === 'builds' && !pobView.home && pobView.tab === 'tree' && currentPlannerReport() && !event.altKey && !event.metaKey &&
+    !event.defaultPrevented && !root.querySelector('dialog[open]') &&
+    !(event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) {
+    const key = event.key.toLowerCase()
+    if ((!event.ctrlKey && key === '/') || (event.ctrlKey && !event.shiftKey && key === 'f')) {
+      event.preventDefault()
+      if (!event.repeat) document.getElementById('planner-tree-search')?.focus({ preventScroll: true })
+      return
+    }
+    if (event.ctrlKey) return
+    if (key === 'f') {
       event.preventDefault()
       if (!event.repeat) toggleTreeFullscreen()
       return
@@ -3790,6 +8240,59 @@ window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && treeState.fullscreen) {
       event.preventDefault()
       toggleTreeFullscreen(false)
+      return
+    }
+    const command = ({ h: 'planner-tree-heat', p: 'planner-tree-power', s: 'planner-tree-sigma', '0': 'planner-tree-fit' } as Record<string, string>)[key]
+    if (command) {
+      event.preventDefault()
+      if (!event.repeat) void dispatch(command)
+      return
+    }
+  }
+  if (page === 'exchange' && !event.ctrlKey && !event.metaKey && !event.altKey && !root.querySelector('dialog[open]') &&
+    event.target instanceof HTMLInputElement && event.target.id === 'economy-lookup-query') {
+    const opts = [...root.querySelectorAll<HTMLButtonElement>('#economy-lookup-listbox [role="option"]')]
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!opts.length) return
+      event.preventDefault()
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      const next = economyLookup.activeIndex < 0
+        ? (delta > 0 ? 0 : opts.length - 1)
+        : (economyLookup.activeIndex + delta + opts.length) % opts.length
+      economyLookup.activeIndex = next
+      opts.forEach((opt, i) => opt.classList.toggle('is-active-opt', i === next))
+      syncLookupComboboxAria()
+      opts[next]?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (!opts.length) return
+      const matches = economyLookupMatches()
+      const idx = economyLookup.activeIndex >= 0 && economyLookup.activeIndex < matches.length ? economyLookup.activeIndex : 0
+      const picked = matches[idx]
+      if (picked) {
+        economyLookup.selected = picked.name
+        economyLookup.activeIndex = idx
+        economyLookup.convertFrom = ''
+        economyLookup.convertTo = ''
+        refreshLookupInPlace(true)
+        announceEconomyLookup('Selected ' + picked.name + '.')
+      }
+      return
+    }
+    if (event.key === 'Escape') {
+      if (economyLookup.activeIndex >= 0) {
+        event.preventDefault()
+        economyLookup.activeIndex = -1
+        opts.forEach(opt => opt.classList.remove('is-active-opt'))
+        syncLookupComboboxAria()
+      } else if (economyLookup.query) {
+        event.preventDefault()
+        economyLookup.query = ''
+        event.target.value = ''
+        refreshLookupInPlace()
+      }
       return
     }
   }
@@ -3807,6 +8310,11 @@ window.addEventListener('keydown', event => {
     return
   }
   if (preview && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (previewConverterMenu && event.key === 'Escape') {
+      event.preventDefault()
+      closePreviewConverterMenu()
+      return
+    }
     const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select')
     const inCurrencySearch = event.target instanceof HTMLInputElement && event.target.id === 'overlay-currency-query'
     if ((inCurrencySearch || (overlayTab === 'currency' && !typing)) &&
@@ -3828,12 +8336,14 @@ window.addEventListener('keydown', event => {
       const picked = decodeURIComponent((buttons[nextIdx].dataset.action ?? '').slice('overlay-pick:'.length)).trim()
       if (picked) {
         overlayCurrencySelected = picked
+        overlayConvertFrom = ''
         overlayConvertTo = ''
+        closePreviewConverterMenu()
         const bundle = previewOverlayBundle()
         const pop = preview.querySelector('#overlay-currency-popular')
         if (pop) pop.innerHTML = overlayCurrencyQuery.trim() ? '' : overlayCurrencyPopular(bundle, preferences.defaultCurrency, picked, preferences.pinnedCurrencies)
         const res = preview.querySelector('#overlay-currency-results')
-        if (res) res.innerHTML = overlayCurrencyQuery.trim() ? overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, picked) : ''
+        if (res) res.innerHTML = overlayCurrencyResults(overlayCurrencyQuery, bundle, preferences.defaultCurrency, picked)
         refreshPreviewCurrencyCard(preview)
       }
       return
@@ -3845,6 +8355,12 @@ window.addEventListener('keydown', event => {
     }
     if (!typing && event.key === '/') {
       event.preventDefault()
+      if (overlayTab === 'field') {
+        const fieldInput = preview.querySelector<HTMLInputElement>('#overlay-field-query')
+        fieldInput?.focus()
+        fieldInput?.select()
+        return
+      }
       if (overlayTab !== 'currency') {
         overlayTab = 'currency'
         preview.innerHTML = renderPreviewDialog()
@@ -3854,6 +8370,7 @@ window.addEventListener('keydown', event => {
     }
     if (!typing && (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4')) {
       const tabOrder: OverlayTab[] = ['item', 'currency', 'field', 'build']
+      closePreviewConverterMenu()
       overlayTab = tabOrder[Number(event.key) - 1]
       event.preventDefault()
       preview.innerHTML = renderPreviewDialog()
@@ -3904,6 +8421,80 @@ window.addEventListener('keydown', event => {
       return
     }
   }
+  if (page === 'guides' && view.guideTab === 'guides' && !search && !confirmation && !preview && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const target = event.target instanceof HTMLElement ? event.target : undefined
+    const typing = Boolean(target?.closest('input, textarea, select, [contenteditable]'))
+    if (event.key === '/' && !typing) {
+      event.preventDefault()
+      const fieldInput = document.getElementById('guide-search') as HTMLInputElement | null
+      fieldInput?.focus()
+      fieldInput?.select()
+      return
+    }
+    if (target?.id === 'guide-search') {
+      const rows = [...document.querySelectorAll<HTMLButtonElement>('#guide-list [data-guide]')]
+      if (event.key === 'ArrowDown' && rows.length) {
+        event.preventDefault()
+        const firstRow = rows[0]
+        firstRow.focus()
+        if (firstRow.dataset.guide) selectGuideRow(firstRow.dataset.guide, true)
+        return
+      }
+      if (event.key === 'Enter' && rows.length) {
+        event.preventDefault()
+        const topId = rows[0].dataset.guide
+        if (topId) selectGuideRow(topId, false)
+        document.getElementById('guide-detail-heading')?.focus()
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (view.guideQuery) {
+          view.guideQuery = ''
+          const input = target as HTMLInputElement
+          input.value = ''
+          refreshGuidesInPlace()
+        } else {
+          target.blur()
+        }
+        return
+      }
+    }
+    const inGuideList = target?.closest('#guide-list')
+    if (inGuideList) {
+      const rows = [...document.querySelectorAll<HTMLButtonElement>('#guide-list [data-guide]')]
+      const idx = rows.findIndex(row => row === target || row.contains(target ?? null))
+      if (idx >= 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End')) {
+        event.preventDefault()
+        const nextIdx = event.key === 'ArrowDown' ? Math.min(idx + 1, rows.length - 1)
+          : event.key === 'ArrowUp' ? Math.max(idx - 1, 0)
+          : event.key === 'Home' ? 0 : rows.length - 1
+        const nextRow = rows[nextIdx]
+        const nextId = nextRow?.dataset.guide
+        if (nextId) {
+          selectGuideRow(nextId, true)
+          nextRow.scrollIntoView({ block: 'nearest' })
+        }
+        return
+      }
+      if (idx >= 0 && event.key === 'Enter') {
+        event.preventDefault()
+        const id = rows[idx]?.dataset.guide
+        if (id) selectGuideRow(id, false)
+        document.getElementById('guide-detail-heading')?.focus()
+        return
+      }
+    }
+    if (target?.closest('#guide-detail-host') && !typing && event.key === 'Escape') {
+      event.preventDefault()
+      const activeId = view.guide?.id ?? filteredGuides()[0]?.id
+      const targetRow = activeId
+        ? document.querySelector<HTMLButtonElement>('#guide-list [data-guide="' + CSS.escape(activeId) + '"]')
+        : undefined
+      ;(targetRow ?? document.getElementById('guide-search'))?.focus({ preventScroll: false })
+      return
+    }
+  }
   if (event.ctrlKey && event.key.toLowerCase() === 'k') {
     event.preventDefault()
     if (!root.querySelector('dialog[open]')) openSearch()
@@ -3913,32 +8504,81 @@ window.addEventListener('keydown', event => {
 window.addEventListener('storage', event => {
   if (event.key === 'lumina.v1' && event.newValue) {
     const latest = decodeState(event.newValue)
+    const gearChanged = JSON.stringify(state.gear) !== JSON.stringify(latest.gear) ||
+      JSON.stringify(state.comparisonSlots) !== JSON.stringify(latest.comparisonSlots)
+    state.gear = latest.gear
+    state.comparisonSlots = latest.comparisonSlots
     state.campaigns = latest.campaigns
     state.campaignId = latest.campaignId
+    state.pinned = latest.pinned
     state.ignoredMapRisks = latest.ignoredMapRisks
     state.build = latest.build
     state.session = latest.session
     state.journalArchive = latest.journalArchive
-    if (canRefresh() && (page === 'home' || page === 'journal' || page === 'guides' || page === 'builds')) render()
+    if (canRefresh()) {
+      const visible = filteredGuides()
+      if (!visible.some(entry => entry.id === view.guide?.id)) view.guide = visible[0]
+      if (view.guideUndo && view.guideUndo.campaignId !== state.campaignId) view.guideUndo = undefined
+      if (page === 'builds') refreshPob()
+      else if (page === 'guides') patchFieldGuideInPlace()
+      else if (page === 'exchange' && gearChanged) updateItemIntelligence()
+      else if (page === 'home' || page === 'journal' || page === 'atlas' || page === 'settings') render()
+    }
+    const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+    if (dialog) dialog.innerHTML = renderPreviewDialog()
+  } else if (event.key === 'lumina.upgrade-goals.v1') {
+    replaceUpgradeGoals(readUpgradeGoals(), false)
+    if (canRefresh()) {
+      if (page === 'builds') refreshPob()
+      else if (page === 'exchange' || page === 'home' || page === 'craft') render()
+    }
+    const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+    if (dialog) dialog.innerHTML = renderPreviewDialog()
+  } else if (event.key === 'lumina.build-compass.v1') {
+    if (page === 'home' && canRefresh()) render()
+    const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+    if (dialog && (overlayTab === 'build' || overlayTab === 'item')) dialog.innerHTML = renderPreviewDialog()
   } else if (event.key === 'lumina.intelligence.v1' && event.newValue) {
     const latest = decodePreferences(event.newValue)
     const currencyChanged = latest.defaultCurrency !== preferences.defaultCurrency
     const pinsChanged = JSON.stringify(latest.pinnedCurrencies) !== JSON.stringify(preferences.pinnedCurrencies)
-    if (currencyChanged || pinsChanged) {
+    const autoPcChanged = latest.autoPriceCheck !== preferences.autoPriceCheck
+    const leagueChanged = latest.league !== preferences.league
+    if (currencyChanged || pinsChanged || autoPcChanged || leagueChanged) {
       preferences.defaultCurrency = latest.defaultCurrency
+      if (currencyChanged) exchangeGraphics.quoteCurrency = latest.defaultCurrency
       preferences.pinnedCurrencies = latest.pinnedCurrencies
-      if (canRefresh() && (page === 'exchange' || page === 'settings' || page === 'items')) render()
+      preferences.autoPriceCheck = latest.autoPriceCheck
+      if (leagueChanged) {
+        preferences.league = latest.league
+        view.league = latest.league
+        invalidateWbPriceCheck()
+      }
+      if (canRefreshExchange() && (page === 'home' || page === 'exchange' || page === 'settings')) render()
+      const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+      if (dialog) dialog.innerHTML = renderPreviewDialog()
     }
   }
 })
 
+installHoverTooltips({
+  root, desktop,
+  getBuildId: () => currentPlannerReport() ? preferences.character : '',
+  getItemText: plannerHoverItem,
+})
 nav(page)
 if (desktop) {
   void Promise.all([
-    listenNative<'guides' | 'builds' | 'exchange' | 'settings'>('overlay-panel', panel => nav(panel)),
-    listenNative<WorkbenchSelection>('workbench-item', ({ text, slot }) => {
+    listenNative<'guides' | 'builds' | 'exchange' | 'settings'>('overlay-panel', panel => {
+      if (panel === 'exchange') {
+        directory.open = false
+        if (view.exchangeTab === 'directory') view.exchangeTab = 'live'
+      }
+      nav(panel)
+    }),
+    listenNative<WorkbenchSelection>('workbench-item', ({ text, slot, league, dest }) => {
       const item = safeItem(text)
-      if (item) selectItem(item, isBaselineSlot(slot) ? slot : undefined)
+      if (item) selectItem(item, isBaselineSlot(slot) ? slot : undefined, dest === 'price-check' || dest === 'baselines', { league: league ?? undefined, dest: dest ?? undefined })
     }),
     listenNative<string>('inspection-error', message => notify(message)),
     listenNative<string>('pob-editor-progress', updatePobEditorStatus),
@@ -3947,6 +8587,10 @@ if (desktop) {
         pendingLog.push(batch)
         if (pendingLog.length > 32) pendingLog.shift()
       } else acceptLog(batch)
+    }),
+    listenNative<LogStatusUpdate>('log-status', status => {
+      if (pendingLog) pendingLogStatus = status
+      else applyLogStatus(status)
     }),
   ]).then(async () => {
     void native.setCaptureShortcut(state.shortcut).catch(error => {
@@ -3958,12 +8602,24 @@ if (desktop) {
       view.economyBindingError = String(error)
       if (page === 'settings' && canRefresh()) render()
     })
-    void native.setOverlaySize(state.overlaySize).catch(() => undefined)
+    window.addEventListener('lumina:compass-notes', () => {
+      if (page === 'home' && canRefresh()) render()
+    })
+    if (page === 'home') readCachedMarket()
+    void ensureLibrary().then(() => {
+      if ((page === 'home' || page === 'builds' || (page === 'exchange' && view.exchangeTab === 'price-check')) && canRefresh()) render()
+    }).catch(() => {
+      if (page === 'builds' && canRefresh()) render()
+    })
     if (state.logPath) {
       try {
         await switchLog(state.logPath)
         if (canRefresh()) render()
       } catch {
+        view.logWatching = false
+        view.logStatus = 'error'
+        view.logStatusNote = 'Saved log folder is unavailable.'
+        if (canRefresh()) render()
         notify('Lumina could not reopen the saved client log.')
       }
     }
@@ -3973,11 +8629,9 @@ if (desktop) {
       void native.refreshOverlayEconomy(source, preferences.league || undefined, false).then(bundle => {
         if (effectiveEconomySource(preferences.proxy) !== source) return
         intel.overlaySnapshots = bundle.snapshots
-        if (bundle.league && !preferences.league) {
-          preferences.league = bundle.league
-          try { savePreferences() } catch { /* ignore */ }
-        }
-        if (page === 'exchange' && canRefresh()) updateExchange()
+        applyDefaultLeagueFromBundle(bundle.league)
+        if (page === 'exchange' && canRefreshExchange()) updateExchange()
+        else if (page === 'home' && canRefresh()) render()
       }).catch(() => undefined)
     }
   }).catch(error => notify('Lumina could not connect to Windows. ' + String(error)))
@@ -3986,14 +8640,54 @@ if (desktop) {
 async function switchLog(path: string | null) {
   if (pendingLog) throw new Error('Wait for the current log change to finish.')
   pendingLog = []
+  pendingLogStatus = undefined
   try {
     watchId = await native.watchLog(path)
     view.logWatching = watchId !== null
+    view.logStatus = watchId !== null ? 'watching' : 'idle'
+    view.logStatusNote = ''
     view.zone = ''
   } finally {
     const batches = pendingLog
+    const status = pendingLogStatus
     pendingLog = undefined
+    pendingLogStatus = undefined
+    if (status) applyLogStatus(status, false)
     for (const batch of batches) acceptLog(batch)
+  }
+}
+
+function applyLogStatus(status: LogStatusUpdate, refresh = true) {
+  if (status.status === 'stopped') {
+    view.logWatching = false
+    view.logStatus = 'idle'
+    view.logStatusNote = ''
+  } else {
+    if (watchId !== null && status.id !== watchId) return
+    view.logWatching = status.status === 'watching'
+    view.logStatus = status.status
+    view.logStatusNote = status.message
+  }
+  if (!refresh) return
+  if (canRefresh() && (page === 'home' || page === 'journal' || page === 'settings')) {
+    render()
+  } else {
+    const label = view.logStatus === 'watching'
+      ? 'Log connected'
+      : view.logStatus === 'waiting'
+        ? 'Waiting for log'
+        : view.logStatus === 'retrying'
+          ? 'Reconnecting log…'
+          : view.logStatus === 'error'
+            ? 'Log unavailable'
+            : 'Ready to inspect'
+    const pill = document.querySelector<HTMLElement>('.shell-status')
+    if (pill) {
+      const text = pill.querySelector<HTMLElement>('span:nth-child(2)')
+      const dot = pill.querySelector<HTMLElement>('.status-dot')
+      if (text) text.textContent = label
+      if (dot) dot.classList.toggle('online', view.logWatching)
+    }
   }
 }
 
@@ -4009,5 +8703,13 @@ function acceptLog(batch: GameBatch) {
     return { kind: 'death', text: 'Death observed in Client.txt', at: event.at }
   })
   recordEvents(entries)
-  if (page === 'guides' && canRefresh() && (batch.reset || entries.some(entry => entry.kind === 'zone'))) render()
+  if (page === 'guides' && (batch.reset || entries.some(entry => entry.kind === 'zone'))) {
+    const areaChip = document.getElementById('guide-area-chip')
+    if (areaChip) {
+      areaChip.innerHTML = guideAreaStrip()
+      if (view.guideScope === 'zone' && canRefresh()) patchFieldGuideInPlace()
+    } else if (canRefresh()) {
+      render()
+    }
+  }
 }

@@ -1,9 +1,9 @@
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{Read, Seek, SeekFrom},
-    os::windows::io::AsRawHandle,
+    os::windows::{fs::MetadataExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -100,6 +100,45 @@ fn parse_line(line: &str, at: u64) -> Option<LogEvent> {
     None
 }
 
+type LogStamp = (u16, u8, u8, u8, u8, u8);
+
+#[derive(Clone, Serialize, PartialEq, Eq)]
+struct LogStatus {
+    id: u64,
+    status: &'static str,
+    message: String,
+}
+
+fn parse_stamp(line: &str) -> Option<LogStamp> {
+    let prefix = line.split_once("[INFO Client ")?.0.trim_start();
+    let bytes = prefix.as_bytes();
+    if bytes.len() < 19
+        || !bytes[..19].is_ascii()
+        || bytes[4] != b'/'
+        || bytes[7] != b'/'
+        || bytes[10] != b' '
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = prefix[0..4].parse::<u16>().ok()?;
+    let month = prefix[5..7].parse::<u8>().ok()?;
+    let day = prefix[8..10].parse::<u8>().ok()?;
+    let hour = prefix[11..13].parse::<u8>().ok()?;
+    let minute = prefix[14..16].parse::<u8>().ok()?;
+    let second = prefix[17..19].parse::<u8>().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    Some((year, month, day, hour, minute, second))
+}
+
 fn is_character(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= 32
@@ -129,6 +168,12 @@ fn read_anchor(file: &mut File, offset: u64) -> std::io::Result<Vec<u8>> {
     Ok(anchor)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PumpOutcome {
+    Missing { reset: bool },
+    Ready { reset: bool, events: Vec<LogEvent> },
+}
+
 #[derive(Default)]
 struct Tail {
     identity: Option<FileId>,
@@ -137,20 +182,103 @@ struct Tail {
     line: Vec<u8>,
     skip_line: bool,
     last_zone: Option<String>,
+    watermark: Option<LogStamp>,
+    seen_at_watermark: Vec<String>,
+    last_status: Option<(&'static str, String)>,
+    retry_active: bool,
 }
 
 impl Tail {
+    fn seed_line(&mut self, trimmed: &str) {
+        let Some(ts) = parse_stamp(trimmed) else {
+            return;
+        };
+        let track_event = parse_line(trimmed, 0).is_some();
+        match self.watermark {
+            Some(wm) if ts < wm => {}
+            Some(wm) if ts == wm => {
+                if track_event
+                    && self.seen_at_watermark.len() < 512
+                    && !self.seen_at_watermark.iter().any(|seen| seen == trimmed)
+                {
+                    self.seen_at_watermark.push(trimmed.to_owned());
+                }
+            }
+            _ => {
+                self.watermark = Some(ts);
+                self.seen_at_watermark.clear();
+                if track_event {
+                    self.seen_at_watermark.push(trimmed.to_owned());
+                }
+            }
+        }
+    }
+
+    fn accept_stamp(&mut self, trimmed: &str) -> bool {
+        let Some(ts) = parse_stamp(trimmed) else {
+            return true;
+        };
+        match self.watermark {
+            Some(wm) if ts < wm => false,
+            Some(wm) if ts == wm => {
+                if self.seen_at_watermark.iter().any(|seen| seen == trimmed) {
+                    false
+                } else {
+                    if self.seen_at_watermark.len() < 512 {
+                        self.seen_at_watermark.push(trimmed.to_owned());
+                    }
+                    true
+                }
+            }
+            _ => {
+                self.watermark = Some(ts);
+                self.seen_at_watermark.clear();
+                self.seen_at_watermark.push(trimmed.to_owned());
+                true
+            }
+        }
+    }
+
+    fn reset_stream(&mut self) {
+        let watermark = self.watermark;
+        let seen_at_watermark = std::mem::take(&mut self.seen_at_watermark);
+        let last_status = self.last_status.take();
+        let retry_active = self.retry_active;
+        *self = Self::default();
+        self.watermark = watermark;
+        self.seen_at_watermark = seen_at_watermark;
+        self.last_status = last_status;
+        self.retry_active = retry_active;
+    }
+
     fn attach(file: &mut File) -> std::io::Result<Self> {
         let offset = file.metadata()?.len();
         let anchor = read_anchor(file, offset)?;
         let skip_line = anchor.last().is_some_and(|last| *last != b'\n');
-        Ok(Self {
+        let mut tail = Self {
             identity: file_id(file),
             offset,
             anchor,
             skip_line,
             ..Self::default()
-        })
+        };
+        if offset > 0 {
+            let window = offset.min(16 * 1024);
+            let start = offset - window;
+            let mut buf = vec![0; window as usize];
+            file.seek(SeekFrom::Start(start))?;
+            file.read_exact(&mut buf)?;
+            let text = String::from_utf8_lossy(&buf);
+            let lines_text = if start > 0 {
+                text.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
+            } else {
+                text.as_ref()
+            };
+            for line in lines_text.lines() {
+                tail.seed_line(line.trim_end_matches('\r'));
+            }
+        }
+        Ok(tail)
     }
 
     fn consume(&mut self, bytes: &[u8], at: u64) -> Vec<LogEvent> {
@@ -164,19 +292,27 @@ impl Tail {
             if !self.skip_line {
                 self.line.extend_from_slice(chunk);
                 if complete {
-                    if let Ok(line) = std::str::from_utf8(&self.line) {
-                        if let Some(event) = parse_line(line.trim_end_matches(['\r', '\n']), at) {
-                            if let LogEvent::Zone { name, .. } = &event {
-                                if self.last_zone.as_ref() != Some(name) {
-                                    self.last_zone = Some(name.clone());
+                    let raw_line = std::mem::take(&mut self.line);
+                    if let Ok(line) = std::str::from_utf8(&raw_line) {
+                        let trimmed = line.trim_end_matches(['\r', '\n']);
+                        if let Some(event) = parse_line(trimmed, at) {
+                            if self.accept_stamp(trimmed) {
+                                if let LogEvent::Zone { name, .. } = &event {
+                                    if self.last_zone.as_ref() != Some(name) {
+                                        self.last_zone = Some(name.clone());
+                                        events.push(event);
+                                    }
+                                } else {
                                     events.push(event);
                                 }
-                            } else {
-                                events.push(event);
+                            }
+                        } else if let Some(ts) = parse_stamp(trimmed) {
+                            if self.watermark.is_none_or(|wm| ts > wm) {
+                                self.watermark = Some(ts);
+                                self.seen_at_watermark.clear();
                             }
                         }
                     }
-                    self.line.clear();
                 }
             }
             if complete {
@@ -186,13 +322,13 @@ impl Tail {
         events
     }
 
-    fn pump(&mut self, path: &Path, at: u64) -> std::io::Result<(bool, Vec<LogEvent>)> {
+    fn pump_outcome(&mut self, path: &Path, at: u64) -> std::io::Result<PumpOutcome> {
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let reset = self.offset != 0 || self.last_zone.is_some();
-                *self = Self::default();
-                return Ok((reset, Vec::new()));
+                self.reset_stream();
+                return Ok(PumpOutcome::Missing { reset });
             }
             Err(error) => return Err(error),
         };
@@ -204,7 +340,7 @@ impl Tail {
             || length < self.offset
             || read_anchor(&mut file, self.offset)? != self.anchor;
         if replaced {
-            *self = Self::default();
+            self.reset_stream();
         }
         self.identity = identity;
 
@@ -218,7 +354,10 @@ impl Tail {
             reset = true;
         }
         if start == length {
-            return Ok((reset, Vec::new()));
+            return Ok(PumpOutcome::Ready {
+                reset,
+                events: Vec::new(),
+            });
         }
         file.seek(SeekFrom::Start(start))?;
         let mut incoming = Vec::new();
@@ -227,8 +366,166 @@ impl Tail {
         let anchor = read_anchor(&mut file, offset)?;
         self.offset = offset;
         self.anchor = anchor;
-        Ok((reset, self.consume(&incoming, at)))
+        let events = self.consume(&incoming, at);
+        Ok(PumpOutcome::Ready { reset, events })
     }
+
+    #[cfg(test)]
+    fn pump(&mut self, path: &Path, at: u64) -> std::io::Result<(bool, Vec<LogEvent>)> {
+        match self.pump_outcome(path, at)? {
+            PumpOutcome::Missing { reset } => Ok((reset, Vec::new())),
+            PumpOutcome::Ready { reset, events } => Ok((reset, events)),
+        }
+    }
+}
+
+fn next_status(
+    tail: &mut Tail,
+    id: u64,
+    status: &'static str,
+    message: String,
+) -> Option<LogStatus> {
+    if tail
+        .last_status
+        .as_ref()
+        .is_some_and(|(kind, text)| *kind == status && text == &message)
+    {
+        return None;
+    }
+    tail.last_status = Some((status, message.clone()));
+    Some(LogStatus {
+        id,
+        status,
+        message,
+    })
+}
+
+fn process_tick(
+    app: &AppHandle,
+    log_path: &Path,
+    id: u64,
+    allow_retry: bool,
+) -> std::io::Result<()> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let state = app.state::<LogState>();
+    let (batch, zone, status) = {
+        let Ok(mut observation) = state.observation.lock() else {
+            return Ok(());
+        };
+        if observation.id != id {
+            return Ok(());
+        }
+        match observation.tail.pump_outcome(log_path, timestamp) {
+            Ok(PumpOutcome::Missing { reset }) => {
+                observation.tail.retry_active = false;
+                let status = next_status(
+                    &mut observation.tail,
+                    id,
+                    "waiting",
+                    "Waiting for Client.txt to appear in this folder…".into(),
+                );
+                let zone = reset.then(|| {
+                    observation.zone = observation.zone.next(None);
+                    observation.zone.clone()
+                });
+                let batch = reset.then(|| Batch {
+                    id,
+                    reset: true,
+                    events: Vec::new(),
+                });
+                (batch, zone, status)
+            }
+            Ok(PumpOutcome::Ready { reset, events }) => {
+                observation.tail.retry_active = false;
+                let status = next_status(
+                    &mut observation.tail,
+                    id,
+                    "watching",
+                    "Watching Client.txt".into(),
+                );
+                let name = events.iter().rev().find_map(|event| match event {
+                    LogEvent::Zone { name, .. } => Some(name.clone()),
+                    _ => None,
+                });
+                let zone = (reset || name.is_some()).then(|| {
+                    observation.zone = observation.zone.next(name);
+                    observation.zone.clone()
+                });
+                let batch = if reset || !events.is_empty() {
+                    Some(Batch { id, reset, events })
+                } else {
+                    None
+                };
+                (batch, zone, status)
+            }
+            Err(error) => {
+                if allow_retry {
+                    let should_spawn = !observation.tail.retry_active;
+                    observation.tail.retry_active = true;
+                    let status = next_status(
+                        &mut observation.tail,
+                        id,
+                        "retrying",
+                        "Client.txt is busy; retrying…".into(),
+                    );
+                    drop(observation);
+                    if let Some(status) = status {
+                        let _ = app.emit_to("main", "log-status", status);
+                    }
+                    if should_spawn {
+                        let retry_app = app.clone();
+                        let retry_path = log_path.to_owned();
+                        std::thread::spawn(move || {
+                            for (index, delay_ms) in [250_u64, 500, 1000].into_iter().enumerate() {
+                                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                                match process_tick(&retry_app, &retry_path, id, false) {
+                                    Ok(()) => return,
+                                    Err(err) if index == 2 => {
+                                        let state = retry_app.state::<LogState>();
+                                        let status = {
+                                            let Ok(mut obs) = state.observation.lock() else {
+                                                return;
+                                            };
+                                            if obs.id != id {
+                                                return;
+                                            }
+                                            obs.tail.retry_active = false;
+                                            next_status(
+                                                &mut obs.tail,
+                                                id,
+                                                "error",
+                                                format!("Client.txt could not be read ({err})."),
+                                            )
+                                        };
+                                        if let Some(status) = status {
+                                            let _ = retry_app.emit_to("main", "log-status", status);
+                                        }
+                                        return;
+                                    }
+                                    Err(_) => {}
+                                }
+                            }
+                        });
+                    }
+                    return Ok(());
+                }
+                return Err(error);
+            }
+        }
+    };
+    if let Some(status) = status {
+        let _ = app.emit_to("main", "log-status", status);
+    }
+    if let Some(batch) = batch {
+        let _ = app.emit_to("main", "game-events", batch);
+    }
+    if let Some(zone) = zone.filter(|_| crate::overlay::has_request(app)) {
+        let _ = app.emit_to("overlay", "overlay-zone", zone);
+    }
+    Ok(())
 }
 
 pub fn current_zone(app: &AppHandle) -> ZoneUpdate {
@@ -270,6 +567,15 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
             zone
         };
         *current = None;
+        let _ = app.emit_to(
+            "main",
+            "log-status",
+            LogStatus {
+                id: 0,
+                status: "stopped",
+                message: String::new(),
+            },
+        );
         let _ = app.emit_to("overlay", "overlay-zone", zone);
         return Ok(None);
     };
@@ -278,13 +584,14 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.eq_ignore_ascii_case("Client.txt"))
-        || !path.is_file()
+        || path.is_dir()
     {
         return Err("Choose Path of Exile 2’s Client.txt on a local drive.".into());
     }
     let parent = path
         .parent()
-        .ok_or("The log folder is unavailable.")?
+        .filter(|dir| dir.is_dir())
+        .ok_or("The log folder does not exist.")?
         .to_owned();
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let event_app = app.clone();
@@ -301,39 +608,11 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
             }) {
                 return;
             }
-            let state = event_app.state::<LogState>();
-            let Ok(mut observation) = state.observation.lock() else {
-                return;
-            };
-            if observation.id != id {
-                return;
-            }
-            let timestamp = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let Ok((reset, events)) = observation.tail.pump(&log_path, timestamp) else {
-                return;
-            };
-            let name = events.iter().rev().find_map(|event| match event {
-                LogEvent::Zone { name, .. } => Some(name.clone()),
-                _ => None,
-            });
-            let zone = (reset || name.is_some()).then(|| {
-                observation.zone = observation.zone.next(name);
-                observation.zone.clone()
-            });
-            drop(observation);
-            if reset || !events.is_empty() {
-                let _ = event_app.emit_to("main", "game-events", Batch { id, reset, events });
-            }
-            if let Some(zone) = zone.filter(|_| crate::overlay::has_request(&event_app)) {
-                let _ = event_app.emit_to("overlay", "overlay-zone", zone);
-            }
+            let _ = process_tick(&event_app, &log_path, id, true);
         })
         .map_err(|_| "Windows could not initialize the log watcher.")?;
 
-    let zone = {
+    let (zone, initial_status) = {
         let mut observation = state
             .observation
             .lock()
@@ -342,20 +621,212 @@ fn start(app: &AppHandle, path: Option<String>) -> Result<Option<u64>, String> {
             .watch(&parent, RecursiveMode::NonRecursive)
             .map_err(|_| "Windows could not watch this log folder.")?;
         // Register before taking the starting offset so an append cannot fall between them.
-        let tail = File::open(&path)
-            .and_then(|mut file| Tail::attach(&mut file))
-            .map_err(|_| "Lumina could not open Client.txt.")?;
+        let mut attach_result: Option<Result<(Tail, &'static str, String), String>> = None;
+        for attempt in 0..3 {
+            match File::open(&path) {
+                Ok(mut file) => {
+                    attach_result = Some(
+                        Tail::attach(&mut file)
+                            .map(|tail| (tail, "watching", "Watching Client.txt".to_owned()))
+                            .map_err(|_| "Lumina could not open Client.txt.".to_owned()),
+                    );
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    attach_result = Some(Ok((
+                        Tail::default(),
+                        "waiting",
+                        "Waiting for Client.txt to appear in this folder…".to_owned(),
+                    )));
+                    break;
+                }
+                Err(_) if attempt < 2 => {
+                    std::thread::sleep(std::time::Duration::from_millis(120 * (attempt + 1)));
+                }
+                Err(_) => {
+                    attach_result = Some(Err("Lumina could not open Client.txt.".to_owned()));
+                    break;
+                }
+            }
+        }
+        let (mut tail, status_kind, status_msg) =
+            attach_result.unwrap_or_else(|| Err("Lumina could not open Client.txt.".to_owned()))?;
+        tail.last_status = Some((status_kind, status_msg.clone()));
         let zone = observation.zone.next(None);
         *observation = Observation {
             id,
             zone: zone.clone(),
             tail,
         };
-        zone
+        (
+            zone,
+            LogStatus {
+                id,
+                status: status_kind,
+                message: status_msg,
+            },
+        )
     };
     *current = Some(watcher);
+    let _ = app.emit_to("main", "log-status", initial_status);
     let _ = app.emit_to("overlay", "overlay-zone", zone);
     Ok(Some(id))
+}
+
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
+pub struct DetectedLog {
+    pub path: String,
+    pub label: String,
+    pub modified: u64,
+}
+
+fn strip_verbatim(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_owned()
+}
+
+pub(crate) fn parse_steam_library_paths(vdf: &str) -> Vec<PathBuf> {
+    let mut libraries = Vec::new();
+    for line in vdf.lines() {
+        let Some(rest) = line.trim().strip_prefix("\"path\"") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(tail) = rest.strip_prefix('"') else {
+            continue;
+        };
+        let mut parsed = String::new();
+        let mut escaped = false;
+        let mut closed = false;
+        for ch in tail.chars() {
+            if escaped {
+                match ch {
+                    '\\' => parsed.push('\\'),
+                    '"' => parsed.push('"'),
+                    other => {
+                        parsed.push('\\');
+                        parsed.push(other);
+                    }
+                }
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                closed = true;
+                break;
+            } else {
+                parsed.push(ch);
+            }
+        }
+        if closed && !parsed.is_empty() {
+            let path = PathBuf::from(parsed);
+            if crate::local_path(&path) {
+                libraries.push(path);
+            }
+        }
+    }
+    libraries
+}
+
+pub(crate) fn detect_logs_in_candidates(candidates: &[(PathBuf, String)]) -> Vec<DetectedLog> {
+    let mut found = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for (candidate, label) in candidates {
+        if !crate::local_path(candidate)
+            || !candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("Client.txt"))
+        {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(candidate) else {
+            continue;
+        };
+        if !meta.is_file() || (meta.file_attributes() & 0x400 != 0) {
+            continue;
+        }
+        let canon = fs::canonicalize(candidate).unwrap_or_else(|_| candidate.clone());
+        if seen.iter().any(|existing| existing == &canon) {
+            continue;
+        }
+        seen.push(canon.clone());
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|dur| dur.as_millis() as u64)
+            .unwrap_or_default();
+        found.push(DetectedLog {
+            path: strip_verbatim(&canon),
+            label: label.clone(),
+            modified,
+        });
+    }
+    found.sort_by_key(|row| std::cmp::Reverse(row.modified));
+    found
+}
+
+fn candidate_client_logs() -> Vec<(PathBuf, String)> {
+    let mut candidates = Vec::new();
+    let mut steam_roots = Vec::new();
+    for env_key in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(base) = std::env::var_os(env_key).filter(|v| !v.is_empty()) {
+            let root = PathBuf::from(&base);
+            let steam = root.join("Steam");
+            steam_roots.push(steam.clone());
+            candidates.push((
+                steam
+                    .join("steamapps")
+                    .join("common")
+                    .join("Path of Exile 2")
+                    .join("logs")
+                    .join("Client.txt"),
+                "Steam".to_owned(),
+            ));
+            candidates.push((
+                root.join("Grinding Gear Games")
+                    .join("Path of Exile 2")
+                    .join("logs")
+                    .join("Client.txt"),
+                "Standalone".to_owned(),
+            ));
+            candidates.push((
+                root.join("Epic Games")
+                    .join("PathOfExile2")
+                    .join("logs")
+                    .join("Client.txt"),
+                "Epic Games".to_owned(),
+            ));
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        candidates.push((
+            PathBuf::from(local)
+                .join("Programs")
+                .join("Grinding Gear Games")
+                .join("Path of Exile 2")
+                .join("logs")
+                .join("Client.txt"),
+            "Standalone".to_owned(),
+        ));
+    }
+    for steam in steam_roots {
+        let vdf_path = steam.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(vdf) = fs::read_to_string(vdf_path) {
+            for lib in parse_steam_library_paths(&vdf) {
+                candidates.push((
+                    lib.join("steamapps")
+                        .join("common")
+                        .join("Path of Exile 2")
+                        .join("logs")
+                        .join("Client.txt"),
+                    "Steam".to_owned(),
+                ));
+            }
+        }
+    }
+    candidates
 }
 
 #[tauri::command]
@@ -369,8 +840,23 @@ pub async fn watch_log(window: WebviewWindow, path: Option<String>) -> Result<Op
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+pub async fn detect_client_log(window: WebviewWindow) -> Result<Vec<DetectedLog>, String> {
+    if window.label() != "main" {
+        return Err("Detect the game log in the dashboard.".into());
+    }
+    tauri::async_runtime::spawn_blocking(|| detect_logs_in_candidates(&candidate_client_logs()))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timestamp_rejects_utf8_crossing_the_end_of_seconds() {
+        assert!(super::parse_stamp("2026/12/07 12:34:5é [INFO Client 1]").is_none());
+    }
+
     use super::*;
     use std::io::Write;
 
@@ -504,5 +990,128 @@ mod tests {
                 }]
             )
         );
+    }
+
+    #[test]
+    fn parses_steam_libraries_and_detects_valid_client_logs() {
+        let vdf = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+	}
+	"1"
+	{
+		"path"		"D:\\Games\\SteamLibrary"
+	}
+	"2"
+	{
+		"path"		"relative/not/local"
+	}
+}
+"#;
+        let libs = parse_steam_library_paths(vdf);
+        assert_eq!(
+            libs,
+            vec![
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r"D:\Games\SteamLibrary"),
+            ]
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let log_a = temp.path().join("Client.txt");
+        let other = temp.path().join("Other.txt");
+        std::fs::write(&log_a, b"ok").unwrap();
+        std::fs::write(&other, b"ignore").unwrap();
+
+        let detected = detect_logs_in_candidates(&[
+            (log_a.clone(), "Steam".into()),
+            (log_a, "Steam duplicate".into()),
+            (other, "Wrong filename".into()),
+            (
+                temp.path().join("Missing").join("Client.txt"),
+                "Missing".into(),
+            ),
+        ]);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].label, "Steam");
+        assert!(detected[0].path.ends_with("Client.txt"));
+    }
+
+    #[test]
+    fn timestamp_watermark_skips_replayed_history_after_missing_or_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Client.txt");
+        fs::write(
+            &path,
+            concat!(
+                "2026/12/05 12:00:00 100 [INFO Client 1] [SCENE] Set Source [Clearfell]\n",
+                "2026/12/05 12:00:01 101 [INFO Client 1] : Hero is now level 10\n",
+                "2026/12/05 12:00:01 102 [INFO Client 1] : Hero has been slain.\n",
+            ),
+        )
+        .unwrap();
+
+        let mut file = File::open(&path).unwrap();
+        let mut tail = Tail::attach(&mut file).unwrap();
+        drop(file);
+        assert_eq!(tail.watermark, Some((2026, 12, 5, 12, 0, 1)));
+
+        // File temporarily disappears, then is restored with old history plus 1 new zone at a later second.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            tail.pump_outcome(&path, 1).unwrap(),
+            PumpOutcome::Missing { reset: true }
+        );
+
+        fs::write(
+            &path,
+            concat!(
+                "2026/12/05 12:00:00 100 [INFO Client 1] [SCENE] Set Source [Clearfell]\n",
+                "2026/12/05 12:00:01 101 [INFO Client 1] : Hero is now level 10\n",
+                "2026/12/05 12:00:01 102 [INFO Client 1] : Hero has been slain.\n",
+                "2026/12/05 12:00:05 103 [INFO Client 1] [SCENE] Set Source [Hunting Grounds]\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            tail.pump_outcome(&path, 2).unwrap(),
+            PumpOutcome::Ready {
+                reset: false,
+                events: vec![LogEvent::Zone {
+                    name: "Hunting Grounds".into(),
+                    at: 2,
+                }],
+            }
+        );
+
+        // Simulated rotation to a smaller fresh file keeping only one old line + one new level-up.
+        fs::write(
+            &path,
+            concat!(
+                "2026/12/05 12:00:05 103 [INFO Client 1] [SCENE] Set Source [Hunting Grounds]\n",
+                "2026/12/05 12:00:09 104 [INFO Client 1] : Hero is now level 11\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            tail.pump_outcome(&path, 3).unwrap(),
+            PumpOutcome::Ready {
+                reset: true,
+                events: vec![LogEvent::Level { level: 11, at: 3 }],
+            }
+        );
+    }
+
+    #[test]
+    fn log_status_transitions_dedupe_repeated_messages() {
+        let mut tail = Tail::default();
+        assert!(next_status(&mut tail, 7, "waiting", "Waiting".into()).is_some());
+        assert!(next_status(&mut tail, 7, "waiting", "Waiting".into()).is_none());
+        assert!(next_status(&mut tail, 7, "watching", "Watching".into()).is_some());
+        tail.reset_stream();
+        assert!(next_status(&mut tail, 7, "watching", "Watching".into()).is_none());
     }
 }

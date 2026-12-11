@@ -10,6 +10,18 @@ export interface ModGroup {
 
 const special = new Set<ModifierKind>(['implicit', 'fractured', 'corrupted', 'rune', 'socketed', 'enchant', 'crafted', 'desecrated', 'sanctified'])
 const suffix = /\s+\((explicit|implicit|fractured|corrupted|rune|socketed|enchant|crafted|desecrated|sanctified|augmented)\)$/i
+const NON_AFFIX_KINDS = new Set<ModifierKind>(['implicit', 'enchant', 'rune', 'socketed', 'corrupted'])
+
+export function countAffixes(groups: readonly ModGroup[]): { prefixes: number; suffixes: number } {
+  let prefixes = 0
+  let suffixes = 0
+  for (const group of groups) {
+    if (NON_AFFIX_KINDS.has(group.kind)) continue
+    if (group.affix === 'prefix') prefixes += 1
+    else if (group.affix === 'suffix') suffixes += 1
+  }
+  return { prefixes, suffixes }
+}
 
 export function groupModifiers(lines: string[]): ModGroup[] {
   const groups: ModGroup[] = []
@@ -35,6 +47,8 @@ export function groupModifiers(lines: string[]): ModGroup[] {
       else if (tag === 'explicit') kind ??= tag
       line = line.slice(0, match.index)
     }
+    if (active && active.lines.length === 0 && active.kind === 'explicit' &&
+      (kind === 'crafted' || kind === 'fractured' || kind === 'desecrated')) active.kind = kind
     if (active && (!kind || kind === active.kind || (kind === 'explicit' && active.affix))) active.lines.push(line)
     else {
       groups.push({ kind: kind ?? 'unknown', lines: [line] })

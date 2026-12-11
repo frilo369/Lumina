@@ -105,8 +105,51 @@ pub fn worker() {
 struct Worker {
     child: Child,
     stdin: ChildStdin,
-    lines: Receiver<io::Result<Vec<u8>>>,
+    replies: Receiver<Result<Value, CallError>>,
     used: Instant,
+}
+
+#[derive(Debug, PartialEq)]
+enum CallError {
+    Protocol(&'static str),
+    Request(String),
+}
+
+impl From<CallError> for String {
+    fn from(error: CallError) -> Self {
+        match error {
+            CallError::Protocol(message) => message.to_owned(),
+            CallError::Request(message) => message,
+        }
+    }
+}
+
+fn read_reply(reader: &mut impl BufRead) -> Result<Value, CallError> {
+    let mut line = Vec::new();
+    reader
+        .take(MAX_RESULT as u64 + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| CallError::Protocol("The PoB2 worker stopped unexpectedly."))?;
+    if line.len() > MAX_RESULT {
+        return Err(CallError::Protocol(
+            "The build exceeds the PoB2 output limit.",
+        ));
+    }
+    if line.is_empty() {
+        return Err(CallError::Protocol("The PoB2 worker stopped unexpectedly."));
+    }
+    let invalid = || CallError::Protocol("PoB2 did not return a calculation.");
+    if line.last() != Some(&b'\n') {
+        return Err(invalid());
+    }
+    let value: Value = serde_json::from_slice(&line).map_err(|_| invalid())?;
+    let reply = value.as_object().ok_or_else(invalid)?;
+    if let Some(error) = reply.get("error") {
+        return Err(CallError::Request(
+            error.as_str().ok_or_else(invalid)?.to_owned(),
+        ));
+    }
+    Ok(value)
 }
 
 impl Worker {
@@ -127,16 +170,13 @@ impl Worker {
             .map_err(|_| "Could not launch the local PoB2 worker.")?;
         let stdin = child.stdin.take().expect("piped input");
         let stdout = child.stdout.take().expect("piped output");
-        let (sender, lines) = mpsc::channel();
+        let (sender, replies) = mpsc::channel();
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
-                let mut line = Vec::new();
-                let result = (&mut reader)
-                    .take(MAX_RESULT as u64 + 1)
-                    .read_until(b'\n', &mut line);
-                let done = matches!(result, Ok(0) | Err(_));
-                if sender.send(result.map(|_| line)).is_err() || done {
+                let result = read_reply(&mut reader);
+                let done = matches!(result, Err(CallError::Protocol(_)));
+                if sender.send(result).is_err() || done {
                     return;
                 }
             }
@@ -144,43 +184,39 @@ impl Worker {
         Ok(Self {
             child,
             stdin,
-            lines,
+            replies,
             used: Instant::now(),
         })
     }
 
-    fn call(&mut self, request: &Value, timeout: Duration) -> Result<Value, String> {
-        let mut bytes = serde_json::to_vec(request).map_err(|_| "Could not encode the request.")?;
-        if bytes.len() > MAX_REQUEST {
-            return Err("The planner request is too large.".into());
+    fn call(&mut self, request: &Value, timeout: Duration) -> Result<Value, CallError> {
+        let mut bytes = serde_json::to_vec(request)
+            .map_err(|_| CallError::Request("Could not encode the request.".into()))?;
+        if bytes.len() >= MAX_REQUEST {
+            return Err(CallError::Request(
+                "The planner request is too large.".into(),
+            ));
         }
         bytes.push(b'\n');
         self.used = Instant::now();
         self.stdin
             .write_all(&bytes)
             .and_then(|_| self.stdin.flush())
-            .map_err(|_| "The PoB2 worker stopped unexpectedly.")?;
-        let line = match self.lines.recv_timeout(timeout) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => {
-                return Err("The PoB2 worker stopped unexpectedly.".into())
+            .map_err(|_| CallError::Protocol("The PoB2 worker stopped unexpectedly."))?;
+        match self.replies.recv_timeout(timeout) {
+            Ok(reply) => reply,
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(CallError::Protocol("The PoB2 worker stopped unexpectedly."))
             }
-            Err(RecvTimeoutError::Timeout) => {
-                return Err("PoB2 took too long to calculate this build.".into())
-            }
-        };
-        if line.len() > MAX_RESULT {
-            return Err("The build exceeds the PoB2 output limit.".into());
+            Err(RecvTimeoutError::Timeout) => Err(CallError::Protocol(
+                "PoB2 took too long to calculate this build.",
+            )),
         }
-        let value: Value =
-            serde_json::from_slice(&line).map_err(|_| "PoB2 did not return a calculation.")?;
-        if let Some(error) = value.get("error").and_then(Value::as_str) {
-            return Err(error.to_owned());
-        }
-        Ok(value)
     }
+}
 
-    fn stop(mut self) {
+impl Drop for Worker {
+    fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -213,9 +249,7 @@ fn session() -> &'static Mutex<Session> {
                     .as_ref()
                     .is_some_and(|worker| worker.used.elapsed() > IDLE_LIMIT)
                 {
-                    if let Some(worker) = state.worker.take() {
-                        worker.stop();
-                    }
+                    state.worker = None;
                 }
             }
         });
@@ -225,7 +259,9 @@ fn session() -> &'static Mutex<Session> {
 
 fn timeout_for(cmd: &str) -> Duration {
     match cmd {
-        "open" | "node_power" | "gem_power" | "geometry" => Duration::from_secs(60),
+        "open" | "node_power" | "gem_power" | "rank_anoints" | "geometry" => {
+            Duration::from_secs(60)
+        }
         _ => Duration::from_secs(22),
     }
 }
@@ -250,23 +286,18 @@ impl Session {
         let cmd = request
             .get("cmd")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let timeout = timeout_for(&cmd);
+            .unwrap_or_default();
+        let timeout = timeout_for(cmd);
         let result = self.ensure()?.call(request, timeout);
-        if let Err(error) = &result {
-            // A stopped or stuck worker is replaced on the next request.
-            if error.contains("stopped unexpectedly") || error.contains("too long") {
-                if let Some(worker) = self.worker.take() {
-                    worker.stop();
-                }
-            }
+        if matches!(result, Err(CallError::Protocol(_))) {
+            // The stream is unusable. The next call reopens the last known draft.
+            self.worker = None;
         }
-        result
+        result.map_err(String::from)
     }
 }
 
-/// Sends one request to the planner worker. The caller must not hold other locks.
+/// Sends one request to the planner worker. When both locks are needed, take the library first.
 pub fn request(request: Value) -> Result<Value, String> {
     let mut state = session()
         .lock()
@@ -329,8 +360,46 @@ pub fn set_loaded(loaded: Option<Loaded>) {
 /// Stops the worker, for example when Lumina quits.
 pub fn shutdown() {
     if let Ok(mut state) = session().lock() {
-        if let Some(worker) = state.worker.take() {
-            worker.stop();
+        state.worker = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_reply_leaves_unread_bytes_and_marks_the_stream_unusable() {
+        let mut bytes = vec![b' '; MAX_RESULT + 8];
+        bytes.extend_from_slice(b"{}\n{}\n");
+        let mut reader = bytes.as_slice();
+        assert_eq!(
+            read_reply(&mut reader),
+            Err(CallError::Protocol(
+                "The build exceeds the PoB2 output limit."
+            ))
+        );
+        assert_eq!(reader, b"       {}\n{}\n");
+    }
+
+    #[test]
+    fn malformed_replies_are_fatal_but_a_worker_refusal_keeps_framing() {
+        for mut reply in [
+            b"{}".as_slice(),
+            b"bad json\n",
+            b"null\n",
+            b"{\"error\":42}\n",
+        ] {
+            assert!(matches!(
+                read_reply(&mut reply),
+                Err(CallError::Protocol(_))
+            ));
         }
+        let mut replies = b"{\"error\":\"Scenario: reason\"}\n{\"ok\":true}\n".as_slice();
+        assert_eq!(
+            read_reply(&mut replies),
+            Err(CallError::Request("Scenario: reason".into()))
+        );
+        assert_eq!(read_reply(&mut replies), Ok(json!({"ok": true})));
     }
 }

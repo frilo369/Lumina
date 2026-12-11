@@ -2,6 +2,7 @@ import '@fontsource-variable/figtree'
 import '@fontsource/cinzel/500.css'
 import '@fontsource/cinzel/600.css'
 import './styles.css'
+import { observePoeTermColors } from './poe-terms'
 
 function showError(error: unknown) {
   const message = document.createElement('p')
@@ -11,6 +12,9 @@ function showError(error: unknown) {
   document.getElementById('app')?.replaceChildren(message)
   console.error(error)
 }
+
+const app = document.getElementById('app')
+if (app) observePoeTermColors(app)
 
 // Keep both imports in separate branches so Vite only preloads the selected window's modules.
 if (new URLSearchParams(location.search).get('view') === 'overlay') void import('./inspector').catch(showError)

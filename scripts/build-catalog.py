@@ -1,18 +1,17 @@
 """Build Lumina's read-only, patch-pinned PoE2 catalog from ExileData."""
 import argparse
 from contextlib import closing
-import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
-from urllib.request import Request, urlopen
+import tempfile
 from zipfile import ZipFile
 
-ORIGIN = "https://data.exiledata.dev"
-AGENT = "Lumina catalog builder (https://github.com/frilo369)"
+from exiledata import archive_bytes
+
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "scripts" / "catalog-source.json"
 TARGET = ROOT / "src-tauri" / "resources" / "catalog.sqlite3"
@@ -63,23 +62,6 @@ def fields(data, keys):
         if isinstance(value, (str, int, float)) and value:
             facts.append(f"{label(key)} · {plain(str(value))}")
     return facts
-
-
-def request(address, limit):
-    with urlopen(Request(address, headers={"User-Agent": AGENT}), timeout=35) as response:
-        payload = response.read(limit + 1)
-    if len(payload) > limit:
-        raise ValueError("Catalog source exceeded its published size")
-    return payload
-
-
-def load_zip(path, pin):
-    payload = path.read_bytes() if path else request(
-        f"{ORIGIN}/poe2/{pin['patch']}/poe2-{pin['patch']}.zip", pin["bytes"]
-    )
-    if len(payload) != pin["bytes"] or hashlib.sha256(payload).hexdigest() != pin["sha256"]:
-        raise ValueError("Catalog archive checksum mismatch")
-    return ZipFile(io.BytesIO(payload))
 
 
 def build(db, source, pin):
@@ -230,7 +212,7 @@ def main():
     parser.add_argument("--ensure", action="store_true", help="Reuse an existing catalog if it has the pinned source")
     args = parser.parse_args()
     pin = json.loads(PIN.read_text(encoding="utf-8"))
-    target = args.output
+    target = args.output.resolve()
     if args.ensure and target.is_file():
         try:
             with closing(sqlite3.connect(target.as_uri() + "?mode=ro", uri=True)) as existing:
@@ -241,11 +223,9 @@ def main():
         except sqlite3.Error:
             pass
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".building")
-    if temporary.exists():
-        temporary.unlink()
-    try:
-        with load_zip(args.archive, pin) as source, closing(sqlite3.connect(temporary)) as db:
+    with tempfile.TemporaryDirectory(prefix="catalog-build-", dir=target.parent) as scratch:
+        temporary = Path(scratch) / target.name
+        with ZipFile(io.BytesIO(archive_bytes(args.archive, pin))) as source, closing(sqlite3.connect(temporary)) as db:
             with db:
                 build(db, source, pin)
         with closing(sqlite3.connect(temporary)) as check:
@@ -253,8 +233,6 @@ def main():
                 raise ValueError("SQLite integrity check failed")
         os.replace(temporary, target)
         print(f"PoE2 {pin['patch']} catalog · {target.stat().st_size:,} bytes")
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

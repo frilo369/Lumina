@@ -1,24 +1,32 @@
-import { guideMatches, guides, guidesForZone, type Guide } from './guide'
+import { guides, guidesForZone, isTrackedReward, rewardProgress, searchGuides, type Guide } from './guide'
 import { activeCampaign, preferredBaseline, readState, sessionPaceMetrics, type AppState } from './state'
-import { icon, logo, eyebrow, action, amount, empty, e, safeItem, referenceAction } from './ui'
-import { itemInspection, itemStatHighlights, overlayComparison } from './item-card'
+import { icon, logo, eyebrow, action, amount, empty, e, formatRelativeAge, safeItem } from './ui'
+import { evaluateItemBuildFit, getBuildCompass, readBuildCompassStore, renderResistanceRingsSvg, type BuildCompassSnapshot } from './build-compass'
+import { itemArtwork, itemInspection, overlayComparison } from './item-card'
 import { catalogLine, marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
 import { isBaselineSlot, matchingBaselines, sameItemText, type BaselineSlot } from './gear'
-import { comparisonProblem, isComparableGear, itemDifference, tradeCriteria, type Item } from './items'
+import { comparisonProblem, isComparableGear, itemClassKey, itemDifference, tradeCriteria, type Item } from './items'
 import { isMapItem, summarizeMapRisks } from './map-risk'
 import { checkUpgrade } from './upgrade'
-import { isCategory, isStale, itemQuantity, priceCategory, priceLookup, type Category, type EconomySnapshot, type ItemInsight } from './intelligence'
+import { isCategory, isStale, itemQuantity, priceCategory, priceLookup, readPreferences, type Category, type EconomySnapshot, type ItemInsight } from './intelligence'
 import { ninjaReference, poe2dbItemReference, tradeSiteReference } from './references'
 import { currencyGroups, currencyKey, currencySprite } from './currency-catalog'
+import { currencyIconHtml } from './currency-view'
+import { lookupGemSprite, lookupItemSprite, spriteStyle } from './item-art'
+import { gearVisual, gemVisual, resolveGearVisualKind, type GearVisualKind } from './planner/gear-art'
+import { fmt } from './planner/settings'
+import { evaluateGoalRequirements, findSavedCandidate, formatBuildTargets, formatGoalRequirements, readUpgradeGoals, shortCurrencyName as shortBudgetCurrencyName, type UpgradeGoal } from './upgrade-goal'
 import {
   convertBetweenCurrencies,
   evaluateBulkBag,
   formatTriRate,
   isTradeCurrency,
+  lookupCurrencyCardValuation,
   lookupCurrencyValuation,
   marketSignal,
   priceHistoryChartSvg,
   priceHistoryRange,
+  rateObservationIsStale,
   searchAllMarketItems,
   sparklineSvg,
   TRADE_CURRENCIES,
@@ -30,16 +38,18 @@ import {
   type TriCurrencyValue,
 } from './market-valuation'
 import {
+  defaultSmartStats,
   extractTradeCandidates,
   type SmartStatFilter,
   type SmartTradeOptions,
   type StatRange,
   type TradeTolerance,
 } from './trade-search'
+import { renderPriceCheckPanel, type PriceCheckViewModel } from './price-check-view'
 import type { MarketHistory } from './market'
 
 export type OverlayTab = 'item' | 'currency' | 'field' | 'build'
-export type OverlayFieldFilter = 'all' | 'unclaimed' | 'bosses' | 'endgame'
+export type OverlayFieldFilter = 'all' | 'unclaimed' | 'pinned' | 'bosses' | 'endgame'
 export type OverlayBuildFilter = 'All' | 'Passive' | 'Gem' | 'Gear'
 export type OverlayInsight = ItemInsight
 
@@ -60,6 +70,15 @@ export interface OverlayMarketData {
   loading?: boolean
 }
 
+export interface OverlayHistoryItem {
+  id: string
+  name: string
+  base?: string
+  rarity: string
+  itemClass: string
+  active: boolean
+}
+
 export interface OverlayCurrencyState {
   query: string
   selected: string
@@ -69,13 +88,22 @@ export interface OverlayCurrencyState {
   recentCurrencies?: string[]
   convertTo?: string
   convertFrom?: string
+  convMenuOpen?: 'from' | 'to' | ''
   bundle?: OverlayMarketData | null
   showExternal?: boolean
   chartWindow?: PriceHistoryWindow
   quickBag?: OverlayQuickBagState
   tradeTune?: OverlayTradeTuneState
+  priceCheck?: PriceCheckViewModel
   fieldFilter?: OverlayFieldFilter
+  fieldShowAll?: boolean
   buildFilter?: OverlayBuildFilter
+  pinned?: boolean
+  showPin?: boolean
+  moved?: boolean
+  historyCount?: number
+  historyOpen?: boolean
+  historyItems?: readonly OverlayHistoryItem[]
 }
 
 export const OVERLAY_POPULAR_DROPS = [
@@ -86,6 +114,14 @@ export const OVERLAY_POPULAR_DROPS = [
   'Fracturing Orb',
   'Mirror of Kalandra',
 ] as const
+
+const QUICK_REFERENCE_CURRENCIES = [
+  'Vaal Orb', 'Orb of Alchemy', 'Regal Orb', 'Orb of Chance', 'Gemcutter\'s Prism', 'Artificer\'s Orb',
+  'Omen of Whittling', 'Omen of Sinistral Annulment', 'Omen of Dextral Annulment',
+  'Greater Essence of Haste', 'Greater Essence of the Body', 'Ancient Crisis Fragment',
+  'Breachstone', 'An Audience with the King', 'Soul Core of Azcapa', 'Iron Rune', 'Reaver Catalyst',
+]
+const CURRENCY_SEARCH_LIMIT = 24
 
 const CURRENCY_DESCRIPTIONS: Record<string, string> = {
   'divine orb': 'Randomises the values of the random modifiers on an item.',
@@ -113,25 +149,31 @@ const ORB_ACCENT: Record<string, string> = {
 }
 
 function orbBadge(name: string, large = false) {
-  const cls = ORB_ACCENT[name.trim().toLowerCase()] ?? 'orb-generic'
-  return '<span class="orb-emblem ' + cls + (large ? ' is-lg' : '') + '" aria-hidden="true">' + icon('coins', large ? 22 : 14) + '</span>'
+  const cls = ORB_ACCENT[currencyKey(name)] ?? 'orb-generic'
+  let art = currencyIconHtml(name)
+  if (!art) {
+    const sprite = lookupItemSprite({ name, base: name, rarity: 'Unique' }) ?? lookupGemSprite(name)
+    if (sprite) art = '<span class="poe2-sprite poe2-art-' + sprite.atlas + '" style="' + spriteStyle(sprite) + '"></span>'
+  }
+  return '<span class="orb-emblem ' + cls + (large ? ' is-lg' : '') + (art ? ' has-official-art' : '') +
+    '" aria-hidden="true">' + (art || icon('coins', large ? 22 : 14)) + '</span>'
 }
 
-const TRADE_META: Record<TradeCurrency, { label: string; unit: string; dot: string }> = {
-  'Exalted Orb': { label: 'Exalted', unit: 'Ex', dot: 'dot-exalted' },
-  'Chaos Orb': { label: 'Chaos', unit: 'Ch', dot: 'dot-chaos' },
-  'Divine Orb': { label: 'Divine', unit: 'Div', dot: 'dot-divine' },
+const TRADE_META: Record<TradeCurrency, { label: string; unit: string }> = {
+  'Exalted Orb': { label: 'Exalted', unit: 'Ex' },
+  'Chaos Orb': { label: 'Chaos', unit: 'Ch' },
+  'Divine Orb': { label: 'Divine', unit: 'Div' },
 }
 
 const STACK_PRESETS = [1, 5, 10, 20, 50, 100] as const
 
 export const OVERLAY_QUICK_CATEGORIES = [
-  ['Omen', 'Omens'],
-  ['Essence', 'Essences'],
-  ['Fragment', 'Fragments'],
-  ['Soul Core', 'Soul Cores'],
-  ['Rune', 'Runes'],
-  ['Catalyst', 'Catalysts'],
+  ['Omen', 'Omens', 'Omen of Whittling'],
+  ['Essence', 'Essences', 'Greater Essence of Haste'],
+  ['Fragment', 'Fragments', 'Ancient Crisis Fragment'],
+  ['Soul Core', 'Soul Cores', 'Soul Core of Azcapa'],
+  ['Rune', 'Runes', 'Iron Rune'],
+  ['Catalyst', 'Catalysts', 'Reaver Catalyst'],
 ] as const
 
 export function overlayValueCopyText(
@@ -151,11 +193,13 @@ export function overlayValueCopyText(
     .filter(tc => valuation.rates[tc] !== undefined)
     .map(tc => formatTriRate(valuation.rates[tc], qty) + ' ' + TRADE_META[tc].label)
   if (!parts.length) return undefined
+  const src = valuation.source === 'exchange' ? 'GGG Exchange' : valuation.source === 'poe.ninja' ? 'poe.ninja' : ''
+  const metaParts = [src, valuation.league, valuation.observedAt ? snapshotTime(valuation.observedAt) : ''].filter(Boolean)
   return (qty > 1 ? qty + ' × ' : '') + valuation.name + ' ≈ ' + parts.join(' · ') +
-    (valuation.league ? ' (' + valuation.league + ')' : '')
+    (metaParts.length ? ' (' + metaParts.join(' · ') + ')' : '')
 }
 
-const copyFeedbackTimers = new WeakMap<HTMLButtonElement, number>()
+const copyFeedbackRestore = new WeakMap<HTMLButtonElement, () => void>()
 
 export function sanitizeOverlayQty(value: unknown): number {
   const num = typeof value === 'number' ? value : Number(String(value ?? '').trim())
@@ -164,7 +208,7 @@ export function sanitizeOverlayQty(value: unknown): number {
 }
 
 function currencyBadge(name: string) {
-  return '<span class="currency-label"><span class="currency-icon" aria-hidden="true">' + icon('coins', 15) + '</span><span>' + e(name) + '</span></span>'
+  return '<span class="currency-label">' + orbBadge(name) + '<span>' + e(name) + '</span></span>'
 }
 
 function hasCachedMarket(bundle?: OverlayMarketData | null) {
@@ -188,19 +232,32 @@ function formatChangePill(changePct: number | undefined, compact = false) {
   return '<span class="pill ' + tone + (compact ? ' is-compact' : '') + '">' + e(text) + '</span>'
 }
 
-function headlineRate(valuation: TriCurrencyValue, defaultCurrency: TradeCurrency): string {
-  if (valuation.source === 'none') return '—'
+function headlineRate(valuation: TriCurrencyValue, defaultCurrency: TradeCurrency) {
+  if (valuation.source === 'none') return undefined
   const selfKey = currencyKey(valuation.name)
   const order: TradeCurrency[] = [
     defaultCurrency,
     ...TRADE_CURRENCIES.filter(tc => tc !== defaultCurrency),
   ]
   const preferred = order.find(tc => currencyKey(tc) !== selfKey && valuation.rates[tc] !== undefined)
-    ?? order.find(tc => valuation.rates[tc] !== undefined)
-  if (!preferred) return '—'
+  if (!preferred) return undefined
   const rate = valuation.rates[preferred]
-  if (rate === undefined) return '—'
-  return formatTriRate(rate, 1) + ' ' + TRADE_META[preferred].unit
+  return rate === undefined ? undefined : { rate, unit: TRADE_META[preferred].unit }
+}
+
+const tickerRateFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })
+
+function formatTickerRate(rate: number): string {
+  return rate >= 100_000 ? tickerRateFormat.format(rate).replace(/K$/, 'k') : formatTriRate(rate)
+}
+
+function formatFullRate(rate: number): string {
+  return rate.toLocaleString(undefined, { maximumFractionDigits: 2 })
+}
+
+function formatCurrencyCardRate(rate: number | undefined, quantity = 1): string {
+  const total = (rate ?? 0) * quantity
+  return Number.isFinite(total) && total >= 100_000 ? formatFullRate(total) : formatTriRate(rate, quantity)
 }
 
 function formatTrendText(changePct: number | undefined): string {
@@ -216,21 +273,23 @@ function triRateCells(valuation: TriCurrencyValue, quantity: number, defaultCurr
   const qty = sanitizeOverlayQty(quantity)
   const miniSpark = compact ? '' : sparklineSvg(valuation.trend, 56, 16)
   const changeBadge = compact ? '' : formatTrendText(valuation.changePct)
+  const formatRate = compact ? formatTriRate : formatCurrencyCardRate
   return TRADE_CURRENCIES.map(tc => {
     const meta = TRADE_META[tc]
     const rate = valuation.rates[tc]
     const isDef = tc === defaultCurrency
     const isSelf = currencyKey(valuation.name) === currencyKey(tc)
-    const formatted = formatTriRate(rate, qty)
+    const hasPairTrend = Boolean(valuation.trendPair && currencyKey(tc) === currencyKey(valuation.trendPair))
+    const formatted = formatRate(rate, qty)
     const available = formatted !== '—'
     const unitLine = qty > 1 && available
-      ? '<small class="tri-unit">1× ' + e(formatTriRate(rate, 1)) + '</small>'
+      ? '<small class="tri-unit">1× ' + e(formatRate(rate)) + '</small>'
       : ''
-    const footSpark = !compact && available && !isSelf && (miniSpark || changeBadge)
+    const footSpark = !compact && available && !isSelf && hasPairTrend && (miniSpark || changeBadge)
       ? '<div class="tri-cell-trend">' + changeBadge + miniSpark + '</div>'
       : ''
     return '<div class="tri-cell' + (isDef ? ' is-default' : '') + (compact ? ' is-compact' : '') + '">' +
-      '<div class="tri-cell-top"><span class="tri-cell-head"><i aria-hidden="true" class="tri-dot ' + meta.dot + '"></i>' + e(meta.label) + '</span></div>' +
+      '<div class="tri-cell-top"><span class="tri-cell-head" data-no-poe-terms>' + currencyIconHtml(tc) + e(meta.label) + '</span></div>' +
       '<div class="tri-cell-body"><strong class="tri-val' + (available ? '' : ' is-unavailable') + '">' + e(formatted) + '</strong>' + footSpark + '</div>' +
       unitLine + '</div>'
   }).join('')
@@ -368,18 +427,18 @@ export function overlayItemCopyText(
   return overlayValueCopyText(name, qty, mergedBundle, defaultCurrency)
 }
 
-export function overlayCatalog(insight?: OverlayInsight) {
+export function overlayCatalog(item: Item, insight?: OverlayInsight) {
   const market = insight?.market
   const link = market?.category ? ninjaReference(market.league, market.category, market.estimate?.quote) : undefined
   const base = insight?.catalog?.base
-  if (base) {
-    return '<section class="overlay-card overlay-info-card"><div class="overlay-card-label"><strong>' + icon('journal', 14) + 'Item Info</strong>' +
-      (link ? '<button type="button" class="icon-button overlay-tiny-link" data-action="reference:' + e(encodeURIComponent(link.url)) + '" title="' + e(link.label) + '">' + icon('external', 13) + '</button>' : '') +
-      '</div><div class="overlay-info-name">' + e(base.name) + '</div>' +
-      '<p class="fine">Local catalog · PoE2 ' + e(insight?.catalog?.patch ?? '') + '</p></section>'
-  }
-  const line = catalogLine(insight?.catalog)
-  return line + (link ? '<div class="actions overlay-links">' + referenceAction(link.label, link.url) + '</div>' : '')
+  const dbUrl = poe2dbItemReference(item, insight?.catalog)
+  return '<section class="overlay-card overlay-info-card"><div class="overlay-card-label"><strong>' + icon('journal', 14) + 'Item Info</strong>' +
+    '<div class="overlay-info-links">' +
+    '<button type="button" class="button overlay-mini-btn" data-action="reference:' + e(encodeURIComponent(dbUrl)) + '">' + icon('external', 13) + 'PoE2DB</button>' +
+    (link ? '<button type="button" class="button overlay-mini-btn" data-action="reference:' + e(encodeURIComponent(link.url)) + '">' + icon('external', 13) + e(link.label) + '</button>' : '') +
+    '</div></div>' +
+    (base ? '<div class="overlay-info-name">' + e(base.name) + '</div><p class="fine">Local catalog · PoE2 ' +
+      e(insight?.catalog?.patch ?? '') + '</p>' : catalogLine(insight?.catalog)) + '</section>'
 }
 
 export function overlayCurrencyCopy(text: string | null, insight?: OverlayInsight) {
@@ -404,7 +463,7 @@ export function overlayCurrencyDefaultPills(defaultCurrency: TradeCurrency, leag
     TRADE_CURRENCIES.map(tc => {
       const active = tc === defaultCurrency
       return '<button type="button" class="' + (active ? 'active' : '') + '" data-action="overlay-default-currency:' + e(tc) +
-        '" aria-pressed="' + active + '">' + e(TRADE_META[tc].label) + '</button>'
+        '" aria-pressed="' + active + '">' + currencyIconHtml(tc) + e(TRADE_META[tc].label) + '</button>'
     }).join('') +
     '</div>' +
     '<div class="overlay-source-tools">' +
@@ -434,14 +493,16 @@ export function overlayCurrencyPopular(
     const valuation = lookupCurrencyValuation(name, market, snapshots, league)
     const active = currencyKey(name) === selectedKey
     const isPinned = pinnedKeys.has(currencyKey(name))
-    const spark = sparklineSvg(valuation.trend, 46, 15)
+    const spark = sparklineSvg(valuation.trend, 44, 15)
     const trend = formatTrendText(valuation.changePct)
-    const rate = headlineRate(valuation, defaultCurrency)
+    const headline = headlineRate(valuation, defaultCurrency)
+    const rate = headline ? formatTickerRate(headline.rate) + ' ' + headline.unit : '—'
+    const title = headline ? ' title="' + e(formatFullRate(headline.rate) + ' ' + headline.unit) + '"' : ''
     return '<div class="overlay-pop-row' + (active ? ' active' : '') + '">' +
       '<button type="button" class="overlay-pop-pick" data-action="overlay-pick:' + e(encodeURIComponent(name)) + '" aria-pressed="' + active + '">' +
       orbBadge(name) +
-      '<span class="overlay-pop-name">' + e(name) + '</span>' +
-      '<span class="overlay-pop-metrics">' + (spark || '') + (trend || '<small class="overlay-pop-rate">' + e(rate) + '</small>') + '</span>' +
+      '<span class="overlay-pop-name" title="' + e(name) + '">' + e(name) + '</span>' +
+      '<span class="overlay-pop-metrics"><strong class="overlay-pop-rate"' + title + '>' + e(rate) + '</strong>' + spark + trend + '</span>' +
       '</button>' +
       '<button type="button" class="overlay-star-btn' + (isPinned ? ' is-pinned' : '') + '" data-action="overlay-pin-currency:' + e(encodeURIComponent(name)) +
       '" aria-label="' + (isPinned ? 'Unpin ' : 'Pin ') + e(name) + '" title="' + (isPinned ? 'Unpin' : 'Pin') + '">' + (isPinned ? '★' : '☆') + '</button></div>'
@@ -469,16 +530,25 @@ export function overlayCurrencyResults(
   selected: string,
   precomputed?: MarketSearchResult[],
 ) {
-  if (!query.trim()) return ''
+  const searching = Boolean(query.trim())
   const league = activeLeague(bundle)
-  const results = precomputed ?? searchAllMarketItems(query, bundle?.market ?? null, bundle?.snapshots ?? [], league, 6)
+  const market = bundle?.market ?? null
+  const snapshots = bundle?.snapshots ?? []
+  const results = searching
+    ? precomputed ?? searchAllMarketItems(query, market, snapshots, league, CURRENCY_SEARCH_LIMIT)
+    : QUICK_REFERENCE_CURRENCIES.map(name => {
+        const valuation = lookupCurrencyValuation(name, market, snapshots, league)
+        return { name, category: valuation.category, valuation }
+      })
   if (!results.length) return '<p class="fine mt">No matching currency, fragment, omen, essence, or unique.</p>'
   const selectedKey = currencyKey(selected)
-  return '<div class="overlay-popular-wrap"><div class="overlay-sec-head">' + icon('search', 12) + '<span>Matches</span></div>' +
-    '<div class="overlay-results" role="listbox" aria-label="Market search results">' +
+  const heading = searching ? 'Matches' : 'Quick Reference'
+  return '<div class="overlay-popular-wrap"><div class="overlay-sec-head">' + icon(searching ? 'search' : 'journal', 14) + '<span>' + heading + '</span></div>' +
+    '<div class="overlay-results" role="listbox" aria-label="' + (searching ? 'Market search results' : heading) + '">' +
     results.map(row => {
       const active = currencyKey(row.name) === selectedKey
-      const rate = headlineRate(row.valuation, defaultCurrency)
+      const headline = headlineRate(row.valuation, defaultCurrency)
+      const rate = headline ? formatTriRate(headline.rate) + ' ' + headline.unit : '—'
       const spark = sparklineSvg(row.valuation.trend, 42, 14)
       const trend = formatTrendText(row.valuation.changePct)
       return '<button type="button" role="option" aria-selected="' + active + '" class="' + (active ? 'active' : '') +
@@ -515,6 +585,7 @@ export function overlayValuationForLog(
     currency,
     amount: total,
     observedAt: valuation.observedAt ?? Date.now(),
+    source: valuation.source === 'exchange' ? 'exchange' as const : 'poe.ninja' as const,
     text: 'Market estimate · ' + qty + ' × ' + valuation.name,
   }
 }
@@ -526,7 +597,7 @@ export function overlayCurrencyRatesHtml(
   defaultCurrency: TradeCurrency,
 ) {
   const league = activeLeague(bundle)
-  const valuation = lookupCurrencyValuation(name, bundle?.market ?? null, bundle?.snapshots ?? [], league)
+  const valuation = lookupCurrencyCardValuation(name, bundle?.market, bundle?.snapshots ?? [], league)
   return triRateCells(valuation, quantity, defaultCurrency, false)
 }
 
@@ -549,6 +620,19 @@ export function overlayConversionCopyText(
   return main + ' (1 ' + shortCurrencyName(conv.toName) + ' ≈ ' + formatTriRate(conv.inverseRate, 1) + ' ' + shortCurrencyName(conv.fromName) + ')'
 }
 
+export function overlayConverterPair(root: ParentNode) {
+  const from = root.querySelector<HTMLButtonElement>('#overlay-conv-from-btn')?.dataset.currency
+  const to = root.querySelector<HTMLButtonElement>('#overlay-conv-to-btn')?.dataset.currency
+  return from && to ? { from, to } : undefined
+}
+
+export function hideOverlayConverterMenu(root: ParentNode) {
+  const button = root.querySelector('.overlay-conv-picker[aria-expanded="true"]')
+  button?.setAttribute('aria-expanded', 'false')
+  button?.removeAttribute('aria-controls')
+  root.querySelector('.overlay-conv-menu')?.remove()
+}
+
 export function overlayConversionReadout(
   fromName: string,
   toName: string,
@@ -559,19 +643,30 @@ export function overlayConversionReadout(
   const league = activeLeague(bundle)
   const conv = convertBetweenCurrencies(fromName, toName, qty, bundle?.market ?? null, bundle?.snapshots ?? [], league)
   if (!conv) {
-    return '<span class="conv-muted">No cached pair rate for ' + e(fromName) + ' → ' + e(toName) + '</span>'
+    return '<div class="conv-main conv-missing"><span class="conv-source">' + orbBadge(fromName) + '<b>' + e(qty.toLocaleString()) + '</b> ' + e(fromName) +
+      ' →</span> <span class="conv-target"><span>' + e(toName) + '</span>' + orbBadge(toName) +
+      '<strong class="conv-total" aria-label="Missing conversion">—</strong></span></div>' +
+      '<small class="conv-meta">No cached pair rate' + (league ? ' in ' + e(league) : '') + '.</small>'
   }
   const same = currencyKey(conv.fromName) === currencyKey(conv.toName)
   const result = formatTriRate(conv.total, 1)
-  const inverse = same
+  const unitRate = formatTriRate(conv.unitRate, 1)
+  const unitLine = same
     ? ''
-    : '<small class="conv-inverse">1 ' + e(shortCurrencyName(conv.toName)) + ' ≈ ' +
+    : '<small class="conv-inverse">1 ' + e(conv.fromName) + ' buys ' + e(unitRate) + ' ' + e(conv.toName) +
+      ' · 1 ' + e(shortCurrencyName(conv.toName)) + ' buys ' +
       e(formatTriRate(conv.inverseRate, 1)) + ' ' + e(shortCurrencyName(conv.fromName)) + '</small>'
-  return '<div class="conv-main"><span><b>' + e(qty) + '</b> ' + e(conv.fromName) +
-    '</span><span class="conv-approx">≈</span><strong class="conv-total">' +
-    e(result) + ' ' + e(conv.toName) + '</strong>' +
+  const val = lookupCurrencyValuation(conv.fromName, bundle?.market ?? null, bundle?.snapshots ?? [], league)
+  const metaParts = [
+    val.league || league,
+    val.observedAt ? 'Observed ' + snapshotTime(val.observedAt) : '',
+  ].filter(Boolean)
+  const meta = metaParts.length ? '<small class="conv-meta">' + e(metaParts.join(' · ')) + '</small>' : ''
+  return '<div class="conv-main"><span class="conv-source">' + orbBadge(conv.fromName) + '<b>' + e(qty.toLocaleString()) + '</b> ' + e(conv.fromName) +
+    ' buys</span> <span class="conv-target"><strong class="conv-total">' +
+    e(result) + ' ' + e(conv.toName) + '</strong>' + orbBadge(conv.toName) +
     '<button type="button" class="icon-button overlay-copy-conv-btn" data-action="overlay-copy-conv" title="Copy conversion" aria-label="Copy conversion">' +
-    icon('copy', 12) + '</button></div>' + inverse
+    icon('copy', 12) + '</button></span></div>' + unitLine + meta
 }
 
 export function overlayQuickBagLogPayload(
@@ -595,11 +690,17 @@ export function overlayQuickBagLogPayload(
   const excluded = summary.rows.length - priced.length
   // Journal values carry the oldest observation they depend on, not the moment the player clicked.
   const observed = priced.map(row => row.valuation.observedAt).filter((at): at is number => typeof at === 'number' && at > 0)
+  const sources = new Set(priced.map(row => row.valuation.source).filter((s): s is 'exchange' | 'poe.ninja' => s === 'exchange' || s === 'poe.ninja'))
+  const source = sources.size > 1 ? 'mixed' as const
+    : sources.has('exchange') ? 'exchange' as const
+    : sources.has('poe.ninja') ? 'poe.ninja' as const
+    : 'manual' as const
   return {
     league: summary.league || league || 'Standard',
     currency,
     amount: total,
     observedAt: observed.length ? Math.min(...observed) : Date.now(),
+    source,
     text: 'Quick bag · ' + summary.rows.length + (summary.rows.length === 1 ? ' item' : ' items') +
       (excluded ? ' (' + excluded + ' unpriced excluded)' : ''),
   }
@@ -619,7 +720,7 @@ export function overlayQuickBagInner(
   const logPayload = hasActiveSession ? overlayQuickBagLogPayload(items, bundle, defaultCurrency) : undefined
   const chips = items.length
     ? items.map((entry, idx) =>
-        '<span class="overlay-bag-chip"><b>' + e(entry.quantity) + '×</b> ' + e(shortCurrencyName(entry.name)) +
+        '<span class="overlay-bag-chip">' + orbBadge(entry.name) + '<b>' + e(entry.quantity) + '×</b> ' + e(shortCurrencyName(entry.name)) +
         '<button type="button" data-action="overlay-bag-remove:' + idx + '" aria-label="Remove ' + e(entry.name) + '" title="Remove">×</button></span>').join('')
     : '<span class="conv-muted">Click + Add to tally ' + e(qty) + '× ' + e(shortCurrencyName(selectedName)) + ' and other drops.</span>'
   const totalParts = TRADE_CURRENCIES.map(tc => {
@@ -632,7 +733,7 @@ export function overlayQuickBagInner(
     const title = partial ? missing + (missing === 1 ? ' item has' : ' items have') + ' no observed ' + meta.label + ' rate' : ''
     return '<span class="overlay-bag-total' + (tc === defaultCurrency ? ' is-default' : '') + (partial ? ' is-partial' : '') + '"' +
       (title ? ' title="' + e(title) + '"' : '') + '>' +
-      '<i aria-hidden="true" class="tri-dot ' + meta.dot + '"></i><b>' + (partial ? '≥ ' : '') + e(formatted) + '</b> ' + e(meta.unit) + '</span>'
+      currencyIconHtml(tc) + '<b>' + (partial ? '≥ ' : '') + e(formatted) + '</b> ' + e(meta.unit) + '</span>'
   }).join('')
   const unpriced = summary.rows.filter(row => TRADE_CURRENCIES.every(tc => row.valuation.rates[tc] === undefined)).length
   const unpricedNote = unpriced
@@ -689,12 +790,25 @@ export function overlayCurrencyCard(
   chartWindow: PriceHistoryWindow = 7,
   quickBag?: OverlayQuickBagState,
   convertFrom = '',
+  convMenuOpen: OverlayCurrencyState['convMenuOpen'] = '',
 ) {
   const target = name.trim()
   if (!target) return ''
   const qty = sanitizeOverlayQty(quantity)
   const league = activeLeague(bundle)
-  const valuation = lookupCurrencyValuation(target, bundle?.market ?? null, bundle?.snapshots ?? [], league)
+  const valuation = lookupCurrencyCardValuation(target, bundle?.market, bundle?.snapshots ?? [], league)
+  const stale = rateObservationIsStale(valuation.observedAt, valuation.stale)
+  const leagueMismatch = valuation.league && league && valuation.league.toLowerCase() !== league.toLowerCase()
+  const sourceDetail = valuation.source === 'exchange' ? 'Completed exchange trades'
+    : valuation.source === 'poe.ninja' ? 'Historical market estimate' : 'Bundled currency information'
+  const provenance = '<div class="pill-row overlay-currency-provenance" role="group" aria-label="Market price provenance">' +
+    '<span class="pill is-compact ' + (valuation.source === 'none' ? 'is-muted' : 'is-accent') + '" title="' + sourceDetail + '">' +
+    e(sourceLabel(valuation.source) || 'Offline catalog') + '</span>' +
+    (valuation.observedAt ? '<span class="pill is-muted is-compact" title="' + e(snapshotTime(valuation.observedAt)) + '">Observed ' +
+      e(formatRelativeAge(valuation.observedAt)) + '</span>' : '') +
+    (stale ? '<span class="pill is-warn is-compact">Stale</span>' : '') +
+    (leagueMismatch ? '<span class="pill is-warn is-compact">' + e('Showing ' + valuation.league + ' — no rate in ' + league) + '</span>' : '') +
+    '</div>'
   const cached = hasCachedMarket(bundle)
   const canLogDrop = hasActiveSession && Boolean(overlayValuationForLog(target, qty, bundle, defaultCurrency))
   const isPinned = pinnedCurrencies.some(entry => currencyKey(entry) === currencyKey(valuation.name))
@@ -720,12 +834,25 @@ export function overlayCurrencyCard(
 
   const convChoices = [...new Map([valuation.name, resolvedFrom, resolvedTo, ...TRADE_CURRENCIES, ...OVERLAY_POPULAR_DROPS]
     .map(choice => [currencyKey(choice), choice] as const)).values()]
-  const selectOptions = (current: string) => convChoices.map(choice =>
-    '<option value="' + e(choice) + '"' + (currencyKey(choice) === currencyKey(current) ? ' selected' : '') + '>' + e(choice) + '</option>').join('')
+  const converterPicker = (side: 'from' | 'to', current: string, label: string) => {
+    const open = convMenuOpen === side
+    const id = 'overlay-conv-' + side
+    const menu = open ? '<div id="' + id + '-menu" class="overlay-conv-menu" role="menu" aria-label="' + label + '">' +
+      convChoices.map(choice => '<button type="button" role="menuitemradio" aria-checked="' + (currencyKey(choice) === currencyKey(current)) +
+        '" data-action="overlay-conv-pick:' + side + ':' + e(encodeURIComponent(choice)) + '">' + e(choice) + '</button>').join('') + '</div>' : ''
+    return '<div class="overlay-conv-pick-wrap"><button type="button" id="' + id + '-btn" class="overlay-conv-picker"' +
+      ' data-action="overlay-conv-menu:' + side + '" data-currency="' + e(current) + '" aria-label="' + e(label + ': ' + current) +
+      '" aria-haspopup="menu" aria-expanded="' + open + '"' + (open ? ' aria-controls="' + id + '-menu"' : '') + '>' +
+      '<span>' + e(current) + '</span>' + icon('chevron', 12) + '</button>' + menu + '</div>'
+  }
 
-  const chartCurrency: TradeCurrency = currencyKey(valuation.name) === currencyKey(defaultCurrency)
+  const observedTrendCurrency = valuation.trendPair && isTradeCurrency(valuation.trendPair) &&
+    currencyKey(valuation.trendPair) !== currencyKey(valuation.name) && Number.isFinite(valuation.rates[valuation.trendPair])
+    ? valuation.trendPair
+    : undefined
+  const chartCurrency = observedTrendCurrency ?? (currencyKey(valuation.name) === currencyKey(defaultCurrency)
     ? (defaultCurrency === 'Exalted Orb' ? 'Divine Orb' : 'Exalted Orb')
-    : defaultCurrency
+    : defaultCurrency)
   const chartRate = valuation.rates[chartCurrency]
   const chartSvg = priceHistoryChartSvg(valuation.trend, chartRate, 430, 76, chartWindow)
   const histRange = priceHistoryRange(valuation.trend, chartRate, chartWindow)
@@ -759,15 +886,18 @@ export function overlayCurrencyCard(
     statusNote = '<p class="fine">No cached observation for ' + e(valuation.name) + (valuation.league ? ' in ' + e(valuation.league) : '') + '.</p>'
   }
 
-  const exchangeOrBagSlot = bagOpen
-    ? overlayQuickBagBox(valuation.name, qty, bundle, defaultCurrency, hasActiveSession, bagItems)
-    : '<div class="overlay-conv-box">' +
+  const swapLabel = 'Swap conversion direction: currently ' + resolvedFrom + ' to ' + resolvedTo
+  const pairTools = '<div class="overlay-pair-tools' + (bagOpen ? ' is-bag-open' : '') + '">' +
+      '<div class="overlay-conv-box is-priority-conv">' +
+      '<strong class="overlay-conv-title">Pair Converter</strong>' +
       '<div class="overlay-conv-controls">' +
-      '<select id="overlay-conv-from" aria-label="Convert from">' + selectOptions(resolvedFrom) + '</select>' +
-      '<button type="button" class="icon-button overlay-swap-btn" data-action="overlay-conv-swap" title="Swap currencies">' + icon('market', 14) + '</button>' +
-      '<select id="overlay-conv-to" aria-label="Convert to">' + selectOptions(resolvedTo) + '</select>' +
+      converterPicker('from', resolvedFrom, 'Source currency') +
+      '<button type="button" class="icon-button overlay-swap-btn" data-action="overlay-conv-swap" title="' + e(swapLabel) + '" aria-label="' + e(swapLabel) + '">' + icon('market', 14) + '</button>' +
+      converterPicker('to', resolvedTo, 'Target currency') +
       '</div>' +
-      '<div id="overlay-conv-readout" class="overlay-conv-readout">' + overlayConversionReadout(resolvedFrom, resolvedTo, qty, bundle) + '</div>' +
+      '<div id="overlay-conv-readout" class="overlay-conv-readout" role="status" aria-live="polite">' + overlayConversionReadout(resolvedFrom, resolvedTo, qty, bundle) + '</div>' +
+      '</div>' +
+      (bagOpen ? overlayQuickBagBox(valuation.name, qty, bundle, defaultCurrency, hasActiveSession, bagItems) : '') +
       '</div>'
 
   return '<section class="tri-card">' +
@@ -775,25 +905,25 @@ export function overlayCurrencyCard(
     orbBadge(valuation.name, true) +
     '<div class="overlay-hero-meta">' +
     '<div class="overlay-hero-title"><h2>' + e(valuation.name.toUpperCase()) + '</h2>' +
-    '<span class="pill is-muted is-compact">' + e(valuation.category) + '</span>' +
-    (valuation.stale ? '<span class="pill is-warn is-compact">Stale</span>' : '') + '</div>' +
+    (valuation.category === 'Currency' ? '' : '<span class="pill is-muted is-compact">' + e(valuation.category) + '</span>') +
+    provenance + '</div>' +
     '<p class="overlay-hero-desc">' + e(desc) + '</p>' +
     '</div></div>' +
     '<div id="overlay-currency-rates" class="tri-grid">' +
     triRateCells(valuation, qty, defaultCurrency, false) + '</div>' +
-    '<div id="overlay-currency-stack" class="overlay-stack-bar">' +
-    '<div class="quick-chips" role="group" aria-label="Stack multiplier">' + stackChips + '</div>' +
-    '<label class="overlay-qty-label"><span>Qty</span>' +
-    '<input id="overlay-stack-qty" type="number" min="1" max="99999" step="1" value="' + qty + '" aria-label="Stack quantity"></label>' +
+    '<div id="overlay-currency-stack" class="overlay-stack-bar is-priority-stack">' +
+    '<div class="quick-chips" role="group" aria-label="Amount presets">' + stackChips + '</div>' +
+    '<label class="overlay-qty-label" for="overlay-stack-qty"><span>Amount</span>' +
+    '<input id="overlay-stack-qty" type="number" min="1" max="99999" step="any" value="' + qty + '" aria-label="Amount to convert"></label>' +
     '</div>' +
-    exchangeOrBagSlot +
+    pairTools +
     '<div class="overlay-quick-actions">' +
     (canLogDrop ? '<button type="button" class="button primary" data-action="overlay-log-drop">' + icon('plus', 12) + 'Log drop</button>' : '') +
     '<button type="button" class="button' + (bagOpen ? ' active' : '') + '" data-action="overlay-bag-toggle" aria-pressed="' + bagOpen + '">' +
     icon('coins', 12) + (bagItems.length ? 'Bag (' + bagItems.length + ')' : 'Quick Bag') + '</button>' +
     '<button type="button" class="button" data-action="overlay-pin-currency:' + e(encodeURIComponent(valuation.name)) + '" aria-pressed="' + isPinned + '">' +
     icon('pin', 12) + (isPinned ? 'Pinned' : 'Pin') + '</button>' +
-    (valuation.source !== 'none' ? '<button type="button" class="button" data-action="overlay-copy-value">' + icon('copy', 12) + 'Copy</button>' : '') +
+    (valuation.source !== 'none' && !leagueMismatch ? '<button type="button" class="button" data-action="overlay-copy-value">' + icon('copy', 12) + 'Copy</button>' : '') +
     (showExternal
       ? '<button type="button" class="button" data-action="reference:' + e(encodeURIComponent(tradeUrl)) + '">' + icon('external', 12) + 'Trade</button>' +
         '<button type="button" class="button" data-action="reference:' + e(encodeURIComponent(ninjaLink.url)) + '">' + icon('external', 12) + 'poe.ninja</button>' +
@@ -818,7 +948,7 @@ export function resolveOverlaySelection(
   const trimmed = query.trim()
   const league = activeLeague(bundle)
   if (trimmed) {
-    const results = searchAllMarketItems(trimmed, bundle?.market ?? null, bundle?.snapshots ?? [], league, 6)
+    const results = searchAllMarketItems(trimmed, bundle?.market ?? null, bundle?.snapshots ?? [], league, CURRENCY_SEARCH_LIMIT)
     const selectedKey = currencyKey(selected)
     const kept = selectedKey ? results.find(row => currencyKey(row.name) === selectedKey)?.name : undefined
     return { selected: kept ?? results[0]?.name ?? '', results }
@@ -833,10 +963,18 @@ export function resolveOverlaySelection(
 }
 
 // is-info is for observed facts with no judgement attached, so plain items never read as upgrades.
-function verdictBanner(tone: 'is-good' | 'is-warn' | 'is-danger' | 'is-info', title: string, detail: string,
-  glyph = tone === 'is-good' ? 'shield' : tone === 'is-info' ? 'crosshair' : 'bolt') {
-  return '<div class="verdict-banner ' + tone + '" role="status">' + icon(glyph, 16) +
-    '<div><strong>' + e(title) + '</strong><p>' + e(detail) + '</p></div></div>'
+function verdictBanner(
+  tone: 'is-good' | 'is-warn' | 'is-danger' | 'is-info',
+  title: string,
+  detail: string,
+  glyph = tone === 'is-good' ? 'shield' : tone === 'is-info' ? 'crosshair' : 'bolt',
+  badge?: string,
+  controls = '',
+) {
+  const tag = badge ?? (tone === 'is-good' ? '▲ Upgrade' : tone === 'is-danger' ? '▼ Blocked' : tone === 'is-warn' ? '◆ Trade-off' : '○ Info')
+  return '<div class="verdict-banner ' + tone + '">' + icon(glyph, 16) +
+    '<div role="status"><div class="verdict-head"><span class="verdict-tag ' + tone + '">' + e(tag) + '</span><strong>' + e(title) + '</strong></div><p>' + e(detail) + '</p></div>' +
+    controls + '</div>'
 }
 
 export function overlayVerdict(item: Item, saved: AppState, slot?: BaselineSlot): string {
@@ -880,42 +1018,59 @@ export function overlayVerdict(item: Item, saved: AppState, slot?: BaselineSlot)
       const uncertainGaps = gaps.filter(row => row.gap === undefined)
       if (uncertainGaps.length) {
         return verdictBanner('is-warn', 'Uncertain threshold impact vs Slot ' + match.slot,
-          'Unparsed ' + uncertainGaps.slice(0, 2).map(row => row.key).join(', ') + ' lines — check Workbench or PoB2.')
+          'Unparsed ' + uncertainGaps.slice(0, 2).map(row => row.key).join(', ') + ' lines — check in Lumina or PoB2.')
       }
       const diffs = itemDifference(item, baseline).filter(row => row.delta !== 0)
       const gains = diffs.filter(row => row.delta > 0)
       const losses = diffs.filter(row => row.delta < 0)
-      const formatDelta = (row: (typeof diffs)[number]) => row.key + ' ' + (row.delta > 0 ? '+' : '') + Number(row.delta.toFixed(1)) + row.unit
+      const formatDelta = (row: (typeof diffs)[number]) => {
+        const val = Number(Math.abs(row.delta).toFixed(1)).toLocaleString()
+        const unit = row.key.endsWith('Resistance') ? ' pp' : row.unit
+        return row.key + ' ' + (row.delta > 0 ? '+' : '−') + val + unit
+      }
       if (gains.length && !losses.length) {
         return verdictBanner('is-good',
           'Upgrade on ' + gains.length + ' visible ' + (gains.length === 1 ? 'stat' : 'stats') + ' vs Slot ' + match.slot,
-          gains.slice(0, 2).map(formatDelta).join(' · ') + ' (observed lines only).')
+          gains.slice(0, 2).map(formatDelta).join(' · ') + ' (observed lines only).', 'shield', '▲ Upgrade')
       }
       if (gains.length && losses.length) {
         return verdictBanner('is-warn',
-          'Mixed trade-off vs Slot ' + match.slot + ' (+' + gains.length + ' / -' + losses.length + ' visible)',
-          formatDelta(gains[0]) + ' vs ' + formatDelta(losses[0]) + ' · observed lines only.')
+          'Mixed trade-off vs Slot ' + match.slot + ' (+' + gains.length + ' / −' + losses.length + ' visible)',
+          formatDelta(gains[0]) + ' vs ' + formatDelta(losses[0]) + ' · observed lines only.', 'bolt', '◆ Trade-off')
       }
       if (losses.length) {
-        return verdictBanner('is-warn',
+        return verdictBanner('is-danger',
           'Lower on ' + losses.length + ' visible ' + (losses.length === 1 ? 'stat' : 'stats') + ' vs Slot ' + match.slot,
-          losses.slice(0, 2).map(formatDelta).join(' · ') + ' (observed lines only).')
+          losses.slice(0, 2).map(formatDelta).join(' · ') + ' (observed lines only).', 'bolt', '▼ Downgrade')
       }
-      return verdictBanner('is-good', 'Even on visible stats vs Slot ' + match.slot,
-        'No numeric change in parsed stats; check full modifiers in Workbench.')
+      return verdictBanner('is-info', 'Even on visible stats vs Slot ' + match.slot,
+        'No numeric change in parsed stats; check full modifiers in Build Planner.', 'crosshair', '● Even')
     }
+    const life = item.stats['Maximum Life']
+    const move = item.stats['Movement Speed']
     const highlights = [
-      item.weaponDps ? Number(item.weaponDps.toFixed(1)) + ' DPS' : '',
+      item.weaponDps ? Number(item.weaponDps.toFixed(1)).toLocaleString() + ' DPS' : '',
       item.totalElementalResistance ? (item.totalElementalResistance > 0 ? '+' : '') + item.totalElementalResistance + '% Ele Res' : '',
-      item.stats['Maximum Life'] ? '+' + item.stats['Maximum Life'] + ' Life' : '',
-      item.stats['Movement Speed'] ? (item.stats['Movement Speed'] > 0 ? '+' : '') + item.stats['Movement Speed'] + '% Move' : '',
-      item.stats.Spirit ? '+' + item.stats.Spirit + ' Spirit' : '',
+      life && !item.uncertainStats.has('Maximum Life') ? (life > 0 ? '+' : '') + life.toLocaleString() + ' Life' : '',
+      move && !item.uncertainStats.has('Movement Speed') ? (move > 0 ? '+' : '') + move + '% Move' : '',
+      item.stats.Spirit && !item.uncertainStats.has('Spirit') ? (item.stats.Spirit > 0 ? '+' : '') + item.stats.Spirit + ' Spirit' : '',
     ].filter(Boolean)
     const corrupted = item.flags.includes('Corrupted')
+    const prefBuildId = readPreferences().character
+    const compass = (prefBuildId ? getBuildCompass(prefBuildId) : undefined) ?? getBuildCompass()
+    const fit = compass && evaluateItemBuildFit(item, compass)
+    const buildFit = compass && fit
+      ? '<section class="overlay-card overlay-build-fit ' + fit.tone + '" aria-label="Build Fit Estimate">' +
+        '<div class="overlay-card-label"><strong>' + icon('build', 14) + 'Build Fit Estimate</strong>' +
+        '<button type="button" class="button overlay-mini-btn" data-action="overlay-compare-planner">Compare in Planner</button></div>' +
+        '<p class="fine" data-no-poe-terms>Quick estimate vs ' + e(compass.name) + ' · before gear swap</p>' +
+        '<div class="pill-row">' + fit.chips.map(chip => '<span class="pill is-compact ' + chip.tone + '">' + e(chip.text) + '</span>').join('') + '</div></section>'
+      : ''
     return verdictBanner(corrupted ? 'is-warn' : 'is-info',
-      item.rarity + ' ' + item.itemClass + (item.itemLevel ? ' · iLvl ' + item.itemLevel : '') + (corrupted ? ' · Corrupted' : ''),
-      highlights.length ? 'Observed: ' + highlights.slice(0, 3).join(' · ') + ' · save a baseline to compare.'
-        : 'Observed properties only — save a baseline in Workbench to compare.')
+      'No equipped ' + item.itemClass + ' baseline saved',
+      (highlights.length ? 'Observed: ' + highlights.slice(0, 3).join(' · ') + '.' : 'Save this item for future comparisons.') +
+      (corrupted ? ' Corrupted item.' : ''), 'crosshair', '○ No baseline',
+      match ? '' : '<button type="button" class="button overlay-mini-btn overlay-save-baseline" data-action="overlay-save-baseline">Save as baseline</button>') + buildFit
   }
 
   if (item.rarity === 'Currency' || currencySprite(item.name) !== undefined) {
@@ -945,34 +1100,36 @@ export async function copyOverlayCriteria(root: HTMLElement, text: string | null
   const item = text ? safeItem(text) : undefined
   if (!item) return false
   await navigator.clipboard.writeText(tradeCriteria(item))
-  const button = root.querySelector<HTMLButtonElement>('[data-action="overlay-criteria"]')
-  if (button) {
-    const prior = copyFeedbackTimers.get(button)
-    if (prior !== undefined) window.clearTimeout(prior)
+  for (const button of root.querySelectorAll<HTMLButtonElement>('[data-action="overlay-criteria"]')) {
+    copyFeedbackRestore.get(button)?.()
+    const label = button.getAttribute('aria-label')
+    const content = button.innerHTML
     button.innerHTML = icon('check', 16) + 'Copied!'
     button.setAttribute('aria-label', 'Trade criteria copied')
-    const timer = window.setTimeout(() => {
-      if (!button.isConnected) return
-      button.innerHTML = icon('copy', 16) + 'Copy criteria'
-      button.setAttribute('aria-label', 'Copy trade criteria')
-      copyFeedbackTimers.delete(button)
-    }, 1600)
-    copyFeedbackTimers.set(button, timer)
+    const restore = () => {
+      window.clearTimeout(timer)
+      button.innerHTML = content
+      if (label === null) button.removeAttribute('aria-label')
+      else button.setAttribute('aria-label', label)
+      copyFeedbackRestore.delete(button)
+    }
+    const timer = window.setTimeout(restore, 1600)
+    copyFeedbackRestore.set(button, restore)
   }
   return true
 }
 
-/** Saved-baseline comparison for gear, or a Workbench prompt when the item class has no baseline yet. */
+/** The verdict provides the first-baseline action for identified gear. */
 export function overlayBaselineSection(item: Item, saved: AppState, slot?: BaselineSlot) {
   const comparison = overlayComparison(item, saved, slot)
-  if (comparison || !isComparableGear(item)) return comparison
+  if (comparison || !isComparableGear(item) || !item.flags.includes('Unidentified')) return comparison
   return '<section class="overlay-card overlay-compare-cta"><div class="overlay-compare-cta-body">' +
-    '<div><strong>' + icon('market', 14) + 'Compare Item</strong><p class="fine">See stat differences against your equipped baseline.</p></div>' +
-    '<button type="button" class="overlay-plus-tile" data-action="overlay-workbench" title="Open in Workbench to save a baseline">' + icon('plus', 18) + '</button>' +
+    '<div><strong>' + icon('market', 14) + 'Compare Item</strong><p class="fine">Compare against your PoB2 build or save an overlay baseline.</p></div>' +
+    '<button type="button" class="overlay-plus-tile" data-action="overlay-compare-open" title="Open in Lumina to compare or save an overlay baseline">' + icon('plus', 18) + '</button>' +
     '</div></section>'
 }
 
-export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string) {
+export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string, restoreFocus = true) {
   const slot = Number(target)
   const panel = root.querySelector('#overlay-baseline')
   const item = text && safeItem(text)
@@ -980,7 +1137,7 @@ export function switchOverlayBaseline(root: HTMLElement, text: string | null, sa
   panel.innerHTML = overlayComparison(item, saved, slot)
   const verdict = root.querySelector('#overlay-verdict')
   if (verdict) verdict.innerHTML = overlayVerdict(item, saved, slot)
-  panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true })
+  if (restoreFocus) panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true })
   return slot
 }
 
@@ -1008,33 +1165,44 @@ export function overlayCurrencyGroups(query = '') {
 export function overlayFieldSummary(zone: string | null, saved = readState()) {
   const campaign = activeCampaign(saved)
   const current = guidesForZone(zone ?? '')
-  const rewardGuides = guides.filter(guide => Boolean(guide.reward))
-  const claimed = rewardGuides.filter(guide => campaign.checked.includes(guide.id)).length
-  const remaining = rewardGuides.length - claimed
+  const prog = rewardProgress(campaign.checked)
   return '<div class="guide-character">' + e(campaign.name) + '</div><div class="pill-row">' +
-    '<span class="pill ' + (remaining === 0 ? 'is-good' : 'is-warn') + '">' +
-    (remaining === 0 ? 'All ' + rewardGuides.length + ' permanent rewards claimed' : remaining + ' of ' + rewardGuides.length + ' permanent rewards unclaimed') +
-    '</span>' + (zone ? '<span class="pill ' + (current.length ? 'is-accent' : 'is-muted') + '">' + e(zone) + '</span>' : '') + '</div>'
+    '<span class="pill tabular ' + (prog.remaining === 0 ? 'is-good' : 'is-warn') + '">' +
+    (prog.remaining === 0
+      ? 'All ' + prog.total + ' tracked rewards claimed'
+      : prog.claimed + ' / ' + prog.total + ' claimed · ' + prog.remaining + ' left') +
+    '</span>' +
+    (zone?.trim()
+      ? '<span class="pill ' + (current.length ? 'is-accent' : 'is-muted') + '">Area: ' + e(zone) + '</span>'
+      : '<span class="overlay-area-cue"><span class="pill is-muted">' + (saved.logPath ? 'Waiting for area' : 'Area tracking off') + '</span>' +
+        '<button type="button" class="button overlay-mini-btn" data-action="overlay-page:settings" ' +
+        'title="Connect Client.txt to auto-highlight campaign rewards in your current zone.">' +
+        (saved.logPath ? 'Log settings' : 'Connect Client.txt') + '</button></span>') +
+    '</div>'
 }
 
 const FIELD_FILTERS: readonly [OverlayFieldFilter, string][] = [
-  ['all', 'All'],
+  ['all', 'Relevant'],
   ['unclaimed', 'Unclaimed'],
+  ['pinned', 'Pinned'],
   ['bosses', 'Bosses'],
   ['endgame', 'Endgame'],
 ]
 
-export function overlayFieldFilterChips(activeFilter: OverlayFieldFilter = 'all') {
+export function overlayFieldFilterChips(activeFilter: OverlayFieldFilter = 'all', saved = readState()) {
+  const pinCount = saved.pinned.filter(id => guides.some(g => g.id === id)).length
   return '<div class="overlay-cat-chips overlay-field-filters" role="group" aria-label="Quick field guide filters">' +
     FIELD_FILTERS.map(([id, label]) => {
       const active = activeFilter === id
+      const countText = id === 'pinned' && pinCount > 0 ? ' (' + pinCount + ')' : ''
       return '<button type="button" class="' + (active ? 'active' : '') + '" data-action="overlay-field-filter:' + id +
-        '" aria-pressed="' + active + '">' + e(label) + '</button>'
+        '" aria-pressed="' + active + '">' + e(label + countText) + '</button>'
     }).join('') + '</div>'
 }
 
-function guideMatchesFilter(guide: Guide, filter: OverlayFieldFilter, claimed: boolean): boolean {
-  if (filter === 'unclaimed') return Boolean(guide.reward && !claimed)
+function guideMatchesFilter(guide: Guide, filter: OverlayFieldFilter, claimed: boolean, pinned: boolean): boolean {
+  if (filter === 'unclaimed') return isTrackedReward(guide) && !claimed
+  if (filter === 'pinned') return pinned
   if (filter === 'bosses') return guide.tags.some(tag => /boss|pinnacle/i.test(tag))
   if (filter === 'endgame') return guide.group === 'Endgame'
   return true
@@ -1045,47 +1213,81 @@ export function overlayFieldGuides(
   saved = readState(),
   query = '',
   filter: OverlayFieldFilter = 'all',
+  showAll = false,
 ) {
   const campaign = activeCampaign(saved)
   const current = guidesForZone(zone ?? '')
   const currentIds = new Set(current.map(guide => guide.id))
+  const pinnedSet = new Set(saved.pinned)
   const q = query.trim()
-  const rank = (guide: Guide) => (currentIds.has(guide.id) ? 0 : saved.pinned.includes(guide.id) ? 1 :
-    guide.reward && !campaign.checked.includes(guide.id) ? 2 : 3)
+  const previewLimit = 9
 
   if (q || filter !== 'all') {
-    const allMatched = guides
-      .filter(guide => guideMatchesFilter(guide, filter, campaign.checked.includes(guide.id)))
-      .filter(guide => !q || guideMatches(guide, q))
-      .sort((left, right) => rank(left) - rank(right))
-    const matched = allMatched.slice(0, 4)
-    if (!matched.length) {
+    const pool = guides.filter(guide =>
+      guideMatchesFilter(guide, filter, campaign.checked.includes(guide.id), pinnedSet.has(guide.id)))
+    const allMatched = searchGuides(q, pool, { currentZone: zone ?? '', pinned: saved.pinned })
+    if (!allMatched.length) {
       const label = filter === 'unclaimed'
-        ? 'No unclaimed permanent rewards match.'
-        : filter === 'bosses'
-          ? 'No matching boss guides.'
-          : filter === 'endgame'
-            ? 'No matching endgame guides.'
-            : 'No matching bosses, zones, or permanent rewards.'
-      return '<div class="overlay-grid-span"><p class="fine">' + e(label) + '</p></div>'
+        ? 'No unclaimed tracked rewards match.'
+        : filter === 'pinned'
+          ? 'No pinned entries match.'
+          : filter === 'bosses'
+            ? 'No matching boss guides.'
+            : filter === 'endgame'
+              ? 'No matching endgame guides.'
+              : 'No matching bosses, areas, or rewards.'
+      return '<div class="overlay-grid-span overlay-field-empty"><p class="fine">' + e(label) + '</p>' +
+        '<button type="button" class="button overlay-mini-btn" data-action="overlay-field-reset">Clear filter &amp; search</button></div>'
     }
+    const matched = showAll ? allMatched : allMatched.slice(0, previewLimit)
     const hidden = allMatched.length - matched.length
-    return matched.map(guide => guideCard(guide, campaign.checked.includes(guide.id), currentIds.has(guide.id))).join('') +
-      (hidden > 0 ? '<div class="overlay-grid-span"><p class="fine overlay-more-note">+' + hidden + ' more ' +
-        (hidden === 1 ? 'match' : 'matches') + ' · refine the search or open Field Guide</p></div>' : '')
+    const moreControl = allMatched.length > previewLimit
+      ? '<div class="overlay-grid-span overlay-field-more-wrap">' +
+          (hidden > 0
+            ? '<button type="button" class="button overlay-more-btn" data-action="overlay-field-more">Show all ' +
+              allMatched.length + ' matches (+' + hidden + ' more ' + (hidden === 1 ? 'match' : 'matches') + ')</button>'
+            : '<button type="button" class="button overlay-more-btn" data-action="overlay-field-less">Show fewer</button>') +
+        '</div>'
+      : ''
+    return matched.map(guide =>
+      guideCard(guide, campaign.checked.includes(guide.id), pinnedSet.has(guide.id), currentIds.has(guide.id), campaign.name)
+    ).join('') + moreControl
   }
-  const pinned = guides.filter(guide => saved.pinned.includes(guide.id) && !currentIds.has(guide.id))
-  const relevant = [...current, ...pinned].slice(0, 4)
-  if (!relevant.length) {
-    const unclaimed = guides.filter(guide => guide.reward && !campaign.checked.includes(guide.id)).slice(0, 4)
-    if (unclaimed.length) {
-      return unclaimed.map(guide => guideCard(guide, false, false)).join('')
-    }
-    return '<div class="overlay-grid-span">' + empty('compass', 'All permanent rewards claimed',
-      zone ? 'No curated note for ' + zone + '. Search above for any boss or mechanic.'
-        : 'Search above for any boss or mechanic, or pin a guide in Field Guide.') + '</div>'
+
+  // Default smart view: deduplicate Current area -> Pinned -> Next unclaimed so nothing ever repeats.
+  const seen = new Set<string>()
+  const ordered: Guide[] = []
+  const pushUnique = (guide: Guide) => {
+    if (seen.has(guide.id)) return
+    seen.add(guide.id)
+    ordered.push(guide)
   }
-  return relevant.map(guide => guideCard(guide, campaign.checked.includes(guide.id), currentIds.has(guide.id))).join('')
+  current.forEach(pushUnique)
+  guides.filter(guide => pinnedSet.has(guide.id)).forEach(pushUnique)
+  if (ordered.length < previewLimit) {
+    guides.filter(guide => isTrackedReward(guide) && !campaign.checked.includes(guide.id)).forEach(pushUnique)
+  }
+
+  if (!ordered.length) {
+    return '<div class="overlay-grid-span overlay-field-empty">' + empty('compass', 'All tracked rewards claimed',
+      zone ? 'No curated entry for ' + zone + '. Search above for any boss or reward.'
+        : 'Search above for any boss or reward, or pin an encounter in Field Guide.') + '</div>'
+  }
+
+  const limit = Math.max(previewLimit, current.length)
+  const shown = showAll ? ordered : ordered.slice(0, limit)
+  const hidden = ordered.length - shown.length
+  const moreControl = ordered.length > limit
+    ? '<div class="overlay-grid-span overlay-field-more-wrap">' +
+        (hidden > 0
+          ? '<button type="button" class="button overlay-more-btn" data-action="overlay-field-more">Show all ' +
+            ordered.length + ' entries (+' + hidden + ' more)</button>'
+          : '<button type="button" class="button overlay-more-btn" data-action="overlay-field-less">Show fewer</button>') +
+      '</div>'
+    : ''
+  return shown.map(guide =>
+    guideCard(guide, campaign.checked.includes(guide.id), pinnedSet.has(guide.id), currentIds.has(guide.id), campaign.name)
+  ).join('') + moreControl
 }
 
 export function overlaySessionBar(saved: AppState, defaultCurrency: TradeCurrency = 'Exalted Orb') {
@@ -1093,41 +1295,261 @@ export function overlaySessionBar(saved: AppState, defaultCurrency: TradeCurrenc
   if (!session || session.finishedAt) return ''
   const metrics = sessionPaceMetrics(session)
   const netRow = metrics.valuations.find(row => row.currency === defaultCurrency) ?? metrics.valuations[0]
+  const unit = netRow ? (TRADE_META[netRow.currency as TradeCurrency]?.unit ?? netRow.currency) : ''
+  const hourly = netRow?.netPerHour
+  const roundedHourly = hourly === undefined ? undefined : Number(hourly.toFixed(Math.abs(hourly) >= 10 ? 0 : 1))
   const netHtml = netRow
     ? '<span class="session-net' + (netRow.net < 0 ? ' is-neg' : '') + '">' +
-      e((netRow.net >= 0 ? '+' : '') + amount(netRow.net) + ' ' + (TRADE_META[netRow.currency as TradeCurrency]?.unit ?? netRow.currency)) + '</span>'
+      e((netRow.net >= 0 ? '+' : '') + amount(netRow.net) + ' ' + unit) +
+      (roundedHourly !== undefined ? ' <small>(' + e((roundedHourly >= 0 ? '+' : '') + roundedHourly.toLocaleString() + '/hr') + ')</small>' : '') +
+      '</span>'
+    : ''
+  const paceHtml = metrics.mapsPerHour !== undefined
+    ? '<span class="session-pace">' + e(metrics.mapsPerHour.toFixed(1) + ' maps/hr') + '</span>'
     : ''
   return '<div class="overlay-session-bar" role="status">' +
     '<span class="overlay-session-meta"><span class="status-dot online" aria-hidden="true"></span><strong>' + e(session.name) + '</strong>' +
-    '<span>' + metrics.maps + (metrics.maps === 1 ? ' map' : ' maps') + ' · ' + metrics.deaths + (metrics.deaths === 1 ? ' death' : ' deaths') + '</span>' + netHtml + '</span>' +
+    '<span>' + metrics.maps + (metrics.maps === 1 ? ' map' : ' maps') + ' · ' + metrics.deaths + (metrics.deaths === 1 ? ' death' : ' deaths') + '</span>' + paceHtml + netHtml + '</span>' +
     '<button type="button" class="button overlay-mini-btn" data-action="overlay-log-map">' + icon('plus', 12) + 'Map</button></div>'
+}
+
+const GOAL_SLOTS_BY_CLASS: Record<string, readonly string[]> = {
+  helmets: ['Helmet'],
+  'body armours': ['Body Armour'],
+  gloves: ['Gloves'],
+  boots: ['Boots'],
+  belts: ['Belt'],
+  amulets: ['Amulet'],
+  rings: ['Ring 1', 'Ring 2'],
+  shields: ['Weapon 2', 'Weapon 2 Swap'],
+  bucklers: ['Weapon 2', 'Weapon 2 Swap'],
+  foci: ['Weapon 2', 'Weapon 2 Swap'],
+  quivers: ['Weapon 2', 'Weapon 2 Swap'],
+}
+const OFFHAND_OR_MAINHAND_SLOTS = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap']
+
+export function matchingUpgradeGoals(item: Item, goals: readonly UpgradeGoal[] = readUpgradeGoals()): UpgradeGoal[] {
+  if (!isComparableGear(item) || item.flags.includes('Unidentified') || !goals.length) return []
+  const cls = itemClassKey(item)
+  if (cls === 'jewels') {
+    return goals.filter(goal => /jewel/i.test(goal.slot))
+  }
+  const allowed = GOAL_SLOTS_BY_CLASS[cls] ?? OFFHAND_OR_MAINHAND_SLOTS
+  return goals.filter(goal => allowed.includes(goal.slot))
+}
+
+export function overlayUpgradeGoalCard(item: Item, goals: readonly UpgradeGoal[] = readUpgradeGoals()): string {
+  const matched = matchingUpgradeGoals(item, goals)
+  if (!matched.length) return ''
+  const rows = matched.slice(0, 2).map(goal => {
+    const checks = evaluateGoalRequirements(item, goal)
+    const isSaved = Boolean(findSavedCandidate(goal, item.raw))
+    const metCount = checks.filter(c => c.met).length
+    const hasUncertain = checks.some(c => c.uncertain)
+    const summaryTone = checks.length === 0
+      ? 'is-accent'
+      : metCount === checks.length
+        ? 'is-good'
+        : hasUncertain || metCount > 0
+          ? 'is-warn'
+          : 'is-danger'
+    const summaryText = checks.length === 0
+      ? 'Budget track'
+      : metCount === checks.length
+        ? 'Meets ' + checks.length + '/' + checks.length + ' item checks'
+        : metCount + '/' + checks.length + ' item checks'
+    const reqPills = checks.map(c => {
+      const cls = c.met ? 'is-good' : c.uncertain ? 'is-warn' : 'is-danger'
+      const glyph = c.met ? '✓ ' : c.uncertain ? '? ' : '✗ '
+      const suffix = c.met ? ' (+' + c.actual + c.unit + ')' : c.uncertain ? ' (check)' : ' (' + c.actual + '/' + c.target + c.unit + ')'
+      return '<span class="pill is-compact ' + cls + '">' + e(glyph + c.shortLabel + ' ≥ +' + c.target + c.unit + suffix) + '</span>'
+    }).join('')
+    return '<div class="overlay-goal-fit-row">' +
+      '<div class="overlay-goal-fit-top">' +
+        '<div class="overlay-goal-fit-meta"><strong>' + e(goal.slot) + '</strong>' +
+        '<span class="pill is-accent is-compact">' + e(amount(goal.budgetAmount) + ' ' + shortBudgetCurrencyName(goal.budgetCurrency)) + '</span>' +
+        '<span class="pill is-compact ' + summaryTone + '">' + e(summaryText) + '</span>' +
+        '</div>' +
+        '<button type="button" class="button overlay-mini-btn' + (isSaved ? ' active' : ' primary') +
+        '" data-action="overlay-save-goal:' + e(encodeURIComponent(goal.id)) + '" aria-pressed="' + isSaved + '">' +
+        icon(isSaved ? 'check' : 'plus', 11) + (isSaved ? 'Saved ✓' : 'Save to Goal') + '</button>' +
+      '</div>' +
+      '<small class="overlay-goal-fit-build">' + e([goal.buildName, goal.loadout ? 'Loadout: ' + goal.loadout : ''].filter(Boolean).join(' · ')) + '</small>' +
+      (reqPills ? '<div class="pill-row">' + reqPills + '</div>' : '') +
+    '</div>'
+  }).join('')
+  return '<section class="overlay-card overlay-goal-fit"><div class="overlay-card-label"><strong>' + icon('target', 14) +
+    'Upgrade Goal Fit</strong></div>' + rows + '</section>'
+}
+
+export function overlayMapRisks(item: Item, saved: AppState): string {
+  if (!isMapItem(item) || item.flags.includes('Unidentified')) return ''
+  const summary = summarizeMapRisks(item.modifiers, saved.ignoredMapRisks)
+  if (!summary.risks.length && !summary.ignoredRisks.length) return ''
+  const tone = summary.level === 'high' ? 'is-danger' : summary.level === 'caution' ? 'is-warn' : 'is-good'
+  const activeRows = summary.risks.slice(0, 6).map(risk =>
+    '<div class="overlay-risk-row">' +
+      '<span class="overlay-risk-main">' +
+        '<span class="pill ' + (risk.severity === 'high' ? 'is-danger' : 'is-warn') + ' is-compact">' +
+        (risk.severity === 'high' ? 'High' : 'Caution') + '</span>' +
+        '<span>' + e(risk.text) + '</span>' +
+      '</span>' +
+      '<button type="button" class="button overlay-mini-btn" data-action="overlay-ignore-risk:' + e(encodeURIComponent(risk.id)) +
+      '" aria-label="Ignore ' + e(risk.text) + ' for your build" title="Ignore this modifier for your build">Ignore</button>' +
+    '</div>').join('')
+  const ignoredChips = summary.ignoredRisks.length
+    ? '<div class="overlay-risk-ignored"><small>Ignored for build:</small>' +
+      summary.ignoredRisks.map(risk =>
+        '<button type="button" class="overlay-restore-chip" data-action="overlay-unignore-risk:' + e(encodeURIComponent(risk.id)) +
+        '" title="Restore risk check for ' + e(risk.text) + '">' + icon('undo', 10) + e(risk.text) + ' ×</button>').join('') +
+      '</div>'
+    : ''
+  return '<section class="overlay-card map-risk-warning"><div class="overlay-card-label"><strong>Map Risks</strong><span class="pill ' +
+    tone + ' is-compact">' + e(summary.verdict) + '</span></div>' +
+    (activeRows ? '<div class="overlay-risk-rows">' + activeRows + '</div>' : '<p class="fine mt-xs">All matching risks ignored for your build.</p>') +
+    ignoredChips + '</section>'
+}
+
+export function overlayHistoryControl(
+  historyCount = 0,
+  historyOpen = false,
+  historyItems: readonly OverlayHistoryItem[] = [],
+): string {
+  if (!historyCount || (historyCount === 1 && historyItems[0]?.active)) return ''
+  const menuHtml = historyOpen
+    ? '<div class="overlay-history-menu" role="menu" aria-label="Recent captured items">' +
+      historyItems.map(item =>
+        '<button type="button" role="menuitem" class="overlay-history-item' + (item.active ? ' active' : '') +
+        '" data-action="overlay-history-pick:' + e(encodeURIComponent(item.id)) + '">' +
+        itemArtwork(item, 'sm') +
+        '<span class="overlay-history-name rarity-' + e(item.rarity.toLowerCase()) + '">' + e(item.name) + '</span>' +
+        '<small>' + e(item.itemClass) + '</small></button>').join('') +
+      '</div>'
+    : ''
+  return '<button type="button" class="button overlay-mini-btn overlay-history-btn' + (historyOpen ? ' active' : '') +
+    '" data-action="overlay-history-toggle" aria-expanded="' + historyOpen + '" title="Recent items this session ([ / ])">' +
+    icon('history', 12) + 'History (' + historyCount + ')</button>' + menuHtml
 }
 
 export function overlayCategoryChips(activeQuery: string) {
   const q = activeQuery.trim().toLowerCase()
   return '<div class="overlay-cat-chips" role="group" aria-label="Quick category filters">' +
     '<button type="button" class="' + (!q ? 'active' : '') + '" data-action="overlay-cat:" aria-pressed="' + (!q) + '">All</button>' +
-    OVERLAY_QUICK_CATEGORIES.map(([term, label]) => {
+    OVERLAY_QUICK_CATEGORIES.map(([term, label, sprite]) => {
       const active = q === term.toLowerCase()
       return '<button type="button" class="' + (active ? 'active' : '') + '" data-action="overlay-cat:' + e(encodeURIComponent(term)) +
-        '" aria-pressed="' + active + '">' + e(label) + '</button>'
+        '" aria-pressed="' + active + '">' + currencyIconHtml(sprite) + e(label) + '</button>'
     }).join('') + '</div>'
 }
 
 const BUILD_FILTERS: readonly OverlayBuildFilter[] = ['All', 'Passive', 'Gem', 'Gear']
 
-function overlayBuild(saved: AppState, buildFilter: OverlayBuildFilter = 'All') {
+const SLOT_ART: Partial<Record<GearVisualKind, string>> = {
+  helmet: 'Felt Cap', body: 'Quilted Vest', gloves: 'Grim Gloves', boots: 'Rawhide Boots',
+  amulet: 'Amber Amulet', ring: 'Iron Ring', belt: 'Linen Belt',
+  sword: 'Commander Sword', shield: 'Splintered Tower Shield',
+  'flask-life': 'Lesser Life Flask', 'flask-mana': 'Lesser Mana Flask', charm: 'Stone Charm', jewel: 'Ruby',
+}
+
+function overlayUpgradeGoalsCard(compasses: Record<string, BuildCompassSnapshot>) {
+  const goals = readUpgradeGoals()
+  if (!goals.length) return ''
+  const cards = goals.slice(0, 4).map(goal => {
+    const reqs = [...formatGoalRequirements(goal.requirements), ...formatBuildTargets(goal.buildTargets)].slice(0, 4)
+    const savedCount = goal.savedCandidates?.length ?? 0
+    const compass = compasses[goal.buildId]
+    const equipped = (!goal.loadout || compass?.loadout === goal.loadout) && Array.isArray(compass?.equipment)
+      ? compass.equipment.find(item => item?.slot === goal.slot) : undefined
+    const slotArt = equipped ?? goal.savedCandidates?.[0] ?? { base: SLOT_ART[resolveGearVisualKind(undefined, goal.slot)], rarity: 'Normal' }
+    return '<article class="overlay-goal-card">' +
+      gearVisual(slotArt, goal.slot, 'md') +
+      '<div class="overlay-goal-body"><div class="overlay-goal-head"><strong>' + e(goal.slot) + '</strong>' +
+      '<span class="pill is-accent">' + e(amount(goal.budgetAmount) + ' ' + shortCurrencyName(goal.budgetCurrency)) + '</span></div>' +
+      '<small>' + e([goal.buildName, goal.loadout ? 'Loadout: ' + goal.loadout : '', savedCount ? savedCount + (savedCount === 1 ? ' saved candidate' : ' saved candidates') : ''].filter(Boolean).join(' · ')) + '</small>' +
+      (reqs.length ? '<div class="pill-row">' + reqs.map(line => '<span class="pill is-muted">' + e(line) + '</span>').join('') + '</div>' : '') +
+      '<div class="overlay-goal-actions">' + action('Trade', 'overlay-goal-trade:' + encodeURIComponent(goal.id), 'external') +
+      action('Planner', 'overlay-goal-planner', 'build') + '</div>' +
+      '</div></article>'
+  }).join('')
+  return '<section class="panel peek overlay-build-list"><div class="overlay-build-list-head">' +
+    eyebrow('Active Upgrade Goals') +
+    '<button type="button" class="button overlay-mini-btn" data-action="overlay-page:builds">' + icon('build', 13) + 'Build Planner</button></div>' +
+    '<div class="overlay-goal-list">' + cards + '</div></section>'
+}
+
+function formatCompassVital(value: number | undefined) {
+  const size = Math.abs(value ?? 0)
+  return fmt(value, size < 10 ? 2 : size < 1000 ? 1 : 0)
+}
+
+function overlayRunCompass(compass: BuildCompassSnapshot) {
+  const description = ['Level ' + compass.level, compass.className, compass.ascendancy === 'None' ? '' : compass.ascendancy, compass.mainSkill]
+    .filter(Boolean).join(' · ')
+  const vitals = [
+    ['DPS', compass.dps], ['Life', compass.life], ['ES', compass.es], ['EHP', compass.ehp],
+    ['Spirit', compass.spiritFree, 'Unreserved Spirit'],
+    ['Unspent pts', compass.unspentPassives + compass.unspentAscendancy,
+      compass.unspentPassives + ' passive · ' + compass.unspentAscendancy + ' ascendancy'],
+  ] as const
+  const readiness = Array.isArray(compass.emptyCoreSlots) && compass.emptyCoreSlots.length
+    ? '<div class="overlay-compass-readiness"><div class="overlay-build-list-head"><strong>Core gear</strong>' +
+      '<span class="pill is-warn">' + compass.equippedCount + ' / ' + compass.totalCoreSlots + ' equipped</span></div>' +
+      '<div class="pill-row">' + compass.emptyCoreSlots.map(slot => '<span class="pill is-muted">' + e(slot) + ' empty</span>').join('') + '</div></div>'
+    : ''
+  return '<article class="panel peek overlay-build-hero overlay-run-compass" aria-label="Run Compass">' +
+    '<div class="overlay-build-list-head">' + eyebrow('Run Compass') +
+    '<span class="pill is-compact ' + (compass.dirty ? 'is-warn">Draft' : 'is-good">Saved') + '</span></div>' +
+    '<div class="overlay-compass-title">' + (compass.mainSkill ? gemVisual(compass.mainSkill, false, 'md') : '') +
+    '<div><h2>' + e(compass.name) + '</h2><p class="fine">' + e(description) + '</p>' +
+    '<span class="fine overlay-compass-age">' + (compass.calculatedAt
+      ? 'PoB2 calculated ' + e(formatRelativeAge(compass.calculatedAt))
+      : 'Build updated ' + e(formatRelativeAge(compass.updatedAt))) + '</span></div></div>' +
+    renderResistanceRingsSvg(compass.resistances, true, compass.uncappedResistances ?? {}) +
+    '<div class="overlay-build-stats">' + vitals.map(([label, value, tip]) =>
+      '<div' + (tip ? ' title="' + e(tip) + '"' : '') + '><span>' + e(label) + '</span><strong>' +
+      e(formatCompassVital(value)) + '</strong></div>').join('') + '</div>' + readiness + '</article>'
+}
+
+function overlayCompassPriorities(compass: BuildCompassSnapshot) {
+  const note = compass.noteExcerpt
+    ? '<section class="panel peek overlay-build-list overlay-compass-note">' + eyebrow('Pinned Build Note') +
+      '<p>' + e(compass.noteExcerpt) + '</p></section>'
+    : ''
+  const alerts = compass.alerts.slice(0, 4).map(alert =>
+    '<li><button type="button" class="peek-check-btn" data-action="overlay-page:builds">' +
+    '<span aria-hidden="true" class="overlay-priority-dot ' + e(alert.tone) + '"></span>' +
+    '<span><b>' + e(alert.title) + '</b><small>' + e(alert.detail) + '</small></span>' + icon('chevron', 13) + '</button></li>').join('')
+  return note + '<section class="panel peek overlay-build-list">' + eyebrow('Next Priorities') +
+    (alerts ? '<ul class="overlay-check-list overlay-compass-priorities">' + alerts + '</ul>'
+      : '<p class="fine">No priorities flagged in this calculation.</p>') + '</section>'
+}
+
+export function overlayBuild(saved: AppState, buildFilter: OverlayBuildFilter = 'All') {
+  const compasses = readBuildCompassStore()
+  const compass = compasses.byId[readPreferences().character] ?? compasses.byId[compasses.activeId]
   const plan = saved.build
-  if (!plan) {
+  const goalsCard = overlayUpgradeGoalsCard(compasses.byId)
+  const columns = (left: string, right: string) => '<div class="overlay-grid is-build"><div class="overlay-col overlay-build-left">' +
+    left + (compass ? '' : goalsCard) + '</div><div class="overlay-col overlay-build-right">' + right + '</div></div>'
+  const compassCard = compass ? overlayRunCompass(compass) : ''
+  const priorities = compass ? overlayCompassPriorities(compass) + goalsCard : ''
+  if (compass && !plan?.goals.length) return columns(compassCard, priorities)
+  if (!plan && !goalsCard) {
     return '<div class="overlay-empty-stage">' +
-      empty('build', 'No build checkpoints yet', 'Open Build Planner to import a build or add upgrade checkpoints.') + '</div>'
+      empty('build', 'No active upgrade goals or checkpoints', 'Set an upgrade goal on a Gear slot or import a build in Build Planner to see your targets here while mapping.') + '</div>'
+  }
+  if (!plan) {
+    return columns('', '<article class="panel peek overlay-build-hero">' + eyebrow('In-Game Reminder') +
+      '<h2>Gear Targets</h2><p class="muted">Copy any drop in Path of Exile 2 and press your inspector hotkey to check it against your active upgrade goal and budget.</p>' +
+      '<div class="actions controls">' + action('Open Build Planner', 'overlay-page:builds', 'build', true) +
+      '</div></article>')
   }
   const total = plan.goals.length
   const done = plan.goals.filter(goal => goal.done).length
   const upcoming = plan.goals.filter(goal => !goal.done)
   const filtered = buildFilter === 'All' ? upcoming : upcoming.filter(goal => goal.category === buildFilter)
   const pct = total ? Math.round((done / total) * 100) : 0
-  const left = '<article class="panel peek overlay-build-hero">' +
+  const left = compassCard || '<article class="panel peek overlay-build-hero">' +
     (plan.ascendancy ? eyebrow(plan.ascendancy) : eyebrow('Active Build')) +
     '<h2>' + e(plan.name) + '</h2>' +
     '<div class="overlay-build-pct"><strong>' + pct + '%</strong><span>complete</span></div>' +
@@ -1148,7 +1570,7 @@ function overlayBuild(saved: AppState, buildFilter: OverlayBuildFilter = 'All') 
   if (!total) {
     right = '<div class="panel peek overlay-build-list"><p class="fine">Open Build Planner to add checkpoints to this build.</p></div>'
   } else if (!upcoming.length) {
-    right = '<div class="panel peek overlay-build-list">' +
+    right = '<div class="panel peek overlay-build-list">' + eyebrow('Build Checkpoints') +
       verdictBanner('is-good', 'All checkpoints complete', 'Every saved checkpoint in ' + plan.name + ' is marked done.') + '</div>'
   } else {
     const listHtml = filtered.length
@@ -1159,9 +1581,9 @@ function overlayBuild(saved: AppState, buildFilter: OverlayBuildFilter = 'All') 
         '</div>' + (filtered.length > 6 ? '<p class="fine mt-xs">+' + (filtered.length - 6) + ' more in Build Planner</p>' : '')
       : '<p class="fine mt-xs">No remaining ' + e(buildFilter) + ' checkpoints.</p>'
     right = '<section class="panel peek overlay-build-list"><div class="overlay-build-list-head">' +
-      eyebrow('Next Up · Click to check off') + filterChips + '</div>' + listHtml + '</section>'
+      eyebrow('Build Checkpoints') + filterChips + '</div>' + listHtml + '</section>'
   }
-  return '<div class="overlay-grid is-build"><div class="overlay-col">' + left + '</div><div class="overlay-col">' + right + '</div></div>'
+  return columns(left, priorities + right)
 }
 
 const TRADE_TOLERANCES: readonly [TradeTolerance, string][] = [
@@ -1206,20 +1628,21 @@ function compactStatPillText(stat: SmartStatFilter): string {
 }
 
 export function defaultSelectedStatIds(item: Item, tolerance: TradeTolerance = 'fair'): string[] {
-  return extractTradeCandidates(item, tolerance).stats.slice(0, 5).map(stat => stat.id)
+  return defaultSmartStats(extractTradeCandidates(item, tolerance).stats).map(stat => stat.id)
 }
 
 export function overlayMarketTools(
   item: Item,
   insight?: OverlayInsight,
   tune?: OverlayTradeTuneState,
+  showTune = true,
 ): string {
   const dbUrl = poe2dbItemReference(item, insight?.catalog)
   const opts = tune?.options ?? {}
   const tolerance: TradeTolerance = opts.tolerance ?? 'fair'
   const candidates = extractTradeCandidates(item, tolerance)
   const hasRangeFilters = candidates.stats.length > 0 || Boolean(candidates.dps) || Boolean(candidates.defense)
-  const isTunable = item.rarity !== 'Currency' &&
+  const isTunable = showTune && item.rarity !== 'Currency' &&
     item.rarity !== 'Gem' &&
     !/^Uncut (?:Skill|Support|Spirit) Gem/i.test(item.name) &&
     !isMapItem(item) &&
@@ -1228,7 +1651,7 @@ export function overlayMarketTools(
       (Boolean(candidates.base) && item.rarity !== 'Unique')
     )
   const tuneOpen = isTunable && Boolean(tune?.open)
-  const selectedIds = new Set(opts.selectedIds ?? candidates.stats.slice(0, 5).map(stat => stat.id))
+  const selectedIds = new Set(opts.selectedIds ?? defaultSmartStats(candidates.stats).map(stat => stat.id))
   const includeDps = opts.includeDps ?? true
   const includeDefense = opts.includeDefense ?? true
   const matchBase = Boolean(opts.matchBase)
@@ -1283,7 +1706,7 @@ export function overlayMarketTools(
       : '') +
     '</div>' +
     '<button type="button" class="button" data-action="reference:' + e(encodeURIComponent(dbUrl)) + '">' + icon('external', 13) + 'PoE2DB</button>' +
-    '<button type="button" class="button primary" data-action="overlay-workbench">' + icon('sword', 13) + 'Open in Workbench</button>' +
+    '<button type="button" class="button primary" data-action="overlay-workbench">' + icon('sword', 13) + 'Open in Lumina</button>' +
     '<button type="button" class="button" data-action="overlay-criteria" aria-label="Copy trade criteria" title="Copy trade criteria (C)">' + icon('copy', 13) + 'Copy Criteria</button>' +
     '</div>' + tunePanel + '</section>'
 }
@@ -1320,11 +1743,12 @@ export function overlayBody(
 
   const field = () => '<div class="overlay-field-layout"><div class="overlay-field-head">' +
     '<div class="overlay-field-head-left"><div id="overlay-field-summary">' + overlayFieldSummary(zone, saved) + '</div>' +
-    '<div id="overlay-field-filters">' + overlayFieldFilterChips(fieldFilter) + '</div></div>' +
+    '<div id="overlay-field-filters">' + overlayFieldFilterChips(fieldFilter, saved) + '</div></div>' +
     '<div class="search-field overlay-currency-search is-flush">' + icon('search', 15) +
-    '<input id="overlay-field-query" type="search" maxlength="80" placeholder="Filter bosses, zones, or rewards…" aria-label="Filter Field Guide" value="' +
-    e(fieldQuery) + '"></div></div>' +
-    '<div id="overlay-field-list" class="overlay-field-grid">' + overlayFieldGuides(zone, saved, fieldQuery, fieldFilter) + '</div></div>'
+    '<input id="overlay-field-query" type="search" maxlength="80" placeholder="Search boss, area, or reward…" aria-label="Filter Field Guide" value="' +
+    e(fieldQuery) + '"><kbd class="search-kbd">/</kbd></div></div>' +
+    '<div id="overlay-field-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>' +
+    '<div id="overlay-field-list" class="overlay-field-grid">' + overlayFieldGuides(zone, saved, fieldQuery, fieldFilter, Boolean(economy?.fieldShowAll)) + '</div></div>'
 
   const inspection = tab === 'item' ? itemInspection(text, saved, slot) : undefined
 
@@ -1340,45 +1764,60 @@ export function overlayBody(
       '<input id="overlay-currency-query" type="search" maxlength="80" placeholder="Search currency, omen, essence, fragment…" aria-label="Search currency and market items" value="' +
       e(activeQuery) + '"><kbd class="search-kbd">/</kbd></div>' +
       '<div id="overlay-cat-chips">' + overlayCategoryChips(activeQuery) + '</div>' +
+      '<div class="overlay-currency-directory" data-scroll-key="overlay-currency-directory">' +
       '<div id="overlay-currency-popular">' + (activeQuery.trim() ? '' : overlayCurrencyPopular(bundle, defaultCurrency, resolved.selected, pinnedCurrencies)) + '</div>' +
-      '<div id="overlay-currency-results">' + (activeQuery.trim() ? overlayCurrencyResults(activeQuery, bundle, defaultCurrency, resolved.selected, resolved.results) : '') + '</div>' +
       '<div id="overlay-currency-recent">' + overlayRecentCurrencies(recentCurrencies, resolved.selected) + '</div>' +
-      '</div>'
+      '<div id="overlay-currency-results">' + overlayCurrencyResults(activeQuery, bundle, defaultCurrency, resolved.selected, resolved.results) + '</div>' +
+      '</div></div>'
     const rightCol = '<div class="overlay-col overlay-curr-right">' +
       '<div id="overlay-currency-defaults">' + overlayCurrencyDefaultPills(defaultCurrency, league, Boolean(bundle?.loading)) + '</div>' +
-      '<div id="overlay-currency-card">' + overlayCurrencyCard(resolved.selected, qty, bundle, defaultCurrency, showExternal, hasActiveSession, pinnedCurrencies, convertTo, chartWindow, quickBag, economy?.convertFrom ?? '') + '</div>' +
+      '<div id="overlay-currency-card">' + overlayCurrencyCard(resolved.selected, qty, bundle, defaultCurrency, showExternal, hasActiveSession, pinnedCurrencies, convertTo, chartWindow, quickBag, economy?.convertFrom, economy?.convMenuOpen) + '</div>' +
       '</div>'
     return '<div class="overlay-grid is-currency">' + leftCol + rightCol + '</div>'
   }
 
   const itemView = () => {
     if (!inspection?.item) {
-      return '<div class="overlay-empty-stage">' + (inspection?.body ?? '') +
-        '<div class="actions controls">' + action('Open Currency Lookup (2)', 'overlay-tab:currency', 'coins', true) + '</div></div>'
+      return '<div class="overlay-empty-stage"><section class="overlay-card overlay-start-card" aria-labelledby="overlay-start-title">' +
+        '<span class="tile-icon">' + icon('crosshair', 23) + '</span>' +
+        '<h2 id="overlay-start-title">Copy an item first</h2>' +
+        '<p>Hover an item in Path of Exile 2, press <kbd>Ctrl+C</kbd>, then press <kbd>' + e(saved.shortcut || 'Ctrl+Shift+D') + '</kbd>.</p>' +
+        action('Try sample item', 'overlay-try-sample', 'sword', true) +
+        '<div class="overlay-start-tabs">' + action('Currency (2)', 'overlay-tab:currency', 'coins') +
+        action('Field Guide (3)', 'overlay-tab:field', 'compass') + action('Build Compass (4)', 'overlay-tab:build', 'build') + '</div></section></div>'
     }
     const item = inspection.item
-    const stats = itemStatHighlights(item)
-    const statSummaryCard = stats.length
-      ? '<section class="overlay-card overlay-stat-summary"><div class="overlay-card-label"><strong>' + icon('pulse', 14) + 'Stat Summary</strong></div>' +
-        '<div class="overlay-stat-tiles">' + stats.map(s =>
-          '<div class="overlay-stat-tile"><span>' + icon(s.glyph, 13) + e(s.label) + '</span><strong>' + e(s.value) + '</strong></div>').join('') +
-        '</div></section>'
-      : ''
-    const marketTools = '<div id="overlay-market-tools">' + overlayMarketTools(item, insight, tradeTune) + '</div>'
-    const leftCol = '<div class="overlay-col">' + (inspection.card ?? '') + '</div>'
-    const rightCol = '<div class="overlay-col">' +
-      '<div id="overlay-verdict">' + overlayVerdict(item, saved, slot) + '</div>' +
-      statSummaryCard +
+    const priceCheck = economy?.priceCheck
+    const marketTools = priceCheck ? '' : '<div id="overlay-market-tools">' + overlayMarketTools(item, insight, tradeTune) + '</div>'
+    const quickbar = '<div class="overlay-item-quickbar" role="group" aria-label="Item actions">' +
+      (priceCheck?.desktop ? '<button type="button" class="button primary overlay-quick-price" data-action="overlay-quick-price"' +
+        (priceCheck.loading || priceCheck.loadingMore ? ' disabled' : '') + '>' + icon('search', 13) +
+        '<span class="overlay-quick-price-label">Price Check <kbd>P</kbd></span>' +
+        '<span class="overlay-quick-price-loading">' + (priceCheck.loadingMore ? 'Loading…' : 'Searching…') + '</span></button>' +
+        '<button type="button" class="button danger" data-action="ov-pc-cancel" data-overlay-quick-cancel' +
+        (priceCheck.loading || priceCheck.loadingMore ? '' : ' hidden') + '>' + icon('close', 13) + 'Cancel [Esc]</button>' : '') +
+      action('Trade [T]', 'overlay-trade-search', 'external') + action('Open in Lumina [W]', 'overlay-workbench', 'sword') +
+      action('Copy Criteria [C]', 'overlay-criteria', 'copy') +
+      '<button type="button" class="button" data-action="overlay-clear-item" title="Clear current item to inspect or search something else">' +
+      icon('close', 13) + 'Clear</button></div>'
+    const leftCol = '<div class="overlay-col overlay-col-item">' + quickbar + (inspection.card ?? '') +
       '<div id="overlay-price">' + overlayPrice(insight, item, bundle, defaultCurrency, hasActiveSession) + '</div>' +
-      (inspection.risks ?? '') +
-      '<div id="overlay-catalog">' + overlayCatalog(insight) + '</div>' +
-      marketTools +
-      '<div id="overlay-baseline">' + overlayBaselineSection(item, saved, slot) + '</div>' +
+      '<div id="overlay-catalog">' + overlayCatalog(item, insight) + '</div>' + marketTools + '</div>'
+    const priceCheckHtml = '<div id="overlay-price-check">' +
+      (economy?.priceCheck ? renderPriceCheckPanel(economy.priceCheck) : '') +
       '</div>'
-    return '<div class="overlay-grid is-item">' + leftCol + rightCol + '</div>'
+    const rightCol = '<div class="overlay-col overlay-col-decision">' +
+      priceCheckHtml + '<div class="overlay-item-decisions">' +
+      '<div id="overlay-verdict">' + overlayVerdict(item, saved, slot) + '</div>' +
+      '<div id="overlay-goal-fit">' + overlayUpgradeGoalCard(item) + '</div>' +
+      '<div id="overlay-risks">' + overlayMapRisks(item, saved) + '</div>' +
+      '<div id="overlay-baseline">' + overlayBaselineSection(item, saved, slot) + '</div>' +
+      '</div></div>'
+    return '<div class="overlay-grid is-item' + (priceCheck?.filtersOpen ? ' is-pc-editing' : '') + '">' + leftCol + rightCol + '</div>'
   }
 
-  const content = tab === 'currency' ? currencies() : tab === 'field' ? field() : tab === 'build' ? overlayBuild(saved, buildFilter) : itemView()
+  const content = tab === 'currency' ? currencies() : tab === 'field' ? field() : tab === 'build'
+    ? '<div id="overlay-build-content">' + overlayBuild(saved, buildFilter) + '</div>' : itemView()
 
   const footerActions = tab === 'currency' ? action('Open Exchange', 'overlay-page:exchange', 'arrow', true) :
     tab === 'field' ? action('Open Field Guide', 'overlay-page:guides', 'arrow', true) :
@@ -1388,21 +1827,34 @@ export function overlayBody(
         e(league ? 'Economy · ' + league : 'PoE2 ' + (insight?.catalog?.patch ?? 'HUD')) + '</span>'
       : action('Dismiss', 'close-overlay', 'close')
 
+  const pinned = Boolean(economy?.pinned)
+  const moved = Boolean(economy?.moved)
+  const historyCount = economy?.historyCount ?? 0
+  const historyOpen = Boolean(economy?.historyOpen)
+  const historyItems = economy?.historyItems ?? []
+  const isOverlayView = typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'overlay'
+  const showPin = economy?.showPin ?? (typeof location === 'undefined' || isOverlayView)
   const keyHints = '<div class="key-hints" aria-label="Keyboard shortcuts">' +
     '<span><kbd>1</kbd>–<kbd>4</kbd> Tabs</span>' +
-    '<span><kbd>/</kbd> Search</span>' +
-    (parsed ? '<span><kbd>W</kbd> Workbench</span>' : '') +
-    (tab === 'item' && parsed ? '<span><kbd>T</kbd> Trade</span><span><kbd>C</kbd> Criteria</span>'
+    (tab === 'field' || tab === 'currency' ? '<span><kbd>/</kbd> Search</span>' : '') +
+    (showPin ? '<span><kbd>L</kbd> Pin</span>' : '') +
+    (historyCount > 1 || historyItems.some(item => !item.active) ? '<span><kbd>[</kbd><kbd>]</kbd> History</span>' : '') +
+    (parsed ? '<span><kbd>W</kbd> Open in Lumina</span>' : '') +
+    (tab === 'item' && parsed ? (economy?.priceCheck?.desktop ? '<span><kbd>P</kbd> Price</span><span><kbd>F</kbd> Filters</span>' : '') + '<span><kbd>T</kbd> Trade</span><span><kbd>C</kbd> Criteria</span>'
       : tab === 'currency' ? '<span><kbd>R</kbd> Refresh</span><span><kbd>C</kbd> Copy</span>' : '') +
-    '<span><kbd>Esc</kbd> Close</span></div>'
+    '<span><kbd>Esc</kbd> ' + (economy?.priceCheck?.desktop ? 'Cancel / Close' : 'Close') + '</span></div>'
 
-  const sizeAttr = saved.overlaySize || 'small'
-  return '<div class="overlay-panel" data-overlay-size="' + e(sizeAttr) + '"><div class="overlay-chrome"><header class="overlay-topbar">' +
-    '<div class="overlay-brand-wrap">' + logo + '<div class="overlay-brand"><strong>LUMINA</strong><small>POE2 HUD</small></div></div>' +
+  return '<div class="overlay-panel"><div class="overlay-chrome"><header class="overlay-topbar">' +
+    '<div class="overlay-brand-wrap" data-overlay-drag="1" title="Drag to move · Double-click to center">' + logo + '<div class="overlay-brand"><strong>LUMINA</strong><small>POE2 HUD</small></div></div>' +
     '<div class="overlay-tabs" role="group" aria-label="Overlay panels">' + tabs.map(link => '<button class="chip' + (tab === link.id ? ' active' : '') +
-    '" data-action="overlay-tab:' + link.id + '" aria-pressed="' + (tab === link.id) + '"><kbd>' + link.key + '</kbd>' + icon(link.glyph, 14) + e(link.label) + '</button>').join('') +
+    '" data-action="overlay-tab:' + link.id + '" aria-pressed="' + (tab === link.id) + '"><kbd>' + link.key + '</kbd>' + icon(link.glyph, 16) + e(link.label) + '</button>').join('') +
     '</div>' +
     '<div class="overlay-topbar-right">' +
+    '<div id="overlay-history-wrap" class="overlay-history-wrap">' + overlayHistoryControl(historyCount, historyOpen, historyItems) + '</div>' +
+    '<button id="overlay-center-btn" type="button" class="button overlay-mini-btn overlay-center-btn' + (moved ? '' : ' hidden') + '" data-action="overlay-center" title="Re-center overlay (double-click drag bar)">Center</button>' +
+    (showPin
+      ? '<button id="overlay-pin-btn" type="button" class="icon-button overlay-pin-btn' + (pinned ? ' active' : '') + '" aria-label="' + (pinned ? 'Unpin overlay' : 'Pin overlay over Path of Exile 2') + '" aria-pressed="' + pinned + '" data-action="overlay-pin-window" title="' + (pinned ? 'Unpin overlay (L)' : 'Pin overlay over Path of Exile 2 (L)') + '">' + icon('pin', 15) + '</button>'
+      : '') +
     '<button class="icon-button" aria-label="Open Settings" data-action="overlay-page:settings" title="Settings">' + icon('settings', 16) + '</button>' +
     '<button class="icon-button" aria-label="Close inspector" data-action="close-overlay" title="Close (Esc)">' + icon('close', 16) + '</button>' +
     '</div>' +
@@ -1411,14 +1863,53 @@ export function overlayBody(
     '<footer class="overlay-footer">' + keyHints + '<div class="overlay-footer-actions">' + footerActions + '</div></footer></div>'
 }
 
-function guideCard(guide: Guide, claimed: boolean, inZone = false) {
-  const pills = (inZone ? '<span class="pill is-accent">Current zone</span>' : '') +
-    (guide.reward ? '<span class="pill ' + (claimed ? 'is-good' : 'is-warn') + '">' + (claimed ? 'Claimed' : 'Unclaimed') + '</span>' : '')
-  return '<article class="panel peek">' + eyebrow(guide.group + ' · ' + guide.zone) +
+function guideCard(guide: Guide, claimed: boolean, pinned = false, inZone = false, characterName = 'this character') {
+  const tracked = isTrackedReward(guide)
+  const pills = [
+    inZone ? '<span class="pill is-accent is-compact">Current area</span>' : '',
+    pinned ? '<span class="pill is-accent is-compact">Pinned</span>' : '',
+    tracked
+      ? '<span class="pill is-compact ' + (claimed ? 'is-good' : 'is-warn') + '">' + (claimed ? 'Claimed' : 'Unclaimed') + '</span>'
+      : guide.rewardKind === 'encounter'
+        ? '<span class="pill is-muted is-compact">Encounter drop</span>'
+        : '',
+  ].filter(Boolean).join('')
+
+  const rewardBlock = guide.reward
+    ? '<div class="peek-reward-box">' +
+        '<p class="peek-reward"><strong>' + e(guide.reward) + '</strong></p>' +
+        (guide.claimStep ? '<p class="peek-claim-step">' + e(guide.claimStep) + '</p>' : '') +
+      '</div>'
+    : '<p class="peek-what">' + e(guide.whatToDo) + '</p>'
+
+  const claimLabel = guide.reward ?? guide.name
+  const claimBtn = tracked
+    ? '<button type="button" class="button overlay-mini-btn ' + (claimed ? 'guide-claimed-btn' : 'primary') + '" data-action="overlay-check-guide:' +
+      e(encodeURIComponent(guide.id)) + '" aria-pressed="' + claimed + '" aria-label="' +
+      e('Mark ' + claimLabel + (claimed ? ' unclaimed for ' : ' claimed for ') + characterName) + '">' +
+      icon('check', 13) + (claimed ? 'Claimed · Undo' : 'Mark claimed') + '</button>'
+    : ''
+  const pinBtn = '<button type="button" class="button overlay-mini-btn' + (pinned ? ' active' : '') + '" data-action="overlay-pin-guide:' +
+    e(encodeURIComponent(guide.id)) + '" aria-pressed="' + pinned + '" aria-label="' + e((pinned ? 'Unpin ' : 'Pin ') + guide.name) + '">' +
+    icon('pin', 12) + (pinned ? 'Pinned' : 'Pin') + '</button>'
+
+  const choiceHtml = guide.choices
+    ? '<p class="peek-detail-note"><strong>' + (guide.choices.mode === 'swappable' ? 'Swappable choice: ' : 'Permanent choice: ') +
+        '</strong>' + e(guide.choices.options.map(opt => opt.label).join(' · ')) + '</p>'
+    : ''
+
+  return '<article class="panel peek">' +
+    eyebrow(guide.group + ' · ' + guide.zone) +
     (pills ? '<div class="pill-row">' + pills + '</div>' : '') +
-    '<h2>' + e(guide.name) + '</h2><p>' + e(guide.summary) + '</p>' +
-    (guide.reward ? '<p class="peek-reward">' + e(guide.reward) + '</p>' +
-      '<div class="peek-guide-actions"><button type="button" class="button overlay-mini-btn" data-action="overlay-check-guide:' +
-      e(encodeURIComponent(guide.id)) + '" aria-pressed="' + claimed + '">' + icon('check', 13) +
-      (claimed ? 'Claimed' : 'Mark claimed') + '</button></div>' : '') + '</article>'
+    '<h2>' + e(guide.name) + '</h2>' +
+    rewardBlock +
+    '<div class="peek-guide-actions">' + claimBtn + pinBtn + '</div>' +
+    '<details class="overlay-field-details"><summary>Steps &amp; cues</summary>' +
+      '<p><strong>Where:</strong> ' + e(guide.whereToGo) + '</p>' +
+      '<p><strong>Do:</strong> ' + e(guide.whatToDo) + '</p>' +
+      choiceHtml +
+      (guide.tips.length ? '<ul>' + guide.tips.slice(0, 2).map(tip => '<li>' + e(tip) + '</li>').join('') + '</ul>' : '') +
+      (guide.caveat ? '<p class="peek-caveat"><strong>Watch out:</strong> ' + e(guide.caveat) + '</p>' : '') +
+    '</details>' +
+  '</article>'
 }

@@ -149,11 +149,17 @@ impl Cache {
         }
         fs::create_dir_all(parent)?;
         let temporary = path.with_extension("tmp");
-        let mut file = File::create(&temporary)?;
-        file.write_all(&payload)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(temporary, path)
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = File::create(&temporary)?;
+            file.write_all(&payload)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, path)
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        write_result
     }
 
     fn insert(&mut self, hour: u64, rows: Vec<Market>, now: u64) {

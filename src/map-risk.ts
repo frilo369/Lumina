@@ -232,7 +232,11 @@ export function findMapRisks(lines: readonly string[], ignored: readonly string[
   const text = lines
     .map(raw => {
       const line = raw.trim()
-      return { line, lower: line.toLowerCase() }
+      const lower = line
+        .replace(/(\d+(?:\.\d+)?)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
+        .replace(/(?:\s+\((?:explicit|implicit|fractured|corrupted|desecrated|crafted|augmented)\))+$/gi, '')
+        .toLowerCase()
+      return { line, lower }
     })
     .filter(row => row.line && !(row.line.startsWith('{') && row.line.endsWith('}')))
   return mapRiskRules.flatMap(rule => {

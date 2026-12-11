@@ -1,20 +1,21 @@
 {
   "name": "poe2-lumina",
   "private": true,
-  "version": "0.1.20",
+  "version": "0.1.49",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
-    "test": "tsx --import ./tests/support/assets.mjs --test tests/items.test.ts tests/intelligence.test.ts tests/overlay.test.ts tests/planner.test.ts && node --test services/economy-proxy.test.mjs",
+    "test": "tsx --import ./tests/support/assets.mjs --test tests/backup.test.ts tests/build-compass.test.ts tests/exchange-graphics.test.ts tests/guide.test.ts tests/hover-tooltip.test.ts tests/items.test.ts tests/intelligence.test.ts tests/overlay.test.ts tests/planner.test.ts tests/poe-terms.test.ts tests/price-check.test.ts && node --test services/economy-proxy.test.mjs",
     "build": "tsc --noEmit && vite build",
     "catalog": "python scripts/build-catalog.py --ensure",
+    "trade-stats": "python scripts/build-trade-stats.py",
     "pob:stage": "python scripts/stage-pob.py && python scripts/stage-pob-editor.py",
     "dev:desktop": "pnpm catalog && pnpm pob:stage && pnpm dev",
     "build:desktop": "pnpm catalog && pnpm pob:stage && pnpm build",
     "smoke:windows": "pwsh -File scripts/smoke-windows.ps1",
     "tauri": "tauri",
-    "setup": "tauri build --bundles nsis"
+    "setup": "python scripts/build-setup.py"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

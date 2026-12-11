@@ -27,6 +27,20 @@ const allowedRarity = new Set(['Normal', 'Magic', 'Rare', 'Unique', 'Currency', 
 const attributes = ['Strength', 'Dexterity', 'Intelligence'] as const
 const elements = ['Fire', 'Cold', 'Lightning'] as const
 const resistances = [...elements, 'Chaos'] as const
+const resistanceRoll = /^([+-]\d+)% to (all(?: Elemental)?|(?:Fire|Cold|Lightning|Chaos)(?:(?:, | and )(?:Fire|Cold|Lightning|Chaos))*) Resistances?$/i
+const attributeRoll = /^([+-]\d+) to (all Attributes|(?:Strength|Dexterity|Intelligence)(?: and (?:Strength|Dexterity|Intelligence))?)$/i
+const movementRoll = /^(\d+)% (increased|reduced) Movement Speed$/i
+
+export function additiveModifierStats(line: string): string[] {
+  const res = line.match(resistanceRoll)?.[2].toLowerCase()
+  if (res) {
+    return resistances.filter(type => res === 'all' || res.includes(type.toLowerCase()) ||
+      (type !== 'Chaos' && res === 'all elemental')).map(type => type + ' Resistance')
+  }
+  const attr = line.match(attributeRoll)?.[2].toLowerCase()
+  if (attr) return attributes.filter(type => attr === 'all attributes' || attr.includes(type.toLowerCase()))
+  return movementRoll.test(line) ? ['Movement Speed'] : []
+}
 const defences = ['Armour', 'Evasion Rating', 'Energy Shield', 'Spirit', 'Block Chance']
 const damageTypes = ['Physical Damage', 'Elemental Damage', 'Chaos Damage']
 const propertyNames = new Map([...defences, ...damageTypes, 'Quality', 'Sockets', 'Critical Hit Chance', 'Attacks per Second',
@@ -84,43 +98,31 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
   const add = (key: string, value: number) => { stats[key] = (stats[key] ?? 0) + value }
   for (const raw of modifiers) {
     const line = raw.replace(/(\d)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
-    const flat = line.match(/^([+-]\d+) to (maximum Life|maximum Mana|Spirit|Strength|Dexterity|Intelligence)$/i)
+    if (isReminderLine(line)) continue
+    const flat = line.match(/^([+-]\d+) to (maximum Life|maximum Mana|Spirit)$/i)
     if (flat) {
-      const key = [...attributes, 'Maximum Life', 'Maximum Mana', 'Spirit'].find(value => value.toLowerCase() === flat[2].toLowerCase())!
+      const key = ['Maximum Life', 'Maximum Mana', 'Spirit'].find(value => value.toLowerCase() === flat[2].toLowerCase())!
       if (!(key === 'Spirit' && properties.Spirit !== undefined)) add(key, Number(flat[1]))
       continue
     }
-    const combinedAttributes = line.match(/^([+-]\d+) to (all Attributes|(?:Strength|Dexterity|Intelligence) and (?:Strength|Dexterity|Intelligence))$/i)
-    if (combinedAttributes) {
-      for (const attribute of attributes) {
-        if (/all attributes/i.test(combinedAttributes[2]) || combinedAttributes[2].toLowerCase().includes(attribute.toLowerCase())) add(attribute, Number(combinedAttributes[1]))
-      }
-      continue
-    }
-    const res = line.match(/^([+-]\d+)% to (all(?: Elemental)?|(?:Fire|Cold|Lightning|Chaos)(?:(?:, | and )(?:Fire|Cold|Lightning|Chaos))*) Resistances?$/i)
-    if (res) {
-      const target = res[2].toLowerCase()
-      for (const type of resistances) {
-        if (target === 'all' || target.includes(type.toLowerCase()) || (type !== 'Chaos' && target === 'all elemental')) {
-          add(type + ' Resistance', Number(res[1]))
-        }
-      }
-      continue
-    }
-    const movement = line.match(/^(\d+)% (increased|reduced) Movement Speed$/i)
-    if (movement) {
-      add('Movement Speed', Number(movement[1]) * (movement[2].toLowerCase() === 'reduced' ? -1 : 1))
+    const additive = additiveModifierStats(line)
+    if (additive.length) {
+      const value = Number(line.match(/^[+-]?\d+/)?.[0])
+      for (const key of additive) add(key, /^\d+% reduced /i.test(line) ? -value : value)
       continue
     }
     // Unknown modifiers that touch a threshold must never be counted as a known zero.
     for (const attribute of attributes) {
       if (new RegExp('\\b(?:' + attribute + '|Attributes?)\\b', 'i').test(line)) uncertainStats.add(attribute)
     }
-    if (/\bResistances?\b/i.test(line)) {
+    if (/\bResistances?\b/i.test(line) && !/^[+-]?\d+% to Maximum .+ Resistances?$/i.test(line)) {
       const named = resistances.filter(type => new RegExp('\\b' + type + '\\b', 'i').test(line))
       for (const type of named.length ? named : /\belemental\b/i.test(line) ? elements : resistances) uncertainStats.add(type + ' Resistance')
     }
     if (/\bMovement Speed\b/i.test(line)) uncertainStats.add('Movement Speed')
+    if (/\bmaximum Life\b/i.test(line)) uncertainStats.add('Maximum Life')
+    if (/\bmaximum Mana\b/i.test(line)) uncertainStats.add('Maximum Mana')
+    if (/\bSpirit\b/i.test(line)) uncertainStats.add('Spirit')
   }
 
   const attacks = truncatedNumber(properties['Attacks per Second'] ?? '')

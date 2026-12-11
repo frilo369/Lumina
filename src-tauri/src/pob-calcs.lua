@@ -38,7 +38,8 @@ local function with_view(request, body)
     local groups = build.skillsTab.socketGroupList
     local saved = {skill = input.skill_number, mode = input.misc_buffMode, minion = input.showMinion, env = tab.calcsEnv}
     local group = tonumber(request.skill)
-    if group and groups[group] then input.skill_number = group end
+    if group and groups[group] then input.skill_number = group
+    elseif build.mainSocketGroup and groups[build.mainSocketGroup] then input.skill_number = build.mainSocketGroup end
     local selected = groups[input.skill_number or 1]
     local savedActive = selected and selected.mainActiveSkillCalcs
     local active = tonumber(request.active)
@@ -173,6 +174,16 @@ local function cell_at(tab, path)
     return colData, rowData, subSection
 end
 
+local function slot_for_item_id(itemId)
+    if not itemId or not build or not build.itemsTab then return nil end
+    for _, slot in ipairs(build.itemsTab.orderedSlots or {}) do
+        if slot.selItemId == itemId and (not slot.nodeId or build.spec.allocNodes[slot.nodeId]) then
+            return slot.slotName
+        end
+    end
+    return nil
+end
+
 local function serial_rows(rowList, colList)
     local rows = {}
     for index, row in ipairs(rowList) do
@@ -180,7 +191,17 @@ local function serial_rows(rowList, colList)
         local out = {}
         for i, col in ipairs(colList) do out[i] = text(row[col.key]) or "" end
         local node = row.sourceNameNode
-        rows[#rows + 1] = {cells = out, node = node and node.id or nil}
+        local src = row.mod and row.mod.source
+        local slot
+        if row.mod and type(row.mod.sourceSlot) == "string" and row.mod.sourceSlot ~= ""
+            and build and build.itemsTab and build.itemsTab.slots and build.itemsTab.slots[row.mod.sourceSlot] then
+            slot = row.mod.sourceSlot
+        elseif type(src) == "string" then
+            local itemId = tonumber(src:match("^Item:(%d+):"))
+            if itemId then slot = slot_for_item_id(itemId) end
+        end
+        local skill = type(src) == "string" and src:match("^Skill:") ~= nil or nil
+        rows[#rows + 1] = {cells = out, node = node and node.id or nil, slot = slot, skill = skill}
     end
     return rows
 end

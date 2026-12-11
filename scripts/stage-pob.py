@@ -7,12 +7,72 @@ import tempfile
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-REVISION = "7d6f530cbdab20389ff8bc6ba97a37ac27f74e41"
-DIGEST = "67de3bbfe2bdbf43db3e138445e1dce56a58eb4302bac03605b4681ad46b5b9e"
-SIZE = 390011097
+from pob_pin import VERSION
+
+REVISION = "473b801a0c64ab8d735f92077334e49134c4c8c5"
+DIGEST = "c89c336ff1bc92714acd9a86a80cefc9fc01e3605a41c60b108de0ba349a9a17"
+SIZE = 402527869
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "src-tauri" / "resources" / "pob2"
 SOURCE = "https://codeload.github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/zip/" + REVISION
+# The portable editor includes a patched LuaJIT. Lower the pinned source's
+# additional syntax for the headless worker's stock LuaJIT.
+COMPOUND_ASSIGNMENTS = {
+    "src/Classes/Item.lua": {"disabledRuneLines[strippedModLine] -= 1": 1},
+    "src/Classes/CompareBuySimilar.lua": {
+        'url ..= "/" .. encodedLeague': 1,
+        'url ..= "/" .. tradeHelpers.B64GzipEncode(queryJson)': 1,
+    },
+    "src/Classes/ItemsTab.lua": {
+        "rows += 1": 1,
+        "y += self.controls.displayItemBaseVariant:IsShown() and 24 or 0": 1,
+        "y += self.controls.displayItemVersion:IsShown() and 24 or 0": 1,
+    },
+    "src/Classes/PassiveTreeView.lua": {"connectorHandleQueue.n += 1": 1},
+    "src/Classes/Tooltip.lua": {
+        "depth += 1": 1, "depth -= 1": 1, "closeBrace += 1": 1, "line += 1": 2, "lastLine += 1": 1,
+    },
+    "src/Modules/CalcSetup.lua": {"limit.count += count": 1},
+    "src/Modules/ItemTools.lua": {"implicitIndex += 1": 1},
+    "src/Modules/Main.lua": {"count += 1": 1},
+    "src/Export/Scripts/uModsToText.lua": {'prefix ..= "{desecrated}"': 1},
+}
+LUA_COMPATIBILITY = {
+    "src/Classes/Item.lua": {
+        '\t\t\t\t\t\tcontinue\n\t\t\t\t\tend\n\t\t\t\t\tif modData.affix':
+            '\t\t\t\t\t\tgoto skip_affix\n\t\t\t\t\tend\n\t\t\t\t\tif modData.affix',
+        '\t\t\t\tend\n\t\t\t\tif #self.pendingAffixList == 0 and':
+            '\t\t\t\t\t::skip_affix::\n\t\t\t\tend\n\t\t\t\tif #self.pendingAffixList == 0 and',
+        '\t\t\t\t\tcontinue\n\t\t\t\tend\n\t\t\t\tlocal modLists':
+            '\t\t\t\t\tgoto skip_magnitude\n\t\t\t\tend\n\t\t\t\tlocal modLists',
+        '\t\t\t\t\t\t\tcontinue\n\t\t\t\t\t\tend\n\t\t\t\t\t\t-- Modifiers':
+            '\t\t\t\t\t\t\tgoto skip_mod\n\t\t\t\t\t\tend\n\t\t\t\t\t\t-- Modifiers',
+        '\t\t\t\t\tend\n\t\t\t\tend\n\t\t\tend\n\t\tend\n\tend\n\n\tfor _, runeName':
+            '\t\t\t\t\t\t::skip_mod::\n\t\t\t\t\tend\n\t\t\t\tend\n\t\t\t\t::skip_magnitude::\n\t\t\tend\n\t\tend\n\tend\n\n\tfor _, runeName',
+    },
+    "src/Modules/CalcOffence.lua": {
+        "|_, key| -> skillCfg.skillCond[key] or cfg.skillCond[key]":
+            "function(_, key) return skillCfg.skillCond[key] or cfg.skillCond[key] end",
+    },
+    "src/Classes/GemTooltip.lua": {
+        "displayInstance.gemData?.gemType": "(displayInstance.gemData and displayInstance.gemData.gemType)",
+    },
+    "src/Modules/ModParser.lua": {
+        "SkillType?.[skillTypeMap[skillTypeMaybe]]": "SkillType and SkillType[skillTypeMap[skillTypeMaybe]]",
+    },
+    "src/Modules/BuildExportPoE2.lua": {
+        "if not activeGem then continue end": "if not activeGem then goto skip_skill_group end",
+        "activeGem.gemData?.gameId": "activeGem.gemData and activeGem.gemData.gameId",
+        "gem.gemData?.grantedEffect.support": "gem.gemData and gem.gemData.grantedEffect.support",
+        "gem.gemData?.gameId": "gem.gemData and gem.gemData.gameId",
+        "loadout?.specId": "loadout and loadout.specId",
+        "loadout?.skillSetId": "loadout and loadout.skillSetId",
+        "loadout?.itemSetId": "loadout and loadout.itemSetId",
+        '\t\tend\n\tend\n\treturn out\nend\n\n-- additional_text':
+            '\t\tend\n\t\t::skip_skill_group::\n\tend\n\treturn out\nend\n\n-- additional_text',
+    },
+}
+STAGE_ID = REVISION + ":stock-luajit-5"
 
 
 def download(archive):
@@ -41,17 +101,34 @@ def stage(archive, destination):
                 (name.startswith("runtime/lua/") and name.endswith(".lua") and not name.endswith("socket.lua")):
                 target = destination.joinpath(*fields)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with files.open(file) as source, target.open("wb") as output:
-                    shutil.copyfileobj(source, output)
+                assignments = COMPOUND_ASSIGNMENTS.get(name, {})
+                compatibility = LUA_COMPATIBILITY.get(name, {})
+                if assignments or compatibility:
+                    body = files.read(file).decode("utf-8").replace("\r\n", "\n")
+                    for source, count in assignments.items():
+                        if body.count(source) != count:
+                            raise ValueError(f"Unexpected compound assignment in {name}: {source}")
+                        lhs, op, rhs = source.split(" ", 2)
+                        body = body.replace(source, f"{lhs} = {lhs} {op[:-1]} ({rhs})")
+                    for source, replacement in compatibility.items():
+                        if body.count(source) != 1:
+                            raise ValueError(f"Unexpected upstream Lua syntax in {name}: {source}")
+                        body = body.replace(source, replacement)
+                    target.write_bytes(body.encode("utf-8"))
+                else:
+                    with files.open(file) as source, target.open("wb") as output:
+                        shutil.copyfileobj(source, output)
     (destination / "REVISION").write_text(REVISION, encoding="ascii")
+    (destination / "STAGE").write_text(STAGE_ID, encoding="ascii")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="Use a local copy of the pinned source archive")
     args = parser.parse_args()
-    marker = TARGET / "REVISION"
-    if marker.is_file() and marker.read_text(encoding="ascii").strip() == REVISION:
+    marker = TARGET / "STAGE"
+    if not args.archive and marker.is_file() and marker.read_bytes().strip() == STAGE_ID.encode("ascii") and \
+            all((TARGET / name).is_file() for name in ("LICENSE.md", "src/GameVersions.lua", "src/Modules/CalcDefence.lua")):
         return
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pob2-stage-", dir=TARGET.parent) as raw:
@@ -71,7 +148,7 @@ def main():
             if previous.exists():
                 previous.rename(TARGET)
             raise
-    print("Staged Path of Building 2 source v0.23.1")
+    print(f"Staged Path of Building 2 source v{VERSION}")
 
 
 if __name__ == "__main__":

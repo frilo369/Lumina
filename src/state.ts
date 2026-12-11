@@ -1,15 +1,18 @@
 import type { Build } from './builds'
 import type { Guide } from './guide'
 import type { MarketHistory } from './market'
-import { baselineKey, isBaselineSlot, matchingBaseline, readBaseline, sortBaselines, type BaselineSlot, type GearBaseline } from './gear'
+import { baselineKey, isBaselineSlot, matchingBaseline, readBaseline, saveBaseline, sortBaselines, type BaselineSlot, type GearBaseline } from './gear'
 import { isComparableGear, itemClassKey, type Item } from './items'
 import { guardrailStats, type Guardrails } from './upgrade'
+
+export type ValuationSource = 'exchange' | 'poe.ninja' | 'trade-asking' | 'manual' | 'mixed'
 
 export interface Valuation {
   league: string
   currency: string
   amount: number
   observedAt: number
+  source?: ValuationSource
 }
 
 export interface JournalEntry {
@@ -62,6 +65,7 @@ export interface SessionValuationRow {
   count: number
   netPerHour?: number
   netPerMap?: number
+  bySource: Partial<Record<ValuationSource | 'saved', { loot: number; expense: number; net: number; count: number }>>
 }
 
 export function sessionPaceMetrics(session: Session, now = Date.now()) {
@@ -72,12 +76,26 @@ export function sessionPaceMetrics(session: Session, now = Date.now()) {
   const groups = new Map<string, SessionValuationRow>()
   for (const entry of session.entries) {
     if (!entry.value) continue
-    const { league, currency, amount: value } = entry.value
+    const { league, currency, amount: value, source } = entry.value
     const key = JSON.stringify([league, currency])
-    const row = groups.get(key) ?? { league, currency, loot: 0, expense: 0, net: 0, count: 0 }
-    if (entry.kind === 'loot') { row.loot += value; row.count++ }
-    if (entry.kind === 'expense') row.expense += value
+    const row = groups.get(key) ?? { league, currency, loot: 0, expense: 0, net: 0, count: 0, bySource: {} }
+    const srcKey = source ?? 'saved'
+    const bucket = row.bySource[srcKey] ?? { loot: 0, expense: 0, net: 0, count: 0 }
+    if (entry.kind === 'loot') {
+      row.loot += value
+      row.count++
+      bucket.loot += value
+      bucket.count++
+    }
+    if (entry.kind === 'expense') {
+      row.expense += value
+      row.count++
+      bucket.expense += value
+      bucket.count++
+    }
     row.net = row.loot - row.expense
+    bucket.net = bucket.loot - bucket.expense
+    row.bySource[srcKey] = bucket
     groups.set(key, row)
   }
   const hours = elapsedMs >= 5 * 60_000 ? elapsedMs / 3_600_000 : undefined
@@ -111,11 +129,6 @@ export function archiveSession(archive: Session[], finished: Session) {
   }
   return { archive: next, dropped }
 }
-export type OverlaySize = 'small' | 'medium' | 'large'
-export function isOverlaySize(value: unknown): value is OverlaySize {
-  return value === 'small' || value === 'medium' || value === 'large'
-}
-
 export interface AppState {
   inspected: string
   inspectOnPaste: boolean
@@ -129,13 +142,13 @@ export interface AppState {
   ignoredMapRisks: string[]
   shortcut: string
   economyShortcut: string
-  overlaySize: OverlaySize
+  overlaySize: 'large'
   logPath: string
   session?: Session
   journalArchive: Session[]
 }
 const storageKey = 'lumina.v1'
-const initial = { inspected: '', shortcut: 'Ctrl+Shift+D', economyShortcut: 'Ctrl+Shift+E', overlaySize: 'small' as OverlaySize, logPath: '' }
+const initial = { inspected: '', shortcut: 'Ctrl+Shift+D', economyShortcut: 'Ctrl+Shift+E', logPath: '' }
 
 export interface Campaign {
   id: string
@@ -192,6 +205,13 @@ export function preferredBaseline(saved: AppState, item: Pick<Item, 'itemClass'>
   if (!item || !isComparableGear(item)) return undefined
   const slot = saved.comparisonSlots[itemClassKey(item)]
   return (slot === undefined ? undefined : matchingBaseline(saved.gear, item, slot)) ?? matchingBaseline(saved.gear, item)
+}
+
+export function addFirstBaseline(saved: AppState, item: Item, slot: BaselineSlot = 1): boolean {
+  if (!isComparableGear(item) || item.flags.includes('Unidentified') || matchingBaseline(saved.gear, item)) return false
+  saved.gear = saveBaseline(saved.gear, item, slot)
+  saved.comparisonSlots[itemClassKey(item)] = slot
+  return true
 }
 
 function savedGear(saved: Record<string, unknown>): GearBaseline[] {
@@ -262,9 +282,13 @@ function savedSession(value: unknown): Session | undefined {
     const value = object(row.value)
     const league = boundedText(value.league, 80)
     const currency = boundedText(value.currency, 100)
+    const src = value.source
+    const validSource: ValuationSource | undefined =
+      src === 'exchange' || src === 'poe.ninja' || src === 'trade-asking' || src === 'manual' || src === 'mixed'
+        ? src : undefined
     if ((kind === 'loot' || kind === 'expense') && league && currency && typeof value.amount === 'number' &&
       Number.isFinite(value.amount) && value.amount > 0 && value.amount <= 1e15 && timestamp(value.observedAt)) {
-      return [{ at: row.at, kind, text, value: { league, currency, amount: value.amount, observedAt: value.observedAt } }]
+      return [{ at: row.at, kind, text, value: { league, currency, amount: value.amount, observedAt: value.observedAt, ...(validSource ? { source: validSource } : {}) } }]
     }
     return []
   })
@@ -319,7 +343,7 @@ export function decodeState(raw: string | null): AppState {
     keepRecentItems: saved.keepRecentItems !== false,
     shortcut: boundedText(saved.shortcut, 35) ?? initial.shortcut,
     economyShortcut: boundedText(saved.economyShortcut, 35) ?? initial.economyShortcut,
-    overlaySize: isOverlaySize(saved.overlaySize) ? saved.overlaySize : initial.overlaySize,
+    overlaySize: 'large',
     logPath: boundedText(saved.logPath, 32768) ?? initial.logPath,
     pinned: stringList(saved.pinned),
     ignoredMapRisks: stringList(saved.ignoredMapRisks),
@@ -343,7 +367,7 @@ export function saveStateSnapshot(next: AppState) {
   localStorage.setItem(storageKey, JSON.stringify(next))
 }
 
-export function replaceState(next: AppState) {
+export function replaceState(next: AppState, persistStorage = true) {
   state.inspected = next.inspected
   state.inspectOnPaste = next.inspectOnPaste
   state.keepRecentItems = next.keepRecentItems
@@ -366,7 +390,7 @@ export function replaceState(next: AppState) {
   view.gearEditor = undefined
   view.archiveIndex = -1
   view.journalFilter = 'all'
-  saveState()
+  if (persistStorage) saveState()
 }
 
 export function journalSession() {
@@ -377,7 +401,37 @@ export function editedBaseline(item: Item | undefined) {
   return view.gearEditor === undefined ? preferredBaseline(state, item) : state.gear.find(entry => baselineKey(entry) === view.gearEditor)
 }
 
+const uiPrefsKey = 'lumina.ui.v1'
+function readSidebarCollapsed(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false
+    const raw = JSON.parse(localStorage.getItem(uiPrefsKey) || '{}') as Record<string, unknown>
+    return raw.sidebarCollapsed === true
+  } catch { return false }
+}
+export function setSidebarCollapsed(collapsed: boolean, persistStorage = true) {
+  view.sidebarCollapsed = collapsed
+  if (!persistStorage) return
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(uiPrefsKey, JSON.stringify({ sidebarCollapsed: collapsed }))
+    }
+  } catch { /* ignore */ }
+}
+
+export type LogStatusKind = 'idle' | 'watching' | 'waiting' | 'retrying' | 'error'
+
 export const view = {
+  sidebarCollapsed: readSidebarCollapsed(),
+  settingsTab: 'overlay' as 'overlay' | 'log' | 'market' | 'backup',
+  exchangeTab: 'live' as 'live' | 'graphics' | 'official' | 'price-check' | 'directory',
+  graphicsBusy: false,
+  graphicsNotice: '',
+  bulkBagOpen: false,
+  workbenchTab: 'auto' as 'auto' | 'compare' | 'market' | 'build' | 'decision',
+  workbenchPasteOpen: false,
+  guideTab: 'guides' as 'guides' | 'risk',
+  journalCostOpen: false,
   itemDraft: state.inspected,
   recentOpen: false,
   baselineDraft: undefined as string | undefined,
@@ -389,13 +443,17 @@ export const view = {
   baselineError: '',
   guide: undefined as Guide | undefined,
   guideGroup: 'All',
+  guideScope: 'all' as 'all' | 'unclaimed' | 'pinned' | 'zone',
   guideQuery: '',
+  guideUndo: undefined as { id: string; name: string; campaignId: string; campaignName: string; claimed: boolean } | undefined,
   riskDraft: '',
   riskChecked: false,
   buildFilter: '',
   archiveIndex: -1,
   journalFilter: 'all' as 'all' | 'maps' | 'deaths' | 'valued' | 'log' | 'notes',
   logWatching: false,
+  logStatus: 'idle' as LogStatusKind,
+  logStatusNote: '',
   zone: '',
   bindingError: '',
   economyBindingError: '',

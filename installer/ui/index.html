@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Lumina Setup</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div class="shell" id="shell">
+      <aside class="brand" aria-label="Lumina">
+        <div class="shrine" aria-hidden="true"></div>
+        <canvas id="dust" aria-hidden="true"></canvas>
+        <div class="brand-mark">
+          <div class="emblem"><img src="emblem.svg" alt="" width="68" height="68"></div>
+          <div class="wordmark">Lumina</div>
+          <div class="eyebrow">Path of Exile 2 Companion</div>
+          <span class="pill brand-version" id="brand-version"></span>
+        </div>
+        <div class="brand-foot">
+          <img src="finial.svg" alt="" class="finial">
+          <p>Per-user install <span>·</span> No admin required <span>·</span> Offline ready</p>
+        </div>
+      </aside>
+
+      <header class="titlebar" id="titlebar">
+        <div class="titlebar-controls">
+          <button type="button" data-action="minimize" aria-label="Minimize" title="Minimize">−</button>
+          <button type="button" id="window-close" data-action="close" aria-label="Close" title="Close">×</button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <div class="corner corner-top" aria-hidden="true"></div>
+        <div class="corner corner-bottom" aria-hidden="true"></div>
+        <ol class="steps" id="steps" aria-label="Setup progress">
+          <li aria-current="step">Configure</li><li>Install</li><li>Ready</li>
+        </ol>
+
+        <section id="configure" class="view" aria-labelledby="install-heading">
+          <header class="view-head">
+            <div class="heading-row"><h1 id="install-heading" tabindex="-1">Install Lumina</h1><span class="pill" id="upgrade-pill" hidden></span></div>
+            <p id="install-subtitle">Install Lumina and its offline tools for this Windows account.</p>
+          </header>
+          <div class="view-body config-fields">
+            <div class="destination">
+              <label for="destination">Destination folder</label>
+              <div class="path-field">
+                <input id="destination" type="text" autocomplete="off" spellcheck="false" aria-describedby="space-readout validation">
+                <button type="button" class="secondary" data-action="browse">Browse…</button>
+              </div>
+              <p id="space-readout" class="space" aria-live="polite"></p>
+            </div>
+            <p id="validation" class="callout danger" role="alert" hidden></p>
+            <div id="running" class="callout running" hidden>
+              <p>Lumina is running in this folder.</p>
+              <label class="check"><input id="close-running" type="checkbox"><span>Close running Lumina automatically</span></label>
+            </div>
+            <fieldset class="shortcuts">
+              <legend class="visually-hidden">Shortcuts</legend>
+              <label class="check"><input id="start-menu" type="checkbox" checked><span>Start Menu shortcut</span></label>
+              <label class="check"><input id="desktop" type="checkbox" checked><span>Desktop shortcut</span></label>
+            </fieldset>
+          </div>
+          <footer class="view-foot">
+            <button type="button" class="text-button" data-action="notices">Third-party notices</button>
+            <button type="button" class="primary" id="install-button" data-action="begin" disabled>Install Lumina</button>
+          </footer>
+        </section>
+
+        <section id="uninstall" class="view" aria-labelledby="uninstall-heading" hidden>
+          <header class="view-head">
+            <h1 id="uninstall-heading" tabindex="-1">Uninstall Lumina</h1>
+            <p>Remove Lumina and its shortcuts from this Windows account.</p>
+          </header>
+          <div class="view-body uninstall-fields">
+            <div class="location-card">
+              <span class="label">Installed location</span>
+              <p id="uninstall-path" class="mono break-path"></p>
+              <span class="pill" id="uninstall-version"></span>
+            </div>
+            <label class="check"><input id="remove-data" type="checkbox"><span>Also delete local Lumina data &amp; saved builds</span></label>
+            <p id="uninstall-error" class="callout danger" role="alert" hidden></p>
+          </div>
+          <footer class="view-foot">
+            <button type="button" class="secondary" data-action="close">Cancel</button>
+            <button type="button" class="primary" id="uninstall-button" data-action="begin" disabled>Uninstall Lumina</button>
+          </footer>
+        </section>
+
+        <section id="working" class="view" aria-labelledby="working-heading" hidden>
+          <header class="view-head">
+            <div class="heading-row"><h1 id="working-heading" tabindex="-1">Installing Lumina</h1><output id="percent-label" class="pill percent">0%</output></div>
+            <p id="working-subtitle">Keep this window open while setup finishes.</p>
+          </header>
+          <div class="view-body working-fields">
+            <div class="progress-wrap">
+              <progress id="progress" value="0" max="100" aria-label="Setup progress"></progress>
+              <div class="progress-track" aria-hidden="true"><div id="progress-fill" class="progress-fill"></div></div>
+            </div>
+            <ol class="tasks" id="tasks" aria-label="Setup stages"></ol>
+          </div>
+          <footer class="view-foot work-foot">
+            <span class="mono progress-status" id="status"></span>
+          </footer>
+        </section>
+
+        <section id="complete" class="view" aria-labelledby="complete-heading" hidden>
+          <header class="completion-head">
+            <div class="crest" aria-hidden="true"><span>✓</span></div>
+            <h1 id="complete-heading" tabindex="-1">Lumina Is Ready</h1>
+            <span class="pill" id="complete-version"></span>
+          </header>
+          <div class="view-body complete-fields">
+            <p class="mono break-path" id="complete-path"></p>
+            <dl id="hotkeys" class="hotkeys">
+              <div><dt>Item Inspector</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>D</kbd></dd></div>
+              <div><dt>Currency HUD</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></dd></div>
+            </dl>
+            <p id="removed-copy" hidden></p>
+          </div>
+          <footer class="view-foot">
+            <label class="check" id="launch-choice"><input id="launch" type="checkbox" checked><span>Launch Lumina now</span></label>
+            <button type="button" class="primary" id="finish-button" data-action="finish">Finish &amp; Launch</button>
+          </footer>
+        </section>
+
+        <section id="error" class="view" aria-labelledby="error-heading" hidden>
+          <header class="view-head">
+            <h1 id="error-heading" tabindex="-1">Setup couldn’t finish</h1>
+            <p id="error-subtitle">Review the message before trying again.</p>
+          </header>
+          <div class="view-body error-fields">
+            <p id="error-text" class="callout danger" role="alert"></p>
+          </div>
+          <footer class="view-foot">
+            <button type="button" class="text-button" data-action="close">Close</button>
+            <div class="foot-actions">
+              <button type="button" class="secondary" data-action="back">Back</button>
+              <button type="button" class="primary" data-action="retry">Retry</button>
+            </div>
+          </footer>
+        </section>
+      </main>
+
+      <dialog id="notices">
+        <div class="drawer">
+          <header><h2>Third-party notices</h2></header>
+          <pre id="notice-text" tabindex="0" aria-label="Third-party notices text"></pre>
+          <footer><button type="button" class="secondary" data-action="close-notices" autofocus>Close</button></footer>
+        </div>
+      </dialog>
+    </div>
+  </body>
+</html>

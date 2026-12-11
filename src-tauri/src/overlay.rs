@@ -1,5 +1,13 @@
 use serde::Serialize;
-use std::{cmp::Reverse, sync::Mutex, thread};
+use std::{
+    cmp::Reverse,
+    sync::{
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+        Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use tauri::{
     AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow,
     WebviewWindowBuilder,
@@ -11,47 +19,28 @@ use windows_sys::Win32::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::WindowsAndMessaging::{
-        GetAncestor, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
-        GetWindowThreadProcessId, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GA_ROOT,
-        GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        CallWindowProcW, DefWindowProcW, GetAncestor, GetClassNameW, GetClientRect,
+        GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPos, GA_ROOT, GA_ROOTOWNER, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+        HWND_TOPMOST, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WM_MOUSEACTIVATE, WM_NCDESTROY, WNDPROC,
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     },
 };
 
 const LABEL: &str = "overlay";
+const LOGICAL_WIDTH: f64 = 1280.0;
+const LOGICAL_HEIGHT: f64 = 840.0;
 pub const MAX_ITEM_BYTES: usize = 64 * 1024;
+
+static OVERLAY_ALLOW_ACTIVATE: AtomicBool = AtomicBool::new(false);
+static ORIGINAL_OVERLAY_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+static SUBCLASSED_OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Default)]
 pub struct Overlay {
     state: Mutex<PanelState>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OverlaySize {
-    #[default]
-    Small,
-    Medium,
-    Large,
-}
-
-impl OverlaySize {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "small" => Ok(Self::Small),
-            "medium" => Ok(Self::Medium),
-            "large" => Ok(Self::Large),
-            _ => Err("Choose small, medium, or large for the overlay size.".into()),
-        }
-    }
-
-    pub fn dimensions(self) -> (f64, f64) {
-        match self {
-            Self::Small => (960.0, 640.0),
-            Self::Medium => (1120.0, 740.0),
-            Self::Large => (1280.0, 840.0),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -62,9 +51,18 @@ struct PanelState {
     reading: bool,
     creating: bool,
     overlay_focused: bool,
+    focus_guard_until: Option<Instant>,
+    pinned: bool,
+    offset: (i32, i32),
     active_tab: Option<&'static str>,
     pending_tab: Option<&'static str>,
-    size: OverlaySize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ForegroundChange {
+    None,
+    Dismiss,
+    RestoreNoActivate,
 }
 
 #[derive(Clone, Serialize)]
@@ -94,8 +92,21 @@ impl PanelState {
         self.reading = true;
         self.owner = Some(owner);
         self.overlay_focused = false;
+        self.focus_guard_until = None;
+        self.pinned = false;
         self.active_tab = None;
         self.pending_tab = None;
+        Some(self.revision)
+    }
+
+    fn begin_recapture(&mut self, owner: isize) -> Option<u64> {
+        if !self.pinned || self.reading || self.inspection.is_none() {
+            return None;
+        }
+        self.reading = true;
+        self.owner = Some(owner);
+        self.overlay_focused = false;
+        self.focus_guard_until = None;
         Some(self.revision)
     }
 
@@ -104,26 +115,79 @@ impl PanelState {
         self.revision == revision && self.owner == Some(owner)
     }
 
-    fn handle_foreground_change(&mut self, foreground: isize, overlay: Option<isize>) -> bool {
+    fn handle_foreground_change(
+        &mut self,
+        foreground: isize,
+        overlay: Option<isize>,
+    ) -> ForegroundChange {
+        self.handle_foreground_change_at(foreground, overlay, Instant::now())
+    }
+
+    fn handle_foreground_change_at(
+        &mut self,
+        foreground: isize,
+        overlay: Option<isize>,
+        now: Instant,
+    ) -> ForegroundChange {
         let Some(owner) = self.owner else {
-            return false;
+            return ForegroundChange::None;
         };
+        if foreground == 0 {
+            return ForegroundChange::None;
+        }
+        let guarded = self.focus_guard_until.is_some_and(|until| now < until);
         if overlay.is_some_and(|hwnd| hwnd != 0 && hwnd == foreground) {
+            // A queued overlay activation may arrive during the handoff back to the game.
+            if guarded && !self.overlay_focused {
+                return ForegroundChange::None;
+            }
+            self.focus_guard_until = None;
             self.overlay_focused = true;
-            return false;
+            return ForegroundChange::None;
         }
-        if foreground == owner {
-            return self.overlay_focused;
+        if guarded && foreground == owner {
+            return ForegroundChange::None;
         }
-        true
+        if foreground != owner {
+            return ForegroundChange::Dismiss;
+        }
+        match (self.pinned, self.overlay_focused) {
+            (true, true) => {
+                self.overlay_focused = false;
+                ForegroundChange::RestoreNoActivate
+            }
+            (false, true) => ForegroundChange::Dismiss,
+            (_, false) => ForegroundChange::None,
+        }
     }
 
     fn focus_for_input(&mut self) -> bool {
+        self.focus_for_input_at(Instant::now())
+    }
+
+    fn focus_for_input_at(&mut self, now: Instant) -> bool {
         if self.inspection.is_none() {
             return false;
         }
         self.overlay_focused = true;
+        self.focus_guard_until = Some(now + Duration::from_millis(300));
         true
+    }
+
+    fn cancel_focus_acquisition(&mut self) {
+        OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
+        self.overlay_focused = false;
+        self.focus_guard_until = None;
+    }
+
+    fn release_input_focus(&mut self) -> Option<isize> {
+        self.release_input_focus_at(Instant::now())
+    }
+
+    fn release_input_focus_at(&mut self, now: Instant) -> Option<isize> {
+        self.overlay_focused = false;
+        self.focus_guard_until = Some(now + Duration::from_millis(300));
+        self.owner
     }
 
     fn dismiss(&mut self) -> (bool, Option<isize>) {
@@ -135,6 +199,8 @@ impl PanelState {
         self.revision = self.revision.wrapping_add(1);
         self.owner = None;
         self.overlay_focused = false;
+        self.focus_guard_until = None;
+        self.pinned = false;
         self.active_tab = None;
         self.pending_tab = None;
         (self.inspection.take().is_some(), restore_owner)
@@ -216,6 +282,68 @@ fn is_same_top_level(candidate: isize, target: isize) -> bool {
     root == target
 }
 
+fn process_image_filename(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    let read = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let read = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        read
+    };
+    if read == 0 {
+        return None;
+    }
+    let full = String::from_utf16_lossy(&path[..length as usize]).to_ascii_lowercase();
+    full.rsplit(['\\', '/']).next().map(str::to_owned)
+}
+
+fn is_overlay_related_window(candidate: isize, overlay: isize, main_hwnd: Option<isize>) -> bool {
+    if is_same_top_level(candidate, overlay) {
+        return true;
+    }
+    if candidate == 0 || overlay == 0 {
+        return false;
+    }
+    let hwnd = candidate as HWND;
+    let root_owner = unsafe { GetAncestor(hwnd, GA_ROOTOWNER) } as isize;
+    if root_owner == overlay {
+        return true;
+    }
+    let direct_owner = unsafe { GetWindow(hwnd, GW_OWNER) } as isize;
+    if direct_owner == overlay {
+        return true;
+    }
+    if main_hwnd == Some(candidate) {
+        return false;
+    }
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    if (style & (WS_POPUP as isize)) == 0 {
+        return false;
+    }
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    if pid != 0 && pid == std::process::id() {
+        return true;
+    }
+    let mut class = [0u16; 64];
+    let class_len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+    if class_len <= 0 {
+        return false;
+    }
+    let class_name = String::from_utf16_lossy(&class[..class_len as usize]);
+    class_name.starts_with("Chrome_WidgetWin_")
+        && process_image_filename(pid).is_some_and(|name| name == "msedgewebview2.exe")
+}
+
 fn desired_overlay_ex_style(current: isize) -> isize {
     let required = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize;
     (current | required) & !(WS_EX_APPWINDOW as isize)
@@ -231,6 +359,66 @@ fn ensure_overlay_styles(hwnd: HWND) -> bool {
         true
     } else {
         false
+    }
+}
+
+unsafe extern "system" fn overlay_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    if msg == WM_MOUSEACTIVATE && !OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire) {
+        // WebView2 children ask the host to activate. Keep delivering the click to the child.
+        return MA_NOACTIVATE as isize;
+    }
+    let original = ORIGINAL_OVERLAY_WNDPROC.load(Ordering::Acquire);
+    if msg == WM_NCDESTROY
+        && SUBCLASSED_OVERLAY_HWND
+            .compare_exchange(hwnd as isize, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
+        ORIGINAL_OVERLAY_WNDPROC.store(0, Ordering::Release);
+    }
+    unsafe {
+        if original == 0 {
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
+        // User32 may return a special internal value here, which CallWindowProcW handles.
+        let original = std::mem::transmute::<isize, WNDPROC>(original);
+        CallWindowProcW(original, hwnd, msg, wparam, lparam)
+    }
+}
+
+// The overlay has one host HWND and both callers install on the window's UI thread.
+fn install_overlay_subclass(hwnd: HWND) -> Result<(), String> {
+    if SUBCLASSED_OVERLAY_HWND.load(Ordering::Acquire) == hwnd as isize {
+        return Ok(());
+    }
+    let original =
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, overlay_wnd_proc as *const () as isize) };
+    if original == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    ORIGINAL_OVERLAY_WNDPROC.store(original, Ordering::Release);
+    SUBCLASSED_OVERLAY_HWND.store(hwnd as isize, Ordering::Release);
+    Ok(())
+}
+
+fn restore_no_activate(window: &WebviewWindow, hwnd: HWND) {
+    let _ = window.set_focusable(false);
+    ensure_overlay_styles(hwnd);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        );
     }
 }
 
@@ -279,17 +467,41 @@ impl Bounds {
     }
 }
 
-fn placement(area: Bounds, size: (i32, i32)) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+fn scaled_dimensions(scale: f64) -> (i32, i32) {
+    (
+        (LOGICAL_WIDTH * scale).round() as i32,
+        (LOGICAL_HEIGHT * scale).round() as i32,
+    )
+}
+
+fn placement_with_offset(
+    area: Bounds,
+    size: (i32, i32),
+    offset: (i32, i32),
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>, (i32, i32)) {
     let available_w = (area.right - area.left).max(1);
     let available_h = (area.bottom - area.top).max(1);
     let width = size.0.min(available_w).max(1);
     let height = size.1.min(available_h).max(1);
-    let x = area.left + (available_w - width) / 2;
-    let y = area.top + (available_h - height) / 2;
+    let center_x = area.left + (available_w - width) / 2;
+    let center_y = area.top + (available_h - height) / 2;
+    let x = center_x
+        .saturating_add(offset.0)
+        .clamp(area.left, area.right - width);
+    let y = center_y
+        .saturating_add(offset.1)
+        .clamp(area.top, area.bottom - height);
     (
         PhysicalPosition::new(x, y),
         PhysicalSize::new(width as u32, height as u32),
+        (x - center_x, y - center_y),
     )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn placement(area: Bounds, size: (i32, i32)) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let (position, dims, _) = placement_with_offset(area, size, (0, 0));
+    (position, dims)
 }
 
 fn client_bounds(owner: isize) -> Option<Bounds> {
@@ -358,24 +570,29 @@ fn show_panel(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String
     let area = owner_bounds
         .and_then(|bounds| bounds.intersect(work_area))
         .unwrap_or(work_area);
-    let panel_size = window
+    let (offset, keep_focusable) = window
         .state::<Overlay>()
         .state
         .lock()
-        .map_or(OverlaySize::Small, |state| state.size);
-    let (logical_w, logical_h) = panel_size.dimensions();
-    let scale = monitor.scale_factor();
-    let dimensions = (
-        (logical_w * scale).round() as i32,
-        (logical_h * scale).round() as i32,
-    );
-    let (position, size) = placement(area, dimensions);
+        .map_or(((0, 0), false), |state| {
+            (state.offset, state.overlay_focused)
+        });
+    let dimensions = scaled_dimensions(monitor.scale_factor());
+    let (position, size, clamped_offset) = placement_with_offset(area, dimensions, offset);
+    if let Ok(mut state) = window.state::<Overlay>().state.lock() {
+        state.offset = clamped_offset;
+    }
     // Showing the WebView or its host with SW_SHOW can briefly take keyboard focus.
     // Enforce non-activating tool-window styles and re-assert HWND_TOPMOST on every show so the
     // overlay stays cleanly above DX12 borderless/fullscreen-optimized gameplay without stealing focus.
-    let _ = window.set_focusable(false);
+    let mut style_changed = false;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    let style_changed = ensure_overlay_styles(hwnd.0);
+    install_overlay_subclass(hwnd.0)?;
+    if !keep_focusable {
+        OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
+        let _ = window.set_focusable(false);
+        style_changed = ensure_overlay_styles(hwnd.0);
+    }
     let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
     if style_changed {
         flags |= SWP_FRAMECHANGED;
@@ -398,7 +615,7 @@ fn show_panel(window: &WebviewWindow, owner: Option<isize>) -> Result<(), String
 }
 
 fn request(app: &AppHandle, text: Option<String>, owner: Option<isize>) -> Result<(), String> {
-    request_with_tab(app, text, owner, None)
+    request_inner(app, text, owner, None, false)
 }
 
 fn request_with_tab(
@@ -406,6 +623,16 @@ fn request_with_tab(
     text: Option<String>,
     owner: Option<isize>,
     tab: Option<&'static str>,
+) -> Result<(), String> {
+    request_inner(app, text, owner, tab, false)
+}
+
+fn request_inner(
+    app: &AppHandle,
+    text: Option<String>,
+    owner: Option<isize>,
+    tab: Option<&'static str>,
+    preserve_pin: bool,
 ) -> Result<(), String> {
     let manager = app.state::<Overlay>();
     let mut state = manager
@@ -415,6 +642,8 @@ fn request_with_tab(
     state.revision = state.revision.wrapping_add(1);
     state.owner = owner;
     state.overlay_focused = false;
+    state.focus_guard_until = None;
+    state.pinned = preserve_pin && state.pinned;
     state.active_tab = tab;
     state.pending_tab = tab;
     state.inspection = Some(Inspection {
@@ -451,6 +680,10 @@ fn request_with_tab(
             });
         let ui = app.clone();
         let _ = app.run_on_main_thread(move || {
+            let result = result.and_then(|window| {
+                let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+                install_overlay_subclass(hwnd.0)
+            });
             if let Ok(mut state) = ui.state::<Overlay>().state.lock() {
                 state.creating = false;
             }
@@ -465,33 +698,44 @@ fn request_with_tab(
 
 pub fn hotkey(app: &AppHandle) {
     let manager = app.state::<Overlay>();
-    if manager
-        .state
-        .lock()
-        .is_ok_and(|state| state.inspection.is_some() || state.owner.is_some())
-    {
-        dismiss(app);
-        return;
-    }
     let owner = foreground();
-    if !is_game_window(owner as HWND) {
-        return;
-    }
-    let Some(revision) = manager
-        .state
-        .lock()
-        .ok()
-        .and_then(|mut state| state.begin_capture(owner))
-    else {
-        return;
-    };
-    if let Err(error) = crate::focus::start(app) {
-        if let Ok(mut state) = manager.state.lock() {
-            state.finish_capture(revision, owner);
+    let (revision, is_recapture) = {
+        let Ok(mut state) = manager.state.lock() else {
+            return;
+        };
+        if state.inspection.is_some() && state.pinned {
+            if !is_game_window(owner as HWND) {
+                drop(state);
+                dismiss(app);
+                return;
+            }
+            let Some(rev) = state.begin_recapture(owner) else {
+                return;
+            };
+            (rev, true)
+        } else if state.inspection.is_some() || state.owner.is_some() {
+            drop(state);
+            dismiss(app);
+            return;
+        } else {
+            if !is_game_window(owner as HWND) {
+                return;
+            }
+            let Some(rev) = state.begin_capture(owner) else {
+                return;
+            };
+            (rev, false)
         }
-        dismiss(app);
-        let _ = app.emit_to("main", "inspection-error", error);
-        return;
+    };
+    if !is_recapture {
+        if let Err(error) = crate::focus::start(app) {
+            if let Ok(mut state) = manager.state.lock() {
+                state.finish_capture(revision, owner);
+            }
+            dismiss(app);
+            let _ = app.emit_to("main", "inspection-error", error);
+            return;
+        }
     }
     let app = app.clone();
     thread::spawn(move || {
@@ -516,7 +760,13 @@ pub fn hotkey(app: &AppHandle) {
                 if current {
                     if foreground() != owner {
                         dismiss(&ui);
-                    } else if let Err(error) = request(&ui, text, Some(owner)) {
+                    } else if let Err(error) = request_inner(
+                        &ui,
+                        text,
+                        Some(owner),
+                        if is_recapture { Some("item") } else { None },
+                        is_recapture,
+                    ) {
                         dismiss(&ui);
                         let _ = ui.emit_to("main", "inspection-error", error);
                     }
@@ -584,6 +834,7 @@ pub fn economy_hotkey(app: &AppHandle) {
 }
 
 pub fn dismiss(app: &AppHandle) {
+    OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
     let (was_open, restore_owner) = app
         .state::<Overlay>()
         .state
@@ -592,10 +843,14 @@ pub fn dismiss(app: &AppHandle) {
     crate::focus::stop();
     if was_open {
         if let Some(window) = app.get_webview_window(LABEL) {
+            let main_hwnd = app
+                .get_webview_window("main")
+                .and_then(|win| win.hwnd().ok())
+                .map(|hwnd| hwnd.0 as isize);
             let mut overlay_was_fg = false;
             if let Ok(hwnd) = window.hwnd() {
                 let fg = foreground();
-                overlay_was_fg = is_same_top_level(fg, hwnd.0 as isize);
+                overlay_was_fg = is_overlay_related_window(fg, hwnd.0 as isize, main_hwnd);
                 let _ = window.set_focusable(false);
                 ensure_overlay_styles(hwnd.0);
                 unsafe {
@@ -630,21 +885,33 @@ pub fn has_request(app: &AppHandle) -> bool {
 }
 
 pub fn foreground_changed(app: &AppHandle, foreground: isize) {
-    let overlay_hwnd = app
-        .get_webview_window(LABEL)
-        .and_then(|window| window.hwnd().ok())
+    let window = app.get_webview_window(LABEL);
+    let hwnd = window.as_ref().and_then(|window| window.hwnd().ok());
+    let overlay = hwnd.as_ref().map(|hwnd| hwnd.0 as isize);
+    let main_hwnd = app
+        .get_webview_window("main")
+        .and_then(|win| win.hwnd().ok())
         .map(|hwnd| hwnd.0 as isize);
-    let normalized = match overlay_hwnd {
-        Some(target) if is_same_top_level(foreground, target) => target,
+    let normalized = match overlay {
+        Some(target) if is_overlay_related_window(foreground, target, main_hwnd) => target,
         _ => foreground,
     };
-    let should_dismiss = app
+    let change = app
         .state::<Overlay>()
         .state
         .lock()
-        .is_ok_and(|mut state| state.handle_foreground_change(normalized, overlay_hwnd));
-    if should_dismiss {
-        dismiss(app);
+        .map_or(ForegroundChange::None, |mut state| {
+            state.handle_foreground_change(normalized, overlay)
+        });
+    match change {
+        ForegroundChange::Dismiss => dismiss(app),
+        ForegroundChange::RestoreNoActivate => {
+            OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
+            if let (Some(window), Some(hwnd)) = (window, hwnd) {
+                restore_no_activate(&window, hwnd.0);
+            }
+        }
+        ForegroundChange::None => {}
     }
 }
 
@@ -692,30 +959,6 @@ pub fn open_overlay_tab(window: WebviewWindow, tab: String) -> Result<(), String
         dismiss(app);
     }
     result
-}
-
-#[tauri::command]
-pub fn set_overlay_size(window: WebviewWindow, size: String) -> Result<(), String> {
-    if !matches!(window.label(), "main" | LABEL) {
-        return Err("Configure overlay size from Lumina.".into());
-    }
-    let parsed = OverlaySize::parse(&size)?;
-    let app = window.app_handle();
-    let manager = app.state::<Overlay>();
-    let (is_open, owner) = {
-        let mut state = manager
-            .state
-            .lock()
-            .map_err(|_| "The inspector is unavailable.")?;
-        state.size = parsed;
-        (state.inspection.is_some(), state.owner)
-    };
-    if is_open {
-        if let Some(overlay) = app.get_webview_window(LABEL) {
-            let _ = show_panel(&overlay, owner);
-        }
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -774,9 +1017,15 @@ pub fn show_inspection(window: WebviewWindow, id: u64) -> Result<(), String> {
         (state.owner, state.pending_tab.take())
     };
     let overlay_hwnd = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
+    let main_hwnd = window
+        .app_handle()
+        .get_webview_window("main")
+        .and_then(|win| win.hwnd().ok())
+        .map(|hwnd| hwnd.0 as isize);
     let fg = foreground();
-    let fg_is_overlay = overlay_hwnd.is_some_and(|target| is_same_top_level(fg, target));
-    if owner.is_some_and(|owner| owner != fg && !fg_is_overlay) {
+    let fg_is_overlay =
+        overlay_hwnd.is_some_and(|target| is_overlay_related_window(fg, target, main_hwnd));
+    if fg != 0 && owner.is_some_and(|owner| owner != fg && !fg_is_overlay) {
         dismiss(window.app_handle());
         return Ok(());
     }
@@ -795,6 +1044,7 @@ pub fn focus_overlay_input(window: WebviewWindow) -> Result<(), String> {
     if window.label() != LABEL {
         return Err("This request belongs to the inspector.".into());
     }
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     let should_focus = window
         .state::<Overlay>()
         .state
@@ -804,9 +1054,9 @@ pub fn focus_overlay_input(window: WebviewWindow) -> Result<(), String> {
     if !should_focus {
         return Ok(());
     }
-    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    OVERLAY_ALLOW_ACTIVATE.store(true, Ordering::Release);
     let _ = window.set_focusable(true);
-    unsafe {
+    let activated = unsafe {
         let current = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
         let interactive = current & !(WS_EX_NOACTIVATE as isize);
         if interactive != current {
@@ -821,9 +1071,119 @@ pub fn focus_overlay_input(window: WebviewWindow) -> Result<(), String> {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
         }
-        SetForegroundWindow(hwnd.0);
+        SetForegroundWindow(hwnd.0) != 0
+    };
+    // WebView2 takes focus from the host's WM_SETFOCUS. Tao's fallback can synthesize Alt.
+    let fg = foreground();
+    let main_hwnd = window
+        .app_handle()
+        .get_webview_window("main")
+        .and_then(|win| win.hwnd().ok())
+        .map(|win_hwnd| win_hwnd.0 as isize);
+    if (fg != 0 || !activated) && !is_overlay_related_window(fg, hwnd.0 as isize, main_hwnd) {
+        if let Ok(mut state) = window.state::<Overlay>().state.lock() {
+            state.cancel_focus_acquisition();
+        }
+        restore_no_activate(&window, hwnd.0);
     }
-    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn release_overlay_input(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("This request belongs to the inspector.".into());
+    }
+    OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let main_hwnd = window
+        .app_handle()
+        .get_webview_window("main")
+        .and_then(|win| win.hwnd().ok())
+        .map(|win_hwnd| win_hwnd.0 as isize);
+    let owner = window
+        .state::<Overlay>()
+        .state
+        .lock()
+        .map_err(|_| "The inspector is unavailable.")?
+        .release_input_focus();
+    restore_no_activate(&window, hwnd.0);
+    if let Some(owner) = owner.filter(|owner| *owner != 0) {
+        let owner = owner as HWND;
+        if is_overlay_related_window(foreground(), hwnd.0 as isize, main_hwnd)
+            && unsafe { IsWindow(owner) != 0 && IsIconic(owner) == 0 }
+        {
+            unsafe { SetForegroundWindow(owner) };
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_overlay_pinned(window: WebviewWindow, pinned: bool) -> Result<bool, String> {
+    if window.label() != LABEL {
+        return Err("This request belongs to the inspector.".into());
+    }
+    let manager = window.state::<Overlay>();
+    let mut state = manager
+        .state
+        .lock()
+        .map_err(|_| "The inspector is unavailable.")?;
+    if state.inspection.is_none() {
+        state.pinned = false;
+        return Ok(false);
+    }
+    state.pinned = pinned;
+    Ok(state.pinned)
+}
+
+#[tauri::command]
+pub fn move_overlay_by(window: WebviewWindow, dx: i32, dy: i32) -> Result<bool, String> {
+    if window.label() != LABEL {
+        return Err("This request belongs to the inspector.".into());
+    }
+    let app = window.app_handle();
+    let manager = app.state::<Overlay>();
+    let owner = {
+        let mut state = manager
+            .state
+            .lock()
+            .map_err(|_| "The inspector is unavailable.")?;
+        if state.inspection.is_none() {
+            return Ok(state.offset != (0, 0));
+        }
+        state.offset = (
+            state.offset.0.saturating_add(dx),
+            state.offset.1.saturating_add(dy),
+        );
+        state.owner
+    };
+    show_panel(&window, owner)?;
+    let moved = manager
+        .state
+        .lock()
+        .is_ok_and(|state| state.offset != (0, 0));
+    Ok(moved)
+}
+
+#[tauri::command]
+pub fn reset_overlay_position(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("This request belongs to the inspector.".into());
+    }
+    let app = window.app_handle();
+    let manager = app.state::<Overlay>();
+    let (is_open, owner) = {
+        let mut state = manager
+            .state
+            .lock()
+            .map_err(|_| "The inspector is unavailable.")?;
+        state.offset = (0, 0);
+        (state.inspection.is_some(), state.owner)
+    };
+    if is_open {
+        show_panel(&window, owner)?;
+    }
     Ok(())
 }
 
@@ -858,9 +1218,9 @@ mod tests {
             right: 0,
             bottom: 980,
         };
-        let (position, size) = placement(area, (960, 640));
-        assert_eq!(position, PhysicalPosition::new(-1200, 160));
-        assert_eq!(size, PhysicalSize::new(960, 640));
+        let (position, size) = placement(area, scaled_dimensions(1.0));
+        assert_eq!(position, PhysicalPosition::new(-1360, 60));
+        assert_eq!(size, PhysicalSize::new(1280, 840));
     }
 
     #[test]
@@ -877,7 +1237,7 @@ mod tests {
             right: 2050,
             bottom: 1200,
         };
-        let (position, size) = placement(display.intersect(game).unwrap(), (860, 600));
+        let (position, size) = placement(display.intersect(game).unwrap(), scaled_dimensions(1.0));
         assert_eq!(position, PhysicalPosition::new(1600, 700));
         assert_eq!(size, PhysicalSize::new(320, 340));
     }
@@ -914,22 +1274,18 @@ mod tests {
     #[test]
     fn scales_dimensions_across_dpi_factors_and_secondary_monitors() {
         for (scale, expected_w, expected_h) in [
-            (1.0_f64, 960, 640),
-            (1.25, 1200, 800),
-            (1.5, 1440, 960),
-            (2.0, 1920, 1280),
+            (1.0, 1280, 840),
+            (1.25, 1600, 1050),
+            (1.5, 1920, 1260),
+            (2.0, 2560, 1680),
         ] {
             let secondary = Bounds {
                 left: 1920,
                 top: 0,
                 right: 1920 + 2560,
-                bottom: 1400,
+                bottom: 1800,
             };
-            let dims = (
-                (960.0 * scale).round() as i32,
-                (640.0 * scale).round() as i32,
-            );
-            let (pos, size) = placement(secondary, dims);
+            let (pos, size) = placement(secondary, scaled_dimensions(scale));
             assert_eq!(size, PhysicalSize::new(expected_w, expected_h));
             assert_eq!(
                 pos.x,
@@ -964,30 +1320,51 @@ mod tests {
         assert!(state.finish_capture(rev, game));
 
         // Game staying foreground keeps overlay open.
-        assert!(!state.handle_foreground_change(game, Some(overlay)));
+        assert_eq!(
+            state.handle_foreground_change(game, Some(overlay)),
+            ForegroundChange::None
+        );
         assert!(!state.overlay_focused);
 
         // Clicking into the overlay search input focuses the overlay without dismissing it.
-        assert!(!state.handle_foreground_change(overlay, Some(overlay)));
+        assert_eq!(
+            state.handle_foreground_change(overlay, Some(overlay)),
+            ForegroundChange::None
+        );
         assert!(state.overlay_focused);
 
         // Duplicate overlay foreground events keep it open.
-        assert!(!state.handle_foreground_change(overlay, Some(overlay)));
+        assert_eq!(
+            state.handle_foreground_change(overlay, Some(overlay)),
+            ForegroundChange::None
+        );
 
         // Clicking back into the game after searching dismisses cleanly.
-        assert!(state.handle_foreground_change(game, Some(overlay)));
+        assert_eq!(
+            state.handle_foreground_change(game, Some(overlay)),
+            ForegroundChange::Dismiss
+        );
 
         // Third-party window always dismisses whether overlay was focused or not.
         state.dismiss();
         let rev2 = state.begin_capture(game).unwrap();
         assert!(state.finish_capture(rev2, game));
-        assert!(state.handle_foreground_change(third_party, Some(overlay)));
+        assert_eq!(
+            state.handle_foreground_change(third_party, Some(overlay)),
+            ForegroundChange::Dismiss
+        );
 
         state.dismiss();
         let rev3 = state.begin_capture(game).unwrap();
         assert!(state.finish_capture(rev3, game));
-        assert!(!state.handle_foreground_change(overlay, Some(overlay)));
-        assert!(state.handle_foreground_change(third_party, Some(overlay)));
+        assert_eq!(
+            state.handle_foreground_change(overlay, Some(overlay)),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.handle_foreground_change(third_party, Some(overlay)),
+            ForegroundChange::Dismiss
+        );
     }
 
     #[test]
@@ -1017,19 +1394,274 @@ mod tests {
     }
 
     #[test]
-    fn overlay_size_presets_parse_and_scale_dimensions() {
+    fn release_input_focus_returns_to_owner_without_dismissing_overlay() {
+        let game = 1001;
+        let overlay = Some(2002);
+        let now = Instant::now();
+        let mut state = PanelState {
+            owner: Some(game),
+            inspection: Some(Inspection {
+                id: 1,
+                text: None,
+                zone: Default::default(),
+                tab: Some("currency"),
+            }),
+            ..PanelState::default()
+        };
+        assert!(state.focus_for_input_at(now));
+        assert_eq!(state.release_input_focus_at(now), Some(game));
         assert_eq!(
-            OverlaySize::parse("small").unwrap().dimensions(),
-            (960.0, 640.0)
+            state.focus_guard_until,
+            Some(now + Duration::from_millis(300))
         );
         assert_eq!(
-            OverlaySize::parse("medium").unwrap().dimensions(),
-            (1120.0, 740.0)
+            state.handle_foreground_change_at(2002, overlay, now + Duration::from_millis(10)),
+            ForegroundChange::None
+        );
+        assert!(!state.overlay_focused);
+        assert_eq!(
+            state.handle_foreground_change_at(game, overlay, now + Duration::from_millis(20)),
+            ForegroundChange::None
         );
         assert_eq!(
-            OverlaySize::parse("LARGE").unwrap().dimensions(),
-            (1280.0, 840.0)
+            state.handle_foreground_change_at(3003, overlay, now + Duration::from_millis(30)),
+            ForegroundChange::Dismiss
         );
-        assert!(OverlaySize::parse("huge").is_err());
+        assert_eq!(
+            state.handle_foreground_change_at(game, overlay, now + Duration::from_millis(301)),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.inspection.as_ref().map(|inspection| inspection.id),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn transient_null_foreground_does_not_dismiss_overlay() {
+        let game = 1001;
+        let overlay = Some(2002);
+        let now = Instant::now();
+        let mut state = PanelState {
+            owner: Some(game),
+            ..PanelState::default()
+        };
+        assert_eq!(
+            state.handle_foreground_change_at(0, overlay, now),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.handle_foreground_change_at(game, overlay, now),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.handle_foreground_change_at(3003, overlay, now),
+            ForegroundChange::Dismiss
+        );
+
+        state.handle_foreground_change_at(2002, overlay, now);
+        assert_eq!(
+            state.handle_foreground_change_at(0, overlay, now),
+            ForegroundChange::None
+        );
+        assert!(state.overlay_focused);
+    }
+
+    #[test]
+    fn clamps_large_overlay_to_small_work_areas_at_each_monitor_dpi() {
+        let small_display = Bounds {
+            left: 0,
+            top: 0,
+            right: 1366,
+            bottom: 728,
+        };
+        assert_eq!(
+            placement(small_display, scaled_dimensions(1.0)),
+            (PhysicalPosition::new(43, 0), PhysicalSize::new(1280, 728))
+        );
+        let high_dpi = Bounds {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1020,
+        };
+        assert_eq!(
+            placement(high_dpi, scaled_dimensions(1.5)),
+            (
+                PhysicalPosition::new(-1920, 0),
+                PhysicalSize::new(1920, 1020)
+            )
+        );
+    }
+
+    #[test]
+    fn pinned_overlay_stays_open_when_returning_to_game_and_dismisses_on_third_party() {
+        let mut state = PanelState::default();
+        let game = 1001_isize;
+        let overlay = 2002_isize;
+        let third_party = 3003_isize;
+
+        let rev = state.begin_capture(game).unwrap();
+        assert!(state.finish_capture(rev, game));
+        state.inspection = Some(Inspection {
+            id: 1,
+            text: Some("Item Class: Boots".into()),
+            zone: Default::default(),
+            tab: None,
+        });
+        state.pinned = true;
+
+        assert_eq!(
+            state.handle_foreground_change(overlay, Some(overlay)),
+            ForegroundChange::None
+        );
+        assert!(state.overlay_focused);
+        assert_eq!(
+            state.handle_foreground_change(game, Some(overlay)),
+            ForegroundChange::RestoreNoActivate
+        );
+        assert!(!state.overlay_focused);
+        assert!(state.inspection.is_some() && state.pinned);
+        assert_eq!(
+            state.handle_foreground_change(game, Some(overlay)),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.handle_foreground_change(third_party, Some(overlay)),
+            ForegroundChange::Dismiss
+        );
+        let (was_open, restore_owner) = state.dismiss();
+        assert!(was_open);
+        assert_eq!(restore_owner, None);
+        assert!(!state.pinned);
+    }
+
+    #[test]
+    fn pinned_overlay_allows_in_place_recapture() {
+        let mut state = PanelState::default();
+        let game = 1001_isize;
+        assert!(state.begin_recapture(game).is_none());
+
+        state.inspection = Some(Inspection {
+            id: 1,
+            text: None,
+            zone: Default::default(),
+            tab: None,
+        });
+        assert!(state.begin_recapture(game).is_none());
+
+        state.pinned = true;
+        let rev = state.begin_recapture(game).unwrap();
+        assert!(state.finish_capture(rev, game));
+        assert!(state.pinned);
+    }
+
+    #[test]
+    fn focus_guard_ignores_owner_bounce_during_acquisition_window() {
+        let mut state = PanelState::default();
+        let game = 1001_isize;
+        let overlay = 2002_isize;
+        let t0 = Instant::now();
+
+        let rev = state.begin_capture(game).unwrap();
+        assert!(state.finish_capture(rev, game));
+        state.inspection = Some(Inspection {
+            id: 1,
+            text: Some("Item Class: Boots".into()),
+            zone: Default::default(),
+            tab: Some("item"),
+        });
+
+        assert!(state.focus_for_input_at(t0));
+        assert_eq!(
+            state.handle_foreground_change_at(game, Some(overlay), t0 + Duration::from_millis(50)),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.handle_foreground_change_at(0, Some(overlay), t0 + Duration::from_millis(120)),
+            ForegroundChange::None
+        );
+        // Once acquisition finishes (overlay becomes foreground) and user later clicks back to game, it dismisses.
+        assert_eq!(
+            state.handle_foreground_change_at(
+                overlay,
+                Some(overlay),
+                t0 + Duration::from_millis(150)
+            ),
+            ForegroundChange::None
+        );
+        assert_eq!(
+            state.handle_foreground_change_at(game, Some(overlay), t0 + Duration::from_millis(180)),
+            ForegroundChange::Dismiss
+        );
+    }
+
+    #[test]
+    fn cancel_focus_acquisition_prevents_dismiss_on_owner_event() {
+        let mut state = PanelState::default();
+        let game = 1001_isize;
+        let overlay = 2002_isize;
+        let t0 = Instant::now();
+
+        let rev = state.begin_capture(game).unwrap();
+        assert!(state.finish_capture(rev, game));
+        state.inspection = Some(Inspection {
+            id: 1,
+            text: None,
+            zone: Default::default(),
+            tab: Some("item"),
+        });
+
+        assert!(state.focus_for_input_at(t0));
+        state.cancel_focus_acquisition();
+        assert!(!state.overlay_focused);
+        assert_eq!(
+            state.handle_foreground_change_at(game, Some(overlay), t0 + Duration::from_millis(400)),
+            ForegroundChange::None
+        );
+    }
+
+    #[test]
+    fn placement_with_offset_clamps_inside_work_area() {
+        let area = Bounds {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let (pos, dims, clamped) =
+            placement_with_offset(area, scaled_dimensions(1.0), (2000, -1000));
+        assert_eq!(dims, PhysicalSize::new(1280, 840));
+        assert_eq!(pos, PhysicalPosition::new(640, 0));
+        assert_eq!(clamped, (320, -100));
+    }
+
+    #[test]
+    fn reopening_after_monitor_change_recovers_a_saved_offset() {
+        let original = Bounds {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1400,
+        };
+        let (_, _, saved_offset) =
+            placement_with_offset(original, scaled_dimensions(1.25), (400, -160));
+        assert_eq!(saved_offset, (400, -160));
+
+        let smaller = Bounds {
+            left: -1366,
+            top: 40,
+            right: 0,
+            bottom: 768,
+        };
+        let (position, size, clamped) =
+            placement_with_offset(smaller, scaled_dimensions(1.0), saved_offset);
+        assert_eq!(position, PhysicalPosition::new(-1280, 40));
+        assert_eq!(size, PhysicalSize::new(1280, 728));
+        assert_eq!(clamped, (43, 0));
+        assert_eq!(
+            placement_with_offset(smaller, scaled_dimensions(1.0), clamped),
+            (position, size, clamped)
+        );
     }
 }

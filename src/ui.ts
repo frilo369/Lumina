@@ -80,6 +80,14 @@ export function safeItem(text: string) {
   try { return parseItem(text) } catch { return undefined }
 }
 export const timeText = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+export function formatRelativeAge(epochMs: number): string {
+  const minutes = Math.floor((Date.now() - epochMs) / 60_000)
+  if (!Number.isFinite(minutes)) return 'unknown age'
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return minutes + 'm ago'
+  if (minutes < 1440) return Math.floor(minutes / 60) + 'h ago'
+  return Math.floor(minutes / 1440) + 'd ago'
+}
 export const amount = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 6 })
 export function dateHour(hour: number) {
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', hourCycle: 'h23' }).format(hour * 1000) + ' UTC'
