@@ -8,11 +8,11 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 from pob_editor_controls import styled_controls
+from pob_pin import PORTABLE_SHA, PORTABLE_SIZE, VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "src-tauri/resources/pob-editor"
-URL = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/download/v0.23.1/PathOfBuildingCommunity-PoE2-Portable.zip"
-SHA = "7e190d3b66191b09416a9cd4d12394d37df374d6d6e59ab4f2366f3d9e81baf7"
+URL = f"https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/download/v{VERSION}/PathOfBuildingCommunity-PoE2-Portable.zip"
 
 
 def replace(source, before, after):
@@ -21,24 +21,47 @@ def replace(source, before, after):
     return source.replace(before, after)
 
 
+def matches_pin(source):
+    if not source.is_file() or source.stat().st_size != PORTABLE_SIZE:
+        return False
+    with source.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest() == PORTABLE_SHA
+
+
 def stage(archive):
-    TARGET.mkdir(parents=True, exist_ok=True)
-    bundle = TARGET / "portable.zip"
-    with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
-        source = archive or bundle
-        if not source.is_file():
-            if archive:
-                raise FileNotFoundError(archive)
-            source = Path(tmp) / "portable.zip"
-            with urlopen(URL, timeout=180) as response, source.open("wb") as out:
-                shutil.copyfileobj(response, out)
-        with source.open("rb") as f:
-            if hashlib.file_digest(f, "sha256").hexdigest() != SHA:
-                raise ValueError("Portable editor checksum mismatch")
-        if source != bundle:
-            staged = Path(tmp) / "verified.zip"
-            shutil.copyfile(source, staged)
-            staged.replace(bundle)
+    TARGET.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pob-editor-stage-", dir=TARGET.parent) as tmp:
+        scratch = Path(tmp)
+        staged = scratch / "editor"
+        staged.mkdir()
+        bundle = staged / "portable.zip"
+        source = archive or TARGET / "portable.zip"
+        if archive or matches_pin(source):
+            shutil.copyfile(source, bundle)
+        else:
+            with urlopen(URL, timeout=180) as response, bundle.open("wb") as out:
+                remaining = PORTABLE_SIZE
+                while chunk := response.read(1024 * 1024):
+                    remaining -= len(chunk)
+                    if remaining < 0:
+                        raise ValueError("Portable editor archive exceeds the pinned size")
+                    out.write(chunk)
+        if not matches_pin(bundle):
+            raise ValueError("Portable editor checksum mismatch")
+        prepare_theme(bundle, staged)
+
+        previous = scratch / "previous"
+        if TARGET.exists():
+            TARGET.rename(previous)
+        try:
+            staged.rename(TARGET)
+        except OSError:
+            if previous.exists():
+                previous.rename(TARGET)
+            raise
+
+
+def prepare_theme(bundle, target):
     with ZipFile(bundle) as z:
         def read(name):
             return z.read(name).decode().replace("\r\n", "\n")
@@ -84,7 +107,6 @@ def stage(archive):
     end
 \tunseenPathHover = hoverNode""")
         viewer = replace(viewer, "self.zoomLevel = 3", "self.zoomLevel = 4")
-        viewer = replace(viewer, "local luminanceFactor = 0.5", "local luminanceFactor = 0.92")
         viewer = replace(viewer, '\t\tif self.searchStrResults[nodeId] then', """
         if node == build.luminaPinned then
             SetDrawLayer(nil, 35)
@@ -126,9 +148,9 @@ def stage(archive):
         tree = tree[:start] + frame + tree[end:]
         for name, data in [("Build.lua", build), ("Launch.lua", launch), ("Main.lua", main),
                            ("PassiveTreeView.lua", viewer), ("TreeTab.lua", tree), *styled_controls(read)]:
-            (TARGET / name).write_text(data, encoding="utf-8", newline="\n")
+            (target / name).write_text(data, encoding="utf-8", newline="\n")
     for name in ["Lumina.lua", "LuminaControls.lua", "Citadel.jpg", "Stone.jpg", "Planner.jpg"]:
-        shutil.copyfile(ROOT / "editor" / name, TARGET / name)
+        shutil.copyfile(ROOT / "editor" / name, target / name)
 
 
 if __name__ == "__main__":

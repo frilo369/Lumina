@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes, createHash } from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
@@ -207,7 +208,10 @@ class WinHelper {
     let stderr = ''
     proc.stderr.on('data', d => { stderr += d.toString('utf8') })
     const helper = new WinHelper(proc)
-    const ready = await helper.nextLine(30000)
+    const ready = await Promise.race([
+      helper.nextLine(30000),
+      once(proc, 'close').then(([code]) => { throw new Error(`Windows smoke helper exited (${code}): ${stderr.trim()}`) }),
+    ])
     if (!ready.startsWith('READY ')) throw new Error('Helper failed to start: ' + ready + ' ' + stderr)
     const [, pid, testHwnd, otherHwnd] = ready.split(' ')
     helper.pid = Number(pid)
@@ -315,21 +319,28 @@ function createMockProxy() {
 
 async function launchLumina({ webviewDir, dataDir, helperPid }) {
   const cdpPort = await freePort()
-  const proc = spawn(exePath, [], {
-    env: {
-      ...process.env,
-      WEBVIEW2_USER_DATA_FOLDER: webviewDir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
-      LUMINA_DATA_DIR: dataDir,
-      ...(helperPid ? { LUMINA_TEST_OWNER_PID: String(helperPid) } : {}),
-    },
-    stdio: 'ignore',
-  })
-  const target = await waitForTarget(cdpPort, t => t.type === 'page' && t.url.includes('tauri.localhost') && !t.url.includes('view=overlay'))
-  const cdp = await CdpClient.connect(target.webSocketDebuggerUrl)
-  await cdp.send('Runtime.enable')
-  await waitFor(() => cdp.eval('Boolean(document.querySelector("#app main h1"))'), 'dashboard render')
-  return { proc, cdp, cdpPort }
+  const env = {
+    ...process.env,
+    WEBVIEW2_USER_DATA_FOLDER: webviewDir,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+    LUMINA_DATA_DIR: dataDir,
+  }
+  if (helperPid) env.LUMINA_TEST_OWNER_PID = String(helperPid)
+  else delete env.LUMINA_TEST_OWNER_PID
+  const proc = spawn(exePath, [], { env, stdio: 'ignore' })
+  let cdp
+  try {
+    await once(proc, 'spawn')
+    const target = await waitForTarget(cdpPort, t => t.type === 'page' && t.url.includes('tauri.localhost') && !t.url.includes('view=overlay'))
+    cdp = await CdpClient.connect(target.webSocketDebuggerUrl)
+    await cdp.send('Runtime.enable')
+    await waitFor(() => cdp.eval('Boolean(document.querySelector("#app main h1"))'), 'dashboard render')
+    return { proc, cdp, cdpPort, env }
+  } catch (error) {
+    cdp?.close()
+    if (proc.pid && proc.exitCode === null) proc.kill()
+    throw error
+  }
 }
 
 async function waitExit(proc, timeoutMs = 10000) {
@@ -381,12 +392,12 @@ async function runCleanWalkthrough(helper) {
 
   const proxy = createMockProxy()
   const proxyUrl = await proxy.start()
-  const app = await launchLumina({ webviewDir, dataDir, helperPid: helper.pid })
-  await helper.cmd('WATCH_PID ' + app.proc.pid)
-
+  let app
   try {
-    // 1. All 12 pages at normal width (1260x840) and minimum width (680x560)
-    const pageIds = ['home', 'items', 'database', 'craft', 'guides', 'atlas', 'builds', 'exchange', 'filters', 'journal', 'account', 'settings']
+    app = await launchLumina({ webviewDir, dataDir, helperPid: helper.pid })
+    await helper.cmd('WATCH_PID ' + app.proc.pid)
+    // 1. All 10 pages at normal width (1260x840) and minimum width (680x560)
+    const pageIds = ['home', 'database', 'craft', 'guides', 'atlas', 'builds', 'exchange', 'journal', 'account', 'settings']
     for (const [label, w, h] of [['normal 1260x840', 1260, 840], ['minimum 680x560', 680, 560]]) {
       await helper.cmd(`RESIZE_MAIN ${w} ${h}`)
       await sleep(200)
@@ -401,9 +412,19 @@ async function runCleanWalkthrough(helper) {
         })()`)
         assert.ok(check.h1.length > 0, `${label} page ${id} missing h1`)
         assert.ok(check.overflow <= 4, `${label} page ${id} horizontal overflow=${check.overflow}`)
+        assert.ok(check.mainOverflow <= 4, `${label} page ${id} content horizontal overflow=${check.mainOverflow}`)
       }
-      console.log(`PASS: All 12 pages verified at ${label}`)
+      console.log(`PASS: All ${pageIds.length} pages verified at ${label}`)
     }
+    await helper.cmd('RESIZE_MAIN 820 560')
+    await app.cdp.eval(`document.querySelector('.sidebar [data-nav="guides"]').click()`)
+    await waitFor(() => app.cdp.eval(`(() => {
+      const settings = document.querySelector('.sidebar [data-nav="settings"]').getBoundingClientRect();
+      const rail = document.querySelector('.sidebar').getBoundingClientRect();
+      return document.querySelector('#guide-detail-host')?.clientHeight >= 200 && settings.bottom <= rail.bottom;
+    })()`), 'short window keeps the Field Guide detail and Settings reachable')
+    console.log('PASS: Short-window Field Guide and navigation verified')
+
     await helper.cmd('RESIZE_MAIN 1260 840')
     await sleep(150)
 
@@ -422,8 +443,9 @@ async function runCleanWalkthrough(helper) {
     await app.cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     await waitFor(() => app.cdp.eval('document.querySelector("#search-dialog")?.open === false'), 'search dialog Escape close')
 
-    // Workbench Ctrl+Enter + Confirm dialog dismissal (Escape) + invalid item error recovery
-    await app.cdp.eval(`document.querySelector('[data-nav="items"]').click()`)
+    // Item Price Check Ctrl+Enter + Confirm dialog dismissal (Escape) + invalid item error recovery
+    await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await app.cdp.eval(`document.querySelector('#exchange-tab-price-check')?.click()`)
     await app.cdp.eval(`(() => {
       const box = document.querySelector('#item-input');
       box.value = 'not an item';
@@ -439,6 +461,7 @@ async function runCleanWalkthrough(helper) {
     })()`)
     await waitFor(() => app.cdp.eval('document.querySelector(".item-card h2")?.textContent?.includes("Bramble Pace")'), 'Workbench item recovery')
     await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
+    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:log"]')?.click()`)
     await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-action=clear-recent]"))'), 'clear recent button')
     await app.cdp.eval(`document.querySelector('[data-action="clear-recent"]').click()`)
     await waitFor(() => app.cdp.eval('document.querySelector("#confirm-dialog")?.open === true'), 'confirm dialog open')
@@ -447,12 +470,14 @@ async function runCleanWalkthrough(helper) {
     assert.equal(await app.cdp.eval('Boolean(document.querySelector("[data-action=clear-recent]"))'), true, 'Escape kept recent items')
 
     // Failed command recovery (invalid shortcut + invalid proxy + failed localStorage save)
+    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:overlay"]')?.click()`)
     await app.cdp.eval(`(() => {
       const input = document.querySelector('#shortcut');
       input.value = 'D';
       document.querySelector('#shortcut-form').requestSubmit();
     })()`)
     await waitFor(() => app.cdp.eval('document.querySelector("#shortcut-form .error")?.textContent?.includes("modifier")'), 'invalid shortcut error')
+    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:market"]')?.click()`)
     await app.cdp.eval(`(() => {
       const input = document.querySelector('#ninja-proxy');
       input.value = 'http://example.com';
@@ -505,22 +530,25 @@ async function runCleanWalkthrough(helper) {
     // Check DPI scaling, centered placement, work-area bounds, and zero scroll
     const ovState = parseKv(await helper.cmd('WINDOW_STATE Lumina overlay'))
     const [ol, ot, or_, ob] = ovState.rect.split(',').map(Number)
-    const [wl, wt, wr, wb] = ovState.work.split(',').map(Number)
+    const work = ovState.work.split(',').map(Number)
+    const client = ovState.client.split(',').map(Number)
+    const [wl, wt, wr, wb] = desktopUnlocked
+      ? [Math.max(work[0], client[0]), Math.max(work[1], client[1]), Math.min(work[2], client[2]), Math.min(work[3], client[3])]
+      : work
     const scale = Number(ovState.dpi) / 96
-    const expectedW = Math.min(Math.round(960 * scale), wr - wl)
-    const expectedH = Math.min(Math.round(640 * scale), wb - wt)
+    const expectedW = Math.min(Math.round(1280 * scale), wr - wl)
+    const expectedH = Math.min(Math.round(840 * scale), wb - wt)
     assert.ok(Math.abs((or_ - ol) - expectedW) <= 6, `overlay scaled width mismatch: ${or_ - ol} vs ${expectedW}`)
     assert.ok(Math.abs((ob - ot) - expectedH) <= 6, `overlay scaled height mismatch: ${ob - ot} vs ${expectedH}`)
     assert.ok(ol >= wl - 2 && or_ <= wr + 2 && ot >= wt - 2 && ob <= wb + 2, 'overlay outside work area')
-    if (!desktopUnlocked) {
-      assert.ok(Math.abs(((ol + or_) / 2) - ((wl + wr) / 2)) <= 8, `overlay not horizontally centered: [${ol},${or_}] in [${wl},${wr}]`)
-      assert.ok(Math.abs(((ot + ob) / 2) - ((wt + wb) / 2)) <= 8, `overlay not vertically centered: [${ot},${ob}] in [${wt},${wb}]`)
-    }
+    assert.ok(Math.abs(((ol + or_) / 2) - ((wl + wr) / 2)) <= 8, `overlay not horizontally centered: [${ol},${or_}] in [${wl},${wr}]`)
+    assert.ok(Math.abs(((ot + ob) / 2) - ((wt + wb) / 2)) <= 8, `overlay not vertically centered: [${ot},${ob}] in [${wt},${wb}]`)
     const itemScroll = await overlayCdp.eval(`(() => {
       const el = document.querySelector('.overlay-scroll');
       return el ? { sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight } : null;
     })()`)
-    assert.ok(itemScroll && itemScroll.sw <= itemScroll.cw + 2 && itemScroll.sh <= itemScroll.ch + 2, 'Item overlay scrolled: ' + JSON.stringify(itemScroll))
+    assert.ok(itemScroll && itemScroll.sw <= itemScroll.cw + 2 && itemScroll.ch >= Math.min(400, expectedH / scale / 2),
+      'Item overlay horizontal overflow or collapsed body: ' + JSON.stringify(itemScroll))
     if (desktopUnlocked) {
       assert.equal(ovState.fg, helper.testHwnd, 'desktop test window kept foreground focus while inspector opened')
     }
@@ -578,6 +606,7 @@ async function runCleanWalkthrough(helper) {
 
     // 4. Shortcut conflict, disable, and rebind
     await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
+    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:overlay"]')?.click()`)
     await helper.cmd('REG_CONFLICT')
     await app.cdp.eval(`(() => {
       document.querySelector('#shortcut').value = 'Ctrl+Alt+Shift+F9';
@@ -604,7 +633,7 @@ async function runCleanWalkthrough(helper) {
       document.querySelector('#shortcut').value = 'Ctrl+Alt+Shift+F9';
       document.querySelector('#shortcut-form').requestSubmit();
     })()`)
-    await waitFor(() => app.cdp.eval('document.querySelector("#shortcut")?.value === "Ctrl+Alt+Shift+F9" && !document.querySelector("#shortcut-form .error")'), 'shortcut rebound')
+    await waitFor(() => app.cdp.eval('document.querySelector("#toast")?.textContent?.includes("Ctrl+Alt+Shift+F9") && !document.querySelector("#shortcut-form .error")'), 'shortcut rebound')
     // Verify Lumina actually holds Ctrl+Alt+Shift+F9 in Windows by asserting helper REG_CONFLICT fails while Lumina owns it!
     let conflictHeld = false
     try { await helper.cmd('REG_CONFLICT') } catch { conflictHeld = true }
@@ -693,6 +722,7 @@ async function runCleanWalkthrough(helper) {
 
     // 6. Controlled market recovery + exact estimate metadata + Currency stack -> Directory -> Crafting Bench
     await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
+    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:market"]')?.click()`)
     await app.cdp.eval(`(() => {
       document.querySelector('#ninja-proxy').value = ${JSON.stringify(proxyUrl)};
       document.querySelector('#proxy-form').requestSubmit();
@@ -702,7 +732,8 @@ async function runCleanWalkthrough(helper) {
     await waitFor(() => app.cdp.eval('document.querySelector("#proxy-status")?.textContent?.includes("Proxy ready")'), 'proxy ready')
 
     // Inspect Uncut Skill Gem (Level 20) and Check price -> verify exact gem level, league, denomination, source, timestamp
-    await app.cdp.eval(`document.querySelector('[data-nav="items"]').click()`)
+    await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await app.cdp.eval(`document.querySelector('#exchange-tab-price-check')?.click()`)
     await app.cdp.eval(`(() => {
       const box = document.querySelector('#item-input');
       box.value = ${JSON.stringify(ITEM_2_GEM)};
@@ -720,6 +751,8 @@ async function runCleanWalkthrough(helper) {
 
     // Controlled proxy modes: stale, rate-limit, outage, league change
     await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await app.cdp.eval(`document.querySelector('#exchange-tab-rates')?.click()`)
+    await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-action=ninja-refresh]"))'), 'Exchange live rates tab')
     proxy.state.mode = 'stale'
     await app.cdp.eval(`document.querySelector('[data-action="ninja-refresh"]').click()`)
     await waitFor(() => app.cdp.eval('document.body.innerText.includes("Stale")'), 'stale response banner')
@@ -740,6 +773,8 @@ async function runCleanWalkthrough(helper) {
     })()`)
     await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-nav=exchange]"))'), 'reloaded for league change')
     await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await app.cdp.eval(`document.querySelector('#exchange-tab-rates')?.click()`)
+    await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-action=ninja-refresh]"))'), 'Exchange live rates after reload')
     await app.cdp.eval(`document.querySelector('[data-action="ninja-refresh"]').click()`)
     await waitFor(() => app.cdp.eval('document.body.innerText.includes("absent from the current feed")'), 'league change warning')
     await proxy2.stop()
@@ -752,8 +787,9 @@ async function runCleanWalkthrough(helper) {
       localStorage.setItem('lumina.intelligence.v1', JSON.stringify(p));
       location.reload();
     })()`)
-    await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-nav=items]"))'), 'reloaded for stack flow')
-    await app.cdp.eval(`document.querySelector('[data-nav="items"]').click()`)
+    await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-nav=exchange]"))'), 'reloaded for stack flow')
+    await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await app.cdp.eval(`document.querySelector('#exchange-tab-price-check')?.click()`)
     await app.cdp.eval(`(() => {
       const box = document.querySelector('#item-input');
       box.value = ${JSON.stringify(DIVINE_STACK)};
@@ -763,13 +799,19 @@ async function runCleanWalkthrough(helper) {
     await waitFor(() => app.cdp.eval('Boolean(document.querySelector("[data-action=directory-copy]"))'), 'Value this stack button')
     await app.cdp.eval(`document.querySelector('[data-action="directory-copy"]').click()`)
     await waitFor(() => app.cdp.eval('document.querySelector("#directory-quantity")?.value === "5"'), 'directory opened with quantity 5')
+    await waitFor(() => app.cdp.eval('document.querySelector("#directory-value")?.innerText?.includes("1,250") && document.querySelector("#directory-value")?.innerText?.includes("GGG Currency Exchange")'), 'directory stack total in saved Forbidden Rites league (5 * 250 = 1,250)')
+    await app.cdp.eval(`(() => {
+      const sel = document.querySelector('#directory-league');
+      sel.value = 'Standard';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`)
     await waitFor(() => app.cdp.eval('document.querySelector("#directory-value")?.innerText?.includes("1,500") && document.querySelector("#directory-value")?.innerText?.includes("Exalted Orb")'), 'directory stack total in Standard (5 * 300 = 1,500)')
     await app.cdp.eval(`(() => {
       const sel = document.querySelector('#directory-league');
       sel.value = 'Forbidden Rites';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`)
-    await waitFor(() => app.cdp.eval('document.querySelector("#directory-value")?.innerText?.includes("1,250") && document.querySelector("#directory-value")?.innerText?.includes("GGG Currency Exchange")'), 'directory stack total in Forbidden Rites (5 * 250 = 1,250)')
+    await waitFor(() => app.cdp.eval('document.querySelector("#directory-value")?.innerText?.includes("1,250") && document.querySelector("#directory-value")?.innerText?.includes("GGG Currency Exchange")'), 'directory stack total switched back to Forbidden Rites')
     await app.cdp.eval(`document.querySelector('[data-action="directory-craft"]').click()`)
     await waitFor(() => app.cdp.eval('document.querySelector("#craft-material-name")?.value === "Divine Orb" && document.querySelector("#craft-material-count")?.value === "5"'), 'Crafting Bench carried quantity 5')
 
@@ -806,9 +848,21 @@ async function runCleanWalkthrough(helper) {
     })()`)
     await waitFor(() => app.cdp.eval('document.body.innerText.includes("Offline Witch") && document.body.innerText.includes("392")'), 'PoB2 build imported', 20000)
     // Verify PoB2 Studio visual gauges, diagnostics, and paper-doll gear tab
-    assert.ok(await app.cdp.eval('document.body.innerText.includes("Resistance readiness") && document.body.innerText.includes("Attribute readiness") && document.body.innerText.includes("Max hit survivability")'), 'PoB2 readiness gauges rendered')
-    await app.cdp.eval(`document.querySelector('[data-action="pob-tab:gear"]').click()`)
-    await waitFor(() => app.cdp.eval('document.querySelectorAll("[data-action^=\\"pob-slot-pick:\\"]").length > 0 && document.body.innerText.includes("Armour")'), 'PoB2 paper-doll gear tab')
+    await app.cdp.eval(`document.querySelector('[data-action="pob-tab:overview"]')?.click()`)
+    await waitFor(() => app.cdp.eval('document.body.innerText.includes("Resistance readiness") && document.body.innerText.includes("Attribute readiness") && document.body.innerText.includes("Max hit survivability")'), 'PoB2 readiness gauges rendered')
+    await app.cdp.eval(`document.querySelector('[data-action="pob-tab:gear"]')?.click()`)
+    await waitFor(() => app.cdp.eval('document.querySelectorAll(".planner-doll-slot, [data-action^=\\"planner-item-slot:\\"], [data-action^=\\"planner-item-select:\\"]").length > 0 && /Body Armour/i.test(document.body.innerText)'), 'PoB2 paper-doll gear tab')
+
+    await helper.cmd('RESIZE_MAIN 1120 560')
+    for (const [tab, pane] of [['gear', '.planner-items-main'], ['skills', '.planner-skills-main']]) {
+      await app.cdp.eval(`document.querySelector('[data-action="pob-tab:${tab}"]').click()`)
+      await waitFor(() => app.cdp.eval(`(() => {
+        const tabs = document.querySelector('.planner-tabs');
+        return tabs.scrollWidth <= tabs.clientWidth + 4 && document.querySelector('${pane}')?.clientHeight >= 180;
+      })()`), 'short window keeps planner ' + tab + ' and all tabs reachable')
+    }
+    console.log('PASS: Short-window planner Gear and Skills verified')
+    await helper.cmd('RESIZE_MAIN 1260 840')
 
     // Verify Unified Economy Lookup tri-currency card & Economy overlay direct tab open
     await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
@@ -835,7 +889,8 @@ async function runCleanWalkthrough(helper) {
     econOverlayCdp.close()
 
     // Re-inspect Uncut Skill Gem Level 20 so it is the inspected item for the proxy-stopped restart
-    await app.cdp.eval(`document.querySelector('[data-nav="items"]').click()`)
+    await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await app.cdp.eval(`document.querySelector('#exchange-tab-price-check')?.click()`)
     await app.cdp.eval(`(() => {
       const box = document.querySelector('#item-input');
       box.value = ${JSON.stringify(ITEM_2_GEM)};
@@ -849,25 +904,33 @@ async function runCleanWalkthrough(helper) {
     await helper.cmd('CLOSE_MAIN')
     await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina')).visible === '0', 'main hidden to tray')
     assert.equal(app.proc.exitCode, null, 'Lumina must stay running in tray after close')
-    const second = spawn(exePath, [], { stdio: 'ignore' })
-    await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina')).visible === '1', 'main reopened from tray')
-    await waitExit(second, 5000).catch(() => second.kill())
+    const second = spawn(exePath, [], { env: app.env, stdio: 'ignore' })
+    try {
+      await once(second, 'spawn')
+      await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina')).visible === '1', 'main reopened from tray')
+      assert.equal(await waitExit(second, 5000), 0, 'second launch hands off to the original instance')
+    } finally {
+      if (second.pid && second.exitCode === null) second.kill()
+    }
 
     await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
+    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:overlay"]')?.click()`)
     await app.cdp.eval(`document.querySelector('[data-action="quit"]').click()`)
     const quitCode = await waitExit(app.proc, 10000)
     assert.equal(quitCode, 0, 'Lumina quit cleanly with code 0')
     app.cdp.close()
     console.log('PASS: Close to tray, reopen, and clean quit verified')
   } finally {
+    app?.cdp.close()
+    if (app?.proc.exitCode === null) app.proc.kill()
     await proxy.stop()
-    if (app.proc.exitCode === null) app.proc.kill()
   }
 
   // 8. Restart Lumina with proxy STOPPED -> verify cached item quote + full offline functionality
   const offline = await launchLumina({ webviewDir, dataDir })
   try {
-    await offline.cdp.eval(`document.querySelector('[data-nav="items"]').click()`)
+    await offline.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+    await offline.cdp.eval(`document.querySelector('#exchange-tab-price-check')?.click()`)
     await waitFor(() => offline.cdp.eval('document.querySelector("#item-intelligence")?.innerText?.includes("Uncut Skill Gem (Level 20)")'), 'cached gem quote after proxy stopped')
     const cachedText = await offline.cdp.eval('document.querySelector("#item-intelligence .overlay-comparison")?.innerText || ""')
     assert.ok(cachedText.includes('2.25') && cachedText.includes('Divine Orb') && cachedText.includes('Forbidden Rites') && cachedText.includes('poe.ninja estimate') && cachedText.includes('Checked '), 'offline cached quote metadata: ' + cachedText)
@@ -885,9 +948,7 @@ async function runCleanWalkthrough(helper) {
     await offline.cdp.eval(`document.querySelector('[data-nav="builds"]').click()`)
     await waitFor(() => offline.cdp.eval('document.body.innerText.includes("Offline Witch") && document.body.innerText.includes("392")'), 'offline PoB2 build', 20000)
 
-    // Filters, Field Guide, Session Journal offline
-    await offline.cdp.eval(`document.querySelector('[data-nav="filters"]').click()`)
-    assert.ok(await offline.cdp.eval('document.querySelector("#filter-preview")?.innerText?.includes("Divine Orb")'), 'offline filters preview')
+    // Field Guide, Session Journal offline
     await offline.cdp.eval(`document.querySelector('[data-nav="guides"]').click()`)
     assert.ok(await offline.cdp.eval('document.body.innerText.includes("Candlemass")'), 'offline Field Guide')
     await offline.cdp.eval(`document.querySelector('[data-nav="journal"]').click()`)
@@ -899,6 +960,7 @@ async function runCleanWalkthrough(helper) {
 
     assert.equal(offline.cdp.errors.length, 0, 'Offline runtime errors: ' + offline.cdp.errors.join('; '))
     await offline.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
+    await offline.cdp.eval(`document.querySelector('[data-action="settings-tab:overlay"]')?.click()`)
     await offline.cdp.eval(`document.querySelector('[data-action="quit"]').click()`)
     assert.equal(await waitExit(offline.proc, 10000), 0)
     offline.cdp.close()
@@ -1005,20 +1067,20 @@ async function runUpgradeAndCorruptWalkthrough() {
         };
       })()`)
       // Note: lumina.v1 is persisted on first write, while in-memory decodeState already normalized it.
-      await app.cdp.eval(`document.querySelector('[data-nav="items"]').click()`)
-      assert.ok(await app.cdp.eval('document.querySelector("#gear-editor")?.innerText?.includes("Ash Walk") && document.querySelector("#gear-editor")?.innerText?.includes("Slot 2")'), `pass ${pass}: gear slots survived`)
+      await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
+      await app.cdp.eval(`document.querySelector('#exchange-tab-price-check')?.click()`)
+      assert.ok(await app.cdp.eval('document.querySelector("#gear-editor")?.textContent?.includes("Ash Walk") && document.querySelector("#gear-editor")?.textContent?.includes("Slot 2")'), `pass ${pass}: gear slots survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="guides"]').click()`)
       assert.ok(await app.cdp.eval('document.body.innerText.includes("LegacyWitch") && document.body.innerText.includes("2 /")'), `pass ${pass}: campaign rewards survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="atlas"]').click()`)
       assert.ok(await app.cdp.eval('document.body.innerText.includes("2 /")'), `pass ${pass}: per-character Atlas progress survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="builds"]').click()`)
-      await waitFor(() => app.cdp.eval('document.querySelector("#pob-character")?.innerText?.includes("Saved Witch") && document.querySelector("#pob-character")?.innerText?.includes("Saved Variant") && document.body.innerText.includes("392")'), `pass ${pass}: PoB2 build & variant survived`, 20000)
+      await waitFor(() => app.cdp.eval('document.querySelector("#pob-character")?.textContent?.includes("Saved Witch") && document.querySelector("#pob-character")?.textContent?.includes("Saved Variant") && document.body.innerText.includes("392")'), `pass ${pass}: PoB2 build & variant survived`, 20000)
       await app.cdp.eval(`document.querySelector('[data-nav="craft"]').click()`)
       assert.ok(await app.cdp.eval('document.querySelector("#craft-name")?.value === "Boots Craft" && document.body.innerText.includes("Divine Orb")'), `pass ${pass}: craft budget survived`)
-      await app.cdp.eval(`document.querySelector('[data-nav="filters"]').click()`)
-      assert.ok(await app.cdp.eval('document.querySelector("[data-action=\\"filter-preset:strict\\"]")?.getAttribute("aria-pressed") === "true" && document.querySelector("#filter-palette")?.value === "ice"'), `pass ${pass}: filter preset survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
-      assert.ok(await app.cdp.eval('document.body.innerText.includes("Watchlist") && document.body.innerText.includes("Divine Orb")'), `pass ${pass}: watchlists survived`)
+      await app.cdp.eval(`document.querySelector('#exchange-tab-official')?.click()`)
+      assert.ok(await app.cdp.eval('/watchlist/i.test(document.body.innerText) && document.body.innerText.includes("Divine Orb")'), `pass ${pass}: watchlists survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="journal"]').click()`)
       const retentionText = await app.cdp.eval('document.querySelector("#journal-retention")?.innerText || ""')
       const expectedDropped = pass === 1 ? '4 older events were dropped' : '5 older events were dropped'
@@ -1036,7 +1098,9 @@ async function runUpgradeAndCorruptWalkthrough() {
         assert.ok(await app.cdp.eval('document.body.innerText.includes("Post-upgrade note")'), 'pass 2 preserved post-upgrade note')
       }
       await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
+      await app.cdp.eval(`document.querySelector('[data-action="settings-tab:log"]')?.click()`)
       assert.equal(await app.cdp.eval('document.querySelector("#inspect-on-paste")?.checked'), false, `pass ${pass}: setting preserved`)
+      await app.cdp.eval(`document.querySelector('[data-action="settings-tab:overlay"]')?.click()`)
       await app.cdp.eval(`document.querySelector('[data-action="quit"]').click()`)
       assert.equal(await waitExit(app.proc, 10000), 0)
       app.cdp.close()

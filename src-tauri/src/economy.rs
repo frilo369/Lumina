@@ -1059,7 +1059,7 @@ pub async fn market_snapshot(
             }));
     }
     if window.label() != "main" {
-        return Err("Open Workbench or Exchange to refresh economy data.".into());
+        return Err("Open Exchange to refresh economy data.".into());
     }
     let mut session = provider.session.lock().await;
     let old = saved_snapshot(&path, legacy.clone(), &url, &league, &category).await;
@@ -1274,7 +1274,9 @@ async fn fetch_leagues_internal(
     if rows.is_empty() {
         return Err("No PoE2 economy leagues are available.".into());
     }
-    if policy.retain && !stale {
+    if !policy.retain {
+        discard_cache(path, PathBuf::new()).await;
+    } else if !stale {
         let _ = save(
             path,
             LeagueCache {
@@ -1319,6 +1321,12 @@ async fn fetch_category_internal(
         now,
         if is_direct_poe_ninja(url) { 300 } else { 0 },
     );
+    if !policy.retain {
+        let matches = load::<Saved>(legacy.clone())
+            .await
+            .is_some_and(|row| row.origin == url.as_str());
+        discard_cache(path.clone(), if matches { legacy } else { PathBuf::new() }).await;
+    }
     let upstream_stale = proxy_reports_stale(response.headers());
     let observed = response
         .headers()
@@ -1403,7 +1411,8 @@ pub async fn refresh_overlay_economy(
     let mut any_ok = false;
     let mut first_error = None;
     let mut failed = Vec::new();
-    for category in OVERLAY_CORE_CATEGORIES {
+    let mut iter = OVERLAY_CORE_CATEGORIES.iter().copied();
+    while let Some(category) = iter.next() {
         match fetch_category_internal(
             &provider,
             &economy_folder,
@@ -1416,9 +1425,16 @@ pub async fn refresh_overlay_economy(
         {
             Ok(()) => any_ok = true,
             Err(error) => {
-                failed.push(*category);
+                failed.push(category);
+                let abort = error.contains("Could not reach")
+                    || error.contains("Could not start")
+                    || error.contains("cooling down");
                 if first_error.is_none() {
                     first_error = Some(error);
+                }
+                if abort {
+                    failed.extend(iter);
+                    break;
                 }
             }
         }

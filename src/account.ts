@@ -50,7 +50,7 @@ export async function readAccountStatus() {
 }
 
 export async function saveAccountConfig(clientId: string, port?: number) {
-  const token = revision
+  const token = ++revision
   const status = await invoke<Status>('account_save_config', { clientId, port })
   if (token !== revision) return
   account.status = status
@@ -98,7 +98,7 @@ export async function accountAction(action: string, refresh: () => void, selecti
     return
   }
   if (account.busy) return
-  const token = revision
+  const token = ++revision
   account.busy = action === 'connect' ? 'Waiting for authorization in your browser…' : 'Checking with GGG…'
   account.error = ''
   refresh()

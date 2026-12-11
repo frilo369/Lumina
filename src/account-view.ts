@@ -1,5 +1,6 @@
 import { account } from './account'
 import { desktop } from './native'
+import { formatSyncTime, planner } from './planner/store'
 import { action, e, icon, panelTitle, referenceAction, title } from './ui'
 import { currencyLabel } from './currency-view'
 
@@ -43,7 +44,7 @@ export function accountPanel() {
     (connected ? '<p>' + e(profile?.name ?? 'Connected to Grinding Gear Games') + '</p>' :
       '<p class="muted">' + (!desktop ? 'Open Lumina for Windows to connect.' : status?.configured ?
         'Sign in on the official Path of Exile website to see your account’s PoE2 characters and leagues.' : status ?
-        'Enter your GGG public OAuth Client ID below to connect with official PKCE authorization.' : 'Checking account setup…') + '</p>') +
+        'Optional GGG account sync. Grinding Gear Games is currently not processing new OAuth app registrations; if you already have an approved public Client ID, you can configure it below.' : 'Checking account setup…') + '</p>') +
     '<p class="fine">Lumina uses GGG’s official PKCE OAuth 2.1 flow (no client secret required) and keeps tokens in memory only until you disconnect or quit.</p>' +
     (!connected && status?.configured ? '<label class="check-setting"><input type="checkbox" id="account-include-filters"' + (account.includeFilters ? ' checked' : '') + wait +
       '><span><b>Include online item filters</b><small>GGG grants a filter management permission. Lumina uses it to read your PoE2 filters.</small></span></label>' : '') +
@@ -51,9 +52,9 @@ export function accountPanel() {
       (busy || status?.pending ? action('Cancel sign-in', 'account:disconnect', 'close') : status?.configured ? action('Connect GGG account', 'account:connect', 'shield', true) : '')) +
     referenceAction(connected ? 'Manage GGG access' : 'GGG authorization docs', connected ? manage : docs) + '</div>' +
     (busy ? '<p class="fine" role="status">' + e(busy) + '</p>' : '') +
-    (account.error ? '<p class="error" role="alert">' + e(account.error) + '</p>' : '') + '</section>' +
-    (desktop && !connected ? '<section class="panel mt">' + panelTitle('settings', 'GGG OAuth public client setup') +
-      '<p class="muted">Register a Public OAuth client with Grinding Gear Games using the exact redirect URI below, then enter your approved Client ID here.</p>' +
+    (account.error ? '<p class="error" role="alert">' + e(account.error) + '</p>' : '') +
+    (desktop && !connected ? '<details class="tool-divider"><summary>Advanced setup · Configure GGG OAuth public client</summary>' +
+      '<p class="muted mt">Register a Public OAuth client with Grinding Gear Games using the exact redirect URI below, then enter your approved Client ID here.</p>' +
       '<div class="callout oauth-uri-row"><span>Redirect URI: <code>' + e(redirectUri) + '</code></span>' +
       '<button type="button" class="button" data-action="copy-oauth-redirect">' + icon('copy', 14) + 'Copy URI</button></div>' +
       '<p class="fine">Scopes requested: <code>account:profile</code> · <code>account:characters</code> · <code>account:leagues</code> (optional: <code>account:item_filter</code>)</p>' +
@@ -64,7 +65,7 @@ export function accountPanel() {
       '<input id="oauth-port" name="port" type="number" min="1024" max="65535" value="' + e(port) + '"></div></div>' +
       '<div class="actions controls"><button type="submit" class="button primary">Save OAuth client</button>' +
       (status?.client_id && !status.from_env ? '<button type="button" class="button" data-action="clear-oauth-config">Clear saved client</button>' : '') +
-      '</div></form></section>' : '')
+      '</div></form></details>' : '') + '</section>'
   if (!connected) return header
   const characters = data.characters?.data.characters ?? []
   const characterPanel = status?.scopes.includes('account:characters') ? '<section class="panel mt">' + panelTitle('sword', 'PoE2 characters') +
@@ -72,8 +73,15 @@ export function accountPanel() {
       characters.map(row => '<option value="' + e(row.name) + '"' + (row.deleted ? ' disabled' : '') + (row.name === account.character ? ' selected' : '') + '>' +
         e([row.name, row.class, 'Level ' + row.level, row.league, row.current ? 'Current in GGG' : '', row.expired ? 'Expired' : '', row.deleted ? 'Deleted' : ''].filter(Boolean).join(' · ')) + '</option>').join('') + '</select>' :
       '<p class="muted">' + (data.characters ? 'GGG returned no PoE2 characters.' : 'Refresh account to load your characters.') + '</p>') +
-    (detail && data.character ? '<div class="mt"><h3>' + e(detail.name) + '</h3><p class="muted">' + e([detail.class, 'Level ' + detail.level, detail.league, detail.metadata?.version ? 'Patch ' + detail.metadata.version : ''].filter(Boolean).join(' · ')) + '</p>' +
-      checked(data.character.checked_at) + '<div class="actions controls">' + action('Open campaign checklist', 'account-checklist', 'journal') + '</div>' +
+    (detail && data.character ? (() => {
+      const linked = planner.metas.find(row => row.source?.kind === 'ggg_account' && row.source.character.toLowerCase() === detail.name.toLowerCase())
+      const syncTime = linked?.synced_at ? formatSyncTime(linked.synced_at) : ''
+      return '<div class="mt"><h3>' + e(detail.name) + '</h3><p class="muted">' + e([detail.class, 'Level ' + detail.level, detail.league, detail.metadata?.version ? 'Patch ' + detail.metadata.version : ''].filter(Boolean).join(' · ')) + '</p>' +
+        checked(data.character.checked_at) + '<div class="actions controls">' +
+        action(linked ? 'Re-sync in Build Planner' : 'Sync to Build Planner', 'account-sync-build', 'refresh', true) +
+        action('Open campaign checklist', 'account-checklist', 'journal') +
+        (linked ? '<span class="fine">Linked to ' + e(linked.name) + (syncTime ? ' · Last synced ' + e(syncTime) : '') + '</span>' : '') + '</div>'
+    })() +
       '<div class="two-cols equal mt"><div><h3>Equipped gear</h3>' + (detail.equipment?.length ? itemList(detail.equipment) : '<p class="fine">No equipment returned.</p>') +
       (detail.jewels?.length ? '<h3 class="mt">Jewels</h3>' + itemList(detail.jewels) : '') + '</div><div><h3>Skills and supports</h3>' +
       (detail.skills?.length ? itemList(detail.skills) : '<p class="fine">No skills returned.</p>') + '</div></div>' +

@@ -50,15 +50,16 @@ export function stackValue() {
   const quantity = Number(directory.quantity)
   if (!Number.isSafeInteger(quantity) || quantity < 1) return '<p class="fine">Enter a positive whole number of items.</p>'
   const face = budgetCurrencies.find(currency => currency === directory.selected)
-  const faceValue = face ? '<li>' + amount(quantity) + ' ' + currencyLabel(face) + ' · Face value</li>' : ''
+  const faceValue = face ? '<li><span class="directory-stack-amount">' + amount(quantity) + ' ' + currencyLabel(face) + '</span><span class="directory-stack-meta">Face value</span></li>' : ''
   const prices = budgetCurrencies.flatMap(currency => {
     const pair = directoryPair(currency)
     if (!pair) return []
     const { hour, rate } = pair.latest
-    return ['<li>≈ ' + amount(rate * quantity) + ' ' + currencyLabel(currency) + '<small> · ' + e(dateHour(hour)) + '</small> ' +
-      action('View ' + currency + ' pair', 'directory-pair:' + encodeURIComponent(currency), 'arrow') + '</li>']
+    return ['<li><span class="directory-stack-amount">≈ ' + amount(rate * quantity) + ' ' + currencyLabel(currency) + '</span>' +
+      '<span class="directory-stack-meta"><small>' + e(dateHour(hour)) + '</small>' +
+      action('View ' + currency + ' pair', 'directory-pair:' + encodeURIComponent(currency), 'arrow') + '</span></li>']
   })
-  return (faceValue || prices.length ? '<ul class="mod-list">' + faceValue + prices.join('') + '</ul>' : '') +
+  return (faceValue || prices.length ? '<ul class="directory-stack-list">' + faceValue + prices.join('') + '</ul>' : '') +
     (!view.market || !view.league ? '<p class="fine">Load Exchange rates to value this stack.</p>' : prices.length ?
       '<p class="fine">GGG Currency Exchange · Direct completed-hour trades in ' + e(view.league) + '.</p>' :
       '<p class="fine">No direct conversion to Exalted, Divine or Chaos Orbs in the saved hours for ' + e(view.league) + '.</p>')
@@ -67,7 +68,7 @@ export function stackValue() {
 function details() {
   const name = directory.selected
   if (!name) return '<p class="muted">No matching items. Try another group or name.</p>'
-  return '<h2>' + currencyLabel(name, true) + '</h2><div id="directory-facts"></div>' +
+  return '<h2 class="directory-item-title">' + currencyLabel(name, true) + '</h2><div id="directory-facts"></div>' +
     '<h3 class="mt">Stack value</h3><div class="tool-controls">' + leaguePicker() +
     '<label>Item count<input id="directory-quantity" type="number" min="1" step="1" value="' + e(directory.quantity) + '"></label></div>' +
     '<div id="directory-value" aria-live="polite">' + stackValue() + '</div><div class="actions controls">' +
@@ -107,20 +108,20 @@ export function updateDirectory(filter: boolean) {
 
 export function currencyDirectory() {
   const list = options()
-  return '<div class="tool-columns"><section class="panel"><h2>Currency directory</h2><p class="fine">PoE2 ' + e(currencyPatch) +
+  return '<div class="tool-columns directory-grid"><section class="panel"><h2>Currency directory</h2><p class="fine">PoE2 ' + e(currencyPatch) +
     ' · ' + items.length + ' currencies and exchange items</p><div class="tool-controls mt"><label>Group<select id="directory-group">' +
     ['', newCores, ...currencyGroups.map(([group]) => group)].map(group => '<option value="' + e(group) + '"' +
       (group === directory.group ? ' selected' : '') + '>' + e(group || 'All groups') + '</option>').join('') +
     '</select></label><label>Search by name<input id="directory-query" type="search" maxlength="100" value="' + e(directory.query) +
-    '"></label></div><label class="field" for="directory-item">Matching items</label><select id="directory-item" size="8">' + list +
-    '</select></section><section id="directory-details" class="panel">' + details() + '</section></div>' +
-    '<section class="panel mt"><h2>Currency changes in 0.5.5</h2><div class="mt"><h3>Trial of Chaos</h3>' +
+    '"></label></div><label class="field" for="directory-item">Matching items</label><select id="directory-item" data-scroll-key="directory-item" size="10">' + list +
+    '</select></section><section id="directory-details" class="panel" data-scroll-key="directory-details">' + details() + '</section></div>' +
+    '<section class="panel mt directory-patch-notes"><h2>Currency changes in 0.5.5</h2><div><h3>Trial of Chaos</h3>' +
     '<p>Compare the socket effects of the 17 new Soul Cores before committing one to gear. Completed trials now reward currency and Soul Cores.</p><div class="actions controls">' +
     action('Browse new Soul Cores', 'directory-feature:cores', 'search') + referenceAction('0.5.5 notes', patchNotes + '4000864') +
-    '</div></div><div class="mt"><h3>Expedition</h3><p>Farrow can use Verisium from Expedition stash tabs after the 0.5.5c fix. ' +
+    '</div></div><div><h3>Expedition</h3><p>Farrow can use Verisium from Expedition stash tabs after the 0.5.5c fix. ' +
     'Patch 0.5.5h fixed lost Runeforging unlocks on certain Hardcore and solo self-found migrations outside Runes of Aldur.</p><div class="actions controls">' +
     action('Browse Expedition materials', 'directory-feature:expedition', 'search') + referenceAction('0.5.5c notes', patchNotes + '4006357') +
-    referenceAction('0.5.5h notes', patchNotes + '4016665') + '</div></div><div class="mt"><h3>Ritual</h3>' +
+    referenceAction('0.5.5h notes', patchNotes + '4016665') + '</div></div><div><h3>Ritual</h3>' +
     '<p>Forbidden Rites can award Sacred Blooms, which add the Viridian Wildwood to a cluster of Atlas maps. Patch 0.5.5c corrected repeated cost changes to deferred rewards when rerolling Favours within one area.</p><div class="actions controls">' +
     action('View Sacred Bloom', 'exchange-find:Sacred%20Bloom', 'search') +
     action('Browse Ritual items', 'directory-feature:ritual', 'search') + referenceAction('0.5.5c Ritual fix', patchNotes + '4006357') + '</div></div></section>'

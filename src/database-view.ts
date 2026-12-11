@@ -1,13 +1,30 @@
 import type { CatalogEntry, CatalogPoolRow } from './intelligence'
 import { currencyLabel } from './currency-view'
 import { desktop, native } from './native'
+import { gearVisual, gemVisual } from './planner/gear-art'
 import { poe2dbCatalogReference } from './references'
 import { action, e, empty, icon, panelTitle, referenceAction, title } from './ui'
+
+export function catalogVisual(entry: CatalogEntry, size: 'sm' | 'md' = 'sm') {
+  if (entry.kind === 'gem') {
+    const isSupport = /\bsupport\b/i.test(entry.category) || /\bsupport\b/i.test(entry.name)
+    return gemVisual(entry.name, isSupport, size)
+  }
+  if (entry.kind === 'base' || entry.kind === 'unique' || entry.kind === 'equipment') {
+    const rarity = entry.kind === 'unique' ? 'Unique' : 'Normal'
+    return gearVisual({ type: entry.category, base: entry.name, name: entry.name, rarity }, '', size)
+  }
+  return ''
+}
 
 const kinds = [
   ['', 'All records'], ['base', 'Item bases'], ['unique', 'Uniques'], ['currency', 'Currency'],
   ['gem', 'Gems'], ['affix', 'Modifiers'], ['passive', 'Passives'], ['mechanic', 'Mechanics'],
   ['class', 'Classes'], ['ascendancy', 'Ascendancies'], ['area', 'Areas'], ['boss', 'Bosses'],
+]
+const quickKinds = [
+  ['', 'All'], ['gem', 'Gems'], ['unique', 'Uniques'], ['base', 'Item bases'], ['currency', 'Currency'],
+  ['affix', 'Modifiers'], ['passive', 'Passives'], ['mechanic', 'Mechanics'], ['boss', 'Bosses'],
 ]
 const limit = 24
 export const database = {
@@ -19,24 +36,49 @@ let searchRevision = 0
 let poolRevision = 0
 let timer: number | undefined
 
-export function browseDatabase(delay = 0) {
+export function browseDatabase(delay = 0, onDone?: () => void) {
   if (!desktop) return
   const revision = ++searchRevision
   window.clearTimeout(timer)
   database.busy = true
   database.error = ''
-  update('database-results', databaseResults())
+  const host = document.getElementById('database-results')
+  if (host) {
+    host.setAttribute('aria-busy', 'true')
+    const status = document.getElementById('database-search-status')
+    if (status) status.textContent = 'Searching the local catalog…'
+  }
   const { query, kind, offset } = database
   timer = window.setTimeout(async () => {
     try {
       const results = await native.catalogBrowse(query, kind, offset)
       if (revision === searchRevision) Object.assign(database, results)
     } catch (error) {
-      if (revision === searchRevision) database.error = String(error)
+      if (revision === searchRevision) {
+        database.error = String(error)
+        database.rows = []
+        database.total = 0
+        database.offset = 0
+        selectDatabaseEntry(undefined)
+        update('database-details', databaseDetails())
+      }
     } finally {
       if (revision === searchRevision) {
         database.busy = false
+        const stillShown = database.entry && database.rows.some(r => r.id === database.entry?.id)
+        if (!stillShown) {
+          selectDatabaseEntry(database.rows[0])
+          update('database-details', databaseDetails())
+          const detailsEl = document.getElementById('database-details')
+          if (detailsEl) detailsEl.scrollTop = 0
+        }
+        const resultsHost = document.getElementById('database-results')
         update('database-results', databaseResults())
+        if (resultsHost) {
+          resultsHost.removeAttribute('aria-busy')
+          resultsHost.scrollTop = 0
+        }
+        onDone?.()
       }
     }
   }, delay)
@@ -80,16 +122,17 @@ function update(id: string, content: string) {
 
 function databaseResults() {
   if (!desktop) return empty('journal', 'Game database', 'The bundled game catalog is available in the Windows app.')
-  if (database.busy) return '<p class="muted" role="status">Searching the local catalog…</p>'
+  if (database.busy && !database.rows.length) return '<p class="muted" id="database-search-status" role="status">Searching the local catalog…</p>'
   if (database.error) return '<p role="alert" class="callout error">' + e(database.error) + '</p>'
   if (!database.rows.length) return empty('search', 'No matching records', 'Try an item name, Gem, Haste, or a shorter modifier phrase.')
   const { offset, total, rows } = database
-  return '<div class="tool-pagination"><p class="fine" role="status">' + (offset + 1) + '–' + (offset + rows.length) + ' of ' +
-    total.toLocaleString() + '</p><div class="actions">' +
+  return '<div class="tool-pagination"><p class="fine" id="database-search-status" role="status">' +
+    (database.busy ? 'Updating results…' : (offset + 1) + '–' + (offset + rows.length) + ' of ' + total.toLocaleString()) + '</p><div class="actions">' +
     (offset ? action('Previous', 'database-page:previous') : '') +
     (offset + rows.length < total ? action('Next', 'database-page:next', 'arrow') : '') + '</div></div><div class="tool-records">' +
     rows.map((entry, index) => '<button type="button" class="tool-record" data-action="database-entry:' + index + '"' +
-      (entry.id === database.entry?.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '><span><strong>' +
+      (entry.id === database.entry?.id ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' +
+      catalogVisual(entry, 'sm') + '<span><strong>' +
       currencyLabel(entry.name, entry.kind === 'currency') + '</strong><small>' + e(entry.category) + '</small></span>' + icon('chevron', 15) + '</button>').join('') + '</div>'
 }
 
@@ -120,7 +163,7 @@ export function affixPoolRows() {
   return oddsCallout + '<p class="fine" role="status">' + rows.length + ' of ' + database.pool.length +
     ' modifiers' + (totalWeight > 0 ? ' · Total base weight ' + totalWeight.toLocaleString() : '') +
     '. Relative shares use raw base weights; existing affixes and crafting effects can change actual odds.</p>' +
-    '<div class="tool-affixes">' + rows.map(row => {
+    '<div class="tool-affixes" data-scroll-key="database-affixes" tabindex="0" role="region" aria-label="Natural affixes">' + rows.map(row => {
       const share = totalWeight > 0 && row.weight != null && row.weight > 0 ? (row.weight / totalWeight) * 100 : undefined
       const shareLabel = share !== undefined ? '~' + (share < 0.1 ? '<0.1' : share.toFixed(1)) + '% roll' : ''
       const shareTone = share === undefined ? '' : share >= 5 ? ' is-good' : share >= 1 ? ' is-accent' : ' is-muted'
@@ -135,20 +178,28 @@ export function affixPoolRows() {
 
 export function databaseDetails() {
   const entry = database.entry
-  if (!entry) return empty('journal', 'Choose a record', 'Open a record to view its details. Equipment bases also offer an item-level affix browser.')
+  if (!entry) {
+    if (database.error) return empty('journal', 'Search unavailable', 'The last catalog search failed, so earlier results were cleared. Check the error above and search again.')
+    return empty('journal', 'Choose a record', 'Open a record to view its details. Equipment bases also offer an item-level affix browser.')
+  }
   const canCraft = entry.kind === 'base' || entry.kind === 'equipment' || entry.kind === 'currency'
-  const canTrackBase = entry.kind === 'base' || entry.kind === 'equipment'
-  return '<div class="panel-title">' + icon('journal') + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div><p class="muted">' + e(entry.category) +
-    '</p>' + (entry.facts.length ? '<ul class="mod-list">' + entry.facts.map(fact => '<li>' + e(fact) + '</li>').join('') +
+  const detailVisual = catalogVisual(entry, 'md')
+  return '<div class="panel-title">' + (detailVisual || icon('journal')) + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div><p class="muted">' + e(entry.category) +
+    '</p>' + (entry.facts.length ? '<ul class="db-facts-list">' + entry.facts.map(fact => {
+        const sep = fact.indexOf(' · ')
+        if (sep > 0) {
+          return '<li><span class="db-fact-label">' + e(fact.slice(0, sep)) + '</span><span class="db-fact-value">' + e(fact.slice(sep + 3)) + '</span></li>'
+        }
+        return '<li><span class="db-fact-plain">' + e(fact) + '</span></li>'
+      }).join('') +
       '</ul>' : '<p class="fine">The bundled entry provides this record’s name and category.</p>') +
-    '<div class="actions controls">' + referenceAction('PoE2DB reference', poe2dbCatalogReference(entry)) +
+    '<div class="actions controls">' + action('Copy name', 'database-copy-name', 'copy') + referenceAction('PoE2DB reference', poe2dbCatalogReference(entry)) +
     (entry.kind === 'currency' ? action('Find in Exchange', 'exchange-find:' + encodeURIComponent(entry.name), 'market') : '') +
-    (canCraft ? action('Plan craft', 'craft-for:' + encodeURIComponent(entry.name), 'flask') : '') +
-    (canTrackBase ? action('Track in Loot Filter', 'filter-add-base:' + encodeURIComponent(entry.name) + ':80', 'pin') : '') + '</div>' +
+    (canCraft ? action('Plan craft', 'craft-for:' + encodeURIComponent(entry.name), 'flask') : '') + '</div>' +
     (entry.kind === 'base' ? '<div class="tool-divider">' + panelTitle('flask', 'Natural affix pool') +
       '<form id="database-pool-form" class="tool-controls"><label>Item level<input id="database-level" name="level" type="number" min="1" max="100" required value="' + database.level +
       '"></label><label>Affix type<select id="database-side" name="side"><option value="prefix">Prefixes</option><option value="suffix"' +
-      (database.side === 'suffix' ? ' selected' : '') + '>Suffixes</option></select></label><button type="submit" class="button">' + icon('search', 16) +
+      (database.side === 'suffix' ? ' selected' : '') + '>Suffixes</option></select></label><button type="submit" class="button accent">' + icon('search', 16) +
       'Load pool</button></form><div class="quick-chips mt" role="group" aria-label="Quick item levels"><span>Quick iLvl</span>' +
       databaseLevelPresets.map(lvl => '<button type="button" class="chip' + (database.level === lvl ? ' active' : '') + '" data-action="database-level:' + lvl + '">iLvl ' + lvl + '</button>').join('') +
       '</div><label class="field" for="database-mod-search">Find a modifier in the pool</label><input id="database-mod-search" maxlength="90" type="search" value="' +
@@ -156,13 +207,17 @@ export function databaseDetails() {
 }
 
 export function databasePage() {
-  return title('Game Database', 'Look up gear, skill gems, enemies, game mechanics, and crafting modifiers offline.') +
-    '<div class="tool-columns"><section class="panel">' + panelTitle('search', 'Browse records') +
+  return '<div class="database-workspace">' +
+    title('Game Database', 'Look up gear, skill gems, enemies, game mechanics, and crafting modifiers offline.') +
+    '<div class="tool-columns database-grid"><section class="panel tool-pane-left" data-scroll-key="database-left">' + panelTitle('search', 'Browse records') +
     '<p class="fine" id="database-source">' + e(database.source) + '</p><div class="tool-controls"><label>Search the catalog' +
     '<input id="database-query" type="search" maxlength="110" value="' + e(database.query) + '" placeholder="Name or effect"></label>' +
     '<label>Category<select id="database-kind">' + kinds.map(([value, name]) => '<option value="' + value + '"' +
       (database.kind === value ? ' selected' : '') + '>' + name + '</option>').join('') +
-    '</select></label>' + (database.query || database.kind ? action('Reset', 'database-reset', 'close') : '') +
-    '</div><div id="database-results">' + databaseResults() + '</div></section>' +
-    '<section class="panel" id="database-details" aria-label="Selected catalog record">' + databaseDetails() + '</section></div>'
+    '</select></label><span id="database-reset-wrap">' + (database.query || database.kind ? action('Reset', 'database-reset', 'close') : '') + '</span>' +
+    '</div><div class="quick-chips database-kind-chips" role="group" aria-label="Quick catalog categories">' + quickKinds.map(([value, label]) =>
+      '<button type="button" class="chip' + (database.kind === value ? ' active' : '') + '" data-action="database-kind:' + value +
+      '" aria-pressed="' + (database.kind === value) + '">' + label + '</button>').join('') +
+    '</div><div id="database-results" data-scroll-key="database-results" tabindex="0" role="region" aria-label="Catalog results">' + databaseResults() + '</div></section>' +
+    '<section class="panel sticky-panel tool-pane-right" id="database-details" data-scroll-key="database-details" tabindex="-1" aria-label="Selected catalog record">' + databaseDetails() + '</section></div></div>'
 }

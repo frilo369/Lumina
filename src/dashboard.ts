@@ -1,58 +1,117 @@
 import { version } from '../package.json'
 import { atlasRoutes } from './atlas'
-import { guides } from './guide'
+import { guides, guidesForZone, isTrackedReward, type Guide } from './guide'
 import { desktop } from './native'
-import { guideRow } from './reference-views'
-import { activeCampaign, journalRetentionText, journalSession, sessionPaceMetrics, state, view, type JournalEntry, type Session } from './state'
-import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText, amount } from './ui'
-import { intel, preferences } from './intelligence'
+import { guideRow } from './guide-view'
+import { activeCampaign, journalRetentionText, journalSession, sessionPaceMetrics, state, view, type JournalEntry, type Session, type ValuationSource } from './state'
+import { e, icon, logo, eyebrow, action, title, panelTitle, empty, safeItem, timeText, amount, formatRelativeAge } from './ui'
+import { intel, isStale, preferences } from './intelligence'
 import { recentItems } from './inspection-history'
-import { currencyLabel } from './currency-view'
+import { currencyIconHtml, currencyLabel } from './currency-view'
 import { budgetCurrencies, isBudgetCurrency } from './craft-budget'
 import { TRADE_CURRENCIES } from './market-valuation'
+import { formatSyncTime, isPlannerReport, metaDetail, planner, sourceLabel } from './planner/store'
+import { buildCompassFromReport, getBuildCompass, renderResistanceRingsSvg, type BuildCompassSnapshot } from './build-compass'
+import { activeEconomyLeague, activeEconomySnapshots } from './exchange-view'
+import { rateObservationIsStale } from './market-valuation'
+import { snapshotTime } from './item-insight-lines'
+import { fmt } from './planner/settings'
+import { normalizeItemRaw, SHORTLIST_LIMIT, workbenchBuild } from './workbench-build'
+import { formatBudgetBadge } from './workbench-decision'
 
 export const pages = [
   { id: 'home', label: 'Overview', icon: 'home' },
-  { id: 'items', label: 'Item Workbench', icon: 'sword' },
   { id: 'database', label: 'Game Database', icon: 'search' },
   { id: 'craft', label: 'Crafting Bench', icon: 'flask' },
   { id: 'guides', label: 'Field Guide', icon: 'map' },
   { id: 'atlas', label: 'Atlas Desk', icon: 'compass' },
   { id: 'builds', label: 'Build Planner', icon: 'build' },
   { id: 'exchange', label: 'Exchange', icon: 'market' },
-  { id: 'filters', label: 'Loot Filters', icon: 'crosshair' },
   { id: 'journal', label: 'Session Journal', icon: 'journal' },
   { id: 'account', label: 'PoE2 Account', icon: 'shield' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ] as const
 export type Page = typeof pages[number]['id']
 
+const navGroups: readonly { label: string; ids: readonly Page[] }[] = [
+  { label: 'Core', ids: ['home', 'builds'] },
+  { label: 'Economy & Craft', ids: ['exchange', 'craft'] },
+  { label: 'Atlas & Reference', ids: ['atlas', 'guides', 'database'] },
+  { label: 'Tracking', ids: ['journal', 'account'] },
+]
+
+const pageById = new Map<Page, typeof pages[number]>(pages.map(entry => [entry.id, entry]))
+const workspaceLeague = () => preferences.league || view.league || activeEconomyLeague() || 'Standard'
+
+export function exchangeContextLabel() {
+  return currencyIconHtml(preferences.defaultCurrency, true) +
+    '<span>' + e(workspaceLeague() + ' · ' + preferences.defaultCurrency.replace(' Orb', '')) + '</span>'
+}
+
 export function frame(page: Page, content: string) {
-  const status = !desktop ? 'Browser preview' : view.logWatching ? 'Log connected' : 'Ready to inspect'
+  const status = !desktop
+    ? 'Browser preview'
+    : view.logStatus === 'watching'
+      ? 'Log connected'
+      : view.logStatus === 'waiting'
+        ? 'Waiting for log'
+        : view.logStatus === 'retrying'
+          ? 'Reconnecting log…'
+          : view.logStatus === 'error'
+            ? 'Log unavailable'
+            : 'Ready to inspect'
   const navButton = (link: typeof pages[number]) =>
-    '<button class="nav-button' + (page === link.id ? ' active' : '') + '" data-nav="' + link.id + '"' +
-    (page === link.id ? ' aria-current="page"' : '') + ' aria-label="' + e(link.label) + '">' +
-    icon(link.icon, 20) + '<span>' + link.label + '</span></button>'
-  return '<div class="shell"><aside class="sidebar"><a class="brand" href="#home" data-nav="home" aria-label="Lumina overview">' + logo +
-    '<span>Lumina<small>Path of Exile 2</small></span></a><nav class="side-nav" aria-label="Workspace">' + pages.slice(0, -1).map(navButton).join('') +
-    '</nav><div class="side-bottom">' + navButton(pages[pages.length - 1]) + '</div></aside>' +
-    '<section class="surface"><header class="topbar"><div class="breadcrumb"><span>Lumina</span>' + icon('chevron', 13) + '<strong>' + e(pages.find(link => link.id === page)?.label) +
-    '</strong></div><button class="quick-search" data-action="search" aria-label="Search references" aria-keyshortcuts="Control+K">' + icon('search', 17) + '<span>Search references</span><kbd>Ctrl K</kbd></button></header><main id="main">' +
-    content + '</main></section><footer class="shell-footer"><div class="shell-status"><span class="status-dot' + (view.logWatching ? ' online' : '') +
-    '"></span><span>' + status + '</span><small>v' + e(version) + '</small></div><small class="affiliation">Lumina is an independent companion and is not affiliated with Grinding Gear Games.</small></footer></div>' +
+    '<button type="button" class="nav-button' + (page === link.id ? ' active' : '') + '" data-nav="' + link.id + '"' +
+    (page === link.id ? ' aria-current="page"' : '') + ' aria-label="' + e(link.label) + '" title="' + e(link.label) + '">' +
+    icon(link.icon, 16) + '<span>' + link.label + '</span></button>'
+
+  const groupedNav = navGroups.map(group =>
+    '<div class="nav-group"><div class="nav-group-label">' + e(group.label) + '</div>' +
+    group.ids.map(id => navButton(pageById.get(id)!)).join('') + '</div>').join('')
+
+  const activeSession = state.session && !state.session.finishedAt ? state.session : undefined
+  const activeMaps = activeSession ? activeSession.entries.filter(entry => entry.kind === 'map').length : 0
+  const collapsed = view.sidebarCollapsed
+
+  return '<div class="shell' + (collapsed ? ' is-rail-collapsed' : '') + '">' +
+    '<a class="skip-link" href="#main">Skip to main content</a>' +
+    '<aside class="sidebar">' +
+      '<div class="sidebar-head">' +
+        '<a class="brand" href="#home" data-nav="home" aria-label="Lumina overview" title="Lumina Overview">' + logo +
+          '<span>Lumina<small>Path of Exile 2</small></span></a>' +
+        '<button type="button" class="rail-toggle" data-action="toggle-sidebar" aria-label="' + (collapsed ? 'Expand sidebar' : 'Collapse sidebar') +
+          '" title="' + (collapsed ? 'Expand sidebar' : 'Collapse sidebar') + '">' + icon('chevron', 14) + '</button>' +
+      '</div>' +
+      '<nav class="side-nav" data-scroll-key="nav-sidebar" aria-label="Workspace">' + groupedNav + '</nav>' +
+      '<div class="side-bottom">' +
+        navButton(pageById.get('settings')!) +
+        '<div class="shell-status" title="' + e(status + ' · v' + version) + '"><span class="status-dot' + (view.logWatching ? ' online' : '') +
+          '"></span><span>' + status + '</span><small>v' + e(version) + '</small></div>' +
+      '</div>' +
+    '</aside>' +
+    '<section class="surface">' +
+      '<header class="topbar">' +
+        '<div class="breadcrumb"><span>Lumina</span>' + icon('chevron', 12) + '<strong>' + e(pageById.get(page)?.label) + '</strong></div>' +
+        '<div class="topbar-right">' +
+          (activeSession
+            ? '<button type="button" class="topbar-chip is-live" data-nav="journal" title="Open active session: ' + e(activeSession.name) + '">' +
+                '<span class="status-dot online" aria-hidden="true"></span><span>' + e(activeMaps + (activeMaps === 1 ? ' map' : ' maps')) + '</span></button>'
+            : '') +
+          '<button type="button" class="topbar-chip is-context-league" data-nav="exchange" title="Active league & default currency">' +
+            exchangeContextLabel() + '</button>' +
+          '<button type="button" class="topbar-chip is-preview-btn" data-action="preview" aria-label="Preview in-game overlay" title="Preview in-game overlay">' +
+            icon('monitor', 13) + '<span>Overlay</span></button>' +
+          '<button type="button" class="quick-search" data-action="search" aria-label="Search references" aria-keyshortcuts="Control+K">' +
+            icon('search', 15) + '<span>Search…</span><kbd>Ctrl K</kbd></button>' +
+        '</div>' +
+      '</header>' +
+      '<main id="main" tabindex="-1" data-scroll-key="main">' + content + '</main>' +
+    '</section>' +
+    '<footer class="shell-footer"><small class="affiliation">Lumina is an independent Path of Exile 2 companion and is not affiliated with Grinding Gear Games.</small></footer>' +
+    '</div>' +
     '<dialog id="search-dialog" aria-label="Search Lumina"></dialog><dialog id="preview-dialog" aria-label="Item Inspector preview"></dialog>' +
     '<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-detail"></dialog>' +
     '<dialog id="shortcut-dialog" aria-labelledby="shortcut-title"></dialog>'
-}
-
-function featureCard(glyph: string, name: string, detail: string, target: Page) {
-  return '<button class="feature-card" data-nav="' + target + '"><span class="tile-icon crest">' + icon(glyph, 24) + '</span><strong>' +
-    e(name) + '</strong><span class="feature-description">' + e(detail) + '</span>' + icon('arrow', 18) + '</button>'
-}
-
-function activity(glyph: string, label: string, heading: string, detail: string, target: Page) {
-  return '<button class="activity-card" data-nav="' + target + '"><span class="tile-icon">' + icon(glyph, 18) + '</span><span>' + eyebrow(label) +
-    '<strong>' + e(heading) + '</strong><small>' + e(detail) + '</small></span>' + icon('chevron', 14) + '</button>'
 }
 
 export function homeSessionBar(session = state.session) {
@@ -68,19 +127,102 @@ export function homeSessionBar(session = state.session) {
     '<span class="pill is-accent">' + e(maps + (maps === 1 ? ' map' : ' maps') + pace) + '</span>' +
     '<span class="pill' + (deaths ? ' is-danger' : ' is-muted') + '">' + e(deaths + (deaths === 1 ? ' death' : ' deaths')) + '</span></div></div>' +
     '<div class="live-session-actions">' + action('+ Map', 'map-event', 'map', true) +
-    '<button type="button" class="button" data-nav="journal">' + icon('journal', 16) + 'Open Journal</button></div></section>'
+    '<button type="button" class="button" data-nav="journal">' + icon('journal', 15) + 'Open Journal</button></div></section>'
 }
 
-function quickStartPanel() {
-  const card = (glyph: string, heading: string, detail: string, attr: string) =>
-    '<button type="button" class="quickstart-card" ' + attr + '><span class="tile-icon">' + icon(glyph, 18) + '</span><span><strong>' +
-    e(heading) + '</strong><small>' + e(detail) + '</small></span>' + icon('chevron', 15) + '</button>'
-  return '<section class="quickstart-panel" aria-label="Quick start"><div class="quickstart-head"><div>' + eyebrow('New workspace') +
-    '<h2>Quick start</h2></div><p>Try one of these to explore Lumina in seconds.</p></div><div class="quickstart-grid">' +
-    card('sword', 'Try sample item', 'Open a ready-made gear comparison in Item Workbench.', 'data-action="quickstart-sample"') +
-    card('compass', 'Browse Field Guide', 'Check boss notes and permanent campaign rewards.', 'data-nav="guides"') +
-    card('monitor', 'Preview in-game inspector', 'Test the compact overlay before launching PoE2.', 'data-action="preview"') +
+function inGameLoop() {
+  const shortcut = state.shortcut && !view.bindingError
+    ? 'Press <kbd>' + e(state.shortcut) + '</kbd>.' : 'Enable the item shortcut in Settings.'
+  return '<ol class="overview-game-loop" aria-label="In-game loop">' +
+    '<li><strong>Copy an item</strong><small>Hover it in PoE2 and press <kbd>Ctrl+C</kbd>.</small></li>' +
+    '<li><strong>Open the overlay</strong><small>' + shortcut + '</small></li>' +
+    '<li><strong>Check price and gear fit</strong><small>Press <kbd>Esc</kbd> to close the overlay.</small></li></ol>'
+}
+
+function marketReadiness(league: string) {
+  const official = view.market
+  const lastHour = official?.markets.reduce((latest, row) =>
+    row.league.toLowerCase() === league.toLowerCase() ? Math.max(latest, row.hour) : latest, 0) ?? 0
+  const ninja = activeEconomySnapshots()
+    .filter(row => row.league.toLowerCase() === league.toLowerCase() && row.quotes.length)
+    .sort((a, b) => b.observed_at - a.observed_at)[0]
+  const useExchange = lastHour > 0 && lastHour * 1000 >= (ninja?.observed_at ?? 0)
+  const observedAt = useExchange ? lastHour * 1000 : ninja?.observed_at
+  if (observedAt === undefined) {
+    return { label: view.marketBusy ? 'Loading rates…' : view.marketError ? 'Rates unavailable' : 'Not loaded yet', detail: league }
+  }
+  const stale = rateObservationIsStale(observedAt, Boolean(useExchange ? official?.warning : ninja && isStale(ninja)))
+  const offline = Boolean(useExchange ? view.marketError || (official?.saved && official.warning) : intel.economyError || ninja?.warning)
+  const status = offline || stale ? '' : useExchange && !official?.saved ? ' (Live)' : ' (Cached)'
+  return {
+    label: offline ? 'Offline cache' : league + ' · ' + formatRelativeAge(observedAt) + status,
+    detail: offline ? league + ' · ' + formatRelativeAge(observedAt) + status : useExchange ? 'GGG completed trades' : 'poe.ninja historical estimates',
+    tone: stale || offline ? 'is-warn' : '',
+    badge: stale ? 'Stale' : '',
+  }
+}
+
+function companionReadiness(league: string, activeChar: { name: string } | undefined, hasDraft: boolean) {
+  const tile = (label: string, glyph: string, status: string, detail: string, link: string, tone = '', badge = '') =>
+    '<button type="button" class="readiness-tile ' + tone + '" ' + link +
+    (badge ? ' title="' + e(status + ' (' + badge + ') · ' + detail) + '"' : '') + '>' +
+    '<span class="readiness-tile-title">' + icon(glyph, 18) + '<strong>' + label + '</strong>' + icon('chevron', 13) + '</span>' +
+    '<span class="readiness-status">' + e(status) + (badge ? '<span class="pill is-warn is-compact">' + e(badge) + '</span>' : '') +
+    '</span><small>' + e(detail) + '</small></button>'
+  const keys = [view.bindingError ? 'Off' : state.shortcut || 'Off', view.economyBindingError ? 'Off' : state.economyShortcut || 'Off']
+  const log = !state.logPath ? 'Off (optional)' : view.logWatching ? 'Watching' : view.logStatus === 'error' ? 'Unavailable' : 'Waiting'
+  const market = marketReadiness(league)
+  return '<section class="overview-readiness" aria-labelledby="overview-readiness-title">' +
+    '<div class="section-header"><h2 id="overview-readiness-title">Companion Readiness</h2></div><div class="overview-readiness-grid">' +
+    tile('In-game Overlay', 'crosshair', keys.every(key => key === 'Off') ? 'Off' : keys.join(' / '), 'Item Inspector / Economy', 'data-action="settings-open-overlay"') +
+    tile('Active Build', 'build', activeChar?.name ?? 'No build yet', activeChar ? (hasDraft ? 'Unsaved draft' : 'Saved') : 'Create, sync or import a build', 'data-nav="builds"') +
+    tile('Area &amp; Log Tracker', 'map', log, 'Auto-highlights campaign rewards & logs zones', 'data-action="settings-open-log"', log === 'Unavailable' ? 'is-warn' : '') +
+    tile('Market Rates', 'market', market.label, market.detail, 'data-action="home-open-market-rates"', market.tone, market.badge) +
     '</div></section>'
+}
+
+function runCompass(
+  id: string, compass: BuildCompassSnapshot | undefined, live: boolean,
+  meta: { dps: number; life: number; es: number; ehp: number } | undefined, reward: Guide | undefined,
+) {
+  const jump = (tab: string, label: string, glyph = '', focus?: string) =>
+    '<button type="button" class="button" data-action="home-build-tab:' + e(encodeURIComponent(id) + ':' + tab) + '"' +
+    (focus ? ' data-compass-focus="' + e(focus) + '"' : '') + '>' + (glyph ? icon(glyph, 15) : '') + e(label) + '</button>'
+  const summary = compass ?? meta
+  const format = (value: number | undefined) => Number.isFinite(value) ? fmt(value!) : 'Unknown'
+  const vitals = [
+    ['DPS', format(summary?.dps)], ['Life', format(summary?.life)], ['ES', format(summary?.es)], ['EHP', format(summary?.ehp)],
+    ['Spirit free', format(compass?.spiritFree)],
+    ['Equipped slots', compass ? compass.equippedCount + '/' + compass.totalCoreSlots : 'Unknown'],
+    ['Unspent passives', format(compass?.unspentPassives)], ['Unspent ascendancy', format(compass?.unspentAscendancy)],
+  ]
+  const calculated = compass?.calculatedAt ? formatRelativeAge(compass.calculatedAt) : ''
+  const provenance = !compass ? 'Summary only — open build to calculate full readiness'
+    : live ? (compass.dirty ? 'Live draft' : 'Saved build') + (calculated ? ' · calculated ' + calculated : ' · PoB2 calculation')
+    : compass.dirty ? 'Last calculated draft snapshot' + (calculated ? ' · ' + calculated : '')
+    : 'Last saved snapshot · ' + snapshotTime(compass.updatedAt)
+  const priorities = (compass?.alerts ?? []).slice(0, 3).map(alert =>
+    '<li class="compass-priority ' + e(alert.tone) + '"><div><strong>' + e(alert.title) + '</strong><small>' + e(alert.detail) + '</small></div>' +
+    (alert.tab && alert.actionLabel ? jump(alert.tab, alert.actionLabel, '', alert.slot ?? alert.treeQuery) : '') + '</li>')
+  if (reward && priorities.length < 3) {
+    priorities.push('<li class="compass-priority is-warn"><div><strong>' + e(reward.name) + '</strong><small>' +
+      e([reward.zone, reward.reward, 'Unclaimed on your checklist'].filter(Boolean).join(' · ')) + '</small></div>' +
+      action('Open Field Guide', 'home-open-reward:' + reward.id, 'map') + '</li>')
+  }
+  return '<section class="run-compass-panel" aria-labelledby="run-compass-title">' +
+    '<div class="run-compass-head">' + icon('compass', 19) + '<h2 id="run-compass-title">Run Compass</h2>' +
+    '<span class="pill ' + (compass && live ? 'is-accent' : 'is-muted') + '">' + e(provenance) + '</span></div>' +
+    '<div class="run-compass-grid"><div class="compass-readiness"><h3>Build Readiness</h3>' +
+    (compass ? renderResistanceRingsSvg(compass.resistances) : '<p class="fine">Resistances are ready after a PoB2 calculation.</p>') +
+    '<dl class="compass-vitals">' + vitals.map(([label, value]) => '<div><dt>' + label + '</dt><dd' +
+      (value === 'Unknown' ? ' class="is-unknown"' : '') + '>' + e(value) + '</dd></div>').join('') +
+    '</dl></div><div class="compass-next"><h3>Where You Left Off</h3>' +
+    (compass?.noteExcerpt ? '<div class="compass-note"><div><strong>' + icon('pin', 13) + ' Pinned Note</strong><blockquote>' +
+      e(compass.noteExcerpt) + '</blockquote></div>' + jump('notes', 'Open Notes', 'notes') + '</div>' : '') +
+    '<h4>Next Priorities</h4>' +
+    (priorities.length ? '<ul class="compass-priorities">' + priorities.join('') + '</ul>'
+      : '<p class="fine">' + (compass ? 'No readiness alerts in this calculation.' : 'Open the build to check gear, skills, and passive points.') + '</p>') +
+    '</div></div></section>'
 }
 
 export function home() {
@@ -88,34 +230,192 @@ export function home() {
   const goal = state.build?.goals.find(entry => !entry.done)
   const pinned = guides.filter(guide => state.pinned.includes(guide.id))
   const character = activeCampaign(state)
-  const rewardGuides = guides.filter(guide => guide.reward)
+  const rewardGuides = guides.filter(isTrackedReward)
   const claimedRewards = rewardGuides.filter(guide => character.checked.includes(guide.id)).length
   const totalAtlas = atlasRoutes.reduce((sum, route) => sum + route.steps.length, 0)
   const doneAtlas = atlasRoutes.reduce((sum, route) => sum + route.steps.filter((_, i) => character.atlas?.includes(route.id + '-' + i)).length, 0)
-  const freshProfile = !state.inspected && !state.gear.length && !state.session && !preferences.characters.length
-  return '<section class="hero"><div class="hero-body">' + eyebrow('Path of Exile 2 companion') +
-    '<h1>Lumina</h1><p>Plan a build, prepare your next map,<br class="desktop-break"> and make the most of your drops.</p><div class="actions">' +
-    '<button class="button primary" data-nav="items">' + icon('sword', 17) + 'Open Workbench</button>' + action('Preview overlay', 'preview', 'monitor') +
-    '</div></div><div class="hero-shortcut">' + icon('crosshair', 18) + '<span>Inspector</span><kbd>' + e(state.shortcut || 'Off') + '</kbd>' +
-    (state.economyShortcut ? '<span>Economy</span><kbd>' + e(state.economyShortcut) + '</kbd>' : '') + '</div></section>' +
-    (freshProfile ? quickStartPanel() : '') + homeSessionBar() +
-    '<div class="section-header"><h2>Tools at a glance</h2></div><div class="feature-grid">' +
-    featureCard('sword', 'Item Workbench', 'Compare equipment and prepare a trade search.', 'items') +
-    featureCard('compass', 'Field Guide', 'Boss notes and permanent campaign rewards.', 'guides') +
-    featureCard('build', 'Build Planner', 'Build characters with Path of Building 2 calculations.', 'builds') +
-    featureCard('market', 'Currency Exchange', 'Compare completed-hour exchange activity.', 'exchange') +
-    '</div><div class="tool-launchers">' +
-    activity('search', 'Look up', 'Game Database', 'Gems, bases, mechanics, and natural affix pools.', 'database') +
-    activity('flask', 'Budget', 'Crafting Bench', 'Price materials and calculate the cost of repeated attempts.', 'craft') +
-    activity('compass', 'Progress', 'Atlas Desk', 'Endgame routes, map risk checks, and run logging.', 'atlas') +
-    activity('crosshair', 'Customize', 'Loot Filter Workshop', 'Preview drop rules or extend an existing filter.', 'filters') +
-    '</div><div class="section-header"><h2>Pick up where you left off</h2></div><div class="activity-grid">' +
-    activity('sword', 'Last inspected', previous?.name ?? 'Inspect your first item', previous ? previous.base + ' · ' + previous.rarity : 'Paste a drop or load the example.', 'items') +
-    activity('build', 'Next build checkpoint', goal?.label ?? 'Add a build checkpoint', goal ? (goal.level ? 'Level ' + goal.level : goal.category) : 'Import a .build file or enter a goal.', 'builds') +
-    activity('journal', 'Session journal', state.session?.name ?? 'Start a play session', state.session ? state.session.entries.length + ' recorded events' : 'Record maps, deaths and observations.', 'journal') +
-    activity('bolt', 'Campaign · ' + character.name, claimedRewards + ' / ' + rewardGuides.length + ' rewards', claimedRewards === rewardGuides.length ? 'All listed rewards claimed' : (rewardGuides.length - claimedRewards) + ' remaining to claim', 'guides') +
-    activity('compass', 'Atlas · ' + character.name, doneAtlas + ' / ' + totalAtlas + ' milestones', doneAtlas ? Math.round((doneAtlas / totalAtlas) * 100) + '% of listed routes complete' : 'Track endgame routes and map readiness', 'atlas') +
-    '</div>' + (pinned.length ? '<div class="section-header"><h2>Pinned references</h2></div><div class="panel">' + pinned.map(guideRow).join('') + '</div>' : '')
+  const league = workspaceLeague()
+
+  // Pick the active build (or most recent draft/library build) so a returning player can resume in 1 click.
+  const activeMeta = planner.metas.find(row => row.id === preferences.character)
+    ?? planner.metas.find(row => row.dirty)
+    ?? planner.metas[0]
+  const activeChar = activeMeta
+    ? { id: activeMeta.id, name: activeMeta.name }
+    : preferences.characters.find(row => row.id === preferences.character) ?? preferences.characters[0]
+  const draftCount = planner.metas.filter(row => row.dirty).length
+  const freshProfile = !state.inspected && !state.gear.length && !state.session && !preferences.characters.length && !planner.metas.length
+  const liveBuildReport = activeChar && intel.report?.id === activeChar.id ? intel.report.data : undefined
+  const cached = activeChar ? getBuildCompass(activeChar.id) : undefined
+  const hasDraft = activeMeta?.dirty ?? cached?.dirty ?? false
+  const validCache = cached && (!activeMeta || (cached.updatedAt === activeMeta.updated && cached.dirty === activeMeta.dirty))
+    ? cached : undefined
+  const liveCompass = activeMeta && isPlannerReport(liveBuildReport)
+    ? { ...buildCompassFromReport(activeMeta, liveBuildReport, validCache?.noteExcerpt), calculatedAt: validCache?.calculatedAt }
+    : undefined
+  const compass = liveCompass ?? validCache
+
+  const recent = recentItems()
+  const hotkeys = '<div class="hero-shortcut">' + icon('crosshair', 13) + '<span>Item</span><kbd>' + e(state.shortcut || 'Off') + '</kbd>' +
+    (state.economyShortcut ? '<span>Currency</span><kbd>' + e(state.economyShortcut) + '</kbd>' : '') + '</div>'
+
+  let heroHtml = ''
+  if (freshProfile) {
+    heroHtml = '<section class="overview-hero is-fresh" aria-label="Welcome to Lumina">' +
+      '<div class="overview-hero-copy">' +
+        '<div class="overview-hero-eyebrow">Path of Exile 2 Companion · ' + e(league) + '</div>' +
+        '<h1>Lumina</h1>' +
+        '<p class="overview-hero-lead">Copy an item in Path of Exile 2 to weigh upgrades against your real build, catch attribute shortfalls before equipping, and review changes before you save.</p>' +
+        '<div class="overview-hero-actions">' +
+          '<button type="button" class="button primary" data-action="quickstart-sample">' + icon('sword', 15) + 'Try sample gear comparison</button>' +
+          '<button type="button" class="button" data-nav="builds">' + icon('build', 15) + 'Sync or import a build</button>' +
+        '</div>' +
+        '<p class="overview-hero-note">Compare two sample pairs of boots in Item Price Check.</p>' +
+      '</div>' +
+      inGameLoop() +
+      '<div class="overview-hero-foot">' + action('Preview overlay', 'preview', 'monitor') + '</div>' +
+    '</section>'
+  } else if (activeChar) {
+    const liveLevel = liveBuildReport?.level ?? compass?.level ?? activeMeta?.level ?? 0
+    const liveClass = liveBuildReport?.ascendancy && liveBuildReport.ascendancy !== 'None'
+      ? liveBuildReport.ascendancy
+      : (liveBuildReport?.class || (activeMeta?.ascendancy && activeMeta.ascendancy !== 'None' ? activeMeta.ascendancy : activeMeta?.class) || '')
+    const liveSkill = liveBuildReport?.skill_groups.find(g => g.active)?.name || compass?.mainSkill || activeMeta?.skill || ''
+    const buildSummary = [liveLevel ? 'Level ' + liveLevel : '', liveClass, liveSkill].filter(Boolean).join(' · ') || (activeMeta ? metaDetail(activeMeta) : '')
+    const syncedSource = activeMeta?.source ? sourceLabel(activeMeta.source) : ''
+    const syncedWhen = activeMeta?.synced_at ? formatSyncTime(activeMeta.synced_at) : ''
+    heroHtml = '<section class="overview-hero is-returning" aria-label="Return to your build">' +
+      '<div class="overview-hero-copy">' +
+        '<div class="overview-hero-eyebrow">' + (hasDraft ? 'Return to your build' : 'Active build · ' + e(league)) + '</div>' +
+        '<h1>' + e(activeChar.name) + '</h1>' +
+        '<div class="overview-hero-status">' +
+          (buildSummary ? '<span>' + e(buildSummary) + '</span>' : '') +
+          '<span class="pill ' + (hasDraft ? 'is-warn' : 'is-good') + '">' + (hasDraft ? 'Unsaved draft' : 'Saved') + '</span>' +
+          (activeMeta?.versions.length ? '<span class="pill is-muted">' + e(activeMeta.versions.length + (activeMeta.versions.length === 1 ? ' version' : ' versions')) + '</span>' : '') +
+          (syncedSource ? '<span class="pill is-muted" title="' + e(syncedSource + (syncedWhen ? ' · Last synced ' + syncedWhen : '')) + '">Linked · ' + e(syncedWhen || 'Synced') + '</span>' : '') +
+        '</div>' +
+        '<div class="overview-hero-actions">' +
+          '<button type="button" class="button primary" data-action="home-resume-build:' + e(activeChar.id) + '">' +
+            icon('build', 15) + (hasDraft ? 'Resume draft' : 'Open build') + '</button>' +
+          (desktop ? action('Build Library', 'open-build-library', 'home') : '') +
+          (hasDraft
+            ? '<button type="button" class="button" data-action="home-compare-draft:' + e(activeChar.id) + '">' + icon('compare', 15) + 'Compare with last save</button>'
+            : '<button type="button" class="button" data-action="open-item-price-check">' + icon('sword', 15) + 'Item Price Check</button>') +
+          (activeMeta?.source && desktop
+            ? '<button type="button" class="button" data-action="home-resync-build:' + e(activeChar.id) + '" title="' + e('Update from ' + syncedSource) + '">' + icon('refresh', 15) + 'Re-sync</button>'
+            : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="overview-hero-foot">' + hotkeys + action('Preview overlay', 'preview', 'monitor') + '</div>' +
+    '</section>'
+  } else {
+    heroHtml = '<section class="overview-hero" aria-label="Lumina workspace">' +
+      '<div class="overview-hero-copy">' +
+        '<div class="overview-hero-eyebrow">' + e(character.name + ' · ' + league) + '</div>' +
+        '<h1>Lumina</h1>' +
+        '<p class="overview-hero-lead">' + (previous ? 'Last inspected ' + e(previous.name) + '. Import a PoB2 build to test upgrades against your character.' : 'Inspect drops, compare against your real build, and review changes before saving.') + '</p>' +
+        '<div class="overview-hero-actions">' +
+          '<button type="button" class="button primary" data-action="open-item-price-check">' + icon('sword', 15) + (previous ? 'Open Item Price Check' : 'Price Check an item') + '</button>' +
+          '<button type="button" class="button" data-nav="builds">' + icon('build', 15) + 'Import or create build</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="overview-hero-foot">' + hotkeys + action('Preview overlay', 'preview', 'monitor') + '</div>' +
+    '</section>'
+  }
+
+  const activeSummary = (() => {
+    if (!activeChar) return ''
+    const lv = liveBuildReport?.level ?? activeMeta?.level ?? 0
+    const cls = liveBuildReport?.ascendancy && liveBuildReport.ascendancy !== 'None'
+      ? liveBuildReport.ascendancy
+      : (liveBuildReport?.class || (activeMeta?.ascendancy && activeMeta.ascendancy !== 'None' ? activeMeta.ascendancy : activeMeta?.class) || '')
+    const sk = liveBuildReport?.skill_groups.find(g => g.active)?.name || activeMeta?.skill || ''
+    return [cls, lv ? 'Lv. ' + lv : '', sk].filter(Boolean).join(' · ') || (activeMeta ? metaDetail(activeMeta) : '')
+  })()
+
+  const shortcutCards = '<div class="overview-shortcuts">' +
+    '<button type="button" class="overview-shortcut-card art-workbench" data-action="open-item-price-check">' +
+      '<div class="overview-shortcut-top"><span class="tile-icon crest">' + icon('sword', 16) + '</span>' +
+        (workbenchBuild.shortlist.length ? '<span class="pill is-accent">' + workbenchBuild.shortlist.length + '/' + SHORTLIST_LIMIT + ' shortlisted</span>' : '') +
+      '</div>' +
+      '<div class="overview-shortcut-body"><strong>Item Price Check</strong>' +
+        '<small>' + e(previous
+          ? 'Last inspected ' + previous.name + ' · Check live Trade prices & catalog details.'
+          : 'Paste any PoE2 drop for live Trade pricing, catalog lookup, or baseline checks.') + '</small></div>' +
+      '<span class="overview-shortcut-arrow">' + icon('arrow', 15) + '</span></button>' +
+    '<button type="button" class="overview-shortcut-card art-planner" ' +
+      (activeChar ? 'data-action="home-resume-build:' + e(activeChar.id) + '"' : 'data-nav="builds"') + '>' +
+      '<div class="overview-shortcut-top"><span class="tile-icon crest">' + icon('build', 16) + '</span>' +
+        (hasDraft ? '<span class="pill is-warn">Draft open</span>' : activeChar ? '<span class="pill is-good">Saved</span>' : '') +
+      '</div>' +
+      '<div class="overview-shortcut-body"><strong>Build Planner</strong>' +
+        '<small>' + e(activeChar
+          ? [activeChar.name, activeSummary, draftCount > 1 ? draftCount + ' drafts' : ''].filter(Boolean).join(' · ')
+          : goal ? 'Next checkpoint · ' + goal.label : 'Build characters with real Path of Building 2 calculations and Compare.') + '</small></div>' +
+      '<span class="overview-shortcut-arrow">' + icon('arrow', 15) + '</span></button>' +
+    '<button type="button" class="overview-shortcut-card art-atlas" data-nav="atlas">' +
+      '<div class="overview-shortcut-top"><span class="tile-icon crest">' + icon('compass', 16) + '</span>' +
+        '<span class="pill is-muted">' + e(Math.round((doneAtlas / Math.max(1, totalAtlas)) * 100) + '% Atlas') + '</span>' +
+      '</div>' +
+      '<div class="overview-shortcut-body"><strong>Atlas Desk</strong>' +
+        '<small>' + e(claimedRewards + '/' + rewardGuides.length + ' campaign rewards · ' + doneAtlas + '/' + totalAtlas + ' Atlas milestones & map risk checks.') + '</small></div>' +
+      '<span class="overview-shortcut-arrow">' + icon('arrow', 15) + '</span></button>' +
+    '<button type="button" class="overview-shortcut-card art-exchange" data-nav="exchange">' +
+      '<div class="overview-shortcut-top"><span class="tile-icon crest">' + icon('market', 16) + '</span>' +
+        '<span class="pill is-muted">' + e(league) + '</span></div>' +
+      '<div class="overview-shortcut-body"><strong>Exchange</strong>' +
+        '<small>Look up currency rates, compare conversions, and value your stash.</small></div>' +
+      '<span class="overview-shortcut-arrow">' + icon('arrow', 15) + '</span></button>' +
+  '</div>'
+
+  const recentSection = recent.length
+    ? '<section class="overview-recent"><div class="section-header"><h2>Recent inspections</h2></div>' +
+      '<div class="overview-recent-box">' + recent.slice(0, 4).map((entry, idx) => {
+        const parsed = safeItem(entry.text)
+        const rarityCls = parsed ? 'pob-rarity-' + e(parsed.rarity.toLowerCase()) : ''
+        const entryNorm = normalizeItemRaw(entry.text)
+        const shortlisted = workbenchBuild.shortlist.find(c => normalizeItemRaw(c.raw) === entryNorm)
+        return '<button type="button" class="overview-recent-row" data-action="recent-item:' + idx + '">' +
+          icon('search', 15) +
+          '<span class="overview-recent-copy"><strong class="' + rarityCls + '">' + currencyLabel(entry.name) + '</strong>' +
+          '<small>' + e(entry.itemClass) + (entry.base && entry.base !== entry.name ? ' · ' + e(entry.base) : '') + '</small>' +
+          '</span>' +
+          (shortlisted ? '<span class="overview-recent-badges"><span class="pill is-accent">Shortlisted</span>' +
+            formatBudgetBadge(shortlisted, undefined) + '</span>' : '') +
+          icon('arrow', 15) + '</button>'
+      }).join('') + '</div></section>'
+    : ''
+
+  const zoneMatches = view.zone ? guidesForZone(view.zone) : []
+  const unclaimed = (entry: Guide) => isTrackedReward(entry) && !character.checked.includes(entry.id)
+  const nextReward = zoneMatches.find(unclaimed) ?? rewardGuides.find(entry => entry.group === 'Act 1' && unclaimed(entry))
+  const zoneCard = zoneMatches.length
+    ? '<section class="overview-zone-card" aria-label="Current area highlights">' +
+        '<div class="overview-zone-meta">' +
+          '<div class="overview-zone-head">' + icon('map', 16) +
+            '<span class="eyebrow">Current area</span><strong>' + e(view.zone) + '</strong></div>' +
+          '<div class="pill-row">' + zoneMatches.slice(0, 3).map(entry => {
+            const reward = isTrackedReward(entry)
+            const claimed = reward && character.checked.includes(entry.id)
+            const tone = reward ? (claimed ? 'is-good' : 'is-warn') : 'is-muted'
+            const stateText = reward ? (claimed ? 'Claimed' : 'Unclaimed') : entry.kindLabel
+            return '<span class="pill ' + tone + '">' + e(entry.name + ' · ' + stateText) + '</span>'
+          }).join('') +
+          (zoneMatches.length > 3 ? '<span class="pill is-muted">+' + (zoneMatches.length - 3) + ' more</span>' : '') +
+          '</div></div>' +
+        '<div class="actions"><button type="button" class="button" data-action="home-open-zone-guide">' +
+          icon('map', 15) + 'Open in Field Guide</button></div></section>'
+    : ''
+
+  return '<div class="overview-workspace">' + heroHtml +
+    '<div class="overview-bento"><div class="overview-col-main">' +
+      (!freshProfile && activeChar ? runCompass(activeChar.id, compass, Boolean(liveCompass), activeMeta, nextReward) : '') +
+      shortcutCards + zoneCard +
+      (pinned.length ? '<section class="overview-pinned"><div class="section-header"><h2>Pinned references</h2></div>' +
+        '<div class="panel">' + pinned.map(guideRow).join('') + '</div></section>' : '') +
+    '</div><div class="overview-col-side">' + homeSessionBar() + companionReadiness(league, activeChar, hasDraft) +
+      recentSection +
+    '</div></div></div>'
 }
 
 export function journalRetentionNotice(session: Session) {
@@ -130,18 +430,24 @@ function durationText(ms: number) {
 }
 
 export function journalSummary(session: Session) {
-  const total = session.entries.filter(entry => entry.kind === 'map').length
-  const deaths = session.entries.filter(entry => entry.kind === 'death').length
+  const metrics = sessionPaceMetrics(session)
+  const total = metrics.maps
+  const deaths = metrics.deaths
   const status = session !== state.session ? 'Archived session' : session.finishedAt ? 'Last session' : 'Active session'
   const retained = session.dropped ? 'Retained events only' : ''
-  const elapsedMs = Math.max(0, (session.finishedAt ?? Date.now()) - session.startedAt)
-  const pace = total > 0 && elapsedMs >= 60_000 ? ' · ' + (total / (elapsedMs / 3_600_000)).toFixed(1) + '/hr' : ''
+  const pace = metrics.mapsPerHour !== undefined ? ' · ' + metrics.mapsPerHour.toFixed(1) + '/hr' : ''
+  const primaryVal = metrics.valuations.find(row => row.currency === preferences.defaultCurrency) ?? metrics.valuations[0]
+  const netHeading = primaryVal ? (primaryVal.net >= 0 ? '+' : '') + amount(primaryVal.net) + ' ' + primaryVal.currency.replace(' Orb', '') : '—'
+  const netDetail = primaryVal
+    ? (primaryVal.netPerHour !== undefined ? (primaryVal.netPerHour >= 0 ? '+' : '') + amount(primaryVal.netPerHour) + '/hr · ' : '') + primaryVal.count + ' priced'
+    : 'No priced entries yet'
   const metric = (glyph: string, label: string, heading: string, detail: string) =>
-    '<div class="activity-card"><span class="tile-icon">' + icon(glyph, 18) + '</span><span>' + eyebrow(label) +
+    '<div class="activity-card"><span class="tile-icon">' + icon(glyph, 17) + '</span><span>' + eyebrow(label) +
     '<strong>' + e(heading) + '</strong><small>' + e(detail) + '</small></span></div>'
-  return metric('clock', status, session.name, timeText(session.startedAt) +
-    (session.finishedAt ? ' – ' + timeText(session.finishedAt) : '') + ' · ' + durationText(elapsedMs)) +
-    metric('map', 'Map attempts', String(total), (retained || 'Manually recorded') + pace) + metric('shield', 'Deaths', String(deaths), retained || 'Manually recorded or observed')
+  return metric('clock', status, session.name, durationText(metrics.elapsedMs) + ' · ' + timeText(session.startedAt)) +
+    metric('map', 'Maps', String(total), (retained || 'Recorded') + pace) +
+    metric('shield', 'Deaths', String(deaths), retained || 'Manual or Client.txt') +
+    metric('market', 'Net worth', netHeading, netDetail)
 }
 
 export function journalSummaryText(session: Session) {
@@ -162,6 +468,15 @@ export function journalSummaryText(session: Session) {
   ].join('\n')
 }
 
+const valuationSourceLabels: Record<ValuationSource | 'saved', string> = {
+  exchange: 'Exchange',
+  'poe.ninja': 'poe.ninja',
+  'trade-asking': 'Trade asking',
+  manual: 'Manual',
+  mixed: 'Mixed market',
+  saved: 'Saved',
+}
+
 export function journalValuation(session: Session) {
   const { valuations } = sessionPaceMetrics(session)
   return valuations.length ? '<div class="stat-list timeline">' + valuations.map(row => {
@@ -169,11 +484,18 @@ export function journalValuation(session: Session) {
       row.netPerHour !== undefined ? (row.netPerHour >= 0 ? '+' : '') + amount(row.netPerHour) + '/hr' : '',
       row.netPerMap !== undefined ? (row.netPerMap >= 0 ? '+' : '') + amount(row.netPerMap) + '/map' : '',
     ].filter(Boolean)
-    return '<div><span>' + e(row.league + ' · ') + currencyLabel(row.currency, true) + e(' · ' + row.count + ' priced entries') +
-      '</span><small>' + e(amount(row.loot) + ' loot − ' + amount(row.expense) + ' costs ≈ ' + amount(row.net)) +
-      (paceBits.length ? ' · <b>' + e(paceBits.join(' · ')) + '</b>' : '') + '</small></div>'
+    const sourceEntries = Object.entries(row.bySource).filter(([, b]) => b && b.count > 0)
+    const basisHtml = sourceEntries.length
+      ? '<span class="journal-basis-row">' + sourceEntries.map(([src, b]) =>
+          '<span class="pill is-muted is-compact">' + e(valuationSourceLabels[src as ValuationSource | 'saved']) + ': ' +
+          e((b!.net >= 0 && b!.loot > 0 ? '+' : '') + amount(b!.net)) + ' (' + b!.count + ')</span>').join('') + '</span>'
+      : ''
+    return '<div><span>' + e(row.league + ' · ') + currencyLabel(row.currency, true) + e(' · ' + row.count + (row.count === 1 ? ' priced entry' : ' priced entries')) +
+      '</span><small><strong>' + e(amount(row.loot)) + '</strong> loot − <strong>' + e(amount(row.expense)) +
+      '</strong> costs ≈ <strong>' + e(amount(row.net)) + '</strong>' +
+      (paceBits.length ? ' · <b>' + e(paceBits.join(' · ')) + '</b>' : '') + '</small>' + basisHtml + '</div>'
   }).join('') + '</div>' :
-    '<p class="fine">' + (session.finishedAt ? 'This session has no recorded valuations.' : 'Record a priced item from Item Workbench or log drops in the overlay to start.') + '</p>'
+    '<p class="fine">' + (session.finishedAt ? 'This session has no recorded valuations.' : 'Record a priced item in Exchange or log drops in the overlay to start.') + '</p>'
 }
 
 const journalFilterKinds = [
@@ -214,8 +536,11 @@ export function journalEntries(session: Session) {
     const del = canEdit && entry.kind !== 'zone' && entry.kind !== 'level'
       ? '<button type="button" class="icon-button" aria-label="Remove entry" data-action="journal-delete-entry:' + index + '">' + icon('close', 13) + '</button>'
       : ''
+    const basisBadge = entry.value?.source
+      ? ' <span class="pill is-muted is-compact">' + e(valuationSourceLabels[entry.value.source]) + '</span>'
+      : ''
     return '<div class="timeline-row">' + badge + '<span>' + (loot ? e(loot[1]) + currencyLabel(loot[2]) : e(entry.text)) +
-      (entry.value ? ' · ' + e(amount(entry.value.amount)) + ' ' + currencyLabel(entry.value.currency, true) : '') +
+      (entry.value ? ' · ' + e(amount(entry.value.amount)) + ' ' + currencyLabel(entry.value.currency, true) + basisBadge : '') +
       '</span><small>' + e(timeText(entry.at)) + '</small>' + del + '</div>'
   }).join('') +
     '</div>' : empty('journal', session.entries.length ? 'No matching events' : 'No events yet',
@@ -225,7 +550,7 @@ export function journalEntries(session: Session) {
 
 function expenseForm(session: Session) {
   const last = session.entries.findLast(row => row.kind === 'expense' || row.kind === 'loot')?.value
-  const league = last?.league ?? (view.market ? view.league : preferences.league)
+  const league = last?.league ?? (preferences.league || (view.market ? view.league : ''))
   const currency = last?.currency ?? (intel.economy?.league === league && intel.economy.category === 'Currency' ? intel.economy.primary_name : undefined)
   const selected = isBudgetCurrency(currency) ? currency : budgetCurrencies[0]
   const leagues = [...new Set([league, 'Standard', ...intel.leagues.map(row => row.name), ...(view.market?.markets.map(row => row.league) ?? [])])]
@@ -237,111 +562,222 @@ function expenseForm(session: Session) {
     '<label>Currency<select name="currency">' + budgetCurrencies.map(name => '<option' +
       (name === selected ? ' selected' : '') + '>' + e(name) + '</option>').join('') + '</select></label>' +
     '<label>Amount<input id="expense-amount" name="amount" type="number" required min="0.000001" max="1000000000" step="any"></label>' +
-    '<button class="button" type="submit">' + icon('plus', 16) + 'Record entry</button></form>'
+    '<button class="button primary" type="submit">' + icon('plus', 15) + 'Record</button></form>'
 }
 
 export function journal() {
   const session = state.session
   const timeline = journalSession()
-  return title('Session Journal', 'Track map attempts, deaths and observations while you play.', session && !session.finishedAt ? action('End session', 'end-session', 'clock') : '') +
+  const isLive = Boolean(session && !session.finishedAt)
+  const logPanel = '<section class="panel">' +
+    (isLive && session
+      ? panelTitle('pulse', 'Quick log') + '<form id="journal-form" class="compact-inline-form">' +
+          '<input id="journal-note" name="note" maxlength="240" aria-label="Session note" placeholder="Quick note (e.g. swapped flasks, rolled breach)…">' +
+          '<button type="submit" class="button primary">' + icon('plus', 14) + 'Note</button>' +
+          action('+ Map', 'map-event', 'map') +
+          action('+ Death', 'death-event', 'shield') +
+          '<button type="button" class="button' + (view.journalCostOpen ? ' active' : '') + '" data-action="journal-cost-toggle" aria-pressed="' + view.journalCostOpen + '">' +
+            icon('coins', 14) + 'Loot / Cost</button>' +
+          '<button type="button" id="journal-undo-btn" class="button" data-action="journal-undo-last"' +
+            (session.entries.length ? '' : ' hidden') + '>' + icon('close', 14) + 'Undo</button>' +
+        '</form>' +
+        (view.journalCostOpen ? '<div class="tool-divider"><h3>Log entry</h3>' + expenseForm(session) + '</div>' : '')
+      : panelTitle('clock', 'Start a session') +
+        '<form id="session-form" class="compact-inline-form"><input id="session-name" name="name" maxlength="80" aria-label="Session name" placeholder="Evening maps">' +
+        '<button class="button primary" type="submit">' + icon('pulse', 15) + 'Start session</button></form>' +
+        '<div class="quick-chips mt" role="group" aria-label="Quick start session presets"><span>Quick start</span>' +
+        ['T15 Mapping', 'Boss Rush', 'Campaign Push', 'Crafting & Trade'].map(label =>
+          '<button type="button" class="chip" data-action="journal-quick-start:' + e(encodeURIComponent(label)) + '">' + icon('plus', 13) + e(label) + '</button>').join('') + '</div>' +
+        (session ? '<p class="fine mt">Lumina keeps up to ten archived sessions on this PC.</p>' : '')) +
+    '</section>'
+
+  const archivePanel = state.journalArchive.length ? '<section class="panel">' + panelTitle('clock', 'Session archive') +
+    '<div class="compact-inline-row"><label class="muted" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +
+      state.journalArchive.map((past, index) => '<option value="' + index + '"' + (view.archiveIndex === index ? ' selected' : '') + '>' + e(past.name) + ' · ' +
+        e(new Date(past.startedAt).toLocaleString()) + '</option>').join('') + '</select>' +
+      (view.archiveIndex >= 0 && state.journalArchive[view.archiveIndex] ? action('Delete', 'delete-archive', 'close') : '') +
+    '</div></section>' : ''
+
+  const emptyTimeline = !timeline ? '<div class="journal-empty-grid">' +
+      '<article class="panel">' + panelTitle('pulse', 'Live pace & map rate') +
+        '<p class="muted">Track elapsed time, maps per hour, deaths, and quick notes as you farm—then copy a recap or export CSV when finished.</p></article>' +
+      '<article class="panel">' + panelTitle('coins', 'Loot & craft ledger') +
+        '<p class="muted">Log big drops from the in-game overlay or record Crafting Bench expenses to see net profit per hour and per map.</p></article>' +
+      '<article class="panel">' + panelTitle('journal', 'Optional Client.txt log') +
+        '<p class="muted">' + (view.logWatching
+          ? 'Client.txt is connected—zone changes, level-ups, and deaths are recorded automatically.'
+          : state.logPath && view.logStatus === 'waiting'
+            ? 'Waiting for Client.txt to appear in the saved folder—tracking will resume automatically when PoE2 creates it.'
+            : state.logPath && view.logStatus === 'retrying'
+              ? 'Client.txt is temporarily locked—Lumina is retrying automatically.'
+              : state.logPath && view.logStatus === 'error'
+                ? 'Lumina could not read Client.txt (' + e(view.logStatusNote || 'check Settings') + ').'
+                : 'Connect Path of Exile 2’s Client.txt in Settings to auto-record zone transitions, level-ups, and deaths.') + '</p>' +
+        (!view.logWatching ? '<div class="actions controls">' +
+          (state.logPath && desktop ? action('Reconnect log', 'reconnect-log', 'search') : '') +
+          '<button type="button" class="button" data-action="settings-open-log">' + icon('settings', 14) + (state.logPath ? 'Log settings' : 'Connect Client.txt') + '</button></div>' : '') + '</article>' +
+    '</div>' : ''
+
+  return '<div class="journal-workspace">' +
+    title('Session Journal', 'Track maps, deaths, loot value, and pace across your runs.',
+      isLive ? '<button type="button" class="button danger" data-action="end-session">' + icon('clock', 15) + 'End session</button>' : '') +
     (timeline ? '<div class="metric-grid" id="journal-summary">' + journalSummary(timeline) + '</div><div id="journal-retention">' + journalRetentionNotice(timeline) + '</div>' : '') +
-    '<section class="panel mt">' + (session && !session.finishedAt ? panelTitle('plus', timeline === session ? 'Record an event' : 'Record in active session · ' + session.name) + '<form id="journal-form"><label class="field" for="journal-note">Note</label>' +
-      '<input id="journal-note" name="note" maxlength="240" placeholder="Stronger sustain after changing flasks"><div class="actions controls"><button type="submit" class="button primary">' + icon('plus') +
-      'Add note</button>' + action('Map attempt', 'map-event', 'map') + action('Death', 'death-event', 'shield') +
-      '<button type="button" id="journal-undo-btn" class="button" data-action="journal-undo-last"' +
-      (session.entries.length ? '' : ' hidden') + '>' + icon('close', 16) + 'Undo last</button></div></form>' :
-      panelTitle('clock', 'Start a session') + '<form id="session-form"><label class="field" for="session-name">Session name</label><input id="session-name" name="name" maxlength="80" placeholder="Evening maps"><div class="actions controls"><button class="button primary" type="submit">' + icon('pulse') + 'Start session</button></div></form>' +
-      (session ? '<p class="fine">Lumina keeps up to ten previous sessions on this PC.</p>' : '')) + '</section>' +
-    (timeline ? '<section class="panel mt">' + panelTitle('market', 'Session valuation') +
-      '<p class="muted">Loot estimates use the saved quote at the time of recording. The subtotal covers recorded items and costs.</p>' +
-      '<div id="journal-valuation">' + journalValuation(timeline) + '</div>' +
-      (timeline === session && !session.finishedAt ? expenseForm(session) : '') + '</section>' : '') +
-    (timeline ? '<section class="panel mt">' + panelTitle('journal', 'Timeline', '<div class="actions">' +
-        action('Copy recap', 'copy-journal', 'copy') + action('Export CSV', 'export-journal', 'import') +
-        (view.archiveIndex >= 0 && state.journalArchive[view.archiveIndex] ? action('Delete archived', 'delete-archive', 'close') : '') + '</div>') +
-      (state.journalArchive.length ? '<label class="field" for="session-timeline">Session</label><select id="session-timeline"><option value="-1">Most recent</option>' +
-        state.journalArchive.map((past, index) => '<option value="' + index + '"' + (view.archiveIndex === index ? ' selected' : '') + '>' + e(past.name) + ' · ' +
-          e(new Date(past.startedAt).toLocaleString()) + '</option>').join('') + '</select>' : '') +
-      '<div class="chips mt" role="group" aria-label="Filter timeline events">' + journalFilterKinds.map(([id, label]) =>
-        '<button type="button" class="chip' + (view.journalFilter === id ? ' active' : '') + '" data-action="journal-filter:' + id + '" aria-pressed="' +
-        (view.journalFilter === id) + '">' + label + '</button>').join('') + '</div>' +
-      '<div id="journal-entries">' + journalEntries(timeline) + '</div></section>' : '')
+    '<div class="journal-split"><div class="journal-log-col" data-scroll-key="journal-log" tabindex="0" role="region" aria-label="Journal controls">' +
+      logPanel +
+      (timeline ? '<section class="panel">' + panelTitle('market', 'Valuation breakdown') +
+        '<p class="muted">Subtotals use the saved quote at the time of each drop or manual cost.</p>' +
+        '<div id="journal-valuation">' + journalValuation(timeline) + '</div></section>' : '') +
+      archivePanel + '</div>' +
+      '<section class="panel journal-timeline">' + panelTitle('journal', 'Event timeline', timeline
+        ? '<div class="actions">' + action('Copy recap', 'copy-journal', 'copy') + action('Export CSV', 'export-journal', 'import') + '</div>' : '') +
+      (timeline ?
+        '<div class="chips" role="group" aria-label="Filter timeline events">' + journalFilterKinds.map(([id, label]) =>
+          '<button type="button" class="chip' + (view.journalFilter === id ? ' active' : '') + '" data-action="journal-filter:' + id + '" aria-pressed="' +
+          (view.journalFilter === id) + '">' + label + '</button>').join('') + '</div>' +
+        '<div id="journal-entries" data-scroll-key="journal-entries" tabindex="0" role="region" aria-label="Recorded events">' +
+          journalEntries(timeline) + '</div>'
+        : emptyTimeline) +
+      '</section></div></div>'
 }
 
+const settingsTabs = [
+  { id: 'overlay', label: 'Overlay & Shortcuts', glyph: 'crosshair' },
+  { id: 'log', label: 'Log & Inspector', glyph: 'sword' },
+  { id: 'market', label: 'Market & Data', glyph: 'market' },
+  { id: 'backup', label: 'Backup & Keys', glyph: 'journal' },
+] as const
+
 export function settings() {
-  const sizes = [
-    ['small', 'Small · 960×640'],
-    ['medium', 'Medium · 1120×740'],
-    ['large', 'Large · 1280×840'],
-  ] as const
-  return title('Settings', 'Choose how Lumina fits into your game.') +
-    '<section class="panel">' + panelTitle('crosshair', 'In-game overlay & shortcuts') +
-    '<p class="muted">Click inside either shortcut box and press any key combination (like Ctrl+Shift+D, Alt+Space, or Win+F1) to register it automatically.</p>' +
-    '<form id="shortcut-form"><label class="field" for="shortcut">Item Inspector shortcut</label>' +
-    '<div class="shortcut-input-row"><input class="shortcut-recorder" data-record-target="capture" name="shortcut" id="shortcut" maxlength="35" value="' + e(state.shortcut) + '" placeholder="Click & press shortcut (e.g. Ctrl+Shift+D)">' +
-    '<button class="button" type="button" data-action="record-shortcut:shortcut">' + icon('bolt', 14) + 'Record</button>' +
-    (state.shortcut ? '<button class="button" type="button" data-action="clear-shortcut:capture">' + icon('close', 14) + 'Disable</button>' : '') + '</div>' +
-    '<div class="quick-chips shortcut-presets" role="group" aria-label="Inspector shortcut presets"><span>Quick set</span>' +
-    ['Ctrl+Shift+D', 'Win+F1', 'Alt+D', 'Alt+Space'].map(preset =>
-      '<button type="button" class="' + (state.shortcut.toLowerCase() === preset.toLowerCase() ? 'active' : '') +
-      '" data-action="preset-shortcut:capture:' + e(preset) + '">' + e(preset) + '</button>').join('') + '</div>' +
-    (view.bindingError ? '<p class="error" role="alert">' + e(view.bindingError) + '</p>' : '') +
-    '<div class="actions controls"><button class="button primary" type="submit">' + icon('check') + 'Save shortcut</button>' + action('Preview overlay', 'preview', 'monitor') + '</div></form>' +
-    '<form id="economy-shortcut-form" class="mt"><label class="field" for="economy-shortcut">Currency &amp; Economy overlay shortcut</label>' +
-    '<div class="shortcut-input-row"><input class="shortcut-recorder" data-record-target="economy" name="shortcut" id="economy-shortcut" maxlength="35" value="' + e(state.economyShortcut) + '" placeholder="Click & press shortcut (e.g. Ctrl+Shift+E)">' +
-    '<button class="button" type="button" data-action="record-shortcut:economy-shortcut">' + icon('bolt', 14) + 'Record</button>' +
-    (state.economyShortcut ? '<button class="button" type="button" data-action="clear-shortcut:economy">' + icon('close', 14) + 'Disable</button>' : '') + '</div>' +
-    '<div class="quick-chips shortcut-presets" role="group" aria-label="Economy shortcut presets"><span>Quick set</span>' +
-    ['Ctrl+Shift+E', 'Win+F2', 'Win+Space', 'Alt+E'].map(preset =>
-      '<button type="button" class="' + (state.economyShortcut.toLowerCase() === preset.toLowerCase() ? 'active' : '') +
-      '" data-action="preset-shortcut:economy:' + e(preset) + '">' + e(preset) + '</button>').join('') + '</div>' +
-    '<p class="fine">Opens the overlay directly on the Currency &amp; Economy HUD without copying an item. Press Backspace while recording to disable.</p>' +
-    (view.economyBindingError ? '<p class="error" role="alert">' + e(view.economyBindingError) + '</p>' : '') +
-    '<div class="actions controls"><button class="button primary" type="submit">' + icon('check') + 'Save economy shortcut</button>' + action('Preview Economy overlay', 'preview-economy', 'market') + '</div></form>' +
-    '<div class="quick-chips mt" role="group" aria-label="Overlay size"><span>Overlay size</span>' +
-    sizes.map(([id, label]) => {
-      const active = state.overlaySize === id
-      return '<button type="button" class="chip' + (active ? ' active' : '') + '" data-action="overlay-size:' + id + '" aria-pressed="' + active + '">' + e(label) + '</button>'
-    }).join('') + '</div>' +
-    '<div class="quick-chips mt" role="group" aria-label="Default trade currency"><span>Default trade currency</span>' +
-    TRADE_CURRENCIES.map(tc => {
-      const active = preferences.defaultCurrency === tc
-      return '<button type="button" class="chip' + (active ? ' active' : '') + '" data-action="default-currency:' + e(tc) + '" aria-pressed="' + active + '">' + e(tc.replace(' Orb', '')) + '</button>'
-    }).join('') + '</div></section>' +
-    '<section class="panel mt">' + panelTitle('bolt', 'Keyboard shortcuts') +
-    '<p class="muted">Navigate Lumina and the in-game inspector without reaching for the mouse.</p>' +
-    '<div class="shortcut-grid">' +
-      '<div class="shortcut-group"><h3>Dashboard</h3><ul class="shortcut-list">' +
-        '<li><span>Global search</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>K</kbd></span></li>' +
-        '<li><span>Inspect item or save baseline in Workbench</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></li>' +
-        '<li><span>Close dialogs or dismiss inspector</span><span class="shortcut-keys"><kbd>Esc</kbd></span></li>' +
-      '</ul></div>' +
-      '<div class="shortcut-group"><h3>In-game inspector</h3><ul class="shortcut-list">' +
-        '<li><span>Switch tabs (Item, Currency, Field, Build)</span><span class="shortcut-keys"><kbd>1</kbd>–<kbd>4</kbd></span></li>' +
-        '<li><span>Focus overlay search (Currency tab)</span><span class="shortcut-keys"><kbd>/</kbd></span></li>' +
-        '<li><span>Open inspected item in Workbench</span><span class="shortcut-keys"><kbd>W</kbd></span></li>' +
-        '<li><span>Copy trade criteria (Item tab)</span><span class="shortcut-keys"><kbd>C</kbd></span></li>' +
-      '</ul></div>' +
-    '</div>' +
-    '<div class="key-hints mt"><span><kbd>' + e(state.shortcut || 'Off') + '</kbd> Capture after in-game Ctrl+C</span><span><kbd>' + e(state.economyShortcut || 'Off') + '</kbd> Open Economy overlay</span><span>Single-key inspector shortcuts pause while typing in search fields.</span></div></section>' +
-    '<section class="panel mt">' + panelTitle('journal', 'Game log') + '<p class="muted">Select Path of Exile 2’s Client.txt to see supported zone, level and death events. Lumina keeps relevant events on this PC and skips existing log history when connecting.</p>' +
-    '<p class="callout">' + e(state.logPath ? (view.logWatching ? 'Watching · ' : 'Saved · ') + state.logPath : 'No client log selected') + '</p>' +
-    '<div class="actions controls">' + action('Select Client.txt', 'select-log', 'import', true) + (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
-    '<section class="panel mt">' + panelTitle('sword', 'Item Workbench') +
-    '<label class="check-setting"><input type="checkbox" id="inspect-on-paste"' + (state.inspectOnPaste ? ' checked' : '') + '><span><b>Inspect on paste</b><small>Inspect a complete item when you paste over the field or into an empty field.</small></span></label>' +
-    '<label class="check-setting"><input type="checkbox" id="keep-recent-items"' + (state.keepRecentItems ? ' checked' : '') + '><span><b>Save recent inspections</b><small>Keep up to 15 items on this PC for the Workbench and search.</small></span></label>' +
-    (recentItems().length ? '<div class="actions controls">' + action('Clear recent inspections', 'clear-recent', 'close') + '</div>' : '') + '</section>' +
-    (desktop ? '<section class="panel mt">' + panelTitle('market', 'Data sources') +
-      '<p class="muted" id="catalog-source-label">' + e(intel.catalogInfo ? 'Local ExileData catalog · PoE2 ' + intel.catalogInfo.patch + ' · ' + intel.catalogInfo.records.toLocaleString() + ' records' : 'The catalog is bundled with the Windows app.') + '</p>' +
-      '<div class="actions controls">' + action('Check live patch', 'catalog-live', 'refresh') +
-      '<span class="muted" id="catalog-live-result" role="status">' + e(intel.catalogStatus) + '</span></div>' +
-      '<form id="proxy-form"><label class="field" for="ninja-proxy">poe.ninja economy source (optional custom proxy)</label><input id="ninja-proxy" name="proxy" type="url" maxlength="253" placeholder="https://poe.ninja (Default)" value="' + e(preferences.proxy) + '">' +
-      '<p class="fine">Connected directly to poe.ninja PoE2 by default. Leave blank for direct poe.ninja, or enter a custom HTTPS / local loopback proxy URL.</p><div class="actions controls"><button type="submit" class="button">' + icon('check', 16) + 'Save source</button>' +
-      action('Test connection', 'test-price-proxy', 'refresh') + '</div><p class="fine" id="proxy-status" role="status">' + e(intel.proxyStatus) + '</p></form></section>' : '') +
-    '<section class="panel mt">' + panelTitle('journal', 'Local data backup') +
-    '<p class="muted">Export or restore your saved Lumina workspace as a local JSON file on this PC.</p>' +
-    '<div class="actions controls">' + action('Export backup (.json)', 'backup-export', 'import') + '</div>' +
-    '<label class="field" for="backup-import">Restore from backup</label><input id="backup-import" type="file" accept=".json">' +
-    '<p class="fine">Includes gear baselines, thresholds, campaign and Atlas progress, craft budgets, filter settings, watchlists, journal history, and preferences. Export PoB2 builds separately as XML from Build Planner.</p></section>' +
-    '<section class="panel mt">' + panelTitle('monitor', 'Desktop behavior') + '<p class="muted">Lumina stays in the Windows notification area after you close this window. The in-game overlay works cleanly over Windowed, Windowed Fullscreen, and Windows 10/11 DX12 Fullscreen Optimizations without injecting into Path of Exile 2; legacy exclusive fullscreen can hide standard desktop overlays.</p>' + (desktop ? '<div class="actions controls">' + action('Quit Lumina', 'quit', 'close') + '</div>' : '') + '</section>'
+  const activeTab = view.settingsTab
+
+  const tabBar = '<div class="sub-tabs" role="tablist" aria-label="Settings sections">' +
+    settingsTabs.map(tab => {
+      const selected = activeTab === tab.id
+      return '<button type="button" role="tab" id="settings-tab-' + tab.id + '" class="sub-tab' + (selected ? ' active' : '') +
+        '" data-action="settings-tab:' + tab.id + '" aria-selected="' + selected + '" tabindex="' + (selected ? 0 : -1) + '">' +
+        icon(tab.glyph, 14) + '<span>' + e(tab.label) + '</span></button>'
+    }).join('') + '</div>'
+
+  let body = ''
+  if (activeTab === 'overlay') {
+    body = '<div class="two-cols">' +
+      '<section class="panel">' + panelTitle('crosshair', 'Global hotkeys') +
+        '<p class="muted">Click inside a shortcut box and press any key combination (e.g. Ctrl+Shift+D, Alt+Space, Win+F1) to register it immediately.</p>' +
+        '<form id="shortcut-form"><label class="field" for="shortcut">Item Inspector shortcut</label>' +
+        '<div class="shortcut-input-row"><input class="shortcut-recorder" data-record-target="capture" name="shortcut" id="shortcut" maxlength="35" value="' + e(state.shortcut) + '" placeholder="Click & press shortcut (e.g. Ctrl+Shift+D)">' +
+        '<button class="button" type="button" data-action="record-shortcut:shortcut">' + icon('bolt', 14) + 'Record</button>' +
+        (state.shortcut ? '<button class="button" type="button" data-action="clear-shortcut:capture">' + icon('close', 14) + 'Disable</button>' : '') + '</div>' +
+        '<div class="quick-chips shortcut-presets" role="group" aria-label="Inspector shortcut presets"><span>Presets</span>' +
+        ['Ctrl+Shift+D', 'Win+F1', 'Alt+D', 'Alt+Space'].map(preset =>
+          '<button type="button" class="' + (state.shortcut.toLowerCase() === preset.toLowerCase() ? 'active' : '') +
+          '" data-action="preset-shortcut:capture:' + e(preset) + '">' + e(preset) + '</button>').join('') + '</div>' +
+        (view.bindingError ? '<p class="error" role="alert">' + e(view.bindingError) + '</p>' : '') +
+        '<div class="actions controls"><button class="button primary" type="submit">' + icon('check', 15) + 'Save shortcut</button>' + action('Preview overlay', 'preview', 'monitor') + '</div></form>' +
+        '<form id="economy-shortcut-form" class="tool-divider"><label class="field" for="economy-shortcut">Currency &amp; Economy overlay shortcut</label>' +
+        '<div class="shortcut-input-row"><input class="shortcut-recorder" data-record-target="economy" name="shortcut" id="economy-shortcut" maxlength="35" value="' + e(state.economyShortcut) + '" placeholder="Click & press shortcut (e.g. Ctrl+Shift+E)">' +
+        '<button class="button" type="button" data-action="record-shortcut:economy-shortcut">' + icon('bolt', 14) + 'Record</button>' +
+        (state.economyShortcut ? '<button class="button" type="button" data-action="clear-shortcut:economy">' + icon('close', 14) + 'Disable</button>' : '') + '</div>' +
+        '<div class="quick-chips shortcut-presets" role="group" aria-label="Economy shortcut presets"><span>Presets</span>' +
+        ['Ctrl+Shift+E', 'Win+F2', 'Win+Space', 'Alt+E'].map(preset =>
+          '<button type="button" class="' + (state.economyShortcut.toLowerCase() === preset.toLowerCase() ? 'active' : '') +
+          '" data-action="preset-shortcut:economy:' + e(preset) + '">' + e(preset) + '</button>').join('') + '</div>' +
+        '<p class="fine">Opens directly on the Currency HUD without reading the clipboard. Press Backspace while recording to disable.</p>' +
+        (view.economyBindingError ? '<p class="error" role="alert">' + e(view.economyBindingError) + '</p>' : '') +
+        '<div class="actions controls"><button class="button primary" type="submit">' + icon('check', 15) + 'Save economy shortcut</button>' + action('Preview Economy', 'preview-economy', 'market') + '</div></form></section>' +
+      '<section class="panel">' + panelTitle('monitor', 'Display & defaults') +
+        '<label class="field">Default trade currency</label>' +
+        '<div class="quick-chips" role="group" aria-label="Default trade currency">' +
+        TRADE_CURRENCIES.map(tc => {
+          const active = preferences.defaultCurrency === tc
+          return '<button type="button" class="chip' + (active ? ' active' : '') + '" data-action="default-currency:' + e(tc) + '" aria-pressed="' + active + '">' +
+            currencyIconHtml(tc, true) + '<span>' + e(tc.replace(' Orb', '')) + '</span></button>'
+        }).join('') + '</div>' +
+        '<label class="check-setting mt-xs"><input type="checkbox" id="auto-price-check"' + (preferences.autoPriceCheck ? ' checked' : '') + '><span><b>Auto live price check on capture</b><small>Automatically query PoE2 Trade listings when inspecting items in the overlay (respects GGG rate limits).</small></span></label>' +
+        '<div class="tool-divider"><h3>Desktop &amp; fullscreen behavior</h3>' +
+        '<p class="muted">Lumina stays in the Windows tray after you close this window. The overlay works cleanly over Windowed, Windowed Fullscreen, and DX12 Fullscreen Optimizations without injecting into Path of Exile 2.</p>' +
+        (desktop ? '<div class="actions controls"><button type="button" class="button danger" data-action="quit">' + icon('close', 15) + 'Quit Lumina</button></div>' : '') + '</div></section>' +
+    '</div>'
+  } else if (activeTab === 'log') {
+    body = '<div class="two-cols">' +
+      '<section class="panel">' + panelTitle('journal', 'Game log (Client.txt)') +
+        '<p class="muted">Connect Path of Exile 2’s Client.txt to record zone changes, level-ups, and deaths. Lumina stays local and skips old log history when connecting.</p>' +
+        '<p class="callout">' + e(state.logPath
+          ? (view.logStatus === 'watching'
+              ? 'Watching · '
+              : view.logStatus === 'waiting'
+                ? 'Waiting for Client.txt · '
+                : view.logStatus === 'retrying'
+                  ? 'Busy (retrying…) · '
+                  : view.logStatus === 'error'
+                    ? 'Unavailable · '
+                    : 'Saved · ') + state.logPath + (view.logStatus === 'error' && view.logStatusNote ? ' — ' + view.logStatusNote : '')
+          : 'No client log selected') + '</p>' +
+        '<p class="fine">Typically located in <code>…\\Path of Exile 2\\logs\\Client.txt</code> inside your Standalone or Steam install folder.</p>' +
+        '<div class="actions controls">' +
+        (desktop ? action('Auto-detect Client.txt', 'detect-log', 'search', !state.logPath) : '') +
+        action('Select Client.txt', 'select-log', 'import', !desktop || Boolean(state.logPath)) +
+        (desktop && state.logPath && !view.logWatching ? action('Reconnect', 'reconnect-log', 'refresh') : '') +
+        (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
+      '<section class="panel">' + panelTitle('sword', 'Item Inspector') +
+        '<label class="check-setting"><input type="checkbox" id="inspect-on-paste"' + (state.inspectOnPaste ? ' checked' : '') + '><span><b>Inspect on paste</b><small>Automatically inspect a complete item when pasted into Item Price Check.</small></span></label>' +
+        '<label class="check-setting"><input type="checkbox" id="keep-recent-items"' + (state.keepRecentItems ? ' checked' : '') + '><span><b>Save recent inspections</b><small>Keep up to 15 copied items on this PC for Exchange, Build Planner, and global search.</small></span></label>' +
+        (recentItems().length ? '<div class="actions controls">' + action('Clear recent inspections', 'clear-recent', 'close') + '</div>' : '<p class="fine">No recent inspections saved yet.</p>') + '</section>' +
+    '</div>'
+  } else if (activeTab === 'market') {
+    body = desktop
+      ? '<div class="two-cols">' +
+          '<section class="panel">' + panelTitle('market', 'Economy data source') +
+            '<form id="proxy-form"><label class="field" for="ninja-proxy">poe.ninja economy source (optional custom proxy)</label>' +
+            '<input id="ninja-proxy" name="proxy" type="url" maxlength="253" placeholder="https://poe.ninja (Default)" value="' + e(preferences.proxy) + '">' +
+            '<p class="fine">Connected directly to poe.ninja PoE2 by default. Leave blank for direct poe.ninja, or enter a custom HTTPS / local loopback proxy URL.</p>' +
+            '<div class="actions controls"><button type="submit" class="button primary">' + icon('check', 15) + 'Save source</button>' +
+            action('Test connection', 'test-price-proxy', 'refresh') + '</div>' +
+            '<p class="fine" id="proxy-status" role="status">' + e(intel.proxyStatus) + '</p></form></section>' +
+          '<section class="panel">' + panelTitle('search', 'Bundled game catalog') +
+            '<p class="muted" id="catalog-source-label">' + e(intel.catalogInfo ? 'Local ExileData catalog · PoE2 ' + intel.catalogInfo.patch + ' · ' + intel.catalogInfo.records.toLocaleString() + ' records' : 'The catalog is bundled with the Windows app.') + '</p>' +
+            '<div class="actions controls">' + action('Check live patch', 'catalog-live', 'refresh') +
+            '<span class="muted" id="catalog-live-result" role="status">' + e(intel.catalogStatus) + '</span></div></section>' +
+        '</div>'
+      : '<section class="panel">' + panelTitle('market', 'Data sources') + '<p class="muted">Live market sources and the bundled ExileData catalog run inside the Windows desktop app.</p></section>'
+  } else {
+    body = '<div class="two-cols">' +
+      '<section class="panel">' + panelTitle('journal', 'Local data backup') +
+        '<p class="muted">Export or restore your Lumina workspace as a local JSON file on this PC.</p>' +
+        '<div class="actions controls">' + action('Export backup (.json)', 'backup-export', 'import', true) + '</div>' +
+        '<label class="field" for="backup-import">Restore from backup</label><input id="backup-import" type="file" accept=".json">' +
+        '<p class="fine">Includes gear baselines, thresholds, upgrade goals, saved candidates, recorded asking prices, campaign and Atlas progress, craft budgets (with goal links), watchlists, journal history, and preferences. Export PoB2 builds separately as XML from Build Planner; restored goals can be reconnected after reimporting a build.</p>' +
+      '</section>' +
+      '<section class="panel">' + panelTitle('bolt', 'Keyboard shortcuts') +
+        '<div class="shortcut-grid">' +
+          '<div class="shortcut-col">' +
+            '<div class="shortcut-group"><h3>Dashboard</h3><ul class="shortcut-list">' +
+              '<li><span>Global search</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>K</kbd></span></li>' +
+              '<li><span>Inspect / save baseline</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></li>' +
+              '<li><span>Close dialog / overlay</span><span class="shortcut-keys"><kbd>Esc</kbd></span></li>' +
+            '</ul></div>' +
+            '<div class="shortcut-group"><h3>Build Planner</h3><ul class="shortcut-list">' +
+              '<li><span>Save draft build</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>S</kbd></span></li>' +
+              '<li><span>Undo / Redo edit</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Z</kbd><kbd>Ctrl</kbd><kbd>Y</kbd></span></li>' +
+              '<li><span>All Planner shortcuts</span><span class="shortcut-keys"><kbd>?</kbd></span></li>' +
+            '</ul></div>' +
+          '</div>' +
+          '<div class="shortcut-col">' +
+            '<div class="shortcut-group"><h3>In-game overlay</h3><ul class="shortcut-list">' +
+              '<li><span>Switch HUD tabs</span><span class="shortcut-keys"><kbd>1</kbd>–<kbd>4</kbd></span></li>' +
+              '<li><span>Focus Currency or Field Guide search</span><span class="shortcut-keys"><kbd>/</kbd></span></li>' +
+              '<li><span>Pin / unpin overlay</span><span class="shortcut-keys"><kbd>L</kbd></span></li>' +
+              '<li><span>Previous / next captured item</span><span class="shortcut-keys"><kbd>[</kbd><kbd>]</kbd></span></li>' +
+              '<li><span>Open in Lumina</span><span class="shortcut-keys"><kbd>W</kbd></span></li>' +
+              '<li><span>Smart Trade search</span><span class="shortcut-keys"><kbd>T</kbd></span></li>' +
+              '<li><span>Live price check</span><span class="shortcut-keys"><kbd>P</kbd></span></li>' +
+              '<li><span>Price check filters</span><span class="shortcut-keys"><kbd>F</kbd></span></li>' +
+              '<li><span>Copy criteria / value</span><span class="shortcut-keys"><kbd>C</kbd></span></li>' +
+              '<li><span>Refresh live rates</span><span class="shortcut-keys"><kbd>R</kbd></span></li>' +
+            '</ul></div>' +
+          '</div>' +
+        '</div></section>' +
+    '</div>'
+  }
+
+  return title('Settings', 'Configure shortcuts, overlay display, game logs, and data sources.') + tabBar + body
 }

@@ -9,6 +9,7 @@ src-tauri/resources/catalog.building*
 src-tauri/resources/pob2/
 src-tauri/resources/pob-editor/
 src-tauri/resources/pob2-stage-*/
+src-tauri/resources/pob-editor-stage-*/
 .claude/settings.local.json
 *.log
 __pycache__/

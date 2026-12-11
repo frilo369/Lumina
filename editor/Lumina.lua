@@ -203,7 +203,7 @@ local function setupSummary(build)
         SetViewport()
     end
     local c = build.controls
-    c.luminaStats = new("ButtonControl",nil,{0,0,110,30},"All stats",function()
+    c.luminaStats = new("ButtonControl"):ButtonControl(nil,{0,0,110,30},"All stats",function()
         build.luminaAllStats = not build.luminaAllStats
         box.controls.scrollBar:SetOffset(0)
         c.luminaStats.label = build.luminaAllStats and "Overview" or "All stats"
@@ -335,7 +335,7 @@ local function setup(build)
     end
     c.characterLevel.prompt = nil
     c.characterLevel.inactiveCol = ivory
-    local pointsTip = new("Tooltip")
+    local pointsTip = new("Tooltip"):Tooltip()
     c.pointDisplay.Draw = function(ctl)
         local x,y = ctl:GetPos()
         local width,height = ctl:GetSize()
@@ -391,13 +391,13 @@ local function setup(build)
     c.modeImport.label = "Import / Export"
     for _,t in ipairs(tabs) do c[t[1]].Draw = button end
     for _,id in ipairs({"back","save","saveAs","levelScalingButton"}) do c[id].Draw = button end
-    c.luminaFind = new("ButtonControl",nil,{0,0,0,24},"Find on tree",function()
+    c.luminaFind = new("ButtonControl"):ButtonControl(nil,{0,0,0,24},"Find on tree",function()
         local n = nodeOf(build)
         if n then
             build.treeTab.jumpToX,build.treeTab.jumpToY,build.treeTab.jumpToNode = n.x,n.y,true
         end
     end)
-    c.luminaCompare = new("ButtonControl",nil,{0,0,0,24},"Compare node",function()
+    c.luminaCompare = new("ButtonControl"):ButtonControl(nil,{0,0,0,24},"Compare node",function()
         local n = nodeOf(build)
         if not n then return end
         local calc,base = build.calcsTab:GetMiscCalculator(build)
@@ -405,20 +405,20 @@ local function setup(build)
         local modifier = n.alloc and {removeNodes={[n]=true}} or granted and {removeNodes={[n.id]=true}} or {addNodes={[n]=true}}
         build.luminaComparison = {node=n,revision=build.outputRevision,base=base,after=calc(modifier)}
     end)
-    c.luminaApply = new("ButtonControl",nil,{0,0,0,24},"Allocate path",function()
+    c.luminaApply = new("ButtonControl"):ButtonControl(nil,{0,0,0,24},"Allocate path",function()
         build.luminaApply = nodeOf(build)
     end)
     c.luminaApply.label = function()
         local n = nodeOf(build)
         return n and n.alloc and "Refund node" or "Allocate path"
     end
-    c.luminaSearch = new("EditControl",nil,{0,0,0,22},"",nil,"%c",100,function(buf)
+    c.luminaSearch = new("EditControl"):EditControl(nil,{0,0,0,22},"",nil,"%c",100,function(buf)
         build.treeTab.controls.treeSearch:SetText(buf,true)
     end)
     c.luminaSearch:SetPlaceholder(muted.."Name or modifier")
     c.luminaSearch.inactiveCol = ivory
     c.luminaSearch.shown = function() return railWidth(build)>0 end
-    c.luminaFit = new("ButtonControl",nil,{0,0,0,24},"Whole tree",function()
+    c.luminaFit = new("ButtonControl"):ButtonControl(nil,{0,0,0,24},"Whole tree",function()
         local v = build.treeTab.viewer
         v.zoomLevel,v.zoom,v.zoomX,v.zoomY = 2,1.2^2,0,0
     end)
@@ -428,7 +428,7 @@ local function setup(build)
         ctl.enabled = function() return nodeOf(build) ~= nil end
     end
     for _,step in ipairs({-1,1}) do
-        local ctl = new("ButtonControl",nil,{0,0,26,25},step==-1 and "-" or "+",function()
+        local ctl = new("ButtonControl"):ButtonControl(nil,{0,0,26,25},step==-1 and "-" or "+",function()
             local v = build.treeTab.viewer
             local level = math.max(0,math.min(20,v.zoomLevel+step))
             local scale = 1.2^level
@@ -442,7 +442,7 @@ local function setup(build)
     main.controls.options.Draw, main.controls.about.Draw = button, button
     main.controls.options.width, main.controls.options.height = 84,30
     main.controls.about.x, main.controls.about.height = 90,30
-    c.luminaInspector = new("TextListControl",nil,{0,0,0,0})
+    c.luminaInspector = new("TextListControl"):TextListControl(nil,{0,0,0,0})
     c.luminaInspector.shown = c.luminaFit.shown
     c.luminaInspector.controls.scrollBar.shown = function(ctl) return ctl:IsEnabled() end
     c.luminaInspector.Draw = function(ctl,vp) drawInspector(build,ctl,vp) end

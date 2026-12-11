@@ -10,7 +10,7 @@ import { baselineKey, matchingBaseline, matchingBaselines, saveBaseline } from '
 import { guidesForZone, guideMatches } from '../src/guide'
 import { decodeRecentItems, rememberItem, type RecentItem } from '../src/inspection-history'
 import { buildStashRegex, findMapRisks, isMapItem, mapRiskRules, summarizeMapRisks } from '../src/map-risk'
-import { buildSmartTradeSearch, extractTradeCandidates, smartRange } from '../src/trade-search'
+import { buildPriceCheckDraft, buildSmartTradeSearch, extractTradeCandidates, smartRange } from '../src/trade-search'
 
 register('data:text/javascript,' + encodeURIComponent(
   'export async function load(url, context, nextLoad) {' +
@@ -186,6 +186,17 @@ test('unknown or conditional modifiers suppress definitive threshold claims', ()
   const [result] = checkUpgrade(candidate, parseItem(SAMPLE_CURRENT), { 'Cold Resistance': { current: 78, minimum: 75 } })
   assert.equal(result.after, undefined)
   assert.equal(result.gap, undefined)
+})
+
+test('conditional Life, Mana and Spirit stay out of unconditional item comparisons', () => {
+  const equipped = parseItem(SAMPLE_CURRENT)
+  const candidate = parseItem(SAMPLE_ITEM + '\n+12 to maximum Life while stationary' +
+    '\n+10 to maximum Mana while stationary\n+5 to Spirit while stationary')
+  assert.ok(candidate.uncertainStats.has('Maximum Life'))
+  assert.ok(candidate.uncertainStats.has('Maximum Mana'))
+  assert.ok(candidate.uncertainStats.has('Spirit'))
+  assert.ok(!itemDifference(candidate, equipped).some(row => row.key === 'Maximum Life'))
+  assert.ok(!parseItem(SAMPLE_ITEM + '\n(Spirit reserves a portion of your resource)').uncertainStats.has('Spirit'))
 })
 
 test('repairs individual malformed saved fields without dropping compatible local data', () => {
@@ -434,7 +445,7 @@ test('build map-risk profiles mute ignored risks and build compact PoE2 stash re
   assert.equal(allRules.overLimit, false, 'all built-in rules fit within PoE2 250-char stash search limit')
 })
 
-test('smart PoE2 trade search builds fair stat ranges, verified IDs, and overlaySize persists cleanly', () => {
+test('smart PoE2 trade search builds fair stat ranges and verified IDs', () => {
   assert.deepEqual(smartRange(25, 'resist'), { min: 21, max: 29 })
   assert.deepEqual(smartRange(81, 'flat'), { min: 70, max: 92 })
   assert.deepEqual(smartRange(30, 'move'), { min: 25, max: 35 })
@@ -460,16 +471,30 @@ Item Level: 83
   assert.equal(decoded.query.status.option, 'available')
   assert.equal(decoded.query.filters.type_filters.filters.category.option, 'armour.gloves')
   assert.deepEqual(decoded.query.filters.equipment_filters.filters.es, { min: 95, max: 121 })
-  const statFilters = decoded.query.stats[0].filters as { id: string; value: { min: number; max?: number } }[]
+  const groups: { filters: { id: string; value: { min: number; max?: number } }[] }[] = decoded.query.stats
+  const statFilters = groups.flatMap(group => group.filters)
   assert.deepEqual(statFilters.find(f => f.id === 'explicit.stat_1202301673')?.value, { min: 2 })
   assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 21, max: 29 })
-  assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_life')?.value, { min: 70, max: 92 })
+  assert.deepEqual(statFilters.find(f => f.id === 'explicit.stat_3299347043')?.value, { min: 70, max: 92 })
   assert.match(search.summary, /Fire Resistance: 21%–29%/)
 
-  assert.equal(decodeState(null).overlaySize, 'small')
-  assert.equal(decodeState('{"overlaySize":"medium"}').overlaySize, 'medium')
-  assert.equal(decodeState('{"overlaySize":"large"}').overlaySize, 'large')
-  assert.equal(decodeState('{"overlaySize":"invalid"}').overlaySize, 'small')
+})
+
+test('decodeState upgrades legacy overlay sizes while preserving other item preferences', () => {
+  const saved = {
+    inspected: SAMPLE_ITEM,
+    inspectOnPaste: false,
+    keepRecentItems: false,
+    shortcut: 'Ctrl+Alt+I',
+    economyShortcut: 'Ctrl+Alt+E',
+    logPath: 'D:/Games/Path of Exile 2/logs/Client.txt',
+    pinned: ['sample-guide'],
+    ignoredMapRisks: ['max-resist'],
+  }
+  const expected = { ...decodeState(null), ...saved, overlaySize: 'large' }
+  for (const overlaySize of ['small', 'medium', 'invalid', 'large', null]) {
+    assert.deepEqual(decodeState(JSON.stringify({ ...saved, overlaySize })), expected)
+  }
 })
 
 test('extractTradeCandidates supports Tight/Fair/Wide tolerances, Ctrl+Alt+C groups, and selective trade tuning', () => {
@@ -504,8 +529,9 @@ test('extractTradeCandidates supports Tight/Fair/Wide tolerances, Ctrl+Alt+C gro
   assert.deepEqual(wide.defense?.value, { min: 81, max: 135 })
   assert.equal(fair.dps, undefined)
 
-  // Implicit Attack Speed (10%) is excluded; Crafted Attack Speed (14%) is extracted.
-  assert.deepEqual(fair.stats.find(s => s.id === 'explicit.stat_681332047')?.value, { min: 12, max: 16 })
+  // Both copied rolls stay selectable and compare against verified global Attack Speed origins.
+  assert.deepEqual(fair.stats.find(s => s.id === 'explicit.stat_681332047')?.value, { min: 8, max: 12 })
+  assert.deepEqual(fair.stats.find(s => s.id === 'crafted.stat_681332047')?.value, { min: 12, max: 16 })
   assert.deepEqual(tight.stats.find(s => s.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 22, max: 28 })
   assert.deepEqual(wide.stats.find(s => s.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 19, max: 31 })
   assert.deepEqual(fair.stats.find(s => s.id === 'explicit.stat_1202301673')?.value, { min: 2 })
@@ -525,9 +551,10 @@ test('extractTradeCandidates supports Tight/Fair/Wide tolerances, Ctrl+Alt+C gro
   assert.equal(decoded.query.filters.type_filters.filters.rarity.option, 'nonunique')
   assert.equal(decoded.query.filters.equipment_filters, undefined)
   assert.equal(decoded.query.filters.misc_filters.filters.corrupted.option, 'false')
-  assert.deepEqual(decoded.query.stats[0].filters, [
-    { id: 'explicit.stat_1202301673', value: { min: 2 } },
-    { id: 'pseudo.pseudo_total_fire_resistance', value: { min: 19, max: 31 } },
+  assert.deepEqual(decoded.query.stats, [
+    { type: 'and', filters: [{ id: 'pseudo.pseudo_total_fire_resistance', value: { min: 19, max: 31 } }] },
+    { type: 'count', value: { min: 1 }, filters: ['explicit', 'fractured', 'desecrated'].map(pool =>
+      ({ id: pool + '.stat_1202301673', value: { min: 2 } })) },
   ])
   assert.match(tuned.summary, /Base: Opulent Gloves/)
   assert.match(tuned.summary, /Corrupted: No/)
@@ -598,6 +625,48 @@ test('openAffixSummary reports observed prefix/suffix slots only for tagged rare
     '{ Suffix Modifier "D" (Tier: 1) }', '+12% to Cold Resistance',
   ].join('\n'))
   assert.deepEqual(openAffixSummary(fullJewel), { prefixes: 2, suffixes: 2, openPrefixes: 0, openSuffixes: 0 })
+})
+
+test('advanced affix headers retain their metadata and badges for tagged special suffixes', async () => {
+  const { itemCard, openAffixSummary } = await import('../src/item-card')
+  for (const kind of ['crafted', 'fractured', 'desecrated'] as const) {
+    const item = parseItem([
+      'Item Class: Boots', 'Rarity: Rare', 'Storm Stride', 'Steeltoe Boots', '--------',
+      '{ Prefix Modifier "Vigorous" }', '+82 to maximum Life',
+      '{ Prefix Modifier "Swift" }', '30% increased Movement Speed',
+      '{ Suffix Modifier "of the Hearth" }', '+25% to Fire Resistance',
+      '{ Suffix Modifier "of Frost" }', '+27% to Cold Resistance',
+      '{ Suffix Modifier "of the Tempest" (Tier: 3) }', `+26(22-28)% to Lightning Resistance (${kind})`,
+    ].join('\n'))
+    assert.deepEqual(item.modifierGroups.at(-1), {
+      kind, affix: 'suffix', name: 'of the Tempest', tier: 3, lines: ['+26(22-28)% to Lightning Resistance'],
+    })
+    assert.deepEqual(openAffixSummary(item), { prefixes: 2, suffixes: 3, openPrefixes: 1, openSuffixes: 0 })
+    const html = itemCard(item, true)
+    assert.match(html, /2P\/3S · 1 open P/)
+    const row = html.match(new RegExp(`<li class="mod-kind-${kind}"[^>]*>(.*?)</li>`))?.[1] ?? ''
+    assert.match(row, /class="mod-badges".*>S<.*>T3</)
+    const draft = buildPriceCheckDraft(item)
+    assert.equal(draft.prefixCount, 2)
+    assert.equal(draft.suffixCount, 3)
+    assert.equal(draft.stats.find(stat => stat.key === 'pseudo:empty-prefix')?.rolled, 1)
+    assert.ok(!draft.stats.some(stat => stat.key === 'pseudo:empty-suffix'))
+    const stat = draft.stats.find(stat => stat.pool === kind)
+    assert.equal(stat?.affix, 'suffix')
+    assert.equal(stat?.modName, 'of the Tempest')
+    assert.equal(stat?.tier, 3)
+  }
+})
+
+test('Waystone risk detection matches advanced rolls and preserves the original copied lines', () => {
+  const lines = [
+    'Monsters Penetrate 20(15-25)% Elemental Resistances (explicit)',
+    'Monsters Penetrate 30 (+25–+35)% Chaos Resistance (fractured) (augmented)',
+  ]
+  const matches = findMapRisks(['{ Suffix Modifier }', ...lines.map(line => `  ${line}  `), '20(15-25)% increased Pack Size'])
+  assert.deepEqual(matches.map(({ id, line, lines: matched }) => ({ id, line, matched })), [
+    { id: 'penetration', line: lines[0], matched: lines },
+  ])
 })
 
 test('itemStatHighlights surfaces Waystone Tier, Item Rarity, Waystone Drop, Pack Size, and Revives honestly', async () => {

@@ -13,11 +13,16 @@ use tauri::{
     Emitter, Manager, WebviewWindow,
 };
 
-const SHA256: &str = "7e190d3b66191b09416a9cd4d12394d37df374d6d6e59ab4f2366f3d9e81baf7";
+const SHA256: &str = "21cc9027d50ecdbca77bf6ff317aa9fc00f4f31ad49de81c39fb970ad207857a";
 const EXE: &str = "Path of Building-PoE2.exe";
 const LEGACY: &str = "pob2-full-editor-0.23.1";
-const PREVIOUS: &[&str] = &["pob2-lumina-0.23.1-r2", "pob2-lumina-0.23.1-r1", LEGACY];
-const STORE: &str = "pob2-lumina-0.23.1-r3";
+const PREVIOUS: &[&str] = &[
+    "pob2-lumina-0.23.1-r3",
+    "pob2-lumina-0.23.1-r2",
+    "pob2-lumina-0.23.1-r1",
+    LEGACY,
+];
+const STORE: &str = "pob2-lumina-0.24.0-r1";
 const MAX_SETTINGS: u64 = 32 * 1024 * 1024;
 
 #[derive(Default)]
@@ -30,6 +35,10 @@ fn editor_folder(window: &WebviewWindow) -> Result<PathBuf, String> {
     crate::data_dir(window)
         .map(|folder| folder.join(STORE))
         .map_err(|_| "Lumina’s local editor folder is unavailable.".into())
+}
+
+pub(crate) fn builds_dir(window: &WebviewWindow) -> Result<PathBuf, String> {
+    editor_folder(window).map(|folder| folder.join("Builds"))
 }
 
 fn installed(folder: &Path) -> bool {

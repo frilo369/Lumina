@@ -5,7 +5,6 @@ mod account_oauth;
 mod catalog;
 mod economy;
 mod exchange;
-mod filters;
 mod focus;
 mod logs;
 mod overlay;
@@ -13,6 +12,7 @@ mod planner;
 mod pob;
 mod pob_editor;
 mod pob_session;
+mod trade;
 
 use std::{
     path::{Component, Path, Prefix},
@@ -185,6 +185,8 @@ fn update_shortcut(
 struct WorkbenchSelection {
     text: String,
     slot: Option<u8>,
+    league: Option<String>,
+    dest: Option<String>,
 }
 
 fn show_main(app: &AppHandle) {
@@ -215,7 +217,13 @@ fn open_panel(window: WebviewWindow, panel: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn send_to_workbench(window: WebviewWindow, text: String, slot: Option<u8>) -> Result<(), String> {
+fn send_to_workbench(
+    window: WebviewWindow,
+    text: String,
+    slot: Option<u8>,
+    league: Option<String>,
+    dest: Option<String>,
+) -> Result<(), String> {
     if window.label() != "overlay" {
         return Err("This request belongs to the inspector.".into());
     }
@@ -224,8 +232,17 @@ fn send_to_workbench(window: WebviewWindow, text: String, slot: Option<u8>) -> R
         return Err("Item text is too large.".into());
     }
     overlay::dismiss(app);
-    app.emit_to("main", "workbench-item", WorkbenchSelection { text, slot })
-        .map_err(|error| error.to_string())?;
+    app.emit_to(
+        "main",
+        "workbench-item",
+        WorkbenchSelection {
+            text,
+            slot,
+            league: league.filter(|s| s.len() <= 80),
+            dest: dest.filter(|s| matches!(s.as_str(), "price-check" | "gear" | "baselines")),
+        },
+    )
+    .map_err(|error| error.to_string())?;
     show_main(app);
     Ok(())
 }
@@ -298,7 +315,8 @@ fn open_reference(app: AppHandle, url: String) -> Result<(), String> {
     let supported = match parsed.host_str() {
         Some("www.pathofexile.com" | "pathofexile2.com" | "www.poe2wiki.net" | "poe2db.tw") => true,
         Some("poe.ninja") => {
-            parsed.path() == "/poe2/economy" || parsed.path().starts_with("/poe2/economy/")
+            matches!(parsed.path(), "/poe2/economy" | "/poe2/builds")
+                || parsed.path().starts_with("/poe2/economy/")
         }
         _ => false,
     };
@@ -356,11 +374,21 @@ fn main() {
         pob_session::worker();
         return;
     }
-    // An isolated verification profile (LUMINA_DATA_DIR) runs beside the player's own Lumina
-    // instead of handing off to it.
+    // Scope the smoke test's second launch to its own instance and keep isolated
+    // profiles away from the player's single-instance registration.
     let isolated = std::env::var_os("LUMINA_DATA_DIR").is_some_and(|value| !value.is_empty());
+    let mut context = tauri::generate_context!();
+    let smoke_owner = std::env::var("LUMINA_TEST_OWNER_PID")
+        .ok()
+        .and_then(|value| value.parse::<std::num::NonZeroU32>().ok());
+    if let (true, Some(owner)) = (isolated, smoke_owner) {
+        context
+            .config_mut()
+            .identifier
+            .push_str(&format!(".smoke-{owner}"));
+    }
     let builder = tauri::Builder::default();
-    let builder = if isolated {
+    let builder = if isolated && smoke_owner.is_none() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -396,14 +424,18 @@ fn main() {
         .manage(logs::LogState::default())
         .manage(exchange::MarketState::default())
         .manage(economy::MarketProvider::default())
+        .manage(trade::TradeState::default())
         .manage(pob_editor::Editor::default())
         .invoke_handler(tauri::generate_handler![
             overlay::preview_overlay,
             overlay::open_overlay_tab,
-            overlay::set_overlay_size,
+            overlay::set_overlay_pinned,
+            overlay::move_overlay_by,
+            overlay::reset_overlay_position,
             overlay::read_inspection,
             overlay::show_inspection,
             overlay::focus_overlay_input,
+            overlay::release_overlay_input,
             overlay::dismiss_overlay,
             open_panel,
             send_to_workbench,
@@ -418,9 +450,9 @@ fn main() {
             account::account_disconnect,
             account::account_read,
             logs::watch_log,
+            logs::detect_client_log,
             exchange::cached_exchange,
             exchange::exchange_history,
-            filters::save_loot_filter,
             catalog::catalog_info,
             catalog::catalog_live_patch,
             catalog::catalog_search,
@@ -431,6 +463,9 @@ fn main() {
             economy::market_snapshot,
             economy::overlay_market_bundle,
             economy::refresh_overlay_economy,
+            trade::trade_leagues,
+            trade::trade_price_check,
+            trade::trade_fetch_more,
             pob::import_pob,
             pob::calculate_pob,
             pob::compare_pob,
@@ -442,6 +477,11 @@ fn main() {
             planner::planner_open,
             planner::planner_new,
             planner::planner_import,
+            planner::planner_import_sync,
+            planner::planner_sync_account,
+            planner::planner_scan_pob_builds,
+            planner::planner_import_pob_file,
+            planner::planner_sync_source,
             planner::planner_apply,
             planner::planner_history,
             planner::planner_query,
@@ -450,6 +490,12 @@ fn main() {
             planner::planner_version,
             planner::planner_manage,
             planner::planner_export,
+            planner::planner_diagnose,
+            planner::planner_export_saved,
+            planner::planner_recover_meta,
+            planner::planner_quarantine_draft,
+            planner::planner_gear_preview,
+            planner::planner_compare_snapshot,
             pob_editor::open_pob_editor
         ])
         .setup(|app| {
@@ -491,7 +537,7 @@ fn main() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to initialize Lumina")
         .run(|app, event| {
             if let RunEvent::Exit = event {

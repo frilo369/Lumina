@@ -14,6 +14,9 @@ pub fn start(app: &AppHandle) -> Result<(), &'static str> {
     let mut active = FOREGROUND
         .lock()
         .map_err(|_| "Windows foreground notifications are unavailable.")?;
+    if active.is_some() {
+        return Ok(());
+    }
     // Windows posts out-of-context events to this thread. No code runs in the game.
     let hook = unsafe {
         SetWinEventHook(

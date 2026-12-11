@@ -1,11 +1,13 @@
 import { comparisonProblem, isComparableGear, itemDifference, type Item } from './items'
-import type { ModGroup, ModifierKind } from './modifiers'
+import { countAffixes, type ModGroup, type ModifierKind } from './modifiers'
 import { preferredBaseline, type AppState } from './state'
 import { baselineLabel, matchingBaselines, sameItemText, type BaselineSlot } from './gear'
 import { checkUpgrade } from './upgrade'
 import { e, empty, eyebrow, safeItem } from './ui'
 import { isMapItem, summarizeMapRisks } from './map-risk'
-import { currencyLabel } from './currency-view'
+import { currencyIconHtml, currencyLabel } from './currency-view'
+import { lookupGemSprite, lookupItemSprite } from './item-art'
+import { gearVisual, gemVisual } from './planner/gear-art'
 
 type PillTone = '' | 'is-accent' | 'is-good' | 'is-warn' | 'is-danger' | 'is-muted'
 
@@ -44,17 +46,9 @@ export interface OpenAffixSummary {
   openSuffixes: number
 }
 
-const NON_AFFIX_KINDS = new Set<ModifierKind>(['implicit', 'enchant', 'rune', 'socketed', 'corrupted'])
-
 export function openAffixSummary(item: Item): OpenAffixSummary | undefined {
   if (item.rarity !== 'Rare' || item.flags.includes('Unidentified')) return undefined
-  let prefixes = 0
-  let suffixes = 0
-  for (const group of item.modifierGroups) {
-    if (NON_AFFIX_KINDS.has(group.kind)) continue
-    if (group.affix === 'prefix') prefixes += 1
-    else if (group.affix === 'suffix') suffixes += 1
-  }
+  const { prefixes, suffixes } = countAffixes(item.modifierGroups)
   if (prefixes === 0 && suffixes === 0) return undefined
   const maxPerSide = /\bjewels?\b/i.test(item.itemClass) ? 2 : 3
   return {
@@ -274,12 +268,16 @@ export function itemStatHighlights(item: Item): StatHighlight[] {
   if (item.weaponDps !== undefined) push('Weapon DPS', String(Number(item.weaponDps.toFixed(1))), 'sword')
   const life = item.stats['Maximum Life']
   if (life && !item.uncertainStats.has('Maximum Life')) push('Life', (life > 0 ? '+' : '') + life, 'pulse')
-  const esProp = item.properties['Energy Shield']?.match(/\d+/)?.[0]
-  if (esProp) push('Energy Shield', '+' + esProp, 'shield')
-  const armourProp = item.properties.Armour?.match(/\d+/)?.[0]
-  if (armourProp) push('Armour', armourProp, 'shield')
-  const evasionProp = item.properties['Evasion Rating']?.match(/\d+/)?.[0]
-  if (evasionProp) push('Evasion', evasionProp, 'shield')
+  const parsePropNum = (raw?: string) => {
+    const m = raw?.match(/(?:\d{1,3}(?:,\d{3})+|\d+)/)
+    return m ? Number(m[0].replace(/,/g, '')) : undefined
+  }
+  const esProp = parsePropNum(item.properties['Energy Shield'])
+  if (esProp) push('Energy Shield', '+' + esProp.toLocaleString(), 'shield')
+  const armourProp = parsePropNum(item.properties.Armour)
+  if (armourProp) push('Armour', armourProp.toLocaleString(), 'shield')
+  const evasionProp = parsePropNum(item.properties['Evasion Rating'])
+  if (evasionProp) push('Evasion', evasionProp.toLocaleString(), 'shield')
   if (item.totalElementalResistance) {
     push('Elemental Res', (item.totalElementalResistance > 0 ? '+' : '') + item.totalElementalResistance + '%', 'shield')
   }
@@ -301,7 +299,36 @@ export function itemStatHighlights(item: Item): StatHighlight[] {
   return out
 }
 
-export function itemCard(item: Item, compact = false) {
+function itemArtClass(item: Item) {
+  if (isComparableGear(item)) return 'art-gear'
+  if (isMapItem(item)) return 'art-map'
+  if (item.rarity === 'Currency' || /currency|fragment|rune|omen|catalyst|essence|soul core/i.test(item.itemClass)) return 'art-currency'
+  return 'art-neutral'
+}
+
+export function itemArtwork(
+  item: Pick<Item, 'name' | 'base' | 'rarity' | 'itemClass'>,
+  size: 'sm' | 'md' | 'lg',
+  corrupted = false,
+  includeCurrency = true,
+) {
+  const { name, base, rarity, itemClass } = item
+  const currency = currencyIconHtml(name) || (base ? currencyIconHtml(base) : '')
+  if (currency) return includeCurrency ? '<span class="gear-art is-' + size + ' rarity-currency has-currency-sprite" aria-hidden="true">' + currency + '</span>' : ''
+  if (lookupGemSprite(base ?? name) || rarity === 'Gem' || /gems/i.test(itemClass)) {
+    return gemVisual(base ?? name, /support/i.test(itemClass + ' ' + name), size)
+  }
+  const gear = { type: itemClass, base, name, rarity, corrupted }
+  if (lookupItemSprite(gear) || /^(?:normal|magic|rare|unique)$/i.test(rarity) ||
+      /flask|charm|jewel|waystone|tablet|logbook|breachstone|relic|key/i.test(itemClass)) {
+    return gearVisual(gear, '', size)
+  }
+  return rarity === 'Currency' && includeCurrency
+    ? '<span class="gear-art is-' + size + ' rarity-currency" aria-hidden="true">' + currencyIconHtml(name, true) + '</span>'
+    : ''
+}
+
+export function itemCard(item: Item, compact = false, illustrated = false) {
   const props = Object.entries(item.properties).slice(0, compact ? 3 : 16)
   const requirements = Object.entries(item.requirements).map(([key, value]) => e(key) + ' <b>' + e(value) + '</b>').join(' · ')
   const dpsParts = [
@@ -312,8 +339,16 @@ export function itemCard(item: Item, compact = false) {
   const modItems = item.modifierGroups.length
     ? item.modifierGroups.slice(0, compact ? 10 : 40).map(renderModifierGroup).join('')
     : item.modifiers.slice(0, compact ? 10 : 40).map(modifier => '<li><span class="mod-text">' + highlightModNumbers(modifier) + '</span></li>').join('')
-  return '<article class="item-card"><div class="item-title ' + e(item.rarity.toLowerCase()) + '">' + eyebrow(item.rarity + ' · ' + item.itemClass) + '<h2>' +
-    currencyLabel(item.name, item.rarity === 'Currency') + '</h2>' + (item.base && item.name !== item.base ? '<p>' + currencyLabel(item.base) + '</p>' : '') + '</div>' +
+  const artHeader = illustrated
+    ? '<div class="wb-item-art ' + itemArtClass(item) + '" aria-hidden="true"><span class="wb-item-art-badge">' + e(item.rarity + ' · ' + item.itemClass) + '</span></div>'
+    : ''
+  const itemVisual = itemArtwork(item, compact ? 'lg' : 'md', item.flags.includes('Corrupted'), compact)
+  return '<article class="item-card' + (illustrated ? ' is-armory' : '') + '">' + artHeader +
+    '<div class="item-title ' + e(item.rarity.toLowerCase()) + (itemVisual ? ' has-visual' : '') + '">' +
+    itemVisual +
+    '<div class="item-title-copy">' +
+    (illustrated ? '' : eyebrow(item.rarity + ' · ' + item.itemClass)) + '<h2>' +
+    (compact ? e(item.name) : currencyLabel(item.name, item.rarity === 'Currency')) + '</h2>' + (item.base && item.name !== item.base ? '<p>' + (compact ? e(item.base) : currencyLabel(item.base)) + '</p>' : '') + '</div></div>' +
     itemSummaryPills(item, dpsParts, compact) +
     (props.length || item.weaponDps ? '<div class="item-props' + (compact ? ' is-strip' : '') + '">' + props.map(([key, value]) => '<div><span>' + e(key) + '</span><b>' + e(value) + '</b></div>').join('') +
       (item.weaponDps && (!compact || props.length < 3) ? '<div class="is-highlight"><span>' + (item.properties['Reload Time'] ? 'DPS (pre-reload)' : 'Weapon DPS') + '</span><b>' + e(Number(item.weaponDps.toFixed(1))) +
@@ -389,8 +424,12 @@ export function overlayComparison(item: Item, saved: AppState, slot?: BaselineSl
   const deltaHtml = differences.length
     ? '<div class="overlay-delta-grid">' + differences.map(row => {
       const positive = row.delta > 0
-      const formatted = (positive ? '+' : '') + Number(row.delta.toFixed(1)) + row.unit
-      return '<div class="overlay-delta-tile ' + (positive ? 'is-gain' : 'is-loss') + '"><span>' + e(row.key) + '</span><strong>' + e(formatted) + '</strong></div>'
+      const absNum = Number(Math.abs(row.delta).toFixed(1)).toLocaleString()
+      const isResist = row.key.endsWith('Resistance')
+      const unit = isResist ? ' pp' : row.unit
+      const formatted = (positive ? '▲ +' : '▼ −') + absNum + unit
+      const spoken = row.key + ' ' + (positive ? 'up ' : 'down ') + absNum + (isResist ? ' percentage points' : row.unit)
+      return '<div class="overlay-delta-tile ' + (positive ? 'is-gain' : 'is-loss') + '" aria-label="' + e(spoken) + '"><span>' + e(row.key) + '</span><strong>' + e(formatted) + '</strong></div>'
     }).join('') + '</div>'
     : '<p class="fine mt-xs">No numeric changes across comparable stats.</p>'
   return header + gapHtml + deltaHtml + '</section>'

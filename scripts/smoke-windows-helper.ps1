@@ -27,6 +27,8 @@ public class SmokeHelper : Form {
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT {
@@ -59,6 +61,9 @@ public class SmokeHelper : Form {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -77,6 +82,8 @@ public class SmokeHelper : Form {
     private int overlayShows = 0;
     private int overlayHides = 0;
     private int overlayActivations = 0;
+    private IDataObject savedClipboard;
+    private uint? testClipboardSequence;
 
     public SmokeHelper() {
         this.Text = "Lumina Smoke Test Window";
@@ -134,6 +141,12 @@ public class SmokeHelper : Form {
     }
 
     private void Cleanup() {
+        if (testClipboardSequence == GetClipboardSequenceNumber()) {
+            try {
+                if (savedClipboard == null) Clipboard.Clear();
+                else Clipboard.SetDataObject(savedClipboard, true);
+            } catch (ExternalException) {}
+        }
         if (visHook != IntPtr.Zero) { UnhookWinEvent(visHook); visHook = IntPtr.Zero; }
         if (fgHook != IntPtr.Zero) { UnhookWinEvent(fgHook); fgHook = IntPtr.Zero; }
         UnregisterHotKey(this.Handle, 9001);
@@ -192,12 +205,16 @@ public class SmokeHelper : Form {
             return "OK fg=" + GetForegroundWindow().ToInt64() + " other=" + otherWindow.Handle.ToInt64();
         }
         if (op == "SET_CLIPBOARD_B64") {
+            if (testClipboardSequence != GetClipboardSequenceNumber()) {
+                savedClipboard = Clipboard.GetDataObject();
+            }
             if (string.IsNullOrEmpty(arg)) {
                 Clipboard.Clear();
             } else {
                 var text = Encoding.UTF8.GetString(Convert.FromBase64String(arg));
                 Clipboard.SetText(text);
             }
+            testClipboardSequence = GetClipboardSequenceNumber();
             return "OK";
         }
         if (op == "SEND_HOTKEY") {
@@ -234,9 +251,13 @@ public class SmokeHelper : Form {
             }
             IntPtr fg = GetForegroundWindow();
             var wa = Screen.FromHandle(this.Handle).WorkingArea;
-            return string.Format("OK hwnd={0} visible={1} rect={2},{3},{4},{5} dpi={6} fg={7} test={8} work={9},{10},{11},{12}",
+            RECT client;
+            var origin = new POINT();
+            GetClientRect(this.Handle, out client);
+            ClientToScreen(this.Handle, ref origin);
+            return string.Format("OK hwnd={0} visible={1} rect={2},{3},{4},{5} dpi={6} fg={7} test={8} work={9},{10},{11},{12} client={13},{14},{15},{16}",
                 hwnd.ToInt64(), vis ? 1 : 0, r.Left, r.Top, r.Right, r.Bottom, dpi, fg.ToInt64(), this.Handle.ToInt64(),
-                wa.Left, wa.Top, wa.Right, wa.Bottom);
+                wa.Left, wa.Top, wa.Right, wa.Bottom, origin.X, origin.Y, origin.X + client.Right, origin.Y + client.Bottom);
         }
         if (op == "RESIZE_MAIN") {
             var wh = arg.Split(' ');

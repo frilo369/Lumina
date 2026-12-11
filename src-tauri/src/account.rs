@@ -74,7 +74,7 @@ struct SavedOAuthConfig {
 #[derive(Clone, Serialize)]
 pub struct Snapshot {
     checked_at: u64,
-    data: Value,
+    pub data: Value,
 }
 
 #[derive(Deserialize)]
@@ -139,8 +139,14 @@ fn saved_config_path(window: &WebviewWindow) -> Option<std::path::PathBuf> {
 }
 
 fn read_saved_config(window: &WebviewWindow) -> Option<(String, u16)> {
+    use std::io::Read;
     let path = saved_config_path(window)?;
-    let raw = std::fs::read_to_string(path).ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    let mut raw = String::new();
+    file.take(64 * 1024 + 1).read_to_string(&mut raw).ok()?;
+    if raw.len() > 64 * 1024 {
+        return None;
+    }
     let parsed: SavedOAuthConfig = serde_json::from_str(&raw).ok()?;
     if !valid_client_id(&parsed.client_id) || parsed.port < 1024 {
         return None;
@@ -293,8 +299,19 @@ pub async fn account_save_config(
             port,
         })
         .map_err(|_| "Could not encode OAuth settings.")?;
-        std::fs::write(&path, encoded)
-            .map_err(|_| "Windows could not save Lumina’s OAuth settings.")?;
+        let tmp = path.with_extension("tmp");
+        let write_result = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(&encoded)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, &path)
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("Windows could not save Lumina’s OAuth settings.".into());
+        }
     }
     let state = window.state::<AccountState>();
     let mut connection = state.connection.lock().await;

@@ -3,10 +3,22 @@ import { marketIdByName, pairHistory, type MarketHistory } from './market'
 export const budgetCurrencies = ['Exalted Orb', 'Divine Orb', 'Chaos Orb'] as const
 export type BudgetCurrency = typeof budgetCurrencies[number]
 export interface Material { name: string; count: number; price?: { amount: number; currency: BudgetCurrency } }
+export interface CraftLink {
+  goalId?: string
+  buildId?: string
+  buildName?: string
+  loadout?: string
+  slot?: string
+  itemBase?: string
+  itemLevel?: number
+  targetMods?: string[]
+}
 export interface CraftBudget {
   id?: string
   name: string; league: string; currency: BudgetCurrency; attempts: number; materials: Material[]
   hitChance?: number
+  baseCost?: { amount: number; currency: BudgetCurrency }
+  link?: CraftLink
 }
 export interface CraftLibrary {
   activeId: string
@@ -31,17 +43,42 @@ function decodeBudgetObject(data: Partial<CraftBudget> | null, fallbackId = 'def
       ? { amount: row.price.amount, currency: row.price.currency } : undefined
     return [{ name: row.name, count: row.count, price }]
   }) : []
-  const id = typeof data.id === 'string' && data.id.trim() && data.id.length <= 100 ? data.id : fallbackId
-  const hitChance = typeof data.hitChance === 'number' && Number.isFinite(data.hitChance) && data.hitChance > 0 && data.hitChance <= 100
+  const id = typeof data.id === 'string' && data.id.trim() && data.id.length <= 100 ? data.id.trim() : fallbackId
+  const hitChance = typeof data.hitChance === 'number' && Number.isFinite(data.hitChance) && data.hitChance >= 0.01 && data.hitChance <= 100
     ? data.hitChance : undefined
+  const baseCost = data.baseCost && isBudgetCurrency(data.baseCost.currency) && boundedNumber(data.baseCost.amount, 1e9)
+    ? { amount: data.baseCost.amount, currency: data.baseCost.currency } : undefined
+  let link: CraftLink | undefined
+  if (data.link && typeof data.link === 'object') {
+    const raw = data.link
+    const str = (v: unknown, max = 100) => typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : undefined
+    const targetMods = Array.isArray(raw.targetMods)
+      ? raw.targetMods.filter((m): m is string => typeof m === 'string' && m.trim().length > 0 && m.length <= 120).slice(0, 12).map(m => m.trim())
+      : undefined
+    const itemLevel = typeof raw.itemLevel === 'number' && Number.isInteger(raw.itemLevel) && raw.itemLevel >= 1 && raw.itemLevel <= 100
+      ? raw.itemLevel : undefined
+    const parsedLink: CraftLink = {
+      ...(str(raw.goalId) ? { goalId: str(raw.goalId) } : {}),
+      ...(str(raw.buildId) ? { buildId: str(raw.buildId) } : {}),
+      ...(str(raw.buildName) ? { buildName: str(raw.buildName) } : {}),
+      ...(str(raw.loadout) ? { loadout: str(raw.loadout) } : {}),
+      ...(str(raw.slot, 60) ? { slot: str(raw.slot, 60) } : {}),
+      ...(str(raw.itemBase) ? { itemBase: str(raw.itemBase) } : {}),
+      ...(itemLevel !== undefined ? { itemLevel } : {}),
+      ...(targetMods?.length ? { targetMods } : {}),
+    }
+    if (Object.keys(parsedLink).length) link = parsedLink
+  }
   return {
     id,
-    name: typeof data.name === 'string' && data.name.trim() && data.name.length <= 100 ? data.name : defaultBudget.name,
+    name: typeof data.name === 'string' && data.name.trim() && data.name.length <= 100 ? data.name.trim() : defaultBudget.name,
     league: typeof data.league === 'string' && data.league.length <= 80 ? data.league : '',
     currency: isBudgetCurrency(data.currency) ? data.currency : defaultBudget.currency,
     attempts: Number.isInteger(data.attempts) && boundedNumber(data.attempts, 100000) && data.attempts > 0 ? data.attempts : 1,
     materials,
     ...(hitChance !== undefined ? { hitChance } : {}),
+    ...(baseCost ? { baseCost } : {}),
+    ...(link ? { link } : {}),
   }
 }
 
@@ -79,12 +116,13 @@ export function decodeCraftLibrary(rawLibrary: string | null, legacySingleRaw: s
 }
 
 export function craftOddsEstimate(hitChancePercent: number) {
-  if (!Number.isFinite(hitChancePercent) || hitChancePercent <= 0 || hitChancePercent > 100) return undefined
+  if (!Number.isFinite(hitChancePercent) || hitChancePercent < 0.01 || hitChancePercent > 100) return undefined
   const p = hitChancePercent / 100
   const average = 1 / p
   if (p >= 1) return { average: 1, median: 1, p90: 1 }
-  const median = Math.ceil(Math.log(0.5) / Math.log(1 - p))
-  const p90 = Math.ceil(Math.log(0.1) / Math.log(1 - p))
+  const logMiss = Math.log1p(-p)
+  const median = Math.ceil(Math.log(0.5) / logMiss)
+  const p90 = Math.ceil(Math.log(0.1) / logMiss)
   return { average, median, p90 }
 }
 
@@ -112,4 +150,56 @@ export function budgetPrices(plan: CraftBudget, history?: MarketHistory) {
     }
     return undefined
   })
+}
+
+export function resolveCraftBaseCost(plan: CraftBudget, history?: MarketHistory) {
+  const base = plan.baseCost
+  if (!base) return undefined
+  if (base.currency === plan.currency || base.amount === 0) return { amount: base.amount, source: 'manual' as const }
+  const from = marketIdByName(history, plan.league, base.currency)
+  const to = marketIdByName(history, plan.league, plan.currency)
+  const observation = from && to && history ? pairHistory(history.markets, plan.league, from, to).at(-1) : undefined
+  if (observation) {
+    return { amount: base.amount * observation.rate, source: 'manual-exchange' as const, hour: observation.hour }
+  }
+  return { amount: undefined, source: 'unavailable' as const }
+}
+
+export interface CraftBudgetTotals {
+  prices: ReturnType<typeof budgetPrices>
+  baseResolved: ReturnType<typeof resolveCraftBaseCost>
+  baseKnown: number
+  baseMissingConversion: boolean
+  perAttempt: number
+  materialsTotal: number
+  total: number
+  unpricedMaterials: string[]
+  incomplete: number
+  allUnavailable: boolean
+}
+
+export function evaluateCraftBudget(plan: CraftBudget, history?: MarketHistory): CraftBudgetTotals {
+  const prices = budgetPrices(plan, history)
+  const baseResolved = resolveCraftBaseCost(plan, history)
+  const baseMissingConversion = Boolean(baseResolved && baseResolved.amount === undefined)
+  const baseKnown = baseResolved?.amount ?? 0
+  const perAttempt = prices.reduce((sum, row, i) => sum + (row ? row.unit * plan.materials[i].count : 0), 0)
+  const unpricedMaterials = plan.materials.filter((_, i) => !prices[i]).map(m => m.name)
+  const incomplete = unpricedMaterials.length + (baseMissingConversion ? 1 : 0)
+  const materialsTotal = perAttempt * plan.attempts
+  const total = baseKnown + materialsTotal
+  const totalLines = prices.length + (plan.baseCost ? 1 : 0)
+  const allUnavailable = totalLines > 0 && incomplete === totalLines
+  return {
+    prices,
+    baseResolved,
+    baseKnown,
+    baseMissingConversion,
+    perAttempt,
+    materialsTotal,
+    total,
+    unpricedMaterials,
+    incomplete,
+    allUnavailable,
+  }
 }

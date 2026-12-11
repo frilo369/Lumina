@@ -55,9 +55,11 @@ export function recentItems() {
   try { return recent = decodeRecentItems(localStorage.getItem(key)) } catch { return recent = [] }
 }
 
-export function saveRecentItems(next: RecentItem[]) {
+export function saveRecentItems(next: RecentItem[], persistStorage = true) {
   if (next === recent) return
-  if (next.length) localStorage.setItem(key, JSON.stringify(next.map(entry => entry.text)))
-  else localStorage.removeItem(key)
+  if (persistStorage) {
+    if (next.length) localStorage.setItem(key, JSON.stringify(next.map(entry => entry.text)))
+    else localStorage.removeItem(key)
+  }
   recent = next
 }

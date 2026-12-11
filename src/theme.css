@@ -1,36 +1,60 @@
 :root {
   color-scheme: dark;
-  --background: #0c0c0d;
-  --surface: #151412;
-  --raised: #1d1b17;
-  --gold: #b89a62;
-  --gold-light: #dfc28a;
-  --text: #e8dfcf;
-  --muted: #9f9789;
-  --edge: #393126;
-  --crimson: #54201c;
-  --ink: #100f0e;
-  --warm: #d8c5a6;
-  --bronze: #745638;
-  --bronze-subtle: #513e2b;
-  --warm-surface: #2a2118;
-  --green: #b0c48f;
-  --red: #eba38b;
-  --amber: #efc982;
-  --info: #9dc3e2;
-  --good-bg: #1b2517;
-  --good-border: #4e693f;
-  --warn-bg: #2a2013;
-  --warn-border: #8a6735;
-  --danger-bg: #2d1715;
-  --danger-border: #8d4539;
-  --info-bg: #17212a;
-  --info-border: #46657f;
-  --shadow-card: 0 4px 16px #00000048, inset 0 1px 0 #d8be9216;
-  --shadow-lift: 0 8px 22px #00000066, inset 0 1px 0 #dfc28a26;
+  --background: #0b0a09;
+  --surface: #141210;
+  --raised: #1c1814;
+  --ink: #0f0d0c;
+  --gold: #c9a45f;
+  --gold-light: #edd299;
+  --ivory: #f2e4c7;
+  --text: #ece2d1;
+  --muted: #b2a694;
+  --edge: #352c21;
+  --crimson: #521e1a;
+  --crimson-deep: #351311;
+  --crimson-edge: #864839;
+  --warm: #d5c4a6;
+  --bronze: #8a673c;
+  --bronze-subtle: #4f3d28;
+  --warm-surface: #251d14;
+  --green: #7dd98e;
+  --red: #eb8e82;
+  --amber: #efc572;
+  --info: #8bbce3;
+  --good-bg: #142117;
+  --good-border: #3a6944;
+  --warn-bg: #261d12;
+  --warn-border: #805d2f;
+  --danger-bg: #2a1514;
+  --danger-border: #823c35;
+  --info-bg: #151e26;
+  --info-border: #3f5f7a;
+  --poe-life: #f06464;
+  --poe-mana: #5ca8f5;
+  --poe-es: #72d8f7;
+  --poe-spirit: #f0d98c;
+  --poe-armour: #c7baa8;
+  --poe-evasion: #9bb4c9;
+  --poe-block: #c9be9d;
+  --poe-ward: #7dd9cc;
+  --poe-fire: #f27d42;
+  --poe-cold: #6dc7fa;
+  --poe-lightning: #f2d557;
+  --poe-chaos: #d07ef0;
+  --poe-phys: #d8cfc4;
+  --poe-elemental: #ebb968;
+  --poe-str: #e86f66;
+  --poe-dex: #68cf7e;
+  --poe-int: #70abfa;
+  --poe-crit: #f2cc6b;
+  --poe-speed: #7dd9ba;
+  --poe-corrupted: #f05252;
+  --poe-honour: #e6c67e;
+  --shadow-card: 0 4px 16px #00000052, inset 0 1px 0 #edd29914;
+  --shadow-lift: 0 8px 24px #0000006e, inset 0 1px 0 #edd29926;
   --sans: "Figtree Variable", "Segoe UI", sans-serif;
   --display: "Cinzel", Georgia, serif;
-  --serif: Georgia, serif;
+  --serif: Georgia, "Times New Roman", serif;
   --mono: Consolas, monospace;
   --space-1: 4px;
   --space-2: 8px;
@@ -38,41 +62,151 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --gutter: clamp(16px, 1.7vw, 30px);
+  --gutter: clamp(14px, 1.6vw, 26px);
   --radius: 5px;
   --card-radius: 8px;
-  --fast: 160ms ease;
+  --fast: 150ms ease;
   --finial: url("./assets/finial.svg");
   --corners: url("./assets/corners.svg");
-  --stone: url("./assets/stone.webp");
   --rule: linear-gradient(90deg, transparent, var(--bronze) 50%, transparent);
-  --metal: linear-gradient(156deg, #edd49b 0%, #d2ac72 54%, #a57846);
-  --glass: linear-gradient(165deg, var(--raised), var(--surface) 74%);
+  --metal: linear-gradient(180deg, #efd39c 0%, #cf9f58 56%, #a87b3b 100%);
+  --glass: linear-gradient(175deg, #191613, var(--surface) 78%);
   background: var(--background);
   color: var(--text);
-  font: 15px/1.4 var(--sans);
+  font: 16px/1.44 var(--sans);
 }
+/* Keep the colored text in the original inline, flex, or grid text run. */
+.poe-term { display: contents; }
+.poe-term.is-life { color: var(--poe-life); }
+.poe-term.is-mana { color: var(--poe-mana); }
+.poe-term.is-es { color: var(--poe-es); }
+.poe-term.is-spirit { color: var(--poe-spirit); }
+.poe-term.is-armour { color: var(--poe-armour); }
+.poe-term.is-evasion { color: var(--poe-evasion); }
+.poe-term.is-block { color: var(--poe-block); }
+.poe-term.is-ward { color: var(--poe-ward); }
+.poe-term.is-fire { color: var(--poe-fire); }
+.poe-term.is-cold { color: var(--poe-cold); }
+.poe-term.is-lightning { color: var(--poe-lightning); }
+.poe-term.is-chaos { color: var(--poe-chaos); }
+.poe-term.is-phys { color: var(--poe-phys); }
+.poe-term.is-elemental { color: var(--poe-elemental); }
+.poe-term.is-str { color: var(--poe-str); }
+.poe-term.is-dex { color: var(--poe-dex); }
+.poe-term.is-int { color: var(--poe-int); }
+.poe-term.is-crit { color: var(--poe-crit); }
+.poe-term.is-speed { color: var(--poe-speed); }
+.poe-term.is-corrupted { color: var(--poe-corrupted); }
+.poe-term.is-honour { color: var(--poe-honour); }
+.button.primary .poe-term { color: inherit; }
+
+body { font-size: 0.875rem; line-height: 1.44; }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 button, input, select, textarea { font: inherit; }
+input, textarea { caret-color: var(--gold-light); }
 a { color: inherit; text-decoration: none; }
 button { color: inherit; cursor: pointer; border: 1px solid transparent; }
 button, a, summary { -webkit-tap-highlight-color: transparent; }
-:where(button, a, input, select, textarea, summary):focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; box-shadow: 0 0 0 4px #dfc28a26; }
+:where(button, a, input, select, textarea, summary):focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; box-shadow: 0 0 0 4px #edd29944; }
+main h1[tabindex="-1"]:focus:not(:focus-visible), main#main:focus:not(:focus-visible) { outline: none; }
+:root[data-input="keyboard"] main h1[tabindex="-1"]:focus-visible, :root[data-input="keyboard"] main#main:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 4px; border-radius: 4px; }
 button svg { flex: none; }
-p { margin: 0; line-height: 1.5; }
+p { margin: 0; line-height: 1.48; }
 h1, h2, h3 { margin: 0; font-weight: 600; }
-h1, h2 { font-family: var(--display); }
-h2 { font-size: 19px; }
-::selection { background: var(--crimson); color: var(--text); }
+h1 { font-family: var(--display); letter-spacing: .025em; }
+h2 { font-family: var(--display); font-size: 16px; letter-spacing: .02em; }
+h3 { font-family: var(--sans); font-size: 14px; }
+::selection { background: var(--crimson); color: var(--ivory); }
 :where(button, input, select, textarea, .search-field) { transition: background-color var(--fast), border-color var(--fast), color var(--fast), box-shadow var(--fast), transform var(--fast); }
 @media (forced-colors: none) {
-  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background-color: var(--background); }
-  ::-webkit-scrollbar-thumb { border: 2px solid var(--background); border-radius: 5px; background-color: var(--bronze); }
+  ::-webkit-scrollbar-thumb { border: 2px solid var(--background); border-radius: 5px; background-color: #5a452d; }
   ::-webkit-scrollbar-thumb:hover { background-color: var(--gold); }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --fast: 0ms; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  .poe-term { color: inherit !important; }
+  .compass-rings g { color: CanvasText !important; }
+  :where(button, a, input, select, textarea, summary, main h1[tabindex="-1"], main#main):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+  input, textarea { caret-color: auto; }
+  .skip-link:focus, .skip-link:focus-visible {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid HighlightText;
+    forced-color-adjust: none;
+  }
+  .nav-button { border: 1px solid transparent; }
+  .nav-button:hover { border-color: Highlight; }
+  .nav-button.active, .nav-button[aria-current="page"] {
+    background: Highlight !important;
+    color: HighlightText !important;
+    border: 2px solid Highlight !important;
+    forced-color-adjust: none;
+  }
+  .nav-button.active svg, .nav-button[aria-current="page"] svg { color: HighlightText !important; }
+  .button.primary {
+    border: 2px solid ButtonText;
+    font-weight: 700;
+  }
+  .button.danger, .button.accent {
+    border: 2px solid ButtonText;
+  }
+  .button.active, .sub-tab.active, .sub-tab[aria-selected="true"], .economy-lookup-list .chip.is-active-opt,
+  .planner-toggle-pill[aria-pressed="true"], .planner-skills-filterbar .quick-chips button[aria-pressed="true"],
+  .planner-gem-jump-opt.is-active-opt, .planner-tree-opt.is-active-opt,
+  .guide-scope-btn.active, .guide-act-chip.active, .guide-row.selected,
+  .overlay-field-filters button.active, .overlay-tabs .chip.active {
+    background: Highlight !important;
+    color: HighlightText !important;
+    border: 2px solid Highlight !important;
+    forced-color-adjust: none;
+  }
+  .button.active svg, .sub-tab.active svg, .sub-tab[aria-selected="true"] svg,
+  .economy-lookup-list .chip.is-active-opt small,
+  .planner-gem-jump-opt.is-active-opt .planner-gem-jump-group,
+  .planner-gem-jump-opt.is-active-opt .planner-gem-jump-meta,
+  .planner-tree-opt.is-active-opt small,
+  .planner-tree-opt.is-active-opt .planner-tree-opt-line,
+  .guide-row.selected b, .guide-row.selected small, .guide-row.selected .guide-row-reward,
+  .guide-row.selected .guide-row-kind, .guide-row.selected svg,
+  .guide-scope-btn.active span, .guide-act-chip.active span,
+  .overlay-tabs .chip.active svg { color: HighlightText !important; }
+  .guide-row { border: 1px solid transparent; }
+  .guide-row:hover { border-color: Highlight; }
+  .guide-reward-card, .peek-reward-box, .guide-choices { border: 1px solid ButtonText; }
+  .guide-claimed-btn { border: 2px solid ButtonText; font-weight: 700; }
+  .pill { border: 1px solid ButtonText; }
+  .overlay-field-grid .peek { border: 1px solid ButtonText; }
+  .planner-group.is-main { border: 2px solid Highlight !important; }
+  .planner-gem.is-off { border-style: dashed; color: GrayText; }
+  .button:disabled, .icon-button:disabled {
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
+    filter: none;
+  }
+  .button.primary:disabled {
+    border: 1px solid GrayText;
+  }
+  .icon-button, .rail-toggle, .topbar-chip, .quick-search {
+    border: 1px solid ButtonText;
+  }
+  .status-dot {
+    background: CanvasText;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+  .status-dot.online {
+    background: Highlight;
+    border-color: Highlight;
+  }
 }

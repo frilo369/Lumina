@@ -8,6 +8,34 @@ export const configState = {
   changedOnly: false,
 }
 
+const bossLabels = new Map([['None', 'Normal'], ['Boss', 'Boss'], ['Pinnacle', 'Pinnacle'], ['Uber', 'Uber']])
+const combatToggles = [
+  ['conditionEnemyShocked', 'Shocked'], ['conditionEnemyChilled', 'Chilled'], ['conditionEnemyIgnited', 'Ignited'],
+  ['conditionEnemyFrozen', 'Frozen'], ['conditionEnemyElectrocuted', 'Electrocuted'],
+  ['conditionEnemyArmourBroken', 'Armour Broken'],
+  ['conditionEnemyFireExposure', 'Fire Exposure'], ['conditionEnemyColdExposure', 'Cold Exposure'],
+  ['conditionEnemyLightningExposure', 'Lightning Exposure'],
+  ['conditionEnemyBleeding', 'Enemy Bleeding'], ['conditionEnemyPoisoned', 'Enemy Poisoned'],
+  ['conditionEnemyFullLife', 'Enemy Full Life'], ['conditionEnemyLowLife', 'Enemy Low Life'],
+  ['conditionFullLife', 'Full Life'], ['conditionLowLife', 'Low Life'],
+  ['usePowerCharges', 'Power'], ['useFrenzyCharges', 'Frenzy'], ['useEnduranceCharges', 'Endurance'],
+] as const
+
+/** Quick controls are limited to the options PoB2 exposes for the current build. */
+export function configQuickControls(settings: PobSetting[]) {
+  const enemy = settings.find(row => row.key === 'enemyIsBoss' && row.kind === 'list')
+  const boss = enemy && {
+    key: enemy.key,
+    active: enemy.value ?? enemy.default,
+    choices: (enemy.choices ?? []).map(choice => ({ ...choice, label: bossLabels.get(String(choice.value)) ?? choice.label })),
+  }
+  const toggles = combatToggles.flatMap(([key, label]) => {
+    const row = settings.find(row => row.key === key && row.kind === 'check')
+    return row ? [{ key, label, active: Boolean(row.value ?? row.default) }] : []
+  })
+  return { boss, toggles }
+}
+
 /** Whether an option differs from PoB2's default, the same rule PoB2 uses to highlight it. */
 export function settingChanged(row: PobSetting) {
   if (row.value === undefined || row.value === row.default) return false

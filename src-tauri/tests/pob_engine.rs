@@ -31,7 +31,7 @@ fn calculate(input: Value) -> Value {
 #[test]
 fn native_engine_equipment_and_gem_scenario_match_independent_reloads() {
     let original = calculate(json!({"xml": XML}));
-    assert_eq!(original["engine"], "0.23.1");
+    assert_eq!(original["engine"], "0.24.0");
     assert_eq!(original["tree"], "0_5");
     assert_eq!(original["equipment"][0]["name"], "Ash Walk");
     assert_eq!(original["gems"][0]["name"], "Arc");

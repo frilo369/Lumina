@@ -191,6 +191,8 @@ fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
     let mut statement = db.prepare(
         "SELECT e.id,e.kind,e.name,e.category,e.facts FROM search
          JOIN entry e ON e.id=search.id WHERE search MATCH ?1
+         AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
+         AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
          ORDER BY (e.name = ?2) DESC, bm25(search,0,9,2,1),e.id LIMIT 12",
     )?;
     let results = statement.query_map(params![words, query.trim()], entry)?;
@@ -202,12 +204,21 @@ fn browse(db: &Connection, query: &str, kind: &str, offset: u32) -> rusqlite::Re
     let (total, rows) = if words.is_empty() {
         let contains = query.trim();
         let total = db.query_row(
-            "SELECT count(*) FROM entry WHERE (?1='' OR kind=?1) AND (?2='' OR instr(lower(name),lower(?2))>0)",
+            "SELECT count(*) FROM entry WHERE (?1='' OR kind=?1) AND (?2='' OR instr(lower(name),lower(?2))>0)
+             AND lower(ltrim(name)) NOT LIKE '[unused%' AND lower(ltrim(name)) NOT LIKE '[dnt%'
+             AND category NOT LIKE 'Heist%' AND category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')",
             params![kind, contains], |row| row.get(0))?;
         let mut list = db.prepare(
             "SELECT id,kind,name,category,facts FROM entry
             WHERE (?1='' OR kind=?1) AND (?2='' OR instr(lower(name),lower(?2))>0)
-            ORDER BY name COLLATE NOCASE,id LIMIT 24 OFFSET ?3",
+            AND lower(ltrim(name)) NOT LIKE '[unused%' AND lower(ltrim(name)) NOT LIKE '[dnt%'
+            AND category NOT LIKE 'Heist%' AND category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
+            ORDER BY CASE WHEN ?1='' THEN CASE kind
+                WHEN 'gem' THEN 0 WHEN 'unique' THEN 1 WHEN 'currency' THEN 2 WHEN 'base' THEN 3
+                WHEN 'class' THEN 4 WHEN 'ascendancy' THEN 5 WHEN 'passive' THEN 6 WHEN 'mechanic' THEN 7
+                WHEN 'boss' THEN 8 WHEN 'area' THEN 9 ELSE 10 END ELSE 0 END,
+                CASE WHEN substr(ltrim(name), 1, 1) IN ('(', '+', '-', '#', '%') THEN 1 ELSE 0 END,
+                name COLLATE NOCASE, id LIMIT 24 OFFSET ?3",
         )?;
         let rows = list
             .query_map(params![kind, contains, offset], entry)?
@@ -216,12 +227,16 @@ fn browse(db: &Connection, query: &str, kind: &str, offset: u32) -> rusqlite::Re
     } else {
         let total = db.query_row(
             "SELECT count(*) FROM search JOIN entry e ON e.id=search.id
-            WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)",
+            WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)
+            AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
+            AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')",
             params![words, kind],
             |row| row.get(0),
         )?;
         let mut list = db.prepare("SELECT e.id,e.kind,e.name,e.category,e.facts FROM search JOIN entry e ON e.id=search.id
             WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)
+            AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
+            AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
             ORDER BY (e.name=?3) DESC, bm25(search,0,9,2,1),e.name,e.id LIMIT 24 OFFSET ?4")?;
         let rows = list
             .query_map(params![words, kind, query.trim(), offset], entry)?
@@ -713,6 +728,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn browses_player_facing_kinds_first_and_puts_punctuation_last_within_each_kind() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE entry (id TEXT PRIMARY KEY, kind TEXT, name TEXT, category TEXT, facts TEXT);
+             INSERT INTO entry VALUES
+                ('range', 'affix', '(-10-10)% increased Charm Charges used', '', '[]'),
+                ('plus', 'affix', ' +4 to Armour', '', '[]'),
+                ('named', 'affix', 'Healthy', '', '[]'),
+                ('base', 'base', 'Advanced Bow', '', '[]'),
+                ('currency', 'currency', 'Chaos Orb', '', '[]'),
+                ('unique', 'unique', 'Doomfletch', '', '[]'),
+                ('symbol-gem', 'gem', '#Test Gem', '', '[]'),
+                ('gem', 'gem', 'Ice Shot', '', '[]');",
+        )
+        .unwrap();
+
+        for (kind, expected) in [
+            (
+                "",
+                &[
+                    "gem",
+                    "symbol-gem",
+                    "unique",
+                    "currency",
+                    "base",
+                    "named",
+                    "plus",
+                    "range",
+                ][..],
+            ),
+            ("affix", &["named", "plus", "range"][..]),
+        ] {
+            let page = browse(&db, "", kind, 0).unwrap();
+            let ids: Vec<_> = page.rows.iter().map(|row| row.id.as_str()).collect();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[test]
     fn patch_currency_records_include_socket_effects_by_target() {
         let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
             .unwrap();
@@ -782,6 +836,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(placeholders, 0);
+        let first_bases = browse(&db, "", "base", 0).unwrap();
+        assert!(!first_bases.rows.is_empty());
+        assert!(first_bases.rows.iter().all(|entry| !entry
+            .name
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("[unused")
+            && !entry.category.starts_with("Heist")));
         assert!(search(&db, "Divine Orb")
             .unwrap()
             .iter()

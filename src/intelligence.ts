@@ -35,20 +35,45 @@ export interface ItemInsight { raw: string; catalog?: CatalogResult; market: Ite
 export interface SavedCharacter { id: string; name: string }
 export interface PobGear { slot: string; name: string; base: string; rarity: string; corrupted: boolean; text?: string }
 export interface PobGem {
-  group: number; index: number; name: string; level: number; quality: number; enabled: boolean
-  /** Planner session only: PoB2 gem id, support flag, tier and PoB2's socket error. */
+  group: number; index: number; name: string; level?: number; quality?: number; enabled: boolean
+  /** Planner session only: PoB2 gem id, support flag, tier, PoE2 capabilities, requirements, and socket status. */
   id?: string; support?: boolean; tier?: number; error?: string
+  count?: number; skill_part?: number; skill_parts?: { index: number; name: string }[]
+  resolved?: boolean; max_level?: number; can_level?: boolean; has_quality?: boolean; can_quality?: boolean
+  color?: number; lineage?: boolean; gem_family?: string[]
+  req_level?: number; req_str?: number; req_dex?: number; req_int?: number
+  spirit_cost?: number; reservation_mult?: number; cost_mult?: number
+  disable_reason?: string; active_supporting?: boolean; superseded?: boolean
+  from_item?: boolean; from_tree?: boolean; unmodeled?: boolean
+  buff_keys?: string[]; buff_label?: string; buff_active?: boolean; buff_blocked?: string
 }
 export interface PobNode {
+  alloc_mode?: 0 | 1 | 2
+  granted?: boolean
+  ascendancy?: string
   id: string; name: string; x?: number; y?: number; edges?: string[]; kind?: string
   allocated?: boolean; reachable?: boolean; lines?: string[]; icon?: string
 }
 export interface PobSkillGroup {
   id: number; name: string; enabled: boolean; active: boolean; full_dps: boolean; editable: boolean
   /** Planner session only: own label, item slot (weapon set), whether that slot is active, granting source, granted skills. */
-  label?: string; slot?: string; slot_enabled?: boolean; source?: string; skills?: string[]
+  label?: string; slot?: string; slot_enabled?: boolean; source?: string; source_slot?: string; disable_reason?: string; dps?: number; skills?: string[]
+  weapon_set?: 0 | 1 | 2; weapon_set_locked?: boolean
+  weapon_set_1_valid?: boolean; weapon_set_2_valid?: boolean
 }
-export interface PobGemChoice { id: string; name: string; support: boolean; tier?: number }
+export interface PobGemChoice {
+  id: string; name: string; support: boolean; tier?: number
+  max_level?: number; has_quality?: boolean; color?: number; lineage?: boolean; legacy?: boolean
+  gem_family?: string[]; spirit_flat?: number; tags?: string[]
+}
+export interface PobSkillWarnings {
+  support_counts: { str: number; dex: number; int: number }
+  socket_limit?: string[]
+  group_count?: boolean
+  lineage_limit?: string[]
+  attr_flags: { ignore_attr_req: boolean; highest_attr_for_gems: boolean; str_for_melee: boolean }
+  spirit: { total?: number; reserved?: number; unreserved?: number; items?: { group: number; index: number; name: string; spirit: number }[] }
+}
 export type PobValue = string | boolean | number
 export type PobSet = 'skills' | 'gear' | 'tree' | 'config'
 export interface PobSetting {
@@ -58,11 +83,11 @@ export interface PobSetting {
   default?: PobValue; placeholder?: PobValue
 }
 export interface PobReport {
-  engine: string; tree: string; level: number; class: string; ascendancy: string
+  engine: string; tree: string; level: number; class: string; ascendancy: string; loadout?: string
   stats: Record<string, number>; config: Record<string, string | boolean | number>
   equipment: PobGear[]; gems: PobGem[]; nodes: PobNode[]; replacement?: Record<string, number>
   tree_nodes: PobNode[]; skill_groups: PobSkillGroup[]; settings: PobSetting[]
-  gem_library: PobGemChoice[]; ascendancies: { active: number; choices: { id: number; name: string }[] }
+  gem_library: PobGemChoice[]; skill_warnings?: PobSkillWarnings; ascendancies: { active: number; choices: { id: number; name: string }[] }
   sets: Record<PobSet, { active: number; choices: { id: number; name: string }[] }>
   calculations: Record<string, number>; minion: Record<string, number>
   slots: string[]; comparison_base?: Record<string, number>
@@ -70,8 +95,8 @@ export interface PobReport {
 }
 export interface PobImport { id: string; report: PobReport }
 export type PobScenario =
-  | { kind: 'gem'; group: number; index: number; level: number; quality: number; enabled?: boolean }
-  | { kind: 'passive'; node: number; allocate: boolean; attribute?: 1 | 2 | 3 }
+  | { kind: 'gem'; group: number; index: number; level: number; quality: number; enabled?: boolean; count?: number; skill_part?: number }
+  | { kind: 'passive'; node: number; allocate: boolean; attribute?: 1 | 2 | 3; alloc_mode?: 0 | 1 | 2 }
   | { kind: 'config'; enemy: string; power: boolean; frenzy: boolean; endurance: boolean }
   | { kind: 'settings'; changes: { key: string; value?: PobValue }[] }
   | { kind: 'set'; section: PobSet; id: number }
@@ -96,7 +121,7 @@ export function isCategory(input: string): input is Category { return Object.has
 
 interface Watch { league: string; category: Category; id: string; name: string }
 export interface Preferences {
-  proxy: string; league: string; category: Category; defaultCurrency: TradeCurrency; pinnedCurrencies: string[]; characters: SavedCharacter[]; character: string; watch: Watch[]
+  proxy: string; league: string; category: Category; defaultCurrency: TradeCurrency; pinnedCurrencies: string[]; autoPriceCheck: boolean; characters: SavedCharacter[]; character: string; watch: Watch[]
 }
 const key = 'lumina.intelligence.v1'
 export const DEFAULT_ECONOMY_SOURCE = 'https://poe.ninja'
@@ -132,6 +157,7 @@ export function decodePreferences(raw: string | null): Preferences {
     category: typeof parsed.category === 'string' && isCategory(parsed.category) ? parsed.category : 'Currency',
     defaultCurrency: isTradeCurrency(parsed.defaultCurrency) ? parsed.defaultCurrency : 'Exalted Orb',
     pinnedCurrencies,
+    autoPriceCheck: typeof parsed.autoPriceCheck === 'boolean' ? parsed.autoPriceCheck : true,
     characters, character: characters.find(entry => entry.id === parsed.character)?.id ?? '', watch }
 }
 
@@ -159,16 +185,17 @@ export function savePreferences() {
   }
 }
 
-export function replacePreferences(next: Preferences) {
+export function replacePreferences(next: Preferences, persistStorage = true) {
   preferences.proxy = next.proxy
   preferences.league = next.league
   preferences.category = next.category
   preferences.defaultCurrency = isTradeCurrency(next.defaultCurrency) ? next.defaultCurrency : 'Exalted Orb'
+  preferences.autoPriceCheck = next.autoPriceCheck
   preferences.pinnedCurrencies = [...next.pinnedCurrencies]
   preferences.characters = [...next.characters]
   preferences.character = next.character
   preferences.watch = [...next.watch]
-  savePreferences()
+  if (persistStorage) savePreferences()
 }
 
 export const intel = {
@@ -189,7 +216,14 @@ export const intel = {
   report: undefined as { id: string; data: PobReport } | undefined,
   compare: undefined as { id: string; raw: string; slot: string; data: PobReport } | undefined,
   compareBuildId: '',
-  compareBuild: undefined as { id: string; otherId: string; name?: string; data: PobReport } | undefined,
+  compareBuild: undefined as {
+    id: string
+    otherId: string
+    kind?: 'saved-build' | 'code' | 'last-save' | 'version'
+    versionId?: string
+    name?: string
+    data: PobReport
+  } | undefined,
   comparisonSlot: '',
   scenario: undefined as { id: string; data: PobReport; change: PobScenario } | undefined,
   scenarioDrafts: {} as PobDrafts,

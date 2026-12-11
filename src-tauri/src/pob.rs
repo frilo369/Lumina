@@ -17,7 +17,7 @@ use std::{
 };
 use tauri::{async_runtime::spawn_blocking, WebviewWindow};
 
-const REVISION: &str = "7d6f530cbdab20389ff8bc6ba97a37ac27f74e41";
+const REVISION: &str = "473b801a0c64ab8d735f92077334e49134c4c8c5";
 pub(crate) const MAX_XML: usize = 2 * 1024 * 1024;
 const MAX_IPC: usize = MAX_XML * 3;
 pub(crate) const MAX_RESULT: usize = 4 * 1024 * 1024;
@@ -35,6 +35,35 @@ struct Calculation {
     save: bool,
     #[serde(default)]
     new_character: Option<NewCharacter>,
+    #[serde(default)]
+    character_json: Option<Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct CharacterImportSummary {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub class: String,
+    #[serde(default)]
+    pub ascendancy: String,
+    #[serde(default)]
+    pub level: u32,
+    #[serde(default)]
+    pub league: String,
+    #[serde(default)]
+    pub equipped: usize,
+    #[serde(default)]
+    pub jewels: usize,
+    #[serde(default)]
+    pub skill_groups: usize,
+    #[serde(default)]
+    pub passives: usize,
+}
+
+pub(crate) struct CharacterImport {
+    pub xml: String,
+    pub summary: CharacterImportSummary,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,6 +93,8 @@ pub enum Scenario {
         allocate: bool,
         /// Attribute choice for PoE2 attribute nodes: 1 Strength, 2 Dexterity, 3 Intelligence.
         attribute: Option<u8>,
+        /// Shared (0), Weapon Set I (1), or Weapon Set II (2).
+        alloc_mode: Option<u8>,
     },
     Config {
         enemy: String,
@@ -224,10 +255,7 @@ pub(crate) fn xml_text(input: &str) -> Result<String, &'static str> {
     Ok(xml)
 }
 
-fn child(request: Calculation) -> Result<Value, String> {
-    let _run = RUNNING
-        .try_lock()
-        .map_err(|_| "A PoB2 calculation is already running.")?;
+fn child_locked(request: Calculation) -> Result<Value, String> {
     let executable = std::env::current_exe().map_err(|_| "Could not locate the PoB2 worker.")?;
     let bytes = serde_json::to_vec(&request).map_err(|_| "Could not encode the PoB2 request.")?;
     if bytes.len() > MAX_IPC {
@@ -277,6 +305,120 @@ fn child(request: Calculation) -> Result<Value, String> {
         return Err(error.to_owned());
     }
     Ok(result)
+}
+
+fn child(request: Calculation) -> Result<Value, String> {
+    let _run = RUNNING
+        .try_lock()
+        .map_err(|_| "A PoB2 calculation is already running.")?;
+    child_locked(request)
+}
+
+/// Runs a read-only one-shot PoB2 calculation against arbitrary validated XML, queueing
+/// cleanly behind any in-flight one-shot worker without touching the live planner session.
+pub(crate) fn calculate_xml(
+    xml: String,
+    item: Option<String>,
+    slot: Option<String>,
+) -> Result<Value, String> {
+    let xml = xml_text(&xml)?;
+    let _run = RUNNING
+        .lock()
+        .map_err(|_| "The PoB2 calculation worker is unavailable.")?;
+    child_locked(Calculation {
+        xml,
+        item,
+        slot,
+        scenario: None,
+        save: false,
+        new_character: None,
+        character_json: None,
+    })
+}
+
+pub(crate) fn import_character_json(
+    char_json: Value,
+    base_xml: Option<String>,
+) -> Result<CharacterImport, String> {
+    let encoded_len = serde_json::to_vec(&char_json)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX);
+    if encoded_len > MAX_XML {
+        return Err("Character data exceeds 2 MB.".into());
+    }
+    let xml = match base_xml {
+        Some(existing) if !existing.trim().is_empty() => xml_text(&existing)?,
+        _ => String::new(),
+    };
+    let _run = RUNNING
+        .lock()
+        .map_err(|_| "The PoB2 calculation worker is unavailable.")?;
+    let mut result = child_locked(Calculation {
+        xml,
+        item: None,
+        slot: None,
+        scenario: None,
+        save: false,
+        new_character: None,
+        character_json: Some(char_json),
+    })?;
+    let xml = result
+        .as_object_mut()
+        .and_then(|map| map.remove("xml"))
+        .and_then(|val| val.as_str().map(str::to_owned))
+        .ok_or("PoB2 did not export the synced character.")?;
+    let xml = xml_text(&xml)?;
+    let summary = result
+        .get("summary")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    Ok(CharacterImport { xml, summary })
+}
+
+#[cfg(test)]
+pub(crate) fn looks_like_character_json(text: &str) -> bool {
+    let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
+    if !trimmed.starts_with('{') {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+        return false;
+    };
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    obj.get("character").is_some_and(Value::is_object)
+        || obj.get("class").is_some_and(Value::is_string)
+        || obj.get("passives").is_some_and(Value::is_object)
+        || obj.get("equipment").is_some_and(Value::is_array)
+}
+
+pub(crate) fn resolve_build_xml(
+    text: &str,
+    base_xml: Option<String>,
+) -> Result<(String, Option<CharacterImportSummary>), String> {
+    let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
+    if trimmed.len() > MAX_XML {
+        return Err("The PoB2 file exceeds 2 MB.".into());
+    }
+    if trimmed.starts_with('{') {
+        let value: Value = serde_json::from_str(trimmed).map_err(|_| {
+            "Invalid JSON. Paste GGG character JSON, a PoB2 share code, a pobb.in link, or XML."
+        })?;
+        let imported = import_character_json(value, base_xml)?;
+        return Ok((imported.xml, Some(imported.summary)));
+    }
+    let xml = xml_text(trimmed)?;
+    Ok((xml, None))
+}
+
+pub(crate) fn normalized_pobb_in_url(text: &str) -> Option<String> {
+    let input = text.trim().trim_start_matches('\u{feff}').trim();
+    let mut url = raw_share_url(input).ok()?;
+    let trimmed_path = url.path().trim_end_matches("/raw").to_owned();
+    url.set_path(&trimmed_path);
+    Some(url.to_string())
 }
 
 /// Starts the sandboxed PoB2 engine with Lumina's bridge loaded.
@@ -355,6 +497,18 @@ fn run_worker() -> Result<Value, Box<dyn std::error::Error>> {
         return Err("The PoB2 request is too large.".into());
     }
     let request: Calculation = serde_json::from_slice(&buffer)?;
+    if let Some(character_json) = request.character_json {
+        let base_xml = if request.xml.trim().is_empty() {
+            String::new()
+        } else {
+            xml_text(&request.xml)?
+        };
+        let lua = engine()?;
+        let globals = lua.globals();
+        let run: Function = globals.get("lumina_import_character")?;
+        let output: String = run.call((serde_json::to_string(&character_json)?, base_xml))?;
+        return Ok(serde_json::from_str(&output)?);
+    }
     let xml = if request.new_character.is_some() {
         String::new()
     } else {
@@ -534,7 +688,7 @@ pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported,
     let folder = builds(&window)?;
     let text = import_text(text).await?;
     spawn_blocking(move || {
-        let xml = xml_text(&text)?;
+        let (xml, _) = resolve_build_xml(&text, None)?;
         let report = child(Calculation {
             xml: xml.clone(),
             item: None,
@@ -542,6 +696,7 @@ pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported,
             scenario: None,
             save: false,
             new_character: None,
+            character_json: None,
         })?;
         store_build(&folder, &xml, report)
     })
@@ -549,7 +704,7 @@ pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported,
     .map_err(|_| "PoB2 import was interrupted.")?
 }
 
-/// Calculates a pasted build code, XML or pobb.in link for comparison without saving it.
+/// Calculates a pasted build code, XML, GGG character JSON or pobb.in link for comparison without saving it.
 #[tauri::command]
 pub async fn compare_pob(window: WebviewWindow, text: String) -> Result<Value, String> {
     if window.label() != "main" {
@@ -557,13 +712,15 @@ pub async fn compare_pob(window: WebviewWindow, text: String) -> Result<Value, S
     }
     let text = import_text(text).await?;
     spawn_blocking(move || {
+        let (xml, _) = resolve_build_xml(&text, None)?;
         child(Calculation {
-            xml: xml_text(&text)?,
+            xml,
             item: None,
             slot: None,
             scenario: None,
             save: false,
             new_character: None,
+            character_json: None,
         })
     })
     .await
@@ -600,6 +757,7 @@ pub async fn calculate_pob(
             scenario,
             save: false,
             new_character: None,
+            character_json: None,
         })
     })
     .await
@@ -619,6 +777,7 @@ pub async fn new_pob(window: WebviewWindow, class: String, level: u8) -> Result<
             scenario: None,
             save: true,
             new_character: Some(NewCharacter { class, level }),
+            character_json: None,
         })?;
         store_worker_build(&builds(&window)?, result)
     })
@@ -643,6 +802,7 @@ pub async fn save_pob_variant(
             scenario: Some(scenario),
             save: true,
             new_character: None,
+            character_json: None,
         })?;
         store_worker_build(&builds(&window)?, result)
     })
@@ -763,5 +923,22 @@ mod tests {
         for bad in ["", "short", "../escape", &"z".repeat(64)] {
             assert!(build_path(dir, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn detects_character_json_and_normalizes_pobb_in_links() {
+        assert!(looks_like_character_json(
+            r#"{"character":{"name":"Exile","class":"Deadeye","level":80}}"#
+        ));
+        assert!(looks_like_character_json(
+            r#"{"class":"Witch","equipment":[],"passives":{}}"#
+        ));
+        assert!(!looks_like_character_json("<PathOfBuilding2/>"));
+        assert!(!looks_like_character_json(r#"{"foo":"bar"}"#));
+        assert_eq!(
+            normalized_pobb_in_url("https://pobb.in/abc_123/raw?ref=1#top").as_deref(),
+            Some("https://pobb.in/abc_123")
+        );
+        assert_eq!(normalized_pobb_in_url("https://example.com/abc"), None);
     }
 }

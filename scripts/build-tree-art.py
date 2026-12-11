@@ -19,9 +19,10 @@ from zipfile import ZipFile
 from PIL import Image, ImageDraw
 import zstandard
 
+from pob_pin import PORTABLE_SHA, VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / "src-tauri/resources/pob-editor/portable.zip"
-SHA = "7e190d3b66191b09416a9cd4d12394d37df374d6d6e59ab4f2366f3d9e81baf7"
 OUT = ROOT / "src/assets/tree"
 # Bytes per 4x4 block for the DXGI formats PoB2 uses; None is uncompressed RGBA.
 BLOCK = {71: 8, 72: 8, 98: 16, 99: 16, 28: None, 87: None}
@@ -54,13 +55,21 @@ def dds_slices(raw):
 
 
 def lua_coords(source):
-    """ddsCoords from tree.lua: {file: {asset name: 1-based slice}}."""
+    """Extract the slice and optional crop for each named sprite in tree.lua."""
     body = source[source.index("\tddsCoords={"):]
     body = body[:body.index("\n\t},")]
     coords = {}
     for match in re.finditer(r'\n\t\t\["([^"]+)"\]=\{(.*?)\n\t\t\}', body, re.S):
-        names = re.findall(r'\n\t\t\t(?:\["([^"]+)"\]|(\w+))=(\d+)', match.group(2))
-        coords[match.group(1)] = {quoted or bare: int(slot) for quoted, bare, slot in names}
+        sprites = {}
+        fields = r'\n\t\t\t(?:\["([^"]+)"\]|(\w+))=(?:(\d+)|\{(.*?)\n\t\t\t\})'
+        for quoted, bare, slot, rectangle in re.findall(fields, match.group(2), re.S):
+            if slot:
+                sprites[quoted or bare] = (int(slot), None)
+            else:
+                values = {int(key): int(value) for key, value in re.findall(r'\[(\d+)\]=(\d+)', rectangle)}
+                left, top, width, height, layer = (values[i] for i in range(1, 6))
+                sprites[quoted or bare] = (layer, (left, top, left + width, top + height))
+        coords[match.group(1)] = sprites
     return coords
 
 
@@ -118,9 +127,10 @@ def save(image, path, quality=86, lossless=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--archive", type=Path, default=ARCHIVE, help="PoB2 portable archive (pinned checksum)")
+    parser.add_argument("--output", type=Path, default=OUT, help="Directory for the tree manifest and artwork")
     args = parser.parse_args()
     with args.archive.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != SHA:
+        if hashlib.file_digest(f, "sha256").hexdigest() != PORTABLE_SHA:
             raise ValueError("Portable archive checksum mismatch")
     decompress = zstandard.ZstdDecompressor()
     with ZipFile(args.archive) as archive:
@@ -154,13 +164,14 @@ def main():
                         rings[name] = (version, file, slot)
 
         def image(ref):
-            version, file, slot = ref
-            return sheet(version, file)[slot - 1]
+            version, file, (slot, box) = ref
+            source = sheet(version, file)[slot - 1]
+            return source.crop(box) if box else source
 
-        manifest = {"source": "Path of Building PoE2 v0.23.1 portable", "versions": versions}
+        manifest = {"source": f"Path of Building PoE2 v{VERSION} portable", "versions": versions}
         names = sorted(icons)
         atlas, columns = grid([image(icons[name]) for name in names], ICON, True)
-        total = save(atlas, OUT / "icons.webp", 84)
+        total = save(atlas, args.output / "icons.webp", 84)
         manifest["icons"] = {"cell": ICON, "columns": columns, "names": {name: index for index, name in enumerate(names)}}
 
         # Ascendancy frames are drawn small, so they are kept at half size.
@@ -170,22 +181,29 @@ def main():
             small = "FrameSmall" in name or "FrameLarge" in name
             sized[name] = art.resize((art.width // 2, art.height // 2), Image.Resampling.LANCZOS) if small else art
         atlas, places = shelves(sized)
-        total += save(atlas, OUT / "frames.webp", 88)
+        total += save(atlas, args.output / "frames.webp", 88)
         manifest["frames"] = places
 
         names = sorted(effects)
         atlas, columns = grid([image(effects[name]) for name in names], EFFECT)
-        total += save(atlas, OUT / "effects.webp", 80)
+        total += save(atlas, args.output / "effects.webp", 80)
         manifest["effects"] = {"cell": EFFECT, "columns": columns, "names": {name: index for index, name in enumerate(names)}}
 
         manifest["classes"] = {}
         for name, ref in sorted(classes.items()):
             slug = re.sub(r"[^a-z0-9]+", "-", name[len("Classes"):].lower()).strip("-")
-            total += save(fit(image(ref), CLASS), OUT / "classes" / (slug + ".webp"), 80)
+            total += save(fit(image(ref), CLASS), args.output / "classes" / (slug + ".webp"), 80)
             manifest["classes"][name] = slug
-        for name, file, size in (("BGTree", "ring.webp", RING), ("BGTreeActive", "ring-active.webp", RING), ("Background2", "background.webp", 512)):
-            total += save(fit(image(rings[name]), size), OUT / file, 84)
-    (OUT / "tree-art.json").write_text(json.dumps(manifest, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        for name, file, size in (("BGTree", "ring.webp", RING), ("BGTreeActive", "ring-active.webp", RING)):
+            total += save(fit(image(rings[name]), size), args.output / file, 84)
+        if "Background2" in rings:
+            background = image(rings["Background2"])
+        else:
+            version, file = next((name.split("/")[1:] for name in archive.namelist()
+                                  if re.fullmatch(r"TreeData/\d+_\d+/background_348_348_BC7\.dds\.zst", name)))
+            background = sheet(version, file)[0]
+        total += save(fit(background, 512), args.output / "background.webp", 84)
+    (args.output / "tree-art.json").write_text(json.dumps(manifest, separators=(",", ":"), sort_keys=True), encoding="utf-8")
     print("Wrote", len(manifest["icons"]["names"]), "icons,", len(manifest["frames"]), "frames,", len(manifest["effects"]["names"]), "effects and",
           len(manifest["classes"]), "class backgrounds (" + str(round(total / 1048576, 2)) + " MiB)")
 
