@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-x64-1b2638?style=flat-square&logo=windows&logoColor=8ce6d6" alt="Windows x64">
   <img src="https://img.shields.io/badge/PoE2-1.0.0.3.3-1b2638?style=flat-square&labelColor=101826&color=ffcf89" alt="PoE2 1.0.0.3.3">
-  <img src="https://img.shields.io/badge/version-0.2.29-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.29">
+  <img src="https://img.shields.io/badge/version-0.2.30-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.30">
   <img src="https://img.shields.io/badge/offline-first-1b2638?style=flat-square&labelColor=101826&color=93ebc2" alt="Offline-First">
 </p>
 
@@ -35,7 +35,7 @@
 
 1. **Install** — Download `Lumina_<version>_x64-setup.exe` from [Releases](https://github.com/frilo369/Lumina/releases/latest) (Windows x64 with Microsoft Edge WebView2 Runtime).
 2. **Display mode** — Set Path of Exile 2 to **Windowed** or **Borderless Fullscreen** (exclusive fullscreen may hide overlays).
-3. **Inspect in-game** — Hover any item, press **`Ctrl+C`**, then press **`Ctrl+Shift+D`** to price check it without alt-tabbing. Copying a currency item opens its live **PoE Ninja** page right inside the overlay (toggleable in Settings).
+3. **Inspect in-game** — Hover any item, press **`Ctrl+C`**, then press **`Ctrl+Q`** to price check it without alt-tabbing. Press **`Ctrl+E`** to open the **Currency / PoE Ninja** overlay directly. Copying a currency item also opens its live **PoE Ninja** page inside the overlay (toggleable in Settings).
 
 > **Tip:** Press **`Ctrl+K`** anywhere inside the desktop app to jump to tools, saved baselines, crafting budgets, currencies, guides, or offline database entries.
 
@@ -98,8 +98,8 @@
 | Context | Key | Action |
 | --- | --- | --- |
 | **In Path of Exile 2** | `Ctrl+C` | Copy hovered item (currency opens its PoE Ninja page in overlay) |
-| **In Path of Exile 2** | `Ctrl+Shift+D` | Open / toggle the in-game overlay on the copied item |
-| **In Path of Exile 2** | `Ctrl+Shift+E` | Open / toggle the overlay directly on **Currency** |
+| **In Path of Exile 2** | `Ctrl+Q` | Open / toggle the in-game overlay on the copied item |
+| **In Path of Exile 2** | `Ctrl+E` | Open / toggle the overlay directly on **Currency** |
 | **Overlay** | `1` / `2` / `3` | Switch between **Price Check**, **Currency**, and **Field Guide** |
 | **Overlay (Price Check)** | `P` / `F` / `T` / `E` | Run search · Toggle filters · Open on Trade · Copy estimate |
 | **Overlay (Currency)** | `/` / `R` | Focus PoE Ninja search (or offline filter) · Reload / refresh |

@@ -714,17 +714,17 @@ export function settings() {
         '<button class="button" type="button" data-action="record-shortcut:shortcut">' + icon('bolt', 14) + 'Record</button>' +
         (state.shortcut ? '<button class="button" type="button" data-action="clear-shortcut:capture">' + icon('close', 14) + 'Disable</button>' : '') + '</div>' +
         '<div class="quick-chips shortcut-presets" role="group" aria-label="Inspector shortcut presets"><span>Presets</span>' +
-        ['Ctrl+Shift+D', 'Win+F1', 'Alt+D', 'Alt+Space'].map(preset =>
+        ['Ctrl+Q', 'Ctrl+Shift+D', 'Alt+D', 'Win+F1'].map(preset =>
           '<button type="button" class="' + (state.shortcut.toLowerCase() === preset.toLowerCase() ? 'active' : '') +
           '" data-action="preset-shortcut:capture:' + e(preset) + '">' + e(preset) + '</button>').join('') + '</div>' +
         (view.bindingError ? '<p class="error" role="alert">' + e(view.bindingError) + '</p>' : '') +
         '<div class="actions controls"><button class="button primary" type="submit">' + icon('check', 15) + 'Save shortcut</button>' + action('Preview overlay', 'preview', 'monitor') + '</div></form>' +
         '<form id="economy-shortcut-form" class="tool-divider"><label class="field" for="economy-shortcut">Currency &amp; Economy overlay shortcut</label>' +
-        '<div class="shortcut-input-row"><input class="shortcut-recorder" data-record-target="economy" name="shortcut" id="economy-shortcut" maxlength="35" value="' + e(state.economyShortcut) + '" placeholder="Click & press shortcut (e.g. Ctrl+Shift+E)">' +
+        '<div class="shortcut-input-row"><input class="shortcut-recorder" data-record-target="economy" name="shortcut" id="economy-shortcut" maxlength="35" value="' + e(state.economyShortcut) + '" placeholder="Click & press shortcut (e.g. Ctrl+E)">' +
         '<button class="button" type="button" data-action="record-shortcut:economy-shortcut">' + icon('bolt', 14) + 'Record</button>' +
         (state.economyShortcut ? '<button class="button" type="button" data-action="clear-shortcut:economy">' + icon('close', 14) + 'Disable</button>' : '') + '</div>' +
         '<div class="quick-chips shortcut-presets" role="group" aria-label="Economy shortcut presets"><span>Presets</span>' +
-        ['Ctrl+Shift+E', 'Win+F2', 'Win+Space', 'Alt+E'].map(preset =>
+        ['Ctrl+E', 'Ctrl+Shift+E', 'Alt+E', 'Win+F2'].map(preset =>
           '<button type="button" class="' + (state.economyShortcut.toLowerCase() === preset.toLowerCase() ? 'active' : '') +
           '" data-action="preset-shortcut:economy:' + e(preset) + '">' + e(preset) + '</button>').join('') + '</div>' +
         '<p class="fine">Opens directly on the Currency HUD without reading the clipboard. Press Backspace while recording to disable.</p>' +

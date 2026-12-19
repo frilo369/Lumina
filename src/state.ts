@@ -160,7 +160,7 @@ export interface AppState {
   journalArchive: Session[]
 }
 const storageKey = 'lumina.v1'
-const initial = { inspected: '', shortcut: 'Ctrl+Shift+D', economyShortcut: 'Ctrl+Shift+E', logPath: '' }
+const initial = { inspected: '', shortcut: 'Ctrl+Q', economyShortcut: 'Ctrl+E', logPath: '' }
 
 export interface Campaign {
   id: string

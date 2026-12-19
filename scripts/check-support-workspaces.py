@@ -186,8 +186,8 @@ def check_native_settings(page, port):
     page.wait_for_function("bindings.slice(-2).join() === 'Alt+D,Ctrl+F11'")
     assert page.locator("#shortcut").input_value() == "Ctrl+F11"
     page.locator('[data-action="clear-shortcut:economy"]').click()
-    page.wait_for_function("bindings.slice(-2).join() === ',Ctrl+Shift+E'")
-    assert page.locator("#economy-shortcut").input_value() == "Ctrl+Shift+E"
+    page.wait_for_function("bindings.slice(-2).join() === ',Ctrl+E'")
+    assert page.locator("#economy-shortcut").input_value() == "Ctrl+E"
     page.evaluate("window.failKey = 'lumina.intelligence.v1'")
     page.locator("#auto-price-check").click()
     assert page.locator("#auto-price-check").is_checked()

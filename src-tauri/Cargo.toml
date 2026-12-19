@@ -1,6 +1,6 @@
 [package]
 name = "lumina"
-version = "0.2.29"
+version = "0.2.30"
 description = "An independent Path of Exile 2 companion"
 edition = "2021"
 

@@ -95,15 +95,13 @@ fn parse_shortcut(value: &str) -> Result<Option<Shortcut>, String> {
             .iter()
             .any(|part| matches!(part.as_str(), "Ctrl" | "Alt" | "Shift" | "Super"))
     {
-        return Err(
-            "Choose a modifier and a key, such as Ctrl+Shift+D, Win+F1, or Alt+Space.".into(),
-        );
+        return Err("Choose a modifier and a key, such as Ctrl+Q, Ctrl+E, or Win+F1.".into());
     }
     let normalized = tokens.join("+");
     normalized
         .parse()
         .map(Some)
-        .map_err(|_| "Use a shortcut such as Ctrl+Shift+D, Win+F1, or Win+Space.".into())
+        .map_err(|_| "Use a shortcut such as Ctrl+Q, Ctrl+E, or Win+F1.".into())
 }
 
 impl ShortcutBindings {
@@ -169,7 +167,7 @@ fn update_shortcut(
     let global = app.global_shortcut();
     if let Some(next) = shortcut {
         global.register(next).map_err(|_| {
-            "Windows could not register this shortcut (it may be reserved by Windows or another app). Try another key like Win+F1, Ctrl+Shift+E, or Alt+Space."
+            "Windows could not register this shortcut (it may be reserved by Windows or another app). Try another key like Ctrl+Q, Ctrl+E, or Win+F1."
         })?;
     }
     if let Some(previous) = previous {
@@ -752,8 +750,8 @@ mod tests {
         assert_eq!(parse_shortcut("   ").unwrap(), None);
         assert!(parse_shortcut("D").is_err());
 
-        let capture = parse_shortcut("Ctrl+Shift+D").unwrap().unwrap();
-        let economy = parse_shortcut("Ctrl+Shift+E").unwrap().unwrap();
+        let capture = parse_shortcut("Ctrl+Q").unwrap().unwrap();
+        let economy = parse_shortcut("Ctrl+E").unwrap().unwrap();
         let mut bindings = ShortcutBindings::default();
 
         assert_eq!(

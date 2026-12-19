@@ -189,7 +189,7 @@ test('empty Item shows the configured shortcut and sample without repeating navi
   assert.equal(html.match(/data-action="overlay-tab:currency"/g)?.length, 1)
   const disabled = overlayBody(null, 'item', null, { ...state, shortcut: '' })
   assert.match(disabled, /Enable the item shortcut in Settings/)
-  assert.doesNotMatch(disabled, /Ctrl\+Shift\+D/)
+  assert.doesNotMatch(disabled, /Ctrl\+Q/)
   const history = overlayBody(null, 'item', 'Oriath Harbour', state, undefined, undefined, null, '', '', {
     historyItems: [{ id: 'abc:1', active: false, name: '<Boots>', itemClass: 'Boots', rarity: 'Rare' }],
   })
@@ -865,7 +865,7 @@ test('overlay key sheet reflects the panel and skips unavailable desktop actions
   assert.match(currency, /id="hud-keys" popover="auto"/)
   assert.match(currency, /Select currency/)
   assert.doesNotMatch(currency, /Toggle filters|Browse captures|Pin \/ Unpin/)
-  assert.match(currency, /Ctrl\+Shift\+E/)
+  assert.match(currency, /Ctrl\+E/)
 })
 
 test('item resistances distinguish stacked, conditional, negative and unidentified rolls', () => {
