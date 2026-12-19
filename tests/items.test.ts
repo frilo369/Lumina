@@ -956,3 +956,65 @@ test('Craft of Exile handoff uses the documented PoE2 import URL for one bounded
   assert.equal(craftOfExileInventoryLink(raw + '\n' + '%'.repeat(4000)), undefined)
   assert.throws(() => craftOfExileInventoryLink(raw + '\n' + raw))
 })
+
+test('deep audit item regressions: comma tier ranges, narrowed uncertainStats, and shield slotHints', () => {
+  const accRing = parseItem([
+    'Item Class: Rings', 'Rarity: Rare', 'Sharp Band', 'Ruby Ring', '--------',
+    '{ Prefix Modifier "Eagle" (Tier: 1) }', '+1,250(1,000-1,500) to Accuracy Rating',
+    '{ Suffix Modifier "of Restoration" }', 'Regenerate 15 Life per second',
+    '+2% to all Maximum Resistances',
+    'Minions deal 25% increased Damage',
+    '5% reduced Movement Speed penalty',
+  ].join('\n'))
+  assert.match(tradeCriteria(accRing), /\+1,250 to Accuracy Rating/)
+  assert.doesNotMatch(tradeCriteria(accRing), /\(1,000-1,500\)/)
+  assert.equal(accRing.uncertainStats.has('Maximum Life'), false)
+  assert.equal(accRing.uncertainStats.has('Movement Speed'), false)
+  assert.equal(accRing.uncertainStats.has('Fire Resistance'), false)
+
+  for (const base of ['Tower Shield', 'Crest Shield', 'Targe']) {
+    const shield = parseItem(`Item Class: ${base}s\nRarity: Rare\nGuard\n${base}\n--------\n+40 to maximum Life`)
+    assert.equal(suggestedPobSlot(shield, ['Weapon 1', 'Weapon 2 Set 3']), 'Weapon 2 Set 3', base)
+  }
+})
+
+test('Round 2 item regressions: extended header properties, Sceptre caster defaults, and Rare Quiver defaults', () => {
+  const gem = parseItem([
+    'Item Class: Support Gems', 'Rarity: Gem', 'Arcane Tempo', '--------',
+    'Cost Multiplier: 120%',
+    'Reservation: 30 Spirit',
+    'Cooldown Time: 4.00 sec',
+    'Uses Remaining: 3',
+    'Reward: Skill Gem',
+    '--------',
+    'Item Level: 70',
+  ].join('\n'))
+  assert.equal(gem.properties['Cost Multiplier'], '120%')
+  assert.equal(gem.properties.Reservation, '30 Spirit')
+  assert.equal(gem.properties['Cooldown Time'], '4.00 sec')
+  assert.equal(gem.properties['Uses Remaining'], '3')
+  assert.equal(gem.properties.Reward, 'Skill Gem')
+  assert.equal(gem.modifiers.length, 0)
+
+  const sceptre = parseItem([
+    'Item Class: Sceptres', 'Rarity: Rare', 'Soul Horn', 'Rattling Sceptre', '--------',
+    'Spirit: 100', '--------',
+    'Item Level: 80', '--------',
+    '+2 to Level of all Minion Skills',
+    'Minions deal 45% increased Damage',
+    '30% increased Spirit',
+  ].join('\n'))
+  const sceptreDraft = buildPriceCheckDraft(sceptre, 'Standard')
+  assert.ok(sceptreDraft.stats.some(s => s.enabled), 'Minion Sceptre should auto-enable caster/minion stats')
+
+  const quiver = parseItem([
+    'Item Class: Quivers', 'Rarity: Rare', 'Doom Fletch', 'Broadhead Quiver', '--------',
+    'Item Level: 80', '--------',
+    'Adds 12 to 24 Physical Damage to Attacks',
+    '14% increased Attack Speed',
+    '+2 to Level of all Projectile Skills',
+    '+40 to Dexterity',
+  ].join('\n'))
+  const quiverDraft = buildPriceCheckDraft(quiver, 'Standard')
+  assert.ok(quiverDraft.stats.some(s => s.enabled), 'Rare Quiver should auto-enable offensive stats instead of 0 defaults')
+})

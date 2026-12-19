@@ -127,7 +127,13 @@ export function coveredByTotal(stat: Pick<MatchedTradeStat, 'key' | 'isPseudo' |
       (keys.has('pseudo:attributes') && ['pseudo:strength', 'pseudo:dexterity', 'pseudo:intelligence'].includes(stat.key))
   }
   const source = cleanCopiedModText(stat.rawText.split(' + ')[0])
-  if (keys.has('pseudo:total-life') && /^[+-]?\d+ to maximum Life$/i.test(source)) return true
+  if (keys.has('pseudo:total-life') && (
+    /^[+-]?\d+ to maximum Life$/i.test(source) ||
+    /^[+-]?\d+ to Strength$/i.test(source) ||
+    /^[+-]?\d+ to all Attributes$/i.test(source) ||
+    /^[+-]?\d+ to Strength and (?:Dexterity|Intelligence)$/i.test(source) ||
+    /^[+-]?\d+ to (?:Dexterity|Intelligence) and Strength$/i.test(source)
+  )) return true
   const contributors = additiveModifierStats(source)
   if (!contributors.length) return false
   if (contributors.length === 1) {
@@ -201,9 +207,9 @@ function normalizeSkeletonKey(text: string): string {
 
 export function canonicalizePluralUnits(skeleton: string): string {
   return skeleton
-    .replace(/\b(second|use|metre|meter|charge|time|soul|stack|slot|arrow|projectile|socket|target|chain|bolt|minion|level|trap|totem|curse|hit|modifier|spirit|exile|hand|pack|chest|marker)s\b/g, (_, u: string) =>
+    .replace(/\b(second|use|metre|meter|charge|time|soul|stack|slot|arrow|projectile|socket|target|chain|bolt|minion|level|trap|totem|curse|hit|modifier|spirit|exile|hand|pack|chest|marker|monster|shrine|essence|room|fissure|explosive)s\b/g, (_, u: string) =>
       u === 'meter' ? 'metre' : u)
-    .replace(/\b(strongbox|abyss)es\b/g, '$1')
+    .replace(/\b(strongbox|abyss|breach)es\b/g, '$1')
     .replace(/\benemies\b/g, 'enemy')
     .replace(/\ballies\b/g, 'ally')
 }
@@ -341,7 +347,7 @@ export function tradeIdForCurrencyName(name: string): string | undefined {
 const WEAPON_LOCAL_CLASSES = new Set([
   'one hand swords', 'two hand swords', 'one hand axes', 'two hand axes',
   'one hand maces', 'two hand maces', 'claws', 'daggers', 'spears', 'flails',
-  'quarterstaves', 'talismans', 'bows', 'crossbows',
+  'quarterstaves', 'talismans', 'bows', 'crossbows', 'traps',
 ])
 
 const ARMOUR_LOCAL_CLASSES = new Set([
@@ -392,7 +398,8 @@ export function classifyStatCategory(
   isDamageRange: boolean,
 ): PriceStatCategory {
   if (/\bto Level of all\b/i.test(rawText) || /^Grants Skill:.*\bLevel\s+\d+\b/i.test(rawText)) return 'skill_level'
-  if (/movement speed/i.test(rawText)) return 'movement'
+  if (/^(?:[+-]?[\d.]+%\s*(?:increased|reduced)\s+movement speed|movement speed)$/i.test(rawText.replace(/^(?:total|increased|reduced)\s+/i, '').trim()) &&
+    !/\b(?:minions?|allies?|penalty)\b/i.test(rawText)) return 'movement'
   if (isPseudo && /resistance/i.test(rawText)) return 'pseudo_resist'
   if (/maximum .+ resistance/i.test(rawText) && rolled !== undefined && Number.isInteger(rolled) && Math.abs(rolled) <= 5) return 'discrete'
   if (/resistance/i.test(rawText)) return 'resist'
@@ -475,7 +482,7 @@ function scoreStatPriority(text: string, pool: TradeStatPool, isLocal: boolean):
   let score = 50
   const lower = text.toLowerCase()
   if (/level of all .*skills|level of all skills/.test(lower)) score = 98
-  else if (/movement speed/.test(lower)) score = 95
+  else if (!/\b(?:minions?|allies?|penalty)\b/.test(lower) && /\b(?:increased|reduced)\s+movement speed\b/.test(lower)) score = 95
   else if (/\bspirit\b/.test(lower)) score = 92
   else if (/as extra (fire|cold|lightning|chaos) damage/.test(lower)) score = 90
   else if (/additional (?:arrow|projectile|bolt)/.test(lower)) score = 88
@@ -510,13 +517,13 @@ function isLocalRollForClass(template: string, itemClassLower: string, indexedLo
   const t = template.toLowerCase()
   if (WEAPON_LOCAL_CLASSES.has(itemClassLower)) {
     return indexedLocal === 1 ||
-      /^(?:#% increased (?:physical damage|attack speed|critical hit chance)|# to accuracy rating|culling strike)$/.test(t) ||
+      /^(?:#% increased (?:physical damage|attack speed|critical hit chance)|#% to critical hit chance|# to accuracy rating|culling strike)$/.test(t) ||
       /^adds # to # (?:physical|fire|cold|lightning|chaos) damage$/.test(t)
   }
   if (ARMOUR_LOCAL_CLASSES.has(itemClassLower)) {
     return indexedLocal === 1 ||
-      /^#% increased (?:armour|evasion rating|energy shield|armour and evasion|armour and energy shield|evasion and energy shield|armour, evasion and energy shield|block chance)$/.test(t) ||
-      /^# to (?:armour|evasion rating|maximum energy shield)$/.test(t)
+      /^#% increased (?:armour|evasion rating|energy shield|runic ward|armour and evasion|armour and energy shield|evasion and energy shield|armour, evasion and energy shield|block chance)$/.test(t) ||
+      /^# to (?:armour|evasion rating|maximum energy shield|runic ward|maximum runic ward)$/.test(t)
   }
   if (itemClassLower === 'sceptres') {
     return /^(?:#% increased spirit|# to spirit)$/.test(t)
@@ -661,6 +668,8 @@ function lookupLineEntries(
   if (!hit && (itemClassLower === 'waystones' || itemClassLower.includes('tablet'))) {
     const waystoneAliases = [
       cleanedText.replace(/\bin this area\b/gi, 'in Map'),
+      cleanedText.replace(/\bin your maps?\b/gi, 'in Map'),
+      cleanedText.replace(/\bin your maps?\b/gi, 'in Area'),
       cleanedText.replace(/^Area has (\d+(?:\.\d+)?% increased Pack Size)$/i, '$1 in Map'),
       cleanedText.replace(/^Players are (\d+(?:\.\d+)?% Delirious)$/i, 'Players in Area are $1'),
     ]
@@ -731,9 +740,20 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
         const baseRaw = existing.rawText.split(' + ')[0]
         const prefixPlus = existing.rolled > 0 && /^\+/.test(baseRaw) ? '+' : ''
         const cleanBase = existing.label.replace(/\s*\((?:\+combined|combined)[^)]*\)$/i, '')
-        const updatedRoll = /^[+-]?\d+(?:\.\d+)?%?/.test(cleanBase)
-          ? cleanBase.replace(/^[+-]?\d+(?:\.\d+)?%?/, `${prefixPlus}${existing.rolled}${existing.unit}`)
-          : `${cleanBase} (${prefixPlus}${existing.rolled}${existing.unit} combined)`
+        const hasPolarity = /\b(reduced|increased|less|more)\b/i.test(cleanBase)
+        let updatedRoll: string
+        if (/^[+-]?\d+(?:\.\d+)?%?/.test(cleanBase) && hasPolarity) {
+          const polarityWord = existing.rolled < 0
+            ? (/\b(less|more)\b/i.test(cleanBase) ? 'less' : 'reduced')
+            : (/\b(less|more)\b/i.test(cleanBase) ? 'more' : 'increased')
+          updatedRoll = cleanBase
+            .replace(/^[+-]?\d+(?:\.\d+)?%?/, `${Math.abs(existing.rolled)}${existing.unit}`)
+            .replace(/\b(reduced|increased|less|more)\b/i, polarityWord)
+        } else if (/^[+-]?\d+(?:\.\d+)?%?/.test(cleanBase)) {
+          updatedRoll = cleanBase.replace(/^[+-]?\d+(?:\.\d+)?%?/, `${prefixPlus}${existing.rolled}${existing.unit}`)
+        } else {
+          updatedRoll = `${cleanBase} (${prefixPlus}${existing.rolled}${existing.unit} combined)`
+        }
         existing.label = updatedRoll.includes('combined') ? updatedRoll : `${updatedRoll} (combined)`
         existing.rawText = `${existing.rawText} + ${stat.rawText}`
         existing.tier = undefined
@@ -773,7 +793,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     // is evidence of one counted affix.
     if (item.rarity === 'Rare' && item.itemClass.toLowerCase() === 'waystones') {
       const affixes = new Set(item.modifierGroups.flatMap(group =>
-        group.affix && group.name && (group.kind === 'explicit' || group.kind === 'fractured')
+        group.affix && group.name && (group.kind === 'explicit' || group.kind === 'fractured' || group.kind === 'desecrated')
           ? [JSON.stringify([group.affix, group.name])] : []))
       if (affixes.size === 8 || affixes.size === 9) {
         addTotal('pseudo:map-affix-count', 'pseudo.pseudo_number_of_affix_mods', 'Waystone Modifiers', affixes.size, '', 100)
@@ -824,7 +844,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
 
     const { prefixes, suffixes } = countAffixes(item.modifierGroups)
     if (item.rarity === 'Rare' && (prefixes > 0 || suffixes > 0)) {
-      const maxPerSide = /\bjewels?\b/i.test(item.itemClass) ? 2 : 3
+      const maxPerSide = /\b(?:jewels?|tablets?)\b/i.test(item.itemClass) ? 2 : 3
       if (prefixes < maxPerSide) {
         addTotal('pseudo:empty-prefix', 'pseudo.pseudo_number_of_empty_prefix_mods', 'Empty Prefix Slots', maxPerSide - prefixes, '', 52)
       }
@@ -861,7 +881,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     const first = matching[0]
     const pool = CODE_TO_POOL[poolCode]
     const exactIds = [...new Set(matching.map(e => `${pool}.${e.suffix}`))]
-    const conditional = /\b(?:per|while|if|when|unless|recently)\b|\bsocket(?:s|ed)?\b/i.test(first.template)
+    const conditional = /\b(?:per(?!\s+second\b)|while|if|when|unless|recently)\b|\bsocket(?:s|ed)?\b/i.test(first.template)
     const pseudoTotal = SINGLE_TOTALS.find(total => total.template === normalizeSkeletonKey(first.template) &&
       !item.uncertainStats.has(total.stat) && sourceCounts.get(total.stat) === 1 && hit.rolled === item.stats[total.stat] &&
       VERIFIED_PSEUDO_IDS.has(total.id))
@@ -878,7 +898,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     const isLocal = isLocalRollForClass(first.template, itemClassLower, first.local)
     const key = `${pool}:${exactIds.join(',')}`
     let tierRange = extractTierRange(rawOriginal, hit.isRange)
-    if (tierRange && hit.negated) {
+    if (tierRange && hit.negated && tierRange[0] >= 0) {
       tierRange = [-tierRange[1], -tierRange[0]]
     }
     addResult({

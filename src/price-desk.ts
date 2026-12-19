@@ -31,7 +31,7 @@ export function newDesk(): DeskState {
 
 function comparisonContext(draft: PriceCheckDraft, desk: DeskState, a: PriceCheckAnalysis) {
   return JSON.stringify([draft.itemKey, draft.league, compilePriceCheckQuery(draft).payload,
-    desk.sample, desk.includeLow, desk.onePerSeller ?? draft.collapseByAccount, [...desk.excluded].sort(), a.conversionStale])
+    desk.sample, desk.includeLow, desk.onePerSeller ?? draft.collapseByAccount, [...desk.excluded].sort(), Boolean(a.conversionStale)])
 }
 
 export function pinDeskEstimate(
@@ -107,8 +107,13 @@ export function analyzeDesk(
   ].filter(Boolean)
   if (scope.length) {
     const note = scope.join(' · ') + ' · ' + listings.length + ' of ' + result.listings.length + ' fetched'
-    if (analysis.copyText) analysis.copyText = analysis.copyText.replace(' lowest fetched', ' selected') + ' · ' + note
-    if (analysis.logPayload) analysis.logPayload.text += ' · ' + note
+    const appendBeforeUrl = (text: string) => {
+      const marker = ' | Submitted Trade search: '
+      const at = text.indexOf(marker)
+      return at >= 0 ? text.slice(0, at) + ' · ' + note + text.slice(at) : text + ' · ' + note
+    }
+    if (analysis.copyText) analysis.copyText = appendBeforeUrl(analysis.copyText.replace(' lowest fetched', ' selected'))
+    if (analysis.logPayload) analysis.logPayload.text = appendBeforeUrl(analysis.logPayload.text)
   }
   return analysis
 }
@@ -137,7 +142,7 @@ export function propertyDeltas(draft: PriceCheckDraft, row: TradeListing) {
     ar: row.armour, ev: row.evasion, es: row.energy_shield, ward: row.runic_ward, block: row.block, spirit: row.spirit,
     dps: row.dps, pdps: row.pdps, edps: row.edps, ilvl: row.ilvl, quality: row.quality,
     rune_sockets: row.sockets,
-    gem_sockets: row.sockets > 0 ? row.sockets : null,
+    gem_sockets: row.gem_sockets ?? null,
     aps: row.aps, crit: row.crit, gem_level: row.gem_level, map_tier: row.map_tier,
     map_iir: row.map_iir, map_revives: row.map_revives,
   }

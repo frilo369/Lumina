@@ -17,7 +17,9 @@ function exactBase(draft: PriceCheckDraft) {
 }
 
 export function unidentifiedPriceCandidates(draft: PriceCheckDraft) {
-  return draft.rarity === 'Unique' && draft.unidentified ? namesByBase.get(exactBase(draft)) ?? [] : []
+  return draft.rarity === 'Unique' && draft.unidentified
+    ? (namesByBase.get(exactBase(draft)) ?? []).filter(name => !/^INCOMPLETE$/i.test(name))
+    : []
 }
 
 function itemReference(name: string, base: string, rarity: string, itemClass: string, unidentified = false) {
@@ -27,7 +29,7 @@ function itemReference(name: string, base: string, rarity: string, itemClass: st
 function relatedPriceItems(draft: PriceCheckDraft) {
   if (draft.unidentified) return []
   const namespace = draft.rarity === 'Unique' ? 'UNIQUE' : draft.mode === 'gem' ? 'GEM' :
-    draft.rarity === 'Currency' ? 'ITEM' : undefined
+    (draft.rarity === 'Currency' || draft.mode === 'currency') ? 'ITEM' : undefined
   if (!namespace) return []
   const key = namespace + '::' + draft.itemName + (namespace === 'UNIQUE' ? ' // ' + exactBase(draft) : '')
   return (byDropInput.get(key) ?? []).map(id => {
@@ -68,7 +70,7 @@ export function renderPriceCheckReferences(draft: PriceCheckDraft, prefix: strin
     '-item-references"><summary><span>Item references' + (candidates.length ? ' (' + candidates.length + ' possible uniques)' : '') +
     '</span></summary><div class="pc-disclosure-body">' +
     button('Open item on PoE2DB', 'item') +
-    (prefix === 'wb-pc' && !draft.unidentified && ['equipment', 'jewel', 'flask', 'unique'].includes(draft.mode)
+    (prefix === 'wb-pc' && !draft.unidentified && !draft.itemKey.includes('PoB2 Base Comparison') && ['equipment', 'jewel', 'flask', 'unique'].includes(draft.mode)
       ? '<button type="button" class="button pc-mini-btn" data-action="wb-pc-craft-snapshot">Save copy to Craft Inventory</button>' : '') +
     (draft.unidentified && draft.rarity === 'Unique'
       ? '<p class="fine">' + (candidates.length

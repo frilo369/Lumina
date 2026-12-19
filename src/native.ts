@@ -45,6 +45,7 @@ export interface TradeListing {
   item_base: string
   rarity: string
   ilvl: number | null
+  area_level?: number | null
   corrupted: boolean
   mirrored?: boolean
   unidentified?: boolean

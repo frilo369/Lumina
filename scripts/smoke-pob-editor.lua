@@ -58,6 +58,10 @@ function launch:OnFrame()
                     assert(build.controls.luminaInspector:IsShown(), "Node inspector is hidden on a wide layout")
                     build.controls.luminaCompare:Click()
                     assert(build.luminaComparison and build.luminaComparison.after.Life)
+                    assert(type(build.luminaComparison.after.EnergyShield) == "number"
+                        and type(build.luminaComparison.after.Armour) == "number"
+                        and type(build.luminaComparison.after.FireResist) == "number",
+                        "Node comparison missing ES/Armour/Resist outputs")
                     skin.draw(build,v)
                     local chosen = build.spec.nodes[build.luminaNode]
                     build.luminaPinned = chosen
@@ -159,12 +163,22 @@ function launch:OnFrame()
                 "Item Class: Rings", "Rarity: Rare", "Lumina QA Candidate", "Ruby Ring", "--------",
                 "Item Level: 65", "--------", "+100 to maximum Life", "Adds 10 to 20 Lightning Damage to Attacks",
             }, "\n")
+            local zeroQualRaw = table.concat({
+                "Item Class: Body Armours", "Rarity: Rare", "Plain Coat", "Rusted Cuirass", "--------",
+                "Item Level: 65", "--------", "+50 to maximum Life",
+            }, "\n")
             local mailbox = "../.lumina-price-preview"
-            local function stagePreview(stamp)
+            local function stagePreview(stamp, payload)
                 local handle = assert(io.open(mailbox, "wb"))
-                handle:write(tostring(stamp), " 123-456\n", copiedExact)
+                handle:write(tostring(stamp), " 123-456\n", payload or copiedExact)
                 handle:close()
             end
+            stagePreview(os.time(), zeroQualRaw)
+            items.luminaNextPricePreview = nil
+            items:ConsumeLuminaPricePreview()
+            assert(items.displayItem and (items.displayItem.quality or 0) == 0,
+                "Price preview unexpectedly normalized 0% quality item")
+            items:SetDisplayItem()
             stagePreview(os.time() - 180)
             items.luminaNextPricePreview = nil
             items:ConsumeLuminaPricePreview()
@@ -232,6 +246,7 @@ function launch:OnFrame()
         elseif step == #tabs+11 then
             local popup = main.popups[1]
             assert(popup and popup.title == "Create New Build", "Create New Build popup did not open")
+            assert(popup.selControl == nil, "Create New Build popup should not set defaultControl")
             assert(popup.controls.importChar and popup.controls.importChar.luminaPrimary,
                 "Create New Build popup missing primary character import button")
             assert(popup.controls.blank and popup.controls.importCode,
@@ -295,8 +310,13 @@ function launch:OnFrame()
                 "Post-import quick actions are not shown")
             assert(#newBuild.skillsTab.socketGroupList > 0, "Full character import did not import skills")
             assert(imp.charImportStatus:find("Full character imported", 1, true), "Full character import status missing success message")
-            -- Exercise the Import tab scrollbar draw path and command mailbox IPC.
-            imp:Draw({ x = 0, y = 0, width = 900, height = 560 }, {})
+            -- Exercise NotesTab styled controls (25px height, Title Case labels).
+            local notes = newBuild.notesTab
+            assert(notes.controls.normal.height == 25, "NotesTab color buttons were not resized to 25px")
+            assert(notes.controls.normal.label:find("Normal", 1, true), "NotesTab Normal button is not Title Case")
+            assert(notes.controls.default.label:find("Default", 1, true), "NotesTab Default button is not Title Case")
+            -- Exercise the Import tab scrollbar draw and wheel scroll path and command mailbox IPC.
+            imp:Draw({ x = 0, y = 0, width = 900, height = 560 }, { { type = "KeyUp", key = "WHEELDOWN" } })
             local cmdPath = "../.lumina-editor-command"
             local cmdFile = assert(io.open(cmdPath, "wb"))
             cmdFile:write(tostring(os.time()), " import-character")
@@ -304,6 +324,26 @@ function launch:OnFrame()
             main.luminaNextCmdCheck = 0
             main:ConsumeLuminaEditorCommand()
             assert(not io.open(cmdPath, "rb"), "Editor command mailbox was not consumed")
+            -- Round 2 regressions: CalcsTab pattern chars, NotesTab Show codes modFlag, 18x18 weapon set buttons, ConfigTab narrow width, ItemsTab slotAnchor shift.
+            newBuild.calcsTab.controls.search:SetText("(Life)[100%]", false)
+            assert(newBuild.calcsTab:SearchMatch("Total (Life)[100%] value"), "CalcsTab SearchMatch failed on pattern characters")
+            newBuild.calcsTab.controls.search:SetText("", false)
+            notes.controls.edit:SetText("^xF0C987Note")
+            notes.lastContent = notes.controls.edit.buf
+            notes:SetShowColorCodes(true)
+            notes:Draw({ x = 0, y = 0, width = 900, height = 560 }, {})
+            assert(not notes.modFlag, "NotesTab Show codes falsely set modFlag")
+            notes:SetShowColorCodes(false)
+            newBuild.configTab:Draw({ x = 0, y = 0, width = 500, height = 560 }, {})
+            assert(newBuild.configTab.controls.search.width < 360, "ConfigTab search bar did not narrow on <596px viewport")
+            local itemsTab = newBuild.itemsTab
+            local baseSlotY = type(itemsTab.slotAnchor.y) == "function" and itemsTab.slotAnchor.y() or itemsTab.slotAnchor.y
+            local prevDisp, prevSwap, prevRaw = itemsTab.displayItem, itemsTab.luminaSwapItem, itemsTab.luminaSwapRaw
+            local dummy = { raw = "Item Class: Rings\nRarity: Rare\nDummy\nRuby Ring" }
+            itemsTab.displayItem, itemsTab.luminaSwapItem, itemsTab.luminaSwapRaw = dummy, dummy, dummy.raw
+            local shiftedSlotY = type(itemsTab.slotAnchor.y) == "function" and itemsTab.slotAnchor.y() or itemsTab.slotAnchor.y
+            itemsTab.displayItem, itemsTab.luminaSwapItem, itemsTab.luminaSwapRaw = prevDisp, prevSwap, prevRaw
+            assert(shiftedSlotY > baseSlotY, "ItemsTab slotAnchor did not shift down when luminaCopySwap is shown")
         else
             local f=assert(io.open("lumina-smoke.txt","w"))
             f:write("PASS"); f:close()

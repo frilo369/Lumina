@@ -87,13 +87,24 @@ pub(super) fn start(host: &Window, game: isize, token: u32) -> bool {
     // Separate IDs keep queued messages for an old field out of the next one.
     for (i, (vk, mods, key)) in bindings().enumerate() {
         let id = ID_BASE + (token as usize % 256) * STRIDE + i;
-        if unsafe { RegisterHotKey(hwnd, id as i32, mods | MOD_NOREPEAT, vk.into()) } != 0 {
+        let flags = if vk == VK_BACK {
+            mods
+        } else {
+            mods | MOD_NOREPEAT
+        };
+        if unsafe { RegisterHotKey(hwnd, id as i32, flags, vk.into()) } != 0 {
             edit.ids.push((id, key));
         } else if matches!(vk, VK_0..=VK_9 | VK_RETURN | VK_ESCAPE | VK_BACK) {
             return false;
         }
     }
-    if foreground() != game || unsafe { SetTimer(hwnd, TIMER, 50, None) } == 0 {
+    // Prime low-bit edge detectors before polling so prior clicks don't immediately cancel the edit.
+    unsafe {
+        for vk in [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2] {
+            let _ = GetAsyncKeyState(vk.into());
+        }
+    }
+    if foreground() != game || unsafe { SetTimer(hwnd, TIMER, 15, None) } == 0 {
         return false;
     }
     EDIT.with(|slot| *slot.borrow_mut() = Some(edit));
@@ -113,7 +124,10 @@ fn outside_click(hwnd: HWND) -> bool {
     let mut point = POINT::default();
     let mut rect = RECT::default();
     unsafe {
-        (GetAsyncKeyState(VK_LBUTTON.into()) < 0 || GetAsyncKeyState(VK_RBUTTON.into()) < 0)
+        let clicked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+            .into_iter()
+            .any(|vk| GetAsyncKeyState(vk.into()) != 0);
+        clicked
             && GetCursorPos(&mut point) != 0
             && GetWindowRect(hwnd, &mut rect) != 0
             && (point.x < rect.left

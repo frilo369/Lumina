@@ -117,6 +117,21 @@ export function buildCraftComparisonDraft(
       limitationNote: 'Hypothetical total only, no rune or catalyst origin is required',
     })
   }
+  const untouchedEle = ['Fire', 'Cold', 'Lightning'].filter(el => !requested.has(el as Element))
+  const hadEleTotal = original.stats.some(row => row.enabled && (row.key === 'pseudo:ele-res' || row.key === 'pseudo:total-res'))
+  const keepEleTotal = hadEleTotal && untouchedEle.some(el => (projected.stats[el + ' Resistance'] ?? 0) > 0) &&
+    projected.totalElementalResistance !== undefined && projected.totalElementalResistance > 0 &&
+    !['Fire', 'Cold', 'Lightning'].some(el => projected.uncertainStats.has(el + ' Resistance'))
+  if (keepEleTotal) {
+    added.push({
+      key: 'preview:ele-res', ids: ['pseudo.pseudo_total_elemental_resistance'], exactIds: [], comparableIds: ['pseudo.pseudo_total_elemental_resistance'],
+      comparableSupported: false, matchMode: 'effect', pool: 'pseudo',
+      label: 'Projected Total Elemental Resistance', rawText: 'Projected Total Elemental Resistance',
+      rolled: projected.totalElementalResistance!, unit: '%', priority: 95, isPseudo: true, isLocal: false,
+      statCategory: 'pseudo_resist', enabled: true, min: projected.totalElementalResistance!, edited: true,
+      limitationNote: 'Preserves untouched elemental resistances in the projected total',
+    })
+  }
   if (!added.length) return undefined
   return {
     ...original,

@@ -34,12 +34,16 @@ def buttons(source):
     ui.frame(x,y,width,height,surface,edge)
 ''')
     return section(source, '\tlocal label = self:GetProperty("label")', '\tif mOver then', [(
+        'local label = self:GetProperty("label")',
+        'local label = tostring(self:GetProperty("label") or "")'
+    ), (
         'DrawString(x + width / 2, y + 2 - overSize, "CENTER_X", height - 4 + overSize * 2, "VAR", label)',
-        '''local size = self.luminaFontSize or math.max(10, height - 3 + overSize * 2)
-        local smallest = math.max(14, size-2)
-        while size>smallest and DrawStringWidth(size,"VAR",label)>width-8 do size=size-1 end
+        '''local pad = width <= 24 and 2 or 8
+        local size = self.luminaFontSize or math.max(9, height - 3 + overSize * 2)
+        local smallest = math.min(size, math.max(width <= 24 and 9 or 12, size - 4))
+        while size>smallest and DrawStringWidth(size,"VAR",label)>width-pad do size=size-1 end
         SetDrawColor(unpack(enabled and ui.text or ui.muted))
-        DrawString(x + width/2, y + (height-size)/2, "CENTER_X", size, "VAR", ui.fit(label,size,width-8))'''
+        DrawString(x + width/2, y + (height-size)/2, "CENTER_X", size, "VAR", ui.fit(label,size,math.max(0, width-pad)))'''
     )])
 
 
@@ -53,14 +57,22 @@ def dropdowns(source):
          'SetViewport(x + 5, y + 2, width - height - 3, lineHeight)'),
         ('DrawString(0, 0, "LEFT", lineHeight, "VAR", selLabel or "")',
          '''local size = math.min(22,lineHeight)
-    local room = width-height-5
+    local detailReserve = selDetail ~= nil and (DrawStringWidth(lineHeight, "VAR", selDetail) + 12) or 0
+    local room = math.max(0, width - height - 5 - detailReserve)
     selLabel = tostring(selLabel or "")
     if #StripEscapes(selLabel)<=12 then
         while size>16 and DrawStringWidth(size,"VAR",selLabel)>room do size=size-1 end
     end
     DrawString(0,(lineHeight-size)/2,"LEFT",size,"VAR",ui.fit(selLabel,size,room))'''),
+        ('DrawString(width - dx - 22, 0, "LEFT", lineHeight, "VAR", selDetail)',
+         '''local dSize = math.min(22, lineHeight)
+		local detailDx = DrawStringWidth(dSize, "VAR", selDetail)
+		DrawString(width - height - detailDx - 8, (lineHeight - dSize) / 2, "LEFT", dSize, "VAR", selDetail)'''),
         ('DrawString(0, y, "LEFT", lineHeight, "VAR", label)',
-         'DrawString(2, y, "LEFT", lineHeight, "VAR", label)'),
+         '''local rowW = (scrollBar.enabled and width - 22 or width - 4) - 6 - (detail ~= nil and (DrawStringWidth(lineHeight, "VAR", detail) + 10) or 0)
+				DrawString(2, y, "LEFT", lineHeight, "VAR", ui.fit(tostring(label or ""), lineHeight, math.max(0, rowW)))'''),
+        ('self:DrawSearchHighlights(label, searchInfo, 0, y, width - 4, lineHeight)',
+         'self:DrawSearchHighlights(label, searchInfo, 2, y, width - 4, lineHeight)'),
     ])
 
 
@@ -70,7 +82,8 @@ def edit_fields(source):
         ('SetDrawColor(0, 0, 0)', 'SetDrawColor(unpack(ui.field))'),
         ('SetDrawColor(0.15, 0.15, 0.15)', 'SetDrawColor(unpack(ui.hover))'),
         ('SetDrawColor(self.disableCol)', 'SetDrawColor(unpack(ui.muted))'),
-        ('SetDrawColor(self.inactiveCol)', 'SetDrawColor(unpack(ui.text))'),
+        ('SetDrawColor(self.inactiveCol)',
+         'if not enabled then SetDrawColor(unpack(ui.muted)) elseif self.inactiveCol and self.inactiveCol ~= "^8" then SetDrawColor(self.inactiveCol) else SetDrawColor(unpack(ui.text)) end'),
     ])
 
 
@@ -91,7 +104,11 @@ def lists(source):
         ('DrawString(colOffset + colWidth/2, 4, "CENTER_X", 12, "VAR", label)',
          'DrawString(colOffset+colWidth/2, 3, "CENTER_X", 14, "VAR BOLD", ui.fit(label,14,colWidth-8,"VAR BOLD"))'),
         ('DrawString(2, 2, "LEFT", 14, self.font, self.defaultText)',
-         'DrawString(5, 4, "LEFT", 16, self.font, ui.fit(self.defaultText,16,width-12,self.font))'),
+         '''local y0 = self.colLabels and 24 or 4
+		for line in (tostring(self.defaultText) .. "\\n"):gmatch("([^\\n]*)\\n") do
+			DrawString(6, y0, "LEFT", 15, self.font, ui.fit(line, 15, math.max(0, width - 12), self.font))
+			y0 = y0 + 19
+		end'''),
     ])
 
 
@@ -101,12 +118,13 @@ def panels(source):
     SetDrawLayer(nil,-10)
     ui.frame(x,y,width,height)
     SetDrawLayer(nil,0)
-    local size = 17
-    local label = ui.fit(self:GetProperty("label"),size,width-30,"VAR BOLD")
+    local size = 15
+    local reserve = width <= 400 and 42 or 30
+    local label = ui.fit(self:GetProperty("label"),size,math.max(0, width-reserve),"VAR BOLD")
     local labelWidth = DrawStringWidth(size,"VAR BOLD",label)
-    ui.frame(x+8,y-9,labelWidth+18,22,ui.panel)
+    ui.frame(x+8,y-8,labelWidth+16,18,ui.panel)
     SetDrawColor(unpack(ui.focus))
-    DrawString(x+17,y-7,"LEFT",size,"VAR BOLD",label)
+    DrawString(x+16,y-7,"LEFT",size,"VAR BOLD",label)
 end
 '''
 
@@ -141,23 +159,51 @@ def notes(source):
 ''' + source[end:]
     a = source.index("\tself.controls.normal")
     b = source.index("\tself:SelectControl",a)
-    controls = source[a:b].replace("{0, 48, 100, 18}", "{0, 47, 113, 25}")
-    controls = controls.replace("{120, 0, 100, 18}", "{120, 0, 113, 25}").replace("{0, 18, 100, 18}", "{0, 31, 113, 25}")
-    controls = controls.replace('{0, 48, 0, 0}', '{0, 65, 0, 0}').replace('nil, nil, 16, true)', 'nil, nil, 19, true)')
-    controls = controls.replace("self.height - 128", "self.height - 156")
-    controls = controls.replace('{-10, 70, 160, 20}', '{-10, 55, 163, 25}')
+    controls = source[a:b]
+    for old_note, new_note, expected in [
+        ("{ 0, 48, 100, 18 }", "{ 0, 47, 113, 25 }", 1),
+        ("{ 120, 0, 100, 18 }", "{ 120, 0, 113, 25 }", 9),
+        ("{ 0, 18, 100, 18 }", "{ 0, 31, 113, 25 }", 2),
+        ("{ 0, 48, 0, 0 }", "{ 0, 65, 0, 0 }", 1),
+        ("nil, nil, 16, true)", "nil, nil, 19, true)", 1),
+        ("self.height - 128", "self.height - 156", 1),
+        ("{ -10, 70, 160, 20 }", "{ -10, 55, 163, 25 }", 1),
+    ]:
+        if controls.count(old_note) != expected:
+            raise ValueError(f"Unexpected NotesTab layout ({controls.count(old_note)} != {expected}): " + old_note)
+        controls = controls.replace(old_note, new_note)
     for name in ("normal", "magic", "rare", "unique", "fire", "cold", "lightning",
-                 "chaos", "strength", "dexterity", "intelligence", "default"):
-        controls = controls.replace('.."' + name.upper() + '"', '.."' + name.title() + '"')
-    controls = controls.replace('"^7DEFAULT"', '"^7Default"')
+                 "chaos", "strength", "dexterity", "intelligence"):
+        old_lbl = '.. "' + name.upper() + '"'
+        if controls.count(old_lbl) != 1:
+            raise ValueError("Unexpected NotesTab color label: " + old_lbl)
+        controls = controls.replace(old_lbl, '.. "' + name.title() + '"', 1)
+    if controls.count('"^7DEFAULT"') != 1:
+        raise ValueError("Unexpected NotesTab default color label")
+    controls = controls.replace('"^7DEFAULT"', '"^7Default"', 1)
     controls += '''    for _, name in ipairs({"normal","magic","rare","unique","fire","cold","lightning",
         "chaos","strength","dexterity","intelligence","default","toggleColorCodes"}) do
         self.controls[name].luminaFontSize = 18
     end
     self.controls.toggleColorCodes.tooltipText = "Use a caret followed by x and six hex digits for a custom color. Ctrl + 0 resets the note size."\n'''
     source = source[:a] + controls + source[b:]
-    source = source.replace('"Show Color Codes"','"Show codes"').replace('"Hide Color Codes"','"Hide codes"')
+    for old_cc, new_cc in [('"Show Color Codes"', '"Show codes"'), ('"Hide Color Codes"', '"Hide codes"')]:
+        if old_cc not in source:
+            raise ValueError("Unexpected NotesTab toggle label: " + old_cc)
+        source = source.replace(old_cc, new_cc)
     return section(source,"function NotesTabClass:Draw(","\n\tself:ProcessControlsInput", [
+        ('''\t\t\tif event.key == "z" and IsKeyDown("CTRL") then
+\t\t\t\tself.controls.edit:Undo()
+\t\t\telseif event.key == "y" and IsKeyDown("CTRL") then
+\t\t\t\tself.controls.edit:Redo()
+\t\t\tend''',
+         '''\t\t\tif self.selControl ~= self.controls.edit then
+\t\t\t\tif event.key == "z" and IsKeyDown("CTRL") then
+\t\t\t\t\tself.controls.edit:Undo()
+\t\t\t\telseif event.key == "y" and IsKeyDown("CTRL") then
+\t\t\t\t\tself.controls.edit:Redo()
+\t\t\t\tend
+\t\t\tend'''),
         ('self.height = viewPort.height', '''self.height = viewPort.height
     local narrow = self.width < 685
     self.controls.toggleColorCodes.x = narrow and -10 or -12
@@ -167,10 +213,17 @@ def notes(source):
     self.controls.edit.height = function()
         return math.max(60,self.height - (narrow and 192 or 154))
     end'''),
-    ])
+    ]).replace(
+        'self.modFlag = (self.lastContent ~= self.controls.edit.buf)',
+        'local rawBuf = self.showColorCodes and self.controls.edit.buf:gsub("%^_x(%x%x%x%x%x%x)","^x%1"):gsub("%^_(%d)","^%1") or self.controls.edit.buf\n\tself.modFlag = (self.lastContent ~= rawBuf)',
+        1,
+    )
 
 
 def calculations(source):
+    source = section(source, "function CalcsTabClass:SearchMatch(", "\nfunction CalcsTabClass:", [
+        ("txt:lower():find(searchStr)", "txt:lower():find(searchStr, 1, true)"),
+    ])
     return section(source, "function CalcsTabClass:Draw(", "\nfunction CalcsTabClass:", [
         ("(main.portraitMode and section.group == 2 or section.group == 3)",
          "(maxCol < 4 and section.group == 2 or section.group == 3)"),
@@ -187,7 +240,9 @@ def calculation_sections(source):
     for old, new in [
         ('SetDrawColor(rowData.bgCol or "^0")', 'SetDrawColor(rowData.bgCol or "^x0D1114")'),
         ('"RIGHT_X", 16, "VAR", textColor..rowData.label.."^7:"',
-         '"RIGHT_X", 16, "VAR", ui.fit(textColor..ui.calcCaption(rowData.label)..":",16,125)'),
+         '"RIGHT_X", 16, "VAR", ui.fit(textColor..ui.calcCaption(rowData.label).."^7:",16,125)'),
+        ('"RIGHT_X", 16, "VAR", "^7"..rowData.label.."^7:"',
+         '"RIGHT_X", 16, "VAR", ui.fit("^7"..ui.calcCaption(rowData.label).."^7:",16,125)'),
         ('local textSize = rowData.textSize or 14', 'local textSize = math.max(rowData.textSize or 16,14)'),
     ]:
         if old not in section_body:
@@ -197,6 +252,10 @@ def calculation_sections(source):
 
 
 def comparison(source):
+    source = section(source, 'function CompareTabClass:ReimportPrimary(', '\nend', [
+        ('\t-- Trigger both async imports (passive tree + items/skills)\n\timportTab:DownloadPassiveTree()\n\timportTab:DownloadItems()',
+         '\t-- Single request imports passive tree, jewels, items, skills, and quests atomically.\n\timportTab:DownloadFullCharacter()'),
+    ])
     return section(source, 'if not compareEntry then\n\t\t-- No comparison build loaded', '\n\telse', [
         ('DrawString(0, 40, "CENTER"', 'DrawString(contentVP.width/2, 40, "CENTER_X"'),
         ('DrawString(0, 70, "CENTER"', 'DrawString(contentVP.width/2, 70, "CENTER_X"'),
@@ -270,6 +329,11 @@ def skills(source):
     end"""
     if source.count(old) != 1:
         raise ValueError("Unexpected Skills set selector")
+    old_scroll = "local maxX = self.controls.gemCountHeader:GetPos() + self.controls.gemCountHeader:GetSize() + 25"
+    new_scroll = "local maxX = self.controls.gemCountHeader:GetPos() + self.controls.gemCountHeader:GetSize() + 183"
+    if source.count(old_scroll) != 1:
+        raise ValueError("Unexpected Skills scrollBarH content width")
+    source = source.replace(old_scroll, new_scroll, 1)
     return source.replace(old, new)
 
 
@@ -291,19 +355,36 @@ def items(source):
         { "TOPLEFT", self, "TOPLEFT" }, { selectorsXOffset, 54, 310, 20 }, "Send swap results to Price Check", function()
             self:CopyLuminaSwapResults()
         end)
-    self.controls.luminaCopySwap.shown = function() return self.luminaSwapItem and self.displayItem == self.luminaSwapItem end
+    self.controls.luminaCopySwap.shown = function() return self.luminaSwapItem and self.displayItem == self.luminaSwapItem and self.displayItem.raw == self.luminaSwapRaw end
     self.controls.luminaCopySwap.tooltipText = "Compare this pasted item without equipping it. Copies Life, Energy Shield, resistances, and PoB2 Full DPS."
 
 """
     if source.count(anchor) != 1:
         raise ValueError("Unexpected item slot setup")
     source = source.replace(anchor, added + anchor)
+    slot_anchor = '\tself.slotAnchor = new("Control"):Control({ "TOPLEFT", self, "TOPLEFT" }, { selectorsXOffset, 76, 310, 0 })'
+    if source.count(slot_anchor) != 1:
+        raise ValueError("Unexpected item slotAnchor")
+    source = source.replace(
+        slot_anchor,
+        slot_anchor + '\n\tself.slotAnchor.y = function() return self.controls.luminaCopySwap:IsShown() and 100 or 76 end',
+        1,
+    )
+    old_set_item_set = "function ItemsTabClass:SetActiveItemSet(itemSetId, deferSync)\n"
+    if source.count(old_set_item_set) != 1:
+        raise ValueError("Unexpected ItemsTab SetActiveItemSet")
+    source = source.replace(
+        old_set_item_set,
+        old_set_item_set + '\tif self.controls.luminaCopySwap then self.controls.luminaCopySwap.label = "Send swap results to Price Check" end\n',
+        1,
+    )
     capture = "\t\tself:SetDisplayItem(newItem)\n\tend\nend\n\nfunction ItemsTabClass:SelectDisplayItemVariant"
     if source.count(capture) != 1:
         raise ValueError("Unexpected pasted item preview")
     source = source.replace(capture, r"""        self:SetDisplayItem(newItem)
         if #itemRaw <= 16384 and itemRaw:match("^%s*Item Class:") then
             self.luminaSwapItem, self.luminaSwapSource, self.luminaSwapRaw = newItem, itemRaw, newItem.raw
+            self.controls.luminaCopySwap.label = "Send swap results to Price Check"
         end
     end
 end
@@ -327,7 +408,7 @@ function ItemsTabClass:ConsumeLuminaPricePreview()
     local seconds = os.time()
     if not stamp or seconds < stamp or seconds - stamp > 120 or #raw > 16384
         or not raw:match("^Item Class: [^\r\n]+\r?\nRarity: ") then return end
-    local ok = pcall(function() self:CreateDisplayItemFromRaw(raw, true) end)
+    local ok = pcall(function() self:CreateDisplayItemFromRaw(raw, false) end)
     if ok and self.displayItem then
         self.luminaSwapTicket, self.luminaTicketItem = ticket, self.displayItem
         self.controls.luminaCopySwap.label = "Send swap results to Price Check"
@@ -356,7 +437,9 @@ function ItemsTabClass:CopyLuminaSwapResults()
         return
     end
     local function stat(value)
-        if type(value) ~= "number" or value ~= value or value < 0 or value > 1e9 then return nil end
+        if type(value) ~= "number" or value ~= value or value > 1e9 then return nil end
+        if value < 0 and value > -1e-6 then value = 0 end
+        if value < 0 then return nil end
         return tostring(math.floor(value + 0.5))
     end
     local function fields(output, includeDps)
@@ -364,12 +447,18 @@ function ItemsTabClass:CopyLuminaSwapResults()
         if not life or not es then return nil end
         local values = {life, es}
         for _, kind in ipairs({"Fire", "Cold", "Lightning", "Chaos"}) do
-            local effective, missing, spare = output[kind.."Resist"], output["Missing"..kind.."Resist"], output[kind.."ResistOverCap"]
-            if type(effective) ~= "number" or effective ~= effective or math.abs(effective) >= 1e8 then return nil end
-            if not stat(missing) or not stat(spare) or missing >= 1e8 or spare >= 1e8 then return nil end
-            values[#values+1] = tostring(math.floor(effective + 0.5))
-            values[#values+1] = tostring(math.floor(effective + missing + 0.5))
-            values[#values+1] = stat(spare)
+            if kind == "Chaos" and output.ChaosInoculation then
+                values[#values+1] = "100"
+                values[#values+1] = "100"
+                values[#values+1] = "0"
+            else
+                local effective, missing, spare = output[kind.."Resist"], output["Missing"..kind.."Resist"], output[kind.."ResistOverCap"]
+                if type(effective) ~= "number" or effective ~= effective or math.abs(effective) >= 1e8 then return nil end
+                if not stat(missing) or not stat(spare) or missing >= 1e8 or spare >= 1e8 then return nil end
+                values[#values+1] = tostring(math.floor(effective + 0.5))
+                values[#values+1] = tostring(math.floor(effective + missing + 0.5))
+                values[#values+1] = stat(spare)
+            end
         end
         local dps = includeDps and output.FullDPS
         -- Send tenths as digits, without locale or scientific notation.
@@ -457,7 +546,7 @@ function ItemsTabClass:OpenLuminaEquippedCopyPopup()
     controls.cancel = new("ButtonControl"):ButtonControl(nil, { 66, 80, 120, 22 }, "Cancel", function()
         main:ClosePopup()
     end)
-    main:OpenPopup(420, 126, "Send equipped base for Price Check", controls, "copy", "slot", "cancel")
+    main:OpenPopup(420, 126, "Send equipped base for Price Check", controls, "copy", nil, "cancel")
 end
 """
 
@@ -507,6 +596,27 @@ end''',
 		end''',
         1,
     )
+    old_qp = '''		local queryParams = {}
+		for k, v in path:gmatch("([^&=?]+)=([^&=?]+)") do
+			queryParams[k] = v:gsub("%%(%x%x)", function(hex)
+				return string.char(tonumber(hex, 16))
+			end)
+		end'''
+    if source.count(old_qp) != 1:
+        raise ValueError("Unexpected LaunchServer queryParams loop")
+    source = source.replace(
+        old_qp,
+        '''		local function escapeHtml(str)
+			return (tostring(str or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"):gsub("'", "&#39;"))
+		end
+		local queryParams = {}
+		for k, v in path:gmatch("([^&=?]+)=([^&=?]+)") do
+			queryParams[k] = v:gsub("+", " "):gsub("%%(%x%x)", function(hex)
+				return string.char(tonumber(hex, 16))
+			end)
+		end''',
+        1,
+    )
     old_success = "<h1>PoB 2 - Authentication Successful</h1>"
     if source.count(old_success) != 1:
         raise ValueError("Unexpected LaunchServer success heading")
@@ -517,42 +627,158 @@ end''',
     )
     old_fail = '''			<h1>PoB 2 - Authentication Failed</h1>
 			<p>❌ Authentication failed. Please try again.</p>
-			<code>]] .. queryParams["error"] .. ": " .. queryParams["error_description"] .. [[</code>'''
+			<code>]] .. queryParams["error"] .. ": " .. queryParams["error_description"] .. [[</code>
+			]] .. commonResponseEnd
+		end
+
+		shouldRetry = false'''
     if source.count(old_fail) != 1:
         raise ValueError("Unexpected LaunchServer failure markup")
     source = source.replace(
         old_fail,
         '''			<h1>Lumina · Path of Building 2 — Authentication Failed</h1>
 			<p>❌ Authentication failed. Please try again.</p>
-			<code>]] .. tostring(queryParams["error"] or "cancelled") .. ": " .. tostring(queryParams["error_description"] or "Authorization was not completed.") .. [[</code>''',
+			<code>]] .. escapeHtml(queryParams["error"] or "cancelled") .. ": " .. escapeHtml(queryParams["error_description"] or "Authorization was not completed.") .. [[</code>
+			]] .. commonResponseEnd
+		end
+
+		if queryParams["code"] ~= nil or queryParams["error"] ~= nil then
+			shouldRetry = false
+		else
+			client:send("HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\n\\r\\n")
+			return true, nil, nil
+		end''',
         1,
     )
     return source
 
 
 def poe_api(source):
-    old_refresh = '''				local responseLua = dkjson.decode(response.body)
+    old_validate = '''	if self.authToken and self.refreshToken and self.tokenExpiry then
+		ConPrintf("Validating auth token")
+		if self.tokenExpiry < os.time() then
+			ConPrintf("Auth token expired")
+			-- here recreate the token with the refresh_token
+			local formText = "client_id=pob&grant_type=refresh_token&refresh_token=" .. self.refreshToken
+			launch:DownloadPage("https://www.pathofexile.com/oauth/token", function (response, errMsg)
+				ConPrintf("Recreating auth token")
+				if errMsg then
+					ConPrintf("Failed to recreate auth token: %s", errMsg)
+					callback(false, false)
+					return
+				end
+				local responseLua = dkjson.decode(response.body)
 				self.authToken = responseLua.access_token
 				self.refreshToken = responseLua.refresh_token
 				self.tokenExpiry = os.time() + responseLua.expires_in
 				self.retries = 0
-				callback(true, true)'''
-    if source.count(old_refresh) != 1:
-        raise ValueError("Unexpected PoEAPI refresh handler")
+				callback(true, true)
+			end, { body = formText })
+		else
+			callback(true, false)
+		end
+	else
+		callback(false, false)
+	end'''
+    if source.count(old_validate) != 1:
+        raise ValueError("Unexpected PoEAPI ValidateAuth handler")
     source = source.replace(
-        old_refresh,
-        '''				local responseLua = dkjson.decode(response.body)
+        old_validate,
+        '''	if self.authToken and self.refreshToken and self.tokenExpiry then
+		ConPrintf("Validating auth token")
+		if self.tokenExpiry < os.time() then
+			ConPrintf("Auth token expired")
+			self.luminaRefreshQueue = self.luminaRefreshQueue or {}
+			table.insert(self.luminaRefreshQueue, callback)
+			if #self.luminaRefreshQueue > 1 then
+				return
+			end
+			local function flush(valid, updateSettings, transient)
+				local queue = self.luminaRefreshQueue or {}
+				self.luminaRefreshQueue = nil
+				for _, cb in ipairs(queue) do
+					cb(valid, updateSettings, transient)
+				end
+			end
+			-- here recreate the token with the refresh_token
+			local formText = "client_id=pob&grant_type=refresh_token&refresh_token=" .. self.refreshToken
+			launch:DownloadPage("https://www.pathofexile.com/oauth/token", function (response, errMsg)
+				ConPrintf("Recreating auth token")
+				if errMsg then
+					ConPrintf("Failed to recreate auth token: %s", errMsg)
+					local status = errMsg:match("Response code:%s*(%d+)")
+					local authRejected = status == "400" or status == "401" or status == "403"
+					if authRejected then
+						self:ResetDetails()
+						flush(false, true, false)
+					else
+						flush(false, false, true)
+					end
+					return
+				end
+				local responseLua = dkjson.decode(response and response.body or "")
 				if type(responseLua) ~= "table" or not responseLua.access_token then
 					ConPrintf("Failed to parse refreshed auth token response")
 					self:ResetDetails()
-					callback(false, true)
+					flush(false, true, false)
 					return
 				end
 				self.authToken = responseLua.access_token
-				self.refreshToken = responseLua.refresh_token
+				self.refreshToken = responseLua.refresh_token or self.refreshToken
 				self.tokenExpiry = os.time() + (tonumber(responseLua.expires_in) or 3600)
 				self.retries = 0
-				callback(true, true)''',
+				flush(true, true, false)
+			end, { body = formText })
+		else
+			callback(true, false, false)
+		end
+	else
+		callback(false, false, false)
+	end''',
+        1,
+    )
+    old_dl_refresh = '''	self:ValidateAuth(function(valid, updateSettings)
+		if not valid then
+			-- Clean info about token and refresh token
+			self:ResetDetails()
+			callback(nil, self.ERROR_NO_AUTH, true)
+			return
+		end'''
+    if source.count(old_dl_refresh) != 1:
+        raise ValueError("Unexpected PoEAPI DownloadWithRefresh ValidateAuth call")
+    source = source.replace(
+        old_dl_refresh,
+        '''	self:ValidateAuth(function(valid, updateSettings, transient)
+		if not valid then
+			if transient then
+				callback(nil, "Temporary network error refreshing Path of Exile sign-in. Please retry.", false)
+				return
+			end
+			-- Clean info about token and refresh token
+			self:ResetDetails()
+			callback(nil, self.ERROR_NO_AUTH, true)
+			return
+		end''',
+        1,
+    )
+    old_state = '''				if initialState ~= state then
+					ConPrintf("OAuth state mismatch during authentication")
+					self.authToken = nil
+					self.refreshToken = nil
+					self.tokenExpiry = nil
+					callback(nil, "OAuth state mismatch", true)
+					return
+				end'''
+    if source.count(old_state) != 1:
+        raise ValueError("Unexpected PoEAPI state mismatch handler")
+    source = source.replace(
+        old_state,
+        '''				if initialState ~= state then
+					ConPrintf("OAuth state mismatch during authentication")
+					self:ResetDetails()
+					callback(nil, "OAuth state mismatch", true)
+					return
+				end''',
         1,
     )
     old_server = '''	local server = io.open("LaunchServer.lua", "r")
@@ -596,6 +822,34 @@ def poe_api(source):
 					callback()''',
         1,
     )
+    old_sub_end = "\t\t\tend\n\t\t}\n\tend\nend\n\n--- @param endpoint string"
+    if source.count(old_sub_end) != 1:
+        raise ValueError("Unexpected PoEAPI LaunchSubScript fallback anchor")
+    source = source.replace(
+        old_sub_end,
+        '\t\t\tend\n\t\t}\n\telse\n\t\tcallback(nil, "Could not start local OAuth callback listener.", false)\n\tend\nend\n\n--- @param endpoint string',
+        1,
+    )
+    old_dl_hdr = '''			self.rateLimiter:UpdateFromHeader(response.header, policy)
+			if response.header:match("HTTP/[%d%.]+ (%d+)") == "429" then
+				timeNext = self.rateLimiter:NextRequestTime(policy, now)
+				callback(timeNext, "Response code: 429")
+				return
+			end'''
+    if source.count(old_dl_hdr) != 1:
+        raise ValueError("Unexpected PoEAPI DownloadWithRateLimit header read")
+    source = source.replace(
+        old_dl_hdr,
+        '''			if response.header then
+				self.rateLimiter:UpdateFromHeader(response.header, policy)
+				if response.header:match("HTTP/[%d%.]+ (%d+)") == "429" then
+					timeNext = self.rateLimiter:NextRequestTime(policy, now)
+					callback(timeNext, "Response code: 429")
+					return
+				end
+			end''',
+        1,
+    )
     old_dl = '''function PoEAPIClass:DownloadCharacter(realm, name, callback)
 	self:DownloadWithRateLimit("character-request-limit-poe2", "/character" .. (realm == "pc" and "" or "/" .. realm) .. "/" .. name, callback)
 end'''
@@ -623,8 +877,11 @@ def import_tab(source):
 	self.lastImportedSummary = nil
 	self.controls.scrollBar = new("ScrollBarControl"):ScrollBarControl({ "TOPRIGHT", self, "TOPRIGHT" }, { 0, 0, 18, 0 }, 50, "VERTICAL", true)
 	self.controls.sectionCharImport = new("SectionControl"):SectionControl({ "TOPLEFT", self, "TOPLEFT" }, { 14, 18, 690, 260 }, "In-Game Character Import (Path of Exile 2)")
-	self.controls.charImportStatusLabel = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.sectionCharImport, "TOPLEFT" }, { 12, 18, 490, 16 }, function()
-		return "^7Status: "..(type(self.charImportStatus) == "function" and self.charImportStatus() or self.charImportStatus)
+	self.controls.charImportStatusLabel = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.sectionCharImport, "TOPLEFT" }, { 12, 18, 420, 16 }, function()
+		local avail = (self.controls.sectionCharImport.width or 690) - 24
+		if self.controls.logoutApiButton:IsShown() then avail = avail - 88 end
+		if self.controls.charRefreshListButton:IsShown() then avail = avail - 138 end
+		return "^7Status: "..ui.fit(type(self.charImportStatus) == "function" and self.charImportStatus() or self.charImportStatus, 16, math.max(120, avail - 48))
 	end)
 
 	self.controls.charRefreshListButton = new("ButtonControl"):ButtonControl({ "TOPRIGHT", self.controls.sectionCharImport, "TOPRIGHT" }, { -96, 15, 130, 22 }, "Refresh Characters", function()
@@ -635,6 +892,8 @@ def import_tab(source):
 	end
 
 	self.controls.logoutApiButton = new("ButtonControl"):ButtonControl({ "TOPRIGHT", self.controls.sectionCharImport, "TOPRIGHT" }, { -10, 15, 78, 22 }, "Log Out", function()
+		self.luminaAuthGen = (self.luminaAuthGen or 0) + 1
+		self.luminaAuthPending = false
 		main.api:ResetDetails()
 		self.lastCharList = nil
 		self.lastImportedSummary = nil
@@ -660,12 +919,20 @@ def import_tab(source):
 	end
 
 	-- Stage: Authenticate
-	self.controls.authDesc = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.characterImportAnchor, "TOPLEFT" }, { 0, 0, 650, 16 }, "^7Sign in with Path of Exile to import your character's level, class, passive tree, jewels, quests, gear, and skills.")
+	self.controls.authDesc = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.characterImportAnchor, "TOPLEFT" }, { 0, 0, 650, 16 }, function()
+		return "^7"..ui.fit("Sign in with Path of Exile to import your character's level, class, passive tree, jewels, quests, gear, and skills.", 16, math.max(240, (self.controls.sectionCharImport.width or 690) - 28))
+	end)
 	self.controls.authDesc.shown = function()
 		return self.charImportMode == "AUTHENTICATION"
 	end
 	self.controls.authenticateButton = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.controls.authDesc, "BOTTOMLEFT" }, { 0, 10, 260, 28 }, "Authorize with Path of Exile", function()
+		if self.luminaAuthPending then return end
+		self.luminaAuthPending = true
+		self.luminaAuthGen = (self.luminaAuthGen or 0) + 1
+		local gen = self.luminaAuthGen
 		main.api:FetchAuthToken(function(_, errCode)
+			if gen ~= self.luminaAuthGen then return end
+			self.luminaAuthPending = false
 			if main.api.authToken then
 				self.charImportMode = "GETACCOUNTNAME"
 				self.charImportStatus = colorCodes.POSITIVE.."Authenticated with Path of Exile"
@@ -682,13 +949,18 @@ def import_tab(source):
 			end
 		end)
 		local clickTime = os.time()
-		self.charImportStatus = function() return "Logging in... (" .. m_max(0, (clickTime + 60) - os.time()) .. "s) — URL copied to clipboard" end
+		self.charImportStatus = function() return "Logging in... (" .. m_max(0, (clickTime + 60) - os.time()) .. "s) - URL copied to clipboard" end
 	end)
 	self.controls.authenticateButton.luminaPrimary = true
+	self.controls.authenticateButton.enabled = function()
+		return not self.luminaAuthPending
+	end
 	self.controls.authenticateButton.shown = function()
 		return self.charImportMode == "AUTHENTICATION"
 	end
-	self.controls.authHint = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.authenticateButton, "BOTTOMLEFT" }, { 0, 6, 650, 14 }, "^8Opens pathofexile.com in your browser (the sign-in URL is also copied to your clipboard).")
+	self.controls.authHint = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.authenticateButton, "BOTTOMLEFT" }, { 0, 6, 650, 14 }, function()
+		return "^8"..ui.fit("Opens pathofexile.com in your browser (the sign-in URL is also copied to your clipboard).", 14, math.max(240, (self.controls.sectionCharImport.width or 690) - 28))
+	end)
 	self.controls.authHint.shown = function()
 		return self.charImportMode == "AUTHENTICATION"
 	end
@@ -734,7 +1006,9 @@ def import_tab(source):
 
 	self.controls.charImportAll = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.controls.charSelectLeague, "BOTTOMLEFT" }, { 0, 12, 420, 30 }, "Import Full Character (Tree, Jewels, Gear & Skills)", function()
 		if not self.controls.charSelect.list[self.controls.charSelect.selIndex] then return end
-		local hasExistingData = self.build.spec:CountAllocNodes() > 0 or #self.build.skillsTab.socketGroupList > 0
+		local hasExistingData = self.build.spec:CountAllocNodes() > 0
+			or #self.build.skillsTab.socketGroupList > 0
+			or next(self.build.itemsTab.items) ~= nil
 		if hasExistingData then
 			main:OpenConfirmPopup("Import Full Character", "Importing this character will replace your current passive tree, jewels, equipment, skills, and quest rewards.", "Import All", function()
 				self:DownloadFullCharacter()
@@ -764,7 +1038,15 @@ def import_tab(source):
 	end
 	self.controls.charImportItems = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.charImportTree, "RIGHT" }, { 10, 0, 160, 24 }, "Items & Skills only", function()
 		if not self.controls.charSelect.list[self.controls.charSelect.selIndex] then return end
-		self:DownloadItems()
+		local clearItems = self.controls.charImportItemsClearItems.state and next(self.build.itemsTab.items) ~= nil
+		local clearSkills = self.controls.charImportItemsClearSkills.state and #self.build.skillsTab.socketGroupList > 0
+		if clearItems or clearSkills then
+			main:OpenConfirmPopup("Character Import", "Importing will replace your existing items and/or skills.", "Import", function()
+				self:DownloadItems()
+			end)
+		else
+			self:DownloadItems()
+		end
 	end)
 	self.controls.charImportItems.enabled = function()
 		return self.charImportMode == "SELECTCHAR" and self.controls.charSelect.list[self.controls.charSelect.selIndex] ~= nil
@@ -780,7 +1062,7 @@ def import_tab(source):
 	self.controls.charImportItemsIgnoreWeaponSwap.labelRight = true
 
 	self.controls.charImportSummaryLabel = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.charImportTreeClearJewels, "BOTTOMLEFT" }, { 0, 12, 650, 16 }, function()
-		return "^xF3D59E" .. (self.lastImportedSummary or "")
+		return "^xF3D59E" .. ui.fit(self.lastImportedSummary or "", 16, math.max(240, (self.controls.sectionCharImport.width or 690) - 28))
 	end)
 	self.controls.charImportSummaryLabel.shown = function()
 		return (self.charImportMode == "SELECTCHAR" or self.charImportMode == "IMPORTING") and self.lastImportedSummary ~= nil
@@ -831,8 +1113,8 @@ def import_tab(source):
 			end
 		end)
 end'''
-    new_refresh_auth = '''function ImportTabClass:RefreshAuthStatus()
-	main.api:ValidateAuth(function(valid, updateSettings)
+    new_refresh_auth = '''function ImportTabClass:RefreshAuthStatus(autoLoad)
+	main.api:ValidateAuth(function(valid, updateSettings, transient)
 			if valid then
 				if self.charImportMode == "AUTHENTICATION" then
 					self.charImportMode = "GETACCOUNTNAME"
@@ -841,10 +1123,12 @@ end'''
 				if updateSettings then
 					self:SaveApiSettings()
 				end
-				if not self.lastCharList and not self.luminaAutoListTried and self.charImportMode == "GETACCOUNTNAME" then
+				if autoLoad and not self.lastCharList and not self.luminaAutoListTried and self.charImportMode == "GETACCOUNTNAME" then
 					self.luminaAutoListTried = true
 					self:DownloadCharacterList()
 				end
+			elseif transient then
+				self.charImportStatus = colorCodes.WARNING.."Temporary network error verifying Path of Exile sign-in. Retry in a moment."
 			else
 				self.charImportMode = "AUTHENTICATION"
 				self.charImportStatus = colorCodes.WARNING.."Not authenticated"
@@ -885,6 +1169,15 @@ end'''
 	self.width = viewPort.width
 	self.height = viewPort.height
 
+	local sectionWidth = math.min(690, math.max(360, viewPort.width - 36))
+	self.controls.sectionCharImport.width = sectionWidth
+	self.controls.sectionBuild.width = sectionWidth
+	self.controls.sectionPoE2Export.width = sectionWidth
+	local leagueW = math.min(210, math.max(120, math.floor((sectionWidth - 36) * 0.34)))
+	self.controls.charSelectLeague.width = leagueW
+	self.controls.charSelectLabel.x = leagueW + 12
+	self.controls.charSelect.width = math.max(140, sectionWidth - leagueW - 36)
+	self.controls.charImportAll.width = math.min(420, math.max(220, sectionWidth - 24))
 	local _, h1 = self.controls.sectionCharImport:GetSize()
 	local _, h2 = self.controls.sectionBuild:GetSize()
 	local _, h3 = self.controls.sectionPoE2Export:GetSize()
@@ -894,6 +1187,15 @@ end'''
 	self.controls.sectionCharImport.y = 18 - self.controls.scrollBar.offset
 
 	self:ProcessControlsInput(inputEvents, viewPort)
+	for _, event in ipairs(inputEvents) do
+		if event.type == "KeyUp" then
+			if self.controls.scrollBar:IsScrollDownKey(event.key) then
+				self.controls.scrollBar:Scroll(1)
+			elseif self.controls.scrollBar:IsScrollUpKey(event.key) then
+				self.controls.scrollBar:Scroll(-1)
+			end
+		end
+	end
 
 	main:DrawBackground(viewPort)
 
@@ -945,7 +1247,63 @@ end'''
             raise ValueError("Unexpected ImportTab global fix: " + old_g)
         source = source.replace(old_g, new_g, 1)
 
-    # Guard DownloadCharacter nil selection and add DownloadFullCharacter + ImportFullCharacter.
+    # Guard DownloadCharacter nil selection, 401/403/429 handling, and add DownloadFullCharacter + ImportFullCharacter.
+    old_dl_429_list = 'self.charImportStatus = function() return colorCodes.NEGATIVE.."Requests are being sent too fast, try again in " .. tostring(m_max(0, body - os.time())) .. " seconds." end'
+    new_dl_429_list = 'self.charImportStatus = function() return colorCodes.NEGATIVE.."Requests are being sent too fast, try again in " .. tostring(m_max(0, (tonumber(body) or os.time() + 60) - os.time())) .. " seconds." end'
+    if source.count(old_dl_429_list) != 2:
+        raise ValueError("Unexpected ImportTab 429 handlers: " + str(source.count(old_dl_429_list)))
+    source = source.replace(old_dl_429_list, new_dl_429_list)
+
+    old_dl_char_err = '''			if errMsg == main.api.ERROR_NO_AUTH then
+				self.charImportMode = "AUTHENTICATION"
+				self.charImportStatus = colorCodes.WARNING.."Not authenticated"
+				return
+			elseif errMsg == "Response code: 429" then
+				self.charImportStatus = function() return colorCodes.NEGATIVE.."Requests are being sent too fast, try again in " .. tostring(m_max(0, (tonumber(body) or os.time() + 60) - os.time())) .. " seconds." end
+				self.charImportMode = "GETACCOUNTNAME"
+				return
+			else'''
+    new_dl_char_err = '''			if errMsg == main.api.ERROR_NO_AUTH or errMsg == "Response code: 401" then
+				if errMsg == "Response code: 401" then main.api:ResetDetails() end
+				self.charImportMode = "AUTHENTICATION"
+				self.charImportStatus = colorCodes.WARNING.."Path of Exile session expired. Sign in again."
+				return
+			elseif errMsg == "Response code: 403" then
+				self.charImportMode = "SELECTCHAR"
+				self.charImportStatus = colorCodes.NEGATIVE.."Access denied (403). Check your Path of Exile account privacy settings."
+				return
+			elseif errMsg == "Response code: 429" then
+				self.charImportStatus = function() return colorCodes.NEGATIVE.."Requests are being sent too fast, try again in " .. tostring(m_max(0, (tonumber(body) or os.time() + 60) - os.time())) .. " seconds." end
+				self.charImportMode = "SELECTCHAR"
+				return
+			else'''
+    if source.count(old_dl_char_err) != 1:
+        raise ValueError("Unexpected ImportTab DownloadCharacter error branch")
+    source = source.replace(old_dl_char_err, new_dl_char_err, 1)
+
+    old_dl_tree = '''function ImportTabClass:DownloadPassiveTree()
+	self:DownloadCharacter(function(charData)
+		self:ImportPassiveTreeAndJewels(charData)
+	end)
+end'''
+    new_dl_tree = '''function ImportTabClass:DownloadPassiveTree()
+	self:DownloadCharacter(function(charData)
+		self:ImportPassiveTreeAndJewels(charData)
+		local passiveCount = self.build.spec:CountAllocNodes()
+		local jewelCount = #(charData.jewels or {})
+		self.lastImportedSummary = string.format(
+			"%s  |  Level %d %s  (%d passives, %d jewels imported)",
+			tostring(charData.name or "Character"),
+			tonumber(charData.level) or 1,
+			tostring(charData.class or "?"),
+			passiveCount, jewelCount
+		)
+	end)
+end'''
+    if source.count(old_dl_tree) != 1:
+        raise ValueError("Unexpected ImportTab DownloadPassiveTree")
+    source = source.replace(old_dl_tree, new_dl_tree, 1)
+
     old_dl_item = '''function ImportTabClass:DownloadItems()
 	self:DownloadCharacter(function(charData)
 		self:ImportItemsAndSkills(charData)
@@ -954,6 +1312,15 @@ end'''
     new_dl_item = '''function ImportTabClass:DownloadItems()
 	self:DownloadCharacter(function(charData)
 		self:ImportItemsAndSkills(charData)
+		local itemCount = #(charData.equipment or {})
+		local skillCount = #(charData.skills or {})
+		self.lastImportedSummary = string.format(
+			"%s  |  Level %d %s  (%d items, %d skills imported)",
+			tostring(charData.name or "Character"),
+			tonumber(charData.level) or 1,
+			tostring(charData.class or "?"),
+			itemCount, skillCount
+		)
 	end)
 end
 
@@ -992,15 +1359,15 @@ function ImportTabClass:ImportFullCharacter(charData)
 	local itemCount = #(charData.equipment or {})
 	local skillCount = #(charData.skills or {})
 	self.lastImportedSummary = string.format(
-		"%s  ·  Level %d %s  ·  %s  (%d passives, %d jewels, %d items, %d skills)",
-		charData.name or "Character",
-		charData.level or 1,
-		charData.class or "?",
-		charData.league or "?",
+		"%s  |  Level %d %s  |  %s  (%d passives, %d jewels, %d items, %d skills)",
+		tostring(charData.name or "Character"),
+		tonumber(charData.level) or 1,
+		tostring(charData.class or "?"),
+		tostring(charData.league or "?"),
 		passiveCount, jewelCount, itemCount, skillCount
 	)
-	self.charImportStatus = colorCodes.POSITIVE.."Full character imported: "..(charData.name or "Character").." (passives, jewels, gear, skills, and quests loaded)."
-	main:SetWindowTitleSubtext(string.format("%s (%s, %s, %s)", self.build.buildName, charData.name or "?", charData.class or "?", charData.league or "?"))
+	self.charImportStatus = colorCodes.POSITIVE.."Full character imported: "..tostring(charData.name or "Character").." (passives, jewels, gear, skills, and quests loaded)."
+	main:SetWindowTitleSubtext(string.format("%s (%s, %s, %s)", tostring(self.build.buildName or "Unnamed build"), tostring(charData.name or "?"), tostring(charData.class or "?"), tostring(charData.league or "?")))
 	return charData
 end'''
     if source.count(old_dl_item) != 1:
@@ -1024,6 +1391,12 @@ end'''
         ('\tif itemData.ilvl > 0 then', '\tif itemData.ilvl and itemData.ilvl > 0 then'),
         ('\t\tself.build.characterLevel = charData.level\n\tself.build.configTab:UpdateLevel()',
          '\t\tself.build.characterLevel = charData.level or self.build.characterLevel\n\tself.build.configTab:UpdateLevel()'),
+        ('\tself.build.controls.characterLevel:SetText(charData.level)',
+         '\tself.build.controls.characterLevel:SetText(tostring(charData.level or self.build.characterLevel or 1))'),
+        ('if type(self.build.Act) == "string" and self.build.Act == "Endgame" then resistancePenaltyIndex = 7',
+         'if type(self.build.Act) == "string" and self.build.Act == "Endgame" then resistancePenaltyIndex = 7\n\t\telseif type(self.build.Act) == "string" then local actNum = tonumber(self.build.Act:match("(%d+)")); if actNum then resistancePenaltyIndex = math.max(1, math.min(7, actNum)) end'),
+        ('main:SetWindowTitleSubtext(string.format("%s (%s, %s, %s)", self.build.buildName, charData.name, charData.class, charData.league))',
+         'main:SetWindowTitleSubtext(string.format("%s (%s, %s, %s)", tostring(self.build.buildName or "Unnamed build"), tostring(charData.name or "?"), tostring(charData.class or "?"), tostring(charData.league or "?")))'),
     ]
     for old_line, new_line in nil_guards:
         if old_line in source:
@@ -1035,6 +1408,18 @@ end'''
         source = source.replace(old_final_lvl, '\tself.build.characterLevel = charData.level or self.build.characterLevel\n\tself.build.characterLevelAutoMode = false\n\tif self.build.controls.levelScalingButton then self.build.controls.levelScalingButton.label = "Manual" end\n\tself.build.configTab:UpdateLevel()', 1)
 
     return source
+
+
+def config_tab(source):
+    old = "\tself.height = viewPort.height\n"
+    new = """\tself.height = viewPort.height
+\tlocal narrow = viewPort.width < 596
+\tself.controls.search.width = narrow and math.max(160, viewPort.width - 208) or 360
+\tself.controls.toggleConfigs.width = narrow and math.min(180, math.max(120, viewPort.width - self.controls.search.width - 36)) or 200
+"""
+    return section(source, "function ConfigTabClass:Draw(", "\n\tself:ProcessControlsInput", [
+        (old, new),
+    ])
 
 
 def styled_controls(read):
@@ -1054,6 +1439,7 @@ def styled_controls(read):
         "SkillsTab": skills,
         "ItemsTab": items,
         "ImportTab": import_tab,
+        "ConfigTab": config_tab,
     }
     for name, transform in edits.items():
         yield name + ".lua", THEME_IMPORT + transform(read("Classes/" + name + ".lua"))

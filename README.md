@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-x64-1b2638?style=flat-square&logo=windows&logoColor=8ce6d6" alt="Windows x64">
   <img src="https://img.shields.io/badge/PoE2-1.0.0.3.3-1b2638?style=flat-square&labelColor=101826&color=ffcf89" alt="PoE2 1.0.0.3.3">
-  <img src="https://img.shields.io/badge/version-0.2.31-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.31">
+  <img src="https://img.shields.io/badge/version-0.2.32-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.32">
   <img src="https://img.shields.io/badge/offline-first-1b2638?style=flat-square&labelColor=101826&color=93ebc2" alt="Offline-First">
 </p>
 

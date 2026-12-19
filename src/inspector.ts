@@ -317,6 +317,11 @@ function scheduleCooldownTick(secs: number) {
       refreshPriceCheckDom()
     } else if (left <= 0 && el) {
       el.closest('.pc-banner')?.remove()
+      if (ae instanceof HTMLInputElement) {
+        ae.addEventListener('focusout', () => {
+          if (cooldownRemainingSecs() <= 0) refreshPriceCheckDom()
+        }, { once: true })
+      }
     }
     if (left <= 0) {
       window.clearInterval(cooldownTickTimer)
@@ -372,8 +377,15 @@ function markDraftChanged() {
   if (undo) undo.disabled = !priceCheckResult || priceCheckLoading || priceCheckLoadingMore
   const recipe = root.querySelector<HTMLElement>('.desk-intro')
   if (recipe) {
+    const previewOpen = Boolean(recipe.querySelector<HTMLDetailsElement>('[data-details-key="ov-pc-search-preview"]')?.open)
     const vm = buildOverlayPriceCheckVm()
-    if (vm) recipe.outerHTML = deskIntro(vm)
+    if (vm) {
+      recipe.outerHTML = deskIntro(vm)
+      if (previewOpen) {
+        const nextPreview = root.querySelector<HTMLDetailsElement>('[data-details-key="ov-pc-search-preview"]')
+        if (nextPreview) nextPreview.open = true
+      }
+    }
   }
   priceCheckDirty = true
   const compiled = compilePriceCheckQuery(priceCheckDraft)
@@ -384,10 +396,13 @@ function markDraftChanged() {
   syncFilterScopeButtons(root, priceCheckDraft, compiled)
   syncCraftPreviewRequest(root, priceCheckDraft, 'ov-pc', marketBundle, defaultCurrency,
     desktop && !priceCheckLoading && !priceCheckLoadingMore && cooldownRemainingSecs() === 0)
-  const searchBtn = root.querySelector<HTMLButtonElement>('[data-action="ov-pc-refresh"], [data-action="ov-pc-run"]')
-  if (searchBtn) {
+  const searchBtns = root.querySelectorAll<HTMLButtonElement>('[data-action="ov-pc-refresh"], [data-action="ov-pc-run"]')
+  searchBtns.forEach(searchBtn => {
     searchBtn.classList.add('is-accent-glow')
-  }
+    if (priceCheckResult && !priceCheckLoading) {
+      searchBtn.setAttribute('title', 'Search with updated filters')
+    }
+  })
   root.querySelector('.pc-relax-row')?.remove()
 }
 
@@ -427,6 +442,7 @@ function refreshResultsBoard(resetScroll = false) {
   const scrollEl = board.querySelector<HTMLElement>('[data-scroll-key="desk-board"]')
   if (scrollEl) scrollEl.scrollTop = resetScroll ? 0 : prevScroll
   if (focused) board.querySelector<HTMLElement>('[data-action="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true })
+  numbers.paint()
 }
 
 function refreshDraftControls() {
@@ -1019,7 +1035,7 @@ function selectOverlayItem(text: string, sample = false) {
   }
   render()
   if (sample) return
-  if (parsed && isAutoCheckableItem(parsed)) {
+  if (parsed && canOpenItemPriceCheck(parsed)) {
     ensureTradeLeagues()
   }
   void import('./item-insight')
@@ -1343,6 +1359,15 @@ function openTab(next: OverlayTab) {
       priceCheckDraft = buildPriceCheckDraft(parsed, resolveTradeLeague())
       ensureTradeLeagues()
     }
+  } else if (next === 'currency' && desktop && currencyViewMode === 'ninja' && inspection?.text) {
+    const resolved = resolveCopiedNinjaCurrencyUrl(inspection.text, resolveTradeLeague(), marketBundle?.snapshots ?? [])
+    if (resolved) {
+      pendingOverlayNinjaUrl = resolved
+      queueOverlayNinjaCurrency(resolved)
+    }
+    ensureTradeLeagues()
+  } else if (next === 'currency' && desktop) {
+    ensureTradeLeagues()
   }
   marketBundleRequested = false
   render()
@@ -1435,9 +1460,9 @@ async function pull() {
   if (serial !== pullSerial) return
   if (desktop && tab === 'currency' && currencyViewMode === 'ninja') refreshOverlayEconomyBounds()
   void loadMarketBundle(true)
-  if (tab === 'item' && parsed && isAutoCheckableItem(parsed)) {
+  if (tab === 'item' && parsed && canOpenItemPriceCheck(parsed)) {
     ensureTradeLeagues()
-    if (desktop && latestPrefs.autoPriceCheck) {
+    if (desktop && latestPrefs.autoPriceCheck && isAutoCheckableItem(parsed)) {
       priceCheckTimer = window.setTimeout(() => {
         priceCheckTimer = undefined
         if (serial === pullSerial && tab === 'item' && !priceCheckDirty && readPreferences().autoPriceCheck) void runOverlayPriceCheck(false)
@@ -1604,7 +1629,7 @@ function act(name: string) {
     return
   }
   if (action === 'overlay-baseline' && saved) {
-    comparisonSlot = switchOverlayBaseline(root, inspection?.text ?? null, saved, target, !desktop) ?? comparisonSlot
+    comparisonSlot = switchOverlayBaseline(root, inspection?.text ?? null, saved, target, !desktop, desktop) ?? comparisonSlot
     return
   }
   if (action === 'overlay-default-currency' && isTradeCurrency(target)) {
@@ -1997,6 +2022,7 @@ function act(name: string) {
         priceCheckResult = undefined
         priceCheckExpandedId = ''
         priceCheckDirty = false
+        priceCheckFiltersOpen = true
         desk = { ...newDesk(), pin: desk.pin }
         onlyActive = false
         refreshPriceCheckDom()
@@ -2076,6 +2102,20 @@ function act(name: string) {
       desk = { ...desk, excluded: priceCheckResult.excluded ?? [] }
       return refreshPriceCheckDom()
     }
+    if (sub === 'unpin' && desk.pin) {
+      desk = { ...desk, pin: undefined }
+      return refreshPriceCheckDom()
+    }
+    if (sub === 'restore' && desk.pin && priceCheckDraft) {
+      const pin = desk.pin
+      if (priceCheckResult) desk = reusePinnedDeskSettings(priceCheckResult, desk)
+      priceCheckDraft = pin.draft
+      priceCheckDirty = Boolean(priceCheckResult && priceCheckDraft !== priceCheckResult.draft)
+      priceCheckFiltersOpen = true
+      priceCheckLeaguePinned = true
+      onlyActive = false
+      return refreshPriceCheckDom()
+    }
     if (priceCheckResult && priceCheckDraft) {
       const result = priceCheckResult
       let handled = true
@@ -2094,11 +2134,9 @@ function act(name: string) {
       else if (sub === 'pin') {
         const a = getDeskAnalysis()
         if (a) desk = pinDeskEstimate(result, result.draft, desk, a)
-      } else if (sub === 'unpin') desk = { ...desk, pin: undefined }
-      else if (sub === 'revert' || (sub === 'restore' && desk.pin)) {
-        if (sub === 'restore') desk = reusePinnedDeskSettings(result, desk)
-        priceCheckDraft = sub === 'restore' ? desk.pin!.draft : result.draft
-        priceCheckDirty = priceCheckDraft !== result.draft
+      } else if (sub === 'revert') {
+        priceCheckDraft = result.draft
+        priceCheckDirty = false
         priceCheckFiltersOpen = true
         priceCheckLeaguePinned = true
         onlyActive = false
@@ -2108,14 +2146,14 @@ function act(name: string) {
           root.querySelector('.desk-scroll')?.scrollTo(0, 0)
           return orderListings()
         }
-        if (sub === 'revert' || sub === 'restore') return refreshPriceCheckDom()
+        if (sub === 'revert') return refreshPriceCheckDom()
         return refreshResultsBoard(['sample', 'unit'].includes(sub))
       }
     }
     if (sub === 'visit') {
       const url = sellerTradeUrl(priceCheckResult, decodeURIComponent(target))
       if (!url) return notify('Buyout unavailable. Refresh the listings.')
-      return native.reference(url)
+      return desktop ? Promise.resolve(native.reference(url)).then(() => native.dismiss()) : native.reference(url)
     }
     if (sub === 'expand') return expandListing(decodeURIComponent(target))
     if (sub === 'whisper') {
@@ -2155,7 +2193,9 @@ function act(name: string) {
         root.querySelector('.pc-filter-list')?.scrollTo(0, 0)
       }
       priceCheckDraft = updated.draft
-      priceCheckDirty = true
+      priceCheckDirty = sub !== 'reset' ? true : Boolean(priceCheckResult && (
+        JSON.stringify(compilePriceCheckQuery(updated.draft).payload) !== JSON.stringify(compilePriceCheckQuery(priceCheckResult.draft).payload)
+      ))
       if (sub === 'tol' || sub === 'boundMode' || (sub === 'bulk' && target === 'at-least' && !root.querySelector('.only-active'))) refreshRollBounds()
       else refreshDraftControls()
       if (updated.shouldSearch) return runOverlayPriceCheck(false)
@@ -2184,12 +2224,26 @@ function act(name: string) {
     const url = decodeURIComponent(target)
     return desktop ? Promise.resolve(native.reference(url)).then(() => native.dismiss()) : native.reference(url)
   }
+  if (action === 'overlay-ninja-pick') {
+    releaseNinjaInputFocus()
+    const picked = decodeURIComponent(target).trim()
+    if (!picked) return
+    selectedCurrency = picked
+    const resolved = resolveNinjaCurrencyUrl(picked, resolveTradeLeague(), marketBundle?.snapshots ?? [])
+    if (resolved) queueOverlayNinjaCurrency(resolved)
+    else sendOverlayNinjaSection('economy')
+    return
+  }
   switch (name) {
     case 'overlay-clear-item':
       ++inspectionReadSerial
       ++pullSerial
+      numbers.finish(false)
       rememberCheck()
       stopOverlayPriceCheck()
+      sampleActive = false
+      desk = newDesk()
+      onlyActive = false
       inspection = inspection ? { ...inspection, text: null } : null
       openedViaTab = true
       insight = undefined
@@ -2278,15 +2332,21 @@ function act(name: string) {
     }
     case 'overlay-ninja-external':
       releaseNinjaInputFocus()
-      hideOverlayEconomyWeb()
       return desktop
-        ? Promise.resolve(native.reference(currentOverlayNinjaUrl())).then(() => native.dismiss())
-        : void native.reference(currentOverlayNinjaUrl())
-    case 'overlay-tab:item': case 'overlay-tab:currency': case 'overlay-tab:field':
+        ? Promise.resolve(native.reference(currentOverlayNinjaUrl())).then(() => {
+            hideOverlayEconomyWeb()
+            return native.dismiss()
+          })
+        : (hideOverlayEconomyWeb(), void native.reference(currentOverlayNinjaUrl()))
+    case 'overlay-tab:item': case 'overlay-tab:currency': case 'overlay-tab:field': {
+      const switchingTab = tab !== target
+      numbers.finish()
       releaseNinjaInputFocus()
       closeConverterMenu()
+      historyOpen = false
+      priceCheckLeagueMenuOpen = false
       tab = target as OverlayTab
-      if (tab === 'currency' && desktop && currencyViewMode === 'ninja' && inspection?.text) {
+      if (switchingTab && tab === 'currency' && desktop && currencyViewMode === 'ninja' && inspection?.text) {
         const resolved = resolveCopiedNinjaCurrencyUrl(inspection.text, resolveTradeLeague(), marketBundle?.snapshots ?? [])
         if (resolved) {
           pendingOverlayNinjaUrl = resolved
@@ -2300,24 +2360,24 @@ function act(name: string) {
       } else {
         root.querySelector<HTMLButtonElement>('[data-action="' + name + '"]')?.focus({ preventScroll: true })
       }
-      if (tab === 'currency' && desktop) return loadMarketBundle()
+      if (switchingTab && tab === 'currency' && desktop) return loadMarketBundle()
       return
+    }
     case 'overlay-criteria':
       if (!inspection?.text) return
       if (priceCheckDraft && draftProblem(priceCheckDraft)) return notify(draftProblem(priceCheckDraft))
       return copyOverlayCriteria(root, inspection.text, priceCheckDraft ? compilePriceCheckQuery(priceCheckDraft).summary : undefined).then(copied => {
         if (copied) notify('Trade criteria copied.', { scope: 'price-check', success: true, durationMs: 1800 })
       })
-    case 'overlay-page:economy': hideOverlayEconomyWeb(); return desktop ? native.openPanel('economy') : location.assign('/?page=economy')
-    case 'overlay-page:guides': hideOverlayEconomyWeb(); return desktop ? native.openPanel('guides') : location.assign('/?page=guides')
-    case 'overlay-goal-planner': case 'overlay-page:builds': hideOverlayEconomyWeb(); return desktop ? native.openPanel('builds') : location.assign('/?page=builds')
-    case 'overlay-page:settings': hideOverlayEconomyWeb(); return desktop ? native.openPanel('settings') : location.assign('/?page=settings')
-    case 'overlay-workbench': hideOverlayEconomyWeb(); if (desktop && inspection?.text && safeItem(inspection.text)) return native.workbench(inspection.text, comparisonSlot, { league: priceCheckDraft?.league || activeLeague() || undefined }); return
-    case 'overlay-compare-open': hideOverlayEconomyWeb(); if (desktop && inspection?.text && safeItem(inspection.text)) return native.workbench(inspection.text, comparisonSlot, { league: priceCheckDraft?.league || activeLeague() || undefined, dest: 'baselines' }); return
+    case 'overlay-page:economy': return desktop ? native.openPanel('economy') : (hideOverlayEconomyWeb(), location.assign('/?page=economy'))
+    case 'overlay-page:guides': return desktop ? native.openPanel('guides') : (hideOverlayEconomyWeb(), location.assign('/?page=guides'))
+    case 'overlay-goal-planner': case 'overlay-page:builds': return desktop ? native.openPanel('builds') : (hideOverlayEconomyWeb(), location.assign('/?page=builds'))
+    case 'overlay-page:settings': return desktop ? native.openPanel('settings') : (hideOverlayEconomyWeb(), location.assign('/?page=settings'))
+    case 'overlay-workbench': if (desktop && inspection?.text && safeItem(inspection.text)) return native.workbench(inspection.text, comparisonSlot, { league: priceCheckDraft?.league || activeLeague() || undefined }); return
+    case 'overlay-compare-open': if (desktop && inspection?.text && safeItem(inspection.text)) return native.workbench(inspection.text, comparisonSlot, { league: priceCheckDraft?.league || activeLeague() || undefined, dest: 'baselines' }); return
     case 'overlay-compare-planner': {
       const item = desktop && inspection?.text ? safeItem(inspection.text) : undefined
       if (!item || !canHandOffPobItem(item)) return
-      hideOverlayEconomyWeb()
       return native.workbench(item.raw, undefined, { league: priceCheckDraft?.league || activeLeague() || undefined, dest: 'pob-preview' })
     }
     case 'close-overlay': ninjaInputFocused = false; hideOverlayEconomyWeb(); return desktop ? native.dismiss() : root.replaceChildren()
@@ -2505,8 +2565,9 @@ root.addEventListener('input', event => {
   const stockEdit = event.target instanceof Element ? readBulkStockEdit(event.target, 'ov-pc') : undefined
   if (stockEdit) {
     if (stockEdit.valid && priceCheckDraft) {
-      const updated = applyPriceCheckDraftControl(priceCheckDraft, undefined, 'trade-option', 'minimumStock:' + stockEdit.value)
-      if (updated) priceCheckDraft = updated.draft
+      const previous = priceCheckDraft
+      const updated = applyPriceCheckDraftControl(previous, undefined, 'trade-option', 'minimumStock:' + stockEdit.value)
+      if (updated) priceCheckDraft = { ...previous, tradeOptions: updated.draft.tradeOptions }
     }
     return
   }
@@ -2520,7 +2581,7 @@ root.addEventListener('input', event => {
     const trimmedPrice = input.value.trim()
     const parsedPrice = trimmedPrice === '' ? undefined : Number(trimmedPrice)
     priceCheckDraft = priceKey === 'priceMin' || priceKey === 'priceMax'
-      ? { ...priceCheckDraft, [priceKey]: parsedPrice !== undefined && Number.isFinite(parsedPrice) ? parsedPrice : undefined }
+      ? { ...priceCheckDraft, [priceKey]: parsedPrice !== undefined && Number.isFinite(parsedPrice) ? parsedPrice : undefined, broadened: undefined }
       : updatePriceCheckBound(priceCheckDraft, kind, key, bound, input.value)
     markDraftChanged()
     if (input.value.trim()) {
@@ -2559,6 +2620,8 @@ window.addEventListener('keydown', event => {
   const cancelFirst = event.key === 'Escape' && (priceCheckLoading || priceCheckLoadingMore)
   if (numbers.handleKey(event)) return
   if (!cancelFirst && ((event.key === 'Escape' && root.querySelector('#drop-compare[open]')) || handleOverlayHelp(event, root))) return
+  const modalBlocking = event.key !== 'Escape' && Boolean(root.querySelector?.('#drop-compare[open], #hud-keys:popover-open'))
+  if (modalBlocking) return
   const leagueControl = tab === 'item' && event.target instanceof HTMLElement &&
     event.target.closest('.pc-league-wrap')
   if (leagueControl && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -2653,7 +2716,8 @@ window.addEventListener('keydown', event => {
       releaseInputFocus(event.target)
       return
     }
-    const selector = currencyQuery.trim()
+    const inResults = event.target instanceof Element && Boolean(event.target.closest('#overlay-currency-results'))
+    const selector = currencyQuery.trim() || inResults
       ? '#overlay-currency-results [data-action^="overlay-pick:"]'
       : '#overlay-currency-popular [data-action^="overlay-pick:"]'
     const buttons = [...root.querySelectorAll<HTMLButtonElement>(selector)]
@@ -2707,6 +2771,14 @@ window.addEventListener('keydown', event => {
     void Promise.resolve(act('close-overlay')).catch(error => notify(String(error)))
     return
   }
+  if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.id === 'ov-pc-anointment-name' && priceCheckDraft) {
+    event.preventDefault()
+    if (!event.repeat && applyPriceCraftPreviewControl(priceCheckDraft, 'ov-pc', 'preview-anointment', event.target.value)) {
+      refreshResultsBoard()
+    }
+    releaseInputFocus(event.target)
+    return
+  }
   if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'number' && event.target.dataset.pcPrefix === 'ov-pc') {
     event.preventDefault()
     releaseInputFocus(event.target)
@@ -2722,6 +2794,10 @@ window.addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey || event.altKey || isEditableTarget(event.target)) return
   if (event.key === '/') {
     event.preventDefault()
+    numbers.finish()
+    closeConverterMenu()
+    historyOpen = false
+    priceCheckLeagueMenuOpen = false
     if (tab === 'field') {
       const fieldInput = document.getElementById('overlay-field-query') as HTMLInputElement | null
       if (desktop && fieldInput) void native.focusOverlayInput().catch(() => undefined)
@@ -2808,7 +2884,7 @@ window.addEventListener('keydown', event => {
     void Promise.resolve(act('ov-pc-copy')).catch(error => notify(String(error)))
     return
   }
-  if (key === 'c' && tab === 'currency') {
+  if (key === 'c' && tab === 'currency' && !(desktop && currencyViewMode === 'ninja')) {
     event.preventDefault()
     void Promise.resolve(act('overlay-copy-value')).catch(error => notify(String(error)))
   }
@@ -2845,7 +2921,9 @@ window.addEventListener('storage', event => {
     if (priceCheckDraft && prefs.league && priceCheckDraft.league !== prefs.league && !priceCheckDirty && !priceCheckLeaguePinned) {
       stopOverlayPriceCheck()
       desk = newDesk()
-      priceCheckDraft = { ...priceCheckDraft, league: prefs.league }
+      onlyActive = false
+      priceCheckExpandedId = ''
+      priceCheckDraft = { ...priceCheckDraft, league: prefs.league, broadened: undefined }
       priceCheckResult = undefined
     }
     if (desktop && (leagueChanged || sourceChanged)) {
@@ -2877,6 +2955,36 @@ if (desktop) {
   const safePull = () => { void pull().catch(error => notify(String(error))) }
   void Promise.all([
     listenNative<void>('inspection-changed', safePull),
+    listenNative<void>('overlay-focus-escaped', () => {
+      if (priceCheckLoading || priceCheckLoadingMore) {
+        cancelOverlayPriceCheck()
+        return
+      }
+      if (convMenuOpen) {
+        closeConverterMenu(converterFocusWasInside(convMenuOpen))
+        return
+      }
+      if (historyOpen) {
+        historyOpen = false
+        refreshHistoryMenuDom()
+        refreshOverlayEconomyBounds()
+        return
+      }
+      if (priceCheckLeagueMenuOpen) {
+        closeLeagueMenu(false)
+        return
+      }
+      const active = document.activeElement
+      if (isEditableTarget(active)) {
+        releaseInputFocus(active)
+        return
+      }
+      if (ninjaInputFocused) {
+        releaseNinjaInputFocus()
+        return
+      }
+      void native.releaseOverlayInput().catch(() => undefined)
+    }),
     listenNative<[number, string]>('overlay-number-key', ([token, key]) => numbers.receive(token, key)),
     listenNative<string>('overlay-open-tab', next => {
       if (isOverlayTab(next)) openTab(next)

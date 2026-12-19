@@ -55,6 +55,8 @@ pub struct TradeListing {
     pub item_base: String,
     pub rarity: String,
     pub ilvl: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_level: Option<u32>,
     pub corrupted: bool,
     pub mirrored: bool,
     pub unidentified: bool,
@@ -218,14 +220,54 @@ impl PolicyLimiter {
 
     fn apply_headers(&mut self, headers: &HeaderMap, status: StatusCode, now: Instant) {
         self.prune(now);
+        let rule_names: Vec<String> = headers
+            .get("x-rate-limit-rules")
+            .and_then(|v| v.to_str().ok())
+            .map(|raw| {
+                raw.split(',')
+                    .map(|name| name.trim().to_ascii_lowercase())
+                    .filter(|name| !name.is_empty())
+                    .collect()
+            })
+            .filter(|names: &Vec<String>| !names.is_empty())
+            .unwrap_or_else(|| vec!["ip".to_owned()]);
+        let selected_rule = rule_names
+            .iter()
+            .find(|name| name.as_str() == "ip")
+            .or_else(|| rule_names.first())
+            .map(String::as_str)
+            .unwrap_or("ip");
+        let limit_key = format!("x-rate-limit-{selected_rule}");
+        let state_key = format!("x-rate-limit-{selected_rule}-state");
         let limit_header = headers
-            .get("x-rate-limit-ip")
+            .get(&limit_key)
             .and_then(|v| v.to_str().ok())
             .map(parse_rate_triples);
         let state_header = headers
-            .get("x-rate-limit-ip-state")
+            .get(&state_key)
             .and_then(|v| v.to_str().ok())
             .map(parse_rate_triples);
+        // Check penalty across every advertised rule in case a secondary rule blocks us.
+        let mut max_penalty = state_header
+            .iter()
+            .flatten()
+            .map(|(_, _, active_penalty)| *active_penalty)
+            .max()
+            .unwrap_or(0);
+        for rule in &rule_names {
+            if rule == selected_rule {
+                continue;
+            }
+            if let Some(states) = headers
+                .get(format!("x-rate-limit-{rule}-state"))
+                .and_then(|v| v.to_str().ok())
+                .map(parse_rate_triples)
+            {
+                if let Some(p) = states.into_iter().map(|(_, _, p)| p).max() {
+                    max_penalty = max_penalty.max(p);
+                }
+            }
+        }
 
         if let Some(rules) = limit_header {
             if !rules.is_empty() {
@@ -280,14 +322,8 @@ impl PolicyLimiter {
             self.last_updated = Some(now);
         }
 
-        if let Some(active_penalty) = state_header
-            .into_iter()
-            .flatten()
-            .map(|(_, _, active_penalty)| active_penalty)
-            .max()
-            .filter(|&seconds| seconds > 0)
-        {
-            self.block_for(now, active_penalty.min(3600));
+        if max_penalty > 0 {
+            self.block_for(now, max_penalty.min(3600));
         }
 
         if status == StatusCode::TOO_MANY_REQUESTS {
@@ -296,7 +332,7 @@ impl PolicyLimiter {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.trim().parse::<u64>().ok())
                 .unwrap_or(15)
-                .clamp(2, 300);
+                .clamp(1, 3600);
             self.block_for(now, retry_secs);
         }
     }
@@ -849,12 +885,13 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         .and_then(|v| v.as_str())
         .unwrap_or("Normal")
         .to_owned();
+    let area_level = property_number(item, &["Area Level"]).map(|n| n.round() as u32);
     let ilvl = item
         .get("ilvl")
         .and_then(|v| v.as_u64())
         .filter(|&v| v > 0)
         .and_then(|v| u32::try_from(v).ok())
-        .or_else(|| property_number(item, &["Area Level"]).map(|n| n.round() as u32));
+        .or(area_level);
     let double_corrupted = item.get("doubleCorrupted").and_then(Value::as_bool) == Some(true);
     let corrupted =
         double_corrupted || item.get("corrupted").and_then(Value::as_bool) == Some(true);
@@ -948,6 +985,7 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         item_base,
         rarity,
         ilvl,
+        area_level,
         corrupted,
         mirrored,
         unidentified,
@@ -999,7 +1037,19 @@ fn parse_error_message(body: &str, status: StatusCode) -> String {
             return format!("PoE2 Trade returned an error: {msg}");
         }
     }
-    format!("PoE2 Trade request failed ({}).", status.as_u16())
+    match status.as_u16() {
+        403 => "PoE2 Trade blocked this request (403). Open the search in your browser to verify access.".into(),
+        502..=504 => format!("PoE2 Trade is temporarily unavailable ({}). Try again shortly.", status.as_u16()),
+        code => format!("PoE2 Trade request failed ({code})."),
+    }
+}
+
+fn format_reqwest_error(err: &reqwest::Error, default_msg: &str) -> String {
+    if err.is_timeout() {
+        "PoE2 Trade timed out. Try again or open the search in your browser.".into()
+    } else {
+        default_msg.into()
+    }
 }
 
 #[tauri::command]
@@ -1027,12 +1077,23 @@ pub async fn trade_leagues(
         .header("Accept", "application/json")
         .send()
         .await
-        .map_err(|_| "Could not reach PoE2 Trade to load leagues.")?;
+        .map_err(|err| format_reqwest_error(&err, "Could not reach PoE2 Trade to load leagues."))?;
     let status = resp.status();
+    let headers = resp.headers().clone();
     let body = resp
         .text()
         .await
         .map_err(|_| "Could not read PoE2 Trade leagues.")?;
+    if let Ok(mut inner) = state.inner.lock() {
+        inner
+            .search_limiter
+            .apply_headers(&headers, status, Instant::now());
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(
+            "PoE2 Trade rate limit cooling down while loading leagues. Try again shortly.".into(),
+        );
+    }
     if !status.is_success() {
         return Err(parse_error_message(&body, status));
     }
@@ -1246,7 +1307,12 @@ async fn run_price_check(
         .body(canonical_query)
         .send()
         .await
-        .map_err(|_| "Could not reach PoE2 Trade. Check your internet connection.")?;
+        .map_err(|err| {
+            format_reqwest_error(
+                &err,
+                "Could not reach PoE2 Trade. Check your internet connection.",
+            )
+        })?;
     let search_status = search_resp.status();
     let search_headers = search_resp.headers().clone();
     let search_body = search_resp
@@ -1262,7 +1328,7 @@ async fn run_price_check(
                 .apply_headers(&search_headers, search_status, at);
             search_rate_summary = inner.search_limiter.summary(at);
             if search_status == StatusCode::TOO_MANY_REQUESTS {
-                let wait = search_rate_summary.cooldown_secs.max(10);
+                let wait = search_rate_summary.cooldown_secs.max(1);
                 return Ok(TradePriceCheckResult {
                     query_id: String::new(),
                     trade_url: trade_web_url(&league, ""),
@@ -1343,7 +1409,7 @@ async fn run_price_check(
         .header("Accept", "application/json")
         .send()
         .await
-        .map_err(|_| "Could not load PoE2 Trade listings.")?;
+        .map_err(|err| format_reqwest_error(&err, "Could not load PoE2 Trade listings."))?;
     let fetch_status = fetch_resp.status();
     let fetch_headers = fetch_resp.headers().clone();
     let fetch_body = fetch_resp
@@ -1359,7 +1425,7 @@ async fn run_price_check(
             .apply_headers(&fetch_headers, fetch_status, at);
         fetch_rate_summary = inner.fetch_limiter.summary(at);
         if fetch_status == StatusCode::TOO_MANY_REQUESTS {
-            let wait = fetch_rate_summary.cooldown_secs.max(10);
+            let wait = fetch_rate_summary.cooldown_secs.max(1);
             return Ok(TradePriceCheckResult {
                 query_id,
                 trade_url,
@@ -1408,8 +1474,10 @@ async fn run_price_check(
         rate_limited_secs: None,
     };
 
-    if let Ok(mut inner) = state.inner.lock() {
-        store_cached_query(&mut inner.query_cache, cache_key, result.clone());
+    if result.total == 0 || !result.listings.is_empty() {
+        if let Ok(mut inner) = state.inner.lock() {
+            store_cached_query(&mut inner.query_cache, cache_key, result.clone());
+        }
     }
 
     Ok(result)
@@ -1484,7 +1552,9 @@ async fn fetch_page(
         .header("Accept", "application/json")
         .send()
         .await
-        .map_err(|_| "Could not load additional PoE2 Trade listings.")?;
+        .map_err(|err| {
+            format_reqwest_error(&err, "Could not load additional PoE2 Trade listings.")
+        })?;
     let status = resp.status();
     let headers = resp.headers().clone();
     let body = resp
@@ -1503,7 +1573,7 @@ async fn fetch_page(
         inner.fetch_limiter.apply_headers(&headers, status, at);
         rate_summary = inner.fetch_limiter.summary(at);
         if status == StatusCode::TOO_MANY_REQUESTS {
-            let wait = rate_summary.cooldown_secs.max(10);
+            let wait = rate_summary.cooldown_secs.max(1);
             return Ok(TradeFetchMoreResult {
                 listings: Vec::new(),
                 rate_limit: rate_summary,
@@ -2106,5 +2176,34 @@ mod tests {
         // Once t0 expires at t0 + 60s, server_used must drop from 2 to 1 and end the cooldown.
         assert_eq!(limiter.check_cooldown(t0 + Duration::from_secs(60)), None);
         assert_eq!(limiter.summary(t0 + Duration::from_secs(60)).remaining, 1);
+    }
+
+    #[test]
+    fn parses_area_level_separately_and_honors_short_and_long_retry_after() {
+        let barya = serde_json::json!({
+            "id": "barya-1",
+            "listing": { "account": { "name": "Seller" }, "price": { "amount": 5, "currency": "exalted" } },
+            "item": {
+                "baseType": "Djinn Barya",
+                "rarity": "Currency",
+                "properties": [{ "name": "Area Level", "values": [["80", 0]] }]
+            }
+        });
+        let parsed = parse_trade_listing(&barya).expect("barya should parse");
+        assert_eq!(parsed.area_level, Some(80));
+        assert_eq!(parsed.ilvl, Some(80));
+
+        let mut short_limiter = PolicyLimiter::new(&[(5, 10, 60)]);
+        let mut short_headers = HeaderMap::new();
+        short_headers.insert("retry-after", HeaderValue::from_static("3"));
+        let now = Instant::now();
+        short_limiter.apply_headers(&short_headers, StatusCode::TOO_MANY_REQUESTS, now);
+        assert!(short_limiter.summary(now).cooldown_secs <= 3);
+
+        let mut long_limiter = PolicyLimiter::new(&[(5, 10, 60)]);
+        let mut long_headers = HeaderMap::new();
+        long_headers.insert("retry-after", HeaderValue::from_static("900"));
+        long_limiter.apply_headers(&long_headers, StatusCode::TOO_MANY_REQUESTS, now);
+        assert!(long_limiter.summary(now).cooldown_secs >= 899);
     }
 }

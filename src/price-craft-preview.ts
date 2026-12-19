@@ -47,13 +47,13 @@ function verifiedRuneSockets(item: Item): { sockets: number; occupied?: Occupied
   const sockets = observed.split(/\s+/).length
   const groups = item.modifierGroups.filter(group => group.kind === 'rune' || group.kind === 'socketed')
   const marked = item.raw.split(/\r?\n/).filter(line => /\((?:rune|socketed|augment|bonded)\)\s*$/i.test(line))
+  if (item.modifierGroups.some(group => group.lines.some(line => /\bbonded\b/i.test(line)))) return undefined
   if (!groups.length && !marked.length) return { sockets }
   // Each supported armour-side value denotes one non-bonded augment in the
   // pin. Require every socket to be accounted for and every rune stanza to
   // contain only verified rune lines. These are copied effects, not slot IDs.
   if (groups.length !== sockets || marked.length !== sockets ||
-      groups.some(group => group.kind !== 'rune' || group.lines.length !== 1) ||
-      /\bbonded\b/i.test(item.raw)) return undefined
+      groups.some(group => group.kind !== 'rune' || group.lines.length !== 1)) return undefined
   const sections = item.raw.trimEnd().split(/^[\t ]*-{5,}[\t ]*\r?$/m)
   const occupied: OccupiedRune[] = []
   for (let stanza = 1; stanza < sections.length; stanza++) {
@@ -158,22 +158,37 @@ function catalystReplacements(item: Item, catalyst: ResistanceCatalystChoice, qu
         ['Unidentified', 'Mirrored', 'Sanctified', 'Unmodifiable'].includes(flag))) return undefined
 
   // Clipboard tags are the source of eligibility, not a substring guess from
-  // modifier names. Restrict to full advanced explicit blocks; missing tags on
-  // unclassified lines or a linked hybrid could otherwise overstate the result.
+  // modifier names. Skip verified implicit/enchant blocks on real jewellery
+  // so implicits and anointments don't hide catalyst previews. Restrict scaling
+  // to explicit prefix/suffix blocks; untagged/ambiguous lines or hybrids abort.
   const replacements = new Map<string, string>()
-  let active: { applies: boolean; lines: number } | undefined
+  let active: { kind: 'explicit' | 'skip'; applies: boolean; lines: number } | undefined
   for (const line of item.modifiers) {
     const header = BASE_AFFIX_HEADER.exec(line)
     if (header) {
       if (active && !active.lines) return undefined
       active = {
+        kind: 'explicit',
         applies: (header[1]?.split(/,\s*/) ?? []).includes(catalyst.element),
         lines: 0,
       }
       continue
     }
-    if (!active || line.startsWith('{')) return undefined
+    if (/^\{\s*(?:Implicit|Enchant) Modifier\b/i.test(line)) {
+      if (active && !active.lines) return undefined
+      active = { kind: 'skip', applies: false, lines: 0 }
+      continue
+    }
+    if (line.startsWith('{')) return undefined
+    if (!active) {
+      if (/\s+\((?:implicit|enchant)\)\s*$/i.test(line)) continue
+      return undefined
+    }
     active.lines++
+    if (active.kind === 'skip') {
+      if (!/\s+\((?:implicit|enchant)\)\s*$/i.test(line)) return undefined
+      continue
+    }
     if (!active.applies) continue
     const resource = catalyst.element === 'Life' || catalyst.element === 'Mana'
     const match = (resource ? FLAT_RESOURCE_LINE : RESISTANCE_LINE).exec(line)

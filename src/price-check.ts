@@ -17,13 +17,17 @@ export function sellerTradeUrl(result: TradePriceCheckResult | null | undefined,
   const row = result?.listings.find(item => item.id === id)
   const league = result?.league.trim()
   if (!league || league === '.' || league === '..' || !row || !canVisitSeller(row)) return
+  const areaLevel = row.area_level ?? (row.rarity.toLowerCase() === 'currency' ? row.ilvl : null)
+  const isUniqueNamed = row.rarity.toLowerCase() === 'unique' && !row.unidentified &&
+    Boolean(row.item_name) && row.item_name.trim() !== row.item_base.trim()
   const payload = {
     query: {
       status: { option: 'securable' },
       type: row.item_base.trim(),
-      ...(row.rarity.toLowerCase() === 'unique' && row.item_name ? { name: row.item_name } : {}),
+      ...(isUniqueNamed ? { name: row.item_name } : {}),
       filters: {
-        ...(row.ilvl ? { type_filters: { filters: { ilvl: { min: row.ilvl, max: row.ilvl } } } } : {}),
+        ...(areaLevel ? { map_filters: { filters: { area_level: { min: areaLevel, max: areaLevel } } } }
+          : row.ilvl ? { type_filters: { filters: { ilvl: { min: row.ilvl, max: row.ilvl } } } } : {}),
         trade_filters: { filters: {
           account: { input: row.account.trim() },
           price: { option: row.price_currency, min: row.price_amount, max: row.price_amount },
@@ -219,7 +223,7 @@ function flagLowAsks(sorted: PricedAsk[], unit: string): string | undefined {
   // Look for a gap after one or two sellers. Three sellers supporting the
   // lower band are evidence for retaining it, even in a wide market.
   const cap = Math.min(2, Math.floor(offers.length / 3), offers.length - 3)
-  for (let cut = 1; cut <= cap; cut++) {
+  for (let cut = cap; cut >= 1; cut--) {
     const next = offers[cut].displayValue
     if (offers[cut - 1].displayValue >= next * 0.55) continue
     const ref = quantile(offers.slice(cut).map(row => row.displayValue), 0.5)
@@ -266,8 +270,10 @@ function buildBuckets(rows: AnalyzedListing[], unit: string): PriceClusterBucket
 
   const pushLinearBins = (items: AnalyzedListing[], loBound: number, hiBound: number, maxBins: number) => {
     if (hiBound - loBound < Math.max(0.05, loBound * 0.08)) {
+      const loStr = formatCompactPrice(loBound)
+      const hiStr = formatCompactPrice(hiBound)
       buckets.push({
-        label: `${formatCompactPrice(loBound)} ${unit}`,
+        label: loStr === hiStr ? `${loStr} ${unit}` : `${loStr}–${hiStr} ${unit}`,
         count: items.length,
         pct: Math.round((items.length / numeric.length) * 100),
         isOutlier: false,
@@ -289,7 +295,7 @@ function buildBuckets(rows: AnalyzedListing[], unit: string): PriceClusterBucket
       const loStr = formatCompactPrice(lo)
       const hiStr = formatCompactPrice(hi)
       buckets.push({
-        label: loStr === hiStr ? `${loStr} ${unit}` : `${loStr}–${hiStr}`,
+        label: loStr === hiStr ? `${loStr} ${unit}` : `${loStr}–${hiStr} ${unit}`,
         count,
         pct: Math.round((count / numeric.length) * 100),
         isOutlier: false,
@@ -333,7 +339,8 @@ export function buildRelaxationSuggestions(draft: PriceCheckDraft, total: number
       label: draft.priceMin !== undefined || draft.priceMax !== undefined ? 'Clear buyout limit' : 'Any buyout currency',
     })
   }
-  const hasAnyMax = draft.properties.some(p => p.enabled && p.max !== undefined) || draft.stats.some(s => s.enabled && s.max !== undefined)
+  const hasAnyMax = draft.properties.some(p => p.enabled && !p.fixedBounds && p.max !== undefined) ||
+    draft.stats.some(s => s.enabled && s.max !== undefined)
   if (draft.boundMode === 'range' && hasAnyMax) {
     list.push({
       kind: 'remove-max',
@@ -341,7 +348,7 @@ export function buildRelaxationSuggestions(draft: PriceCheckDraft, total: number
     })
   }
   const hasWidenable = draft.stats.some(s => s.enabled && s.rolled !== undefined) ||
-    draft.properties.some(p => p.enabled && p.key !== 'gem_level' && p.key !== 'map_tier')
+    draft.properties.some(p => p.enabled && !p.fixedBounds && p.key !== 'gem_level' && p.key !== 'map_tier')
   if (draft.tolerance !== 'wide' && hasWidenable) {
     list.push({
       kind: 'widen',
@@ -435,8 +442,8 @@ export function analyzePriceCheck(
             at === undefined || !Number.isFinite(at) || at <= 0 || at > nowMs + 300_000) continue
         rates[tc] = r
         const ceiling = via.source === 'exchange' ? 4 : 2
-        evidence[tc] = { source: via.source, observedAt: at,
-          stale: Boolean(via.warning) || nowMs - at > ceiling * 3600_000 }
+        const stale = via.stale !== undefined ? via.stale : (Boolean(via.warning) || nowMs - at > ceiling * 3600_000)
+        evidence[tc] = { source: via.source, observedAt: at, stale }
       }
     }
     const info: CachedRateInfo = { rates, evidence }
@@ -477,7 +484,10 @@ export function analyzePriceCheck(
   let displayCurrency: string = defaultCurrency
   let rawFallback = false
   if (canDivine.length >= 2 && hasCrossRates) {
-    const divVals = canDivine.map(r => r.amount! * r.rates['Divine Orb']!).sort((a, b) => a - b)
+    const divRows = onePerSeller
+      ? [...new Map(canDivine.map((r, i) => [sellerKey(r.raw) || `#${i}`, r])).values()]
+      : canDivine
+    const divVals = divRows.map(r => r.amount! * r.rates['Divine Orb']!).sort((a, b) => a - b)
     const divMed = quantile(divVals, 0.5)
     const hasDirectDiv = intermediate.some(r => r.amount !== undefined && r.currencyKey === divKey)
     if (hasDirectDiv && divMed >= 0.85 && canDivine.length >= canDefault.length) {
@@ -604,10 +614,6 @@ export function analyzePriceCheck(
     ? staleRateExcluded + (staleRateExcluded === 1 ? ' ask uses' : ' asks use') + ' stale rates and stayed out of the estimate.'
     : undefined
   const evidenceRows = new Map(analyzed.map((row, index) => [row, intermediate[index]]))
-  for (const row of candidates) {
-    const source = evidenceRows.get(row)
-    if (source && source.currencyKey !== displayKey) recordConversion(source.rateInfo.evidence[displayCurrency as TradeCurrency])
-  }
   const outlierWarning = options.includeLow ? undefined : flagLowAsks(candidates, displayUnit)
   const allAsks = candidates.filter(row => !row.isOutlier)
   const independent = cheapestPerSeller(allAsks)
@@ -645,6 +651,10 @@ export function analyzePriceCheck(
   const exclusionNote = exclBits.length ? `${exclBits.join(' · ')}.` : undefined
 
   const credibleRows = onePerSeller ? independent : allAsks
+  for (const row of credibleRows) {
+    const source = evidenceRows.get(row)
+    if (source && source.currencyKey !== displayKey) recordConversion(source.rateInfo.evidence[displayCurrency as TradeCurrency])
+  }
   const credible = credibleRows.map(row => row.displayValue)
   const staleCredible = credibleRows.filter(r => r.isStale).length
   const unknownAge = credibleRows.filter(r => r.ageLabel === '—').length

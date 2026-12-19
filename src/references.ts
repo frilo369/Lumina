@@ -46,7 +46,7 @@ const leaguePaths = new Map([
 const categoryPaths: Partial<Record<Category, string>> = {
   Currency: 'currency', Fragments: 'fragments', Abyss: 'abyssal-bones', UncutGems: 'uncut-gems',
   LineageSupportGems: 'lineage-support-gems', Essences: 'essences', SoulCores: 'soul-cores', Idols: 'idols',
-  Runes: 'runes', Ritual: 'omens', Expedition: 'expedition', Delirium: 'liquid-emotions', Breach: 'breach-catalyst',
+  Runes: 'runes', Forgemarks: 'forgemarks', Ritual: 'omens', Expedition: 'expedition', Delirium: 'liquid-emotions', Breach: 'breach-catalyst',
   Verisium: 'verisium', UniqueWeapons: 'unique-weapons', UniqueArmours: 'unique-armours', UniqueAccessories: 'unique-accessories',
   UniqueFlasks: 'unique-flasks', UniqueCharms: 'unique-charms', UniqueJewels: 'unique-jewels',
   UniqueSanctumRelics: 'unique-relics', UniqueTablets: 'unique-tablets', PrecursorTablets: 'precursor-tablets',

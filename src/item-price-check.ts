@@ -249,7 +249,7 @@ export function itemPriceCheckTab(priceCheck?: PriceCheckViewModel) {
         (pobBase ? '<p class="fine" role="status"><strong>PoB2 base comparison only.</strong> No item rolls or equipment stats were imported. Copy the real item from the game for an exact price check.</p>' : '') +
         itemCard(item, false, true) +
         '<div class="wb-card-actions">' +
-          (desktop ? '<button type="button" class="button primary" data-action="wb-pc-run"' + (priceCheck?.loading || priceCheck?.loadingMore ? ' disabled' : '') + '>' + icon('search', 15) + (priceCheck?.loading ? 'Checking…' : 'Price Check') + '</button>' : '') +
+          (priceCheck?.desktop ? '<button type="button" class="button primary" data-action="' + (priceCheck.result ? 'wb-pc-refresh' : 'wb-pc-run') + '"' + (priceCheck.loading || priceCheck.loadingMore ? ' disabled' : '') + '>' + icon('search', 15) + (priceCheck.loading ? 'Checking…' : 'Price Check') + '</button>' : '') +
           '<button type="button" class="button accent" data-action="trade">' + icon('external', 15) + 'Search on Trade</button>' +
           (comparable && !item.flags.includes('Unidentified') ? action('Compare drops', 'compare-drops', 'compare') : '') +
           action('Copy criteria', 'criteria', 'copy') +

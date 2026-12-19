@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::{
     async_runtime::{spawn_blocking, Mutex},
-    Manager, WebviewWindow,
+    Manager, Webview,
 };
 
 const HOUR: u64 = 3600;
@@ -302,11 +302,11 @@ async fn digest(mut response: reqwest::Response) -> Result<RawDigest, String> {
     .map_err(|_| "Exchange processing was interrupted.")?
 }
 
-async fn setup_cache(window: &WebviewWindow) -> Result<(PathBuf, u64), String> {
+async fn setup_cache(window: &Webview) -> Result<(PathBuf, u64), String> {
     if window.label() != "main" {
         return Err("Open Exchange from the dashboard.".into());
     }
-    let path = crate::data_dir(window)?.join("exchange-v2.json");
+    let path = crate::data_dir_for_app(window.app_handle())?.join("exchange-v2.json");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Windows clock is invalid.")?
@@ -317,7 +317,7 @@ async fn setup_cache(window: &WebviewWindow) -> Result<(PathBuf, u64), String> {
 async fn load_once(
     session: &mut MarketSession,
     path: &Path,
-    window: &WebviewWindow,
+    window: &Webview,
 ) -> Result<(), String> {
     if session.names.is_none() {
         session.names = Some(crate::catalog::exchange_names(window.app_handle().clone()).await?);
@@ -341,7 +341,7 @@ async fn load_once(
 }
 
 #[tauri::command]
-pub async fn cached_exchange(window: WebviewWindow) -> Result<Option<ExchangeHistory>, String> {
+pub async fn cached_exchange(window: Webview) -> Result<Option<ExchangeHistory>, String> {
     let (path, now) = setup_cache(&window).await?;
     let state = window.state::<MarketState>();
     let mut session = state.0.lock().await;
@@ -357,7 +357,7 @@ pub async fn cached_exchange(window: WebviewWindow) -> Result<Option<ExchangeHis
 }
 
 #[tauri::command]
-pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, String> {
+pub async fn exchange_history(window: Webview) -> Result<ExchangeHistory, String> {
     let (path, now) = setup_cache(&window).await?;
     let boundary = now / HOUR * HOUR;
     let state = window.state::<MarketState>();

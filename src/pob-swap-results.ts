@@ -13,7 +13,10 @@ export type PobSwapRows = SwapStats & {
   slots: Array<{ slot: string } & SwapStats>
 }
 
-export function describePobResistance(before: Resistance, after: Resistance): string {
+export function describePobResistance(before: Resistance, after: Resistance, element?: string): string {
+  if (element === 'Chaos' && after.cap === 100 && after.effective === 100 && after.overcap === 0) {
+    return 'Immune (CI)'
+  }
   const signed = (n: number) => (n > 0 ? '+' : '') + n
   const change = after.effective - before.effective
   const spare = after.overcap - before.overcap
@@ -36,7 +39,7 @@ export function formatPobSwapSummary(itemName: string, swap: PobSwapRows): strin
   if (swap.context) lines.push('Build: ' + swap.context.build + ' | Item set: ' + swap.context.itemSet)
   lines.push('Baseline: ' + fields.map(([label, key]) => label + ' ' + valueText(swap[key])).join('; '))
   if (swap.resistances) lines.push(...pobResistances.map(element =>
-    element + ' baseline: ' + describePobResistance(swap.resistances![element], swap.resistances![element])))
+    element + ' baseline: ' + describePobResistance(swap.resistances![element], swap.resistances![element], element)))
   for (const slot of swap.slots) {
     lines.push('', slot.slot + ':')
     for (const [label, key] of fields) {
@@ -46,7 +49,7 @@ export function formatPobSwapSummary(itemName: string, swap: PobSwapRows): strin
         (delta === undefined ? '' : delta === 0 ? ' (unchanged)' : ' (' + (delta > 0 ? '+' : '') + delta + ')'))
     }
     if (swap.resistances && slot.resistances) lines.push(...pobResistances.map(element =>
-      element + ': ' + describePobResistance(swap.resistances![element], slot.resistances![element])))
+      element + ': ' + describePobResistance(swap.resistances![element], slot.resistances![element], element)))
   }
   if (swap.fullDps !== undefined) lines.push('', 'Full DPS is from PoB2, not Trade weapon DPS.')
   return lines.join('\n')

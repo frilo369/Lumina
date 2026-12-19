@@ -1201,7 +1201,9 @@ export function overlayVerdict(item: Item, saved: AppState, slot?: BaselineSlot,
     const buildFit = compass && fit
       ? '<section class="overlay-card overlay-build-fit ' + fit.tone + '" aria-label="Build Fit Estimate">' +
         '<div class="overlay-card-label"><strong>' + icon('build', 14) + 'Build Fit Estimate</strong>' +
-        '<button type="button" class="button overlay-mini-btn" data-action="overlay-compare-planner" title="Open this item as a read-only preview in Build Planner">Preview in PoB2</button></div>' +
+        (showExternal && canHandOffPobItem(item)
+          ? '<button type="button" class="button overlay-mini-btn" data-action="overlay-compare-planner" title="Open this item as a read-only preview in Build Planner">Preview in PoB2</button>'
+          : '') + '</div>' +
         '<p class="fine" data-no-poe-terms>Quick estimate vs ' + e(compass.name) + ' · before gear swap</p>' +
         '<div class="pill-row">' + fit.chips.map(chip => '<span class="pill is-compact ' + chip.tone + '">' + e(chip.text) + '</span>').join('') + '</div></section>'
       : ''
@@ -1272,14 +1274,14 @@ export function overlayBaselineSection(item: Item, saved: AppState, slot?: Basel
     '</div></section>'
 }
 
-export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string, restoreFocus = true) {
+export function switchOverlayBaseline(root: HTMLElement, text: string | null, saved: ReturnType<typeof readState>, target: string, restoreFocus = true, showExternal = false) {
   const slot = Number(target)
   const panel = root.querySelector('#overlay-baseline')
   const item = text && safeItem(text)
   if (!panel || !item || !isBaselineSlot(slot)) return undefined
   panel.innerHTML = overlayComparison(item, saved, slot)
   const verdict = root.querySelector('#overlay-verdict')
-  if (verdict) verdict.innerHTML = overlayVerdict(item, saved, slot)
+  if (verdict) verdict.innerHTML = overlayVerdict(item, saved, slot, showExternal)
   if (restoreFocus) panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true })
   return slot
 }
@@ -1518,7 +1520,7 @@ export function overlayUpgradeGoalCard(item: Item, goals: readonly UpgradeGoal[]
     return '<div class="overlay-goal-fit-row">' +
       '<div class="overlay-goal-fit-top">' +
         '<div class="overlay-goal-fit-meta"><strong>' + e(goal.slot) + '</strong>' +
-        '<span class="pill is-accent is-compact">' + e(amount(goal.budgetAmount) + ' ' + shortBudgetCurrencyName(goal.budgetCurrency)) + '</span>' +
+        '<span class="pill is-accent is-compact" data-no-poe-terms>' + e(amount(goal.budgetAmount) + ' ' + shortBudgetCurrencyName(goal.budgetCurrency)) + '</span>' +
         '<span class="pill is-compact ' + summaryTone + '">' + e(summaryText) + '</span>' +
         '</div>' +
         '<button type="button" class="button overlay-mini-btn' + (isSaved ? ' active' : ' primary') +
@@ -1621,7 +1623,7 @@ function overlayUpgradeGoalsCard(compasses: Record<string, BuildCompassSnapshot>
     return '<article class="overlay-goal-card">' +
       gearVisual(slotArt, goal.slot, 'md') +
       '<div class="overlay-goal-body"><div class="overlay-goal-head"><strong>' + e(goal.slot) + '</strong>' +
-      '<span class="pill is-accent">' + e(amount(goal.budgetAmount) + ' ' + shortCurrencyName(goal.budgetCurrency)) + '</span></div>' +
+      '<span class="pill is-accent" data-no-poe-terms>' + e(amount(goal.budgetAmount) + ' ' + shortCurrencyName(goal.budgetCurrency)) + '</span></div>' +
       '<small>' + e([goal.buildName, goal.loadout ? 'Loadout: ' + goal.loadout : '', savedCount ? savedCount + (savedCount === 1 ? ' saved candidate' : ' saved candidates') : ''].filter(Boolean).join(' · ')) + '</small>' +
       (reqs.length ? '<div class="pill-row">' + reqs.map(line => '<span class="pill is-muted">' + e(line) + '</span>').join('') + '</div>' : '') +
       '<div class="overlay-goal-actions">' + action('Trade', 'overlay-goal-trade:' + encodeURIComponent(goal.id), 'external') +

@@ -3,7 +3,7 @@ import { notify } from './toast'
 
 // Keep the real number input mounted. A trailing decimal point or minus sign
 // is an intermediate edit that HTML number inputs cannot store as a value.
-export function numberEditor(root: HTMLElement, submit: () => void, cancelSearch: () => void) {
+export function numberEditor(root: HTMLElement, submit: () => void, _cancelSearch?: () => void) {
   let sequence = 0
   let edit: { token: number; capture: number; selector: string; initial: string; text: string; replace: boolean } | undefined
   const field = () => edit && root.querySelector<HTMLInputElement>(edit.selector)
@@ -26,6 +26,11 @@ export function numberEditor(root: HTMLElement, submit: () => void, cancelSearch
     if (commit && input.id === 'overlay-stack-qty' && !input.validity.valid) {
       input.value = initial
       notify('Enter a quantity from 1 to 99,999.')
+      return
+    }
+    if (commit && input.dataset.bulkMinimum === 'ov-pc' && !input.validity.valid) {
+      input.value = initial
+      notify('Enter a whole number from 1 to 999,999.')
       return
     }
     if (commit && valid && input.value !== initial) input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -74,7 +79,6 @@ export function numberEditor(root: HTMLElement, submit: () => void, cancelSearch
     }
     if (key === 'Escape') {
       finish(false)
-      cancelSearch()
       return
     }
     if (key === 'Enter' || key === 'end') {
@@ -102,6 +106,7 @@ export function numberEditor(root: HTMLElement, submit: () => void, cancelSearch
   function handleKey(event: KeyboardEvent) {
     if (!edit) return false
     if (event.key === 'Tab') { finish(); return false }
+    if (event.altKey || event.metaKey || (event.ctrlKey && event.key.toLowerCase() !== 'a')) return false
     event.preventDefault()
     const key = event.ctrlKey && event.key.toLowerCase() === 'a' ? 'SelectAll' : event.key === ',' ? '.' : event.key
     receive(edit.token, key)

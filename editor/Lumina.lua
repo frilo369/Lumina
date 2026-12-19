@@ -155,7 +155,7 @@ end
 local function setupSummary(build)
     local box = build.controls.statBox
     local groups = {
-        {"Offense", {"Average hit","AverageHit"},{"Hit DPS","TotalDPS"},{"Crit chance","CritChance","%"},{"Hit chance","HitChance","%"}},
+        {"Offense", {"Average hit","AverageHit"},{"Hit DPS","TotalDPS"},{"Crit chance","PreEffectiveCritChance","%"},{"Hit chance","HitChance","%"}},
         {"Defense", {"Life","Life"},{"Energy shield","EnergyShield"},{"Armour","Armour"},{"Evasion","Evasion"}},
         {"Resistances", {"Fire","FireResist","%",red},{"Cold","ColdResist","%",blue},{"Lightning","LightningResist","%",gold},{"Chaos","ChaosResist","%","^xDDB5EE"}},
         {"Attributes", {"Strength","Str",nil,red},{"Dexterity","Dex",nil,green},{"Intelligence","Int",nil,blue}},
@@ -165,6 +165,7 @@ local function setupSummary(build)
     local revision, rows, fullList, sourceList, sourceCount, size
     box.Draw = function(self, vp)
         local body = textSize()
+        local out = build.calcsTab.mainOutput or {}
         if revision ~= build.outputRevision or size ~= body or not rows or sourceList ~= self.list or sourceCount ~= #self.list then
             rows, fullList, revision, size = {}, {}, build.outputRevision, body
             sourceList, sourceCount = self.list, #self.list
@@ -172,31 +173,48 @@ local function setupSummary(build)
                 table.insert(rows, {height=body+14, title=group[1]})
                 for i=2,#group do
                     local name,key,suffix,tone = unpack(group[i], 1, 4)
-                    local n = (build.calcsTab.mainOutput or {})[key]
-                    if type(n)=="number" then
-                        table.insert(rows, {height=body+7, name=(tone or ivory)..name,
-                            value=(suffix and n<0 and red or ivory)..number(n)..(suffix or "")})
+                    if key == "ChaosResist" and out.ChaosInoculation then
+                        table.insert(rows, {height=body+7, name=(tone or ivory)..name, value=green.."Immune"})
+                    else
+                        local n = out[key]
+                        if type(n)=="number" then
+                            table.insert(rows, {height=body+7, name=(tone or ivory)..name,
+                                value=(suffix and n<0 and red or ivory)..number(n)..(suffix or "")})
+                        end
                     end
                 end
                 table.insert(rows, {height=8})
             end
             for _, stat in ipairs(self.list) do
-                table.insert(fullList, {height=stat[1] and body+8 or 8, name=stat[1], value=stat[2]})
+                table.insert(fullList, {height=stat[1] and body+8 or 8, name=stat[1], value=stat[2], source=stat})
             end
         end
-        local _, height = self:GetSize()
+        local boxX, boxY = self:GetPos()
+        local boxW, height = self:GetSize()
         if height<10 then return end
         local list = build.luminaAllStats and fullList or rows
         local total = 0
         for _, row in ipairs(list) do total = total+row.height end
         local inside, offset = scrollPane(self, vp, total)
+        self.hoveredLine = nil
+        local cursorX, cursorY = GetCursorPos()
+        local overBox = build.luminaAllStats and cursorX >= boxX + 2 and cursorX < boxX + inside and cursorY >= boxY + 2 and cursorY < boxY + height - 2
         local y = -offset
         for _,row in ipairs(list) do
             if y+row.height>=0 and y<height then
                 if row.title then
                     section(0, y, inside, body+1, row.title)
                 elseif row.name then
-                    rect(0, y, inside, row.height-1, .105, .119, .132)
+                    local rowTop = boxY + 2 + y
+                    local hovered = overBox and cursorY >= rowTop and cursorY < rowTop + row.height
+                    if hovered and row.source then
+                        self.hoveredLine = { line = row.source, x = boxX, y = rowTop, width = boxW }
+                    end
+                    if hovered then
+                        rect(0, y, inside, row.height-1, .16, .19, .22)
+                    else
+                        rect(0, y, inside, row.height-1, .105, .119, .132)
+                    end
                     local valueWidth = row.value and DrawStringWidth(body,"VAR",row.value) or 0
                     label(10, y+4, body, fitted(row.name, body, inside-30-valueWidth))
                     if row.value then label(inside-10, y+4, body, row.value, "RIGHT_X") end
@@ -243,8 +261,9 @@ local function inspectorRows(build, node, body, w)
             table.insert(rows,{y=height+13,size=body,text=gold..(node.type or "Passive"),x=64})
             height = height+53
         end
+        local granted = build.calcsTab.mainEnv and build.calcsTab.mainEnv.grantedPassives and build.calcsTab.mainEnv.grantedPassives[node.id]
         add(body+3,name,ivory)
-        add(body,node.alloc and "Allocated" or "Unallocated",node.alloc and green or muted)
+        add(body,node.alloc and "Allocated" or granted and "Granted (Anoint)" or "Unallocated",(node.alloc or granted) and green or muted)
         height = height+5
         for _,line in ipairs(node.sd or {}) do add(body,line,blue) end
         if not node.alloc and node.path then
@@ -258,12 +277,27 @@ local function inspectorRows(build, node, body, w)
         local comparison = build.luminaComparison
         if comparison and comparison.node == node and comparison.revision == build.outputRevision then
             height = height+9
-            add(body+1,node.alloc and "Refund comparison" or "Node comparison",gold,true)
-            local stats = {{"Damage/s","CombinedDPS"},{"Effective HP","TotalEHP"},{"Evasion","Evasion"},{"Life","Life"},
-                {"Mana","Mana"},{"Strength","Str"},{"Dexterity","Dex"},{"Intelligence","Int"}}
+            add(body+1,node.alloc and "Refund comparison" or granted and "Remove granted node" or "Node comparison",gold,true)
+            local function readStat(out, key)
+                if key == "MinionDPS" then return out and out.Minion and out.Minion.CombinedDPS end
+                return out and out[key]
+            end
+            local hasFullDps = type(comparison.base.SkillDPS) == "table" and #comparison.base.SkillDPS > 0
+            local stats = {}
+            if hasFullDps then table.insert(stats, {"Full DPS","FullDPS"}) end
+            table.insert(stats, {"Damage/s","CombinedDPS"})
+            table.insert(stats, {"Minion DPS","MinionDPS"})
+            for _, item in ipairs({
+                {"Effective HP","TotalEHP"},{"Life","Life"},{"Energy Shield","EnergyShield"},
+                {"Armour","Armour"},{"Evasion","Evasion"},{"Mana","Mana"},{"Spirit","Spirit"},
+                {"Fire Res","FireResist"},{"Cold Res","ColdResist"},{"Lightning Res","LightningResist"},{"Chaos Res","ChaosResist"},
+                {"Strength","Str"},{"Dexterity","Dex"},{"Intelligence","Int"}
+            }) do
+                table.insert(stats, item)
+            end
             local first = #rows
             for _,stat in ipairs(stats) do
-                local a,b = comparison.base[stat[2]],comparison.after[stat[2]]
+                local a,b = readStat(comparison.base, stat[2]), readStat(comparison.after, stat[2])
                 if a and b and math.abs(a-b)>.0001 then
                     if first==#rows then
                         table.insert(rows,{y=height,size=body-1,before=muted.."Before",after=muted.."After"})
@@ -392,6 +426,7 @@ local function setup(build)
             or {"Passives","Weapon set I","Weapon set II","Ascendancy"}
         local shortLabels = five and {"Passives","Wpn I","Wpn II","Wpn III","Ascendancy"}
             or {"Passives","Weapon I","Weapon II","Ascendancy"}
+        local tinyLabels = five and {"Pass","I","II","III","Asc"} or {"Pass","I","II","Asc"}
         local tones = five and {gold,red,green,blue,blue} or {gold,red,green,blue}
         local hovered = pointMode(ctl,GetCursorPos())
         panel(x,y,width,height)
@@ -425,7 +460,9 @@ local function setup(build)
             local valueSize = five and modeIndex >= 1 and modeIndex <= 3 and 15 or 17
             local labelSize = five and modeIndex >= 1 and modeIndex <= 3 and 14 or 16
             local available = cellW-(five and modeIndex >= 1 and modeIndex <= 3 and 22 or 27)-DrawStringWidth(valueSize,"VAR BOLD",value)
-            local name = DrawStringWidth(labelSize,"VAR",labels[index])<=available and labels[index] or shortLabels[index]
+            local name = DrawStringWidth(labelSize,"VAR",labels[index])<=available and labels[index]
+                or DrawStringWidth(labelSize,"VAR",shortLabels[index])<=available and shortLabels[index]
+                or tinyLabels[index]
             label(px+10,py+(halfH-labelSize)/2,labelSize,(active and tones[index] or ivory)..fitted(name,labelSize,available))
             local countColor = tonumber(used)>tonumber(max) and red or ivory
             label(px+cellW-8,py+(halfH-valueSize)/2,valueSize,countColor..value,"RIGHT_X","VAR BOLD")
@@ -465,8 +502,22 @@ local function setup(build)
         local n = nodeOf(build)
         if not n then return end
         local calc,base = build.calcsTab:GetMiscCalculator(build)
-        local granted = build.calcsTab.mainEnv.grantedPassives[n.id]
-        local modifier = n.alloc and {removeNodes={[n]=true}} or granted and {removeNodes={[n.id]=true}} or {addNodes={[n]=true}}
+        local granted = build.calcsTab.mainEnv and build.calcsTab.mainEnv.grantedPassives and build.calcsTab.mainEnv.grantedPassives[n.id]
+        local modifier
+        if n.alloc then
+            local removed = {[n] = true}
+            for _, dep in ipairs(n.depends or {}) do removed[dep] = true end
+            modifier = {removeNodes = removed}
+        elseif granted then
+            modifier = {removeNodes = {[n.id] = true}}
+        else
+            local path = n.intuitiveLeapLikesAffecting and #n.intuitiveLeapLikesAffecting > 0 and {n}
+                or (n.path and build.spec:GetEffectiveAllocationPath(n))
+                or {n}
+            local added = {}
+            for _, pn in ipairs(path) do added[pn] = true end
+            modifier = {addNodes = added}
+        end
         build.luminaComparison = {node=n,revision=build.outputRevision,base=base,after=calc(modifier)}
     end)
     c.luminaApply = new("ButtonControl"):ButtonControl(nil,{0,0,0,24},"Allocate path",function()
@@ -478,7 +529,7 @@ local function setup(build)
     end
     c.luminaSearch = new("EditControl"):EditControl(nil,{0,0,0,22},"",nil,"%c",100,function(buf)
         build.treeTab.controls.treeSearch:SetText(buf,true)
-    end)
+    end, nil, nil, true)
     c.luminaSearch:SetPlaceholder(muted.."Name or modifier")
     c.luminaSearch.inactiveCol = ivory
     c.luminaSearch.shown = function() return railWidth(build)>0 end
@@ -503,9 +554,7 @@ local function setup(build)
         ctl.shown = c.luminaFit.shown
         c[step==-1 and "luminaOut" or "luminaIn"] = ctl
     end
-    main.controls.options.Draw, main.controls.about.Draw = button, button
-    main.controls.options.width, main.controls.options.height = 84,30
-    main.controls.about.x, main.controls.about.height = 90,30
+    skin.styleFooter(main)
     c.luminaInspector = new("TextListControl"):TextListControl(nil,{0,0,0,0})
     c.luminaInspector.shown = c.luminaFit.shown
     c.luminaInspector.controls.scrollBar.shown = function(ctl) return ctl:IsEnabled() end
@@ -513,8 +562,28 @@ local function setup(build)
     c.luminaFit.enabled = true
     c.luminaApply.enabled = function()
         local n = nodeOf(build)
-        return n and (n.type=="Normal" or n.type=="Notable" or n.type=="Keystone") and (n.alloc or n.path)
+        if not n or not (n.type=="Normal" or n.type=="Notable" or n.type=="Keystone" or n.type=="Socket") then return false end
+        if not (n.alloc or n.path) then return false end
+        local isGlobal = n.type == "Keystone" or n.type == "Socket" or n.containJewelSocket
+        if isGlobal and build.spec.allocMode > 0 then
+            if not n.alloc or n.allocMode == 0 then return false end
+        end
+        if n.ascendancyName and build.spec.allocMode > 0 then return false end
+        return true
     end
+end
+
+function skin.styleFooter(target)
+    if not target or not target.controls or not target.controls.options or not target.controls.about then return end
+    target.controls.options.Draw, target.controls.about.Draw = button, button
+    target.controls.options.width, target.controls.options.height = 84,30
+    target.controls.about.x, target.controls.about.height = 90,30
+    if target.controls.forkLabel then target.controls.forkLabel.shown = false end
+    if target.controls.versionLabel then
+        target.controls.versionLabel.x, target.controls.versionLabel.y, target.controls.versionLabel.height = 184, -9, 17
+        target.controls.versionLabel.label = muted.."PoB2 "..launch.versionNumber
+    end
+    target.luminaFooterStyled = true
 end
 function skin.layout(build)
     setup(build)
@@ -583,8 +652,12 @@ function skin.treeControls(tree, available)
     end
     c.specSelect.enableChangeBoxWidth = false
     c.specSelect.width = compact and 134 or 169
+    c.compareSelect.enableChangeBoxWidth = false
     c.compareSelect.x = 5
     c.compareSelect.width = compact and 114 or 160
+    if c.powerReportList then
+        c.powerReportList.width = math.min(700, math.max(360, available - 16))
+    end
     c.reset.Draw = button
     c.reset.label = "Reset"
     c.reset.width = 68
@@ -643,10 +716,19 @@ function skin.draw(build,v)
     label(21,y+(compact and 9 or 12),23,ivory..name)
     local desc = (build.spec.curClassName or "").."  /  Level "..tostring(build.characterLevel)
     local descY = y+(compact and 34 or 43)
-    label(21,descY,17,muted..desc)
+    local unsavedReserve = build.unsaved and (DrawStringWidth(17, "VAR", "Unsaved") + 10) or 0
+    label(21,descY,17,muted..fitted(desc, 17, side-42-unsavedReserve))
     if build.unsaved then label(side-21,descY,17,gold.."Unsaved","RIGHT_X") end
 
-    local metrics = {{"DPS","CombinedDPS",gold},{"Effective HP","TotalEHP",green},{"Mana","Mana",blue}}
+    local heroDpsLabel, heroDpsVal = "DPS", out.CombinedDPS
+    if type(out.SkillDPS) == "table" and #out.SkillDPS > 0 and (out.FullDPS or 0) > 0 then
+        heroDpsLabel, heroDpsVal = "Full DPS", out.FullDPS
+    elseif out.Minion and (out.Minion.CombinedDPS or 0) > 0 and (not heroDpsVal or heroDpsVal <= 0) then
+        heroDpsLabel, heroDpsVal = "Minion DPS", out.Minion.CombinedDPS
+    elseif (not heroDpsVal or heroDpsVal <= 0) and (out.TotalDot or 0) > 0 then
+        heroDpsLabel, heroDpsVal = "DoT DPS", out.TotalDot
+    end
+    local metrics = {{heroDpsLabel,heroDpsVal,gold},{"Effective HP",out.TotalEHP,green},{"Mana",out.Mana,blue}}
     local tile = (side-24)/3
     local baseY = y+tileTop
     panel(12,baseY,side-24,tileHeight)
@@ -655,9 +737,9 @@ function skin.draw(build,v)
     for i,metric in ipairs(metrics) do
         local x = 12+(i-1)*tile
         if i>1 then rect(x,baseY+8,1,tileHeight-16,.35,.30,.23) end
-        local caption = DrawStringWidth(captionSize,"VAR",metric[1])<=tile-12 and metric[1] or "EHP"
+        local caption = DrawStringWidth(captionSize,"VAR",metric[1])<=tile-12 and metric[1] or (i==2 and "EHP" or "DPS")
         label(x+tile/2,baseY+(compact and 4 or 7),captionSize,ivory..caption,"CENTER_X")
-        local value = fitted(number(out[metric[2]]),metricSize,tile-12)
+        local value = fitted(number(metric[2]),metricSize,tile-12)
         label(x+tile/2,baseY+(compact and 20 or 25),metricSize,metric[3]..value,"CENTER_X","VAR BOLD")
     end
 

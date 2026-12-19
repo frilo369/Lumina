@@ -381,7 +381,16 @@ function compactStatsForTradeBudget(
 ): { compactedStatKeys: string[]; estimatedComplexity: number } {
   const effective = stats.map((s, index) => ({ ...s, index, compacted: false }))
   const applyGroups = () => {
-    const groups = [...tradeStatGroups(effective), ...fixedGroups]
+    const rawGroups = [...tradeStatGroups(effective), ...fixedGroups]
+    const mergedAndFilters: { id: string; value?: { min?: number; max?: number } }[] = []
+    const otherGroups: FixedTradeStatGroup[] = []
+    for (const group of rawGroups) {
+      if (group.type === 'and') mergedAndFilters.push(...group.filters)
+      else otherGroups.push(group as FixedTradeStatGroup)
+    }
+    const groups = mergedAndFilters.length
+      ? [{ type: 'and', filters: mergedAndFilters }, ...otherGroups]
+      : otherGroups
     if (groups.length) queryObj.stats = groups
     else delete queryObj.stats
     return estimateTradeQueryComplexity(queryObj)
@@ -474,15 +483,21 @@ const PHYSICAL_DPS_WEAPONS = new Set([
   'weapon.oneaxe', 'weapon.twoaxe', 'weapon.onesword', 'weapon.twosword',
   'weapon.onemace', 'weapon.twomace', 'weapon.bow', 'weapon.crossbow',
   'weapon.warstaff', 'weapon.spear', 'weapon.flail', 'weapon.trap',
+  'weapon.claw', 'weapon.dagger', 'weapon.talisman',
 ])
 
 function weaponDpsFilters(item: Item, category?: string) {
   const physical = (item.physicalDps ?? 0) * qualityComparison(item).scale
   const elemental = item.elementalDps ?? 0
   // Trade's physical + elemental comparison follows the reference; chaos is separate.
+  // Pure-chaos bases (e.g. Cultist Bow) have neither physical nor elemental damage.
   const total = physical + elemental
   const rows: { key: 'dps' | 'pdps' | 'edps'; label: string; rolled: number; enabled: boolean }[] = []
-  if (total <= 0) return rows
+  if (total <= 0) {
+    const chaos = item.chaosDps ?? 0
+    if (chaos > 0) rows.push({ key: 'dps', label: 'Total DPS', rolled: Math.round(chaos), enabled: true })
+    return rows
+  }
   rows.push({ key: 'dps', label: 'Total DPS', rolled: Math.round(total), enabled: elemental > 0 })
   if (physical > 0) rows.push({
     key: 'pdps', label: 'Physical DPS', rolled: Math.round(physical),
@@ -531,6 +546,10 @@ export function buildSmartTradeSearch(item: Item, league = '', options: SmartTra
     if (candidates.base) queryObj.type = candidates.base
     filtersObj.type_filters = { filters: { rarity: { option: 'unique' } } }
     miscFilters.identified = { option: 'false' }
+    if (item.unidentifiedTier && item.unidentifiedTier >= 5) {
+      miscFilters.unidentified_tier = { min: item.unidentifiedTier }
+      summaryLines.push('Unidentified tier: ' + item.unidentifiedTier + '+')
+    }
     summaryLines.push('Unidentified Unique' + (candidates.base ? ' (' + candidates.base + ')' : ''))
     if (options.corrupted === 'yes' || (options.corrupted === undefined && isCorruptedItem(item))) {
       miscFilters.corrupted = { option: 'true' }
@@ -563,7 +582,10 @@ export function buildSmartTradeSearch(item: Item, league = '', options: SmartTra
       summaryLines.push('Gem Level: ' + gemLevel)
     } else {
       const area = copiedAreaBounds(item)
-      if (area && /^(Djinn Barya|Inscribed Ultimatum|Expedition Logbook)$/i.test(item.name)) {
+      const baseName = item.base ?? item.name
+      const isAreaItem = /^(Djinn Barya|Inscribed Ultimatum|Expedition Logbook)$/i.test(baseName) ||
+        ['trial coins', 'inscribed ultimatum', 'expedition logbooks'].includes(item.itemClass.toLowerCase())
+      if (area && isAreaItem) {
         miscFilters.area_level = area
         summaryLines.push('Area level: ' + formatRange(area))
       }
@@ -572,6 +594,8 @@ export function buildSmartTradeSearch(item: Item, league = '', options: SmartTra
     }
   } else {
     const category = candidates.category
+    const itemClassLower = item.itemClass.toLowerCase()
+    const isAreaItem = itemClassLower === 'trial coins' || itemClassLower === 'inscribed ultimatum' || itemClassLower === 'expedition logbooks'
     const cannon = category === 'weapon.crossbow' && isTrarthanCannon(item)
     const fixedGroups = crossbowIdentityGroups(category, cannon)
     const typeFilters: Record<string, unknown> = {}
@@ -590,6 +614,13 @@ export function buildSmartTradeSearch(item: Item, league = '', options: SmartTra
     }
     if (Object.keys(typeFilters).length) {
       filtersObj.type_filters = { filters: typeFilters }
+    }
+    if (isAreaItem) {
+      const area = copiedAreaBounds(item)
+      if (area) {
+        miscFilters.area_level = area
+        summaryLines.push('Area level: ' + formatRange(area))
+      }
     }
 
     const waystoneTier = parseWaystoneTier(item)
@@ -655,11 +686,12 @@ export function buildSmartTradeSearch(item: Item, league = '', options: SmartTra
       queryObj.stats = fixedGroups
       summaryLines.push('Trarthan Cannon excluded (ammunition lock)')
     }
+    const isCasterNoDps = category === 'weapon.wand' || category === 'weapon.staff' || category === 'weapon.sceptre'
     if (!item.flags.includes('Unidentified') && !waystoneTier) {
       const selectedSet = options.selectedIds !== undefined ? new Set(options.selectedIds) : undefined
       const smartStats = selectedSet
         ? candidates.stats.filter(stat => selectedSet.has(stat.id))
-        : category?.startsWith('weapon.') ? [] : defaultSmartStats(candidates.stats)
+        : (category?.startsWith('weapon.') && !isCasterNoDps) ? [] : defaultSmartStats(candidates.stats)
       if (smartStats.length) {
         const { compactedStatKeys } = compactStatsForTradeBudget(
           queryObj,
@@ -796,7 +828,7 @@ export type TradeStatusOption = 'available' | 'securable' | 'online' | 'any'
 export type TradePriceCurrencyOption = '' | 'exalted' | 'chaos' | 'divine'
 
 export const TRADE_LISTED_OPTIONS = ['', '1day', '3days', '1week', '2weeks', '1month', '2months'] as const
-export const TRADE_RARITY_OPTIONS = ['default', 'normal', 'magic', 'nonunique', 'unique'] as const
+export const TRADE_RARITY_OPTIONS = ['default', 'normal', 'magic', 'rare', 'nonunique', 'unique'] as const
 export interface TradeAdvancedOptions {
   listed?: typeof TRADE_LISTED_OPTIONS[number]
   minimumStock?: number
@@ -1086,9 +1118,9 @@ const OPTIONAL_PSEUDO_KEYS = new Set([
 ])
 
 const AUGMENTED_PROPERTY_SOURCES: Partial<Record<PricePropertyKey, readonly string[]>> = {
-  dps: ['Physical Damage', 'Elemental Damage', 'Chaos Damage', 'Attacks per Second'],
+  dps: ['Physical Damage', 'Elemental Damage', 'Fire Damage', 'Cold Damage', 'Lightning Damage', 'Chaos Damage', 'Attacks per Second'],
   pdps: ['Physical Damage', 'Attacks per Second'],
-  edps: ['Elemental Damage', 'Attacks per Second'],
+  edps: ['Elemental Damage', 'Fire Damage', 'Cold Damage', 'Lightning Damage', 'Attacks per Second'],
   aps: ['Attacks per Second'],
   crit: ['Critical Hit Chance'],
   ar: ['Armour'],
@@ -1136,10 +1168,10 @@ function shouldFilterUniqueSockets(item: Item, observed: number): boolean {
 
 function inferMagicItemBase(name: string, category: string | undefined): string | undefined {
   if (category === 'map.tablet') {
-    const match = /\b(Abyss|Breach|Delirium|Expedition|Irradiated|Overseer|Ritual|Temple)\s+(?:(Precursor)\s+)?Tablet\b/i.exec(name)
-    if (!match) return undefined
-    const prefix = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase()
-    return match[2] ? `${prefix} Precursor Tablet` : `${prefix} Tablet`
+    const match = /\b(?:(Abyss|Breach|Delirium|Expedition|Irradiated|Overseer|Ritual|Temple)\s+)?(?:(Precursor)\s+)?Tablet\b/i.exec(name)
+    if (!match || (!match[1] && !match[2])) return undefined
+    const prefix = match[1] ? match[1][0].toUpperCase() + match[1].slice(1).toLowerCase() + ' ' : ''
+    return match[2] ? `${prefix}Precursor Tablet` : `${prefix}Tablet`
   }
   if (category === 'flask.life' || category === 'flask.mana') {
     const match = /\b(Lesser|Medium|Greater|Grand|Giant|Colossal|Gargantuan|Transcendent|Ultimate)\s+(Life|Mana)\s+Flask\b/i.exec(name)
@@ -1163,11 +1195,18 @@ function inferMagicItemBase(name: string, category: string | undefined): string 
   return undefined
 }
 
+const CURRENCY_LIKE_CLASSES = new Set([
+  'map fragments', 'pinnacle keys', 'vault keys', 'breachstones',
+  'socketable', 'runes', 'soul cores', 'omen', 'omens',
+  'essences', 'essence', 'catalysts',
+])
+
 export function buildPriceCheckDraft(
   item: Item,
   league = 'Standard',
   tolerance: PriceTolerance = 'fair',
   boundMode: PriceBoundMode = 'range',
+  useReferenceDefaults = true,
 ): PriceCheckDraft {
   const category = TRADE_CATEGORIES[item.itemClass.toLowerCase()]
   const base = item.base?.trim() || inferMagicItemBase(item.name, category)
@@ -1182,7 +1221,7 @@ export function buildPriceCheckDraft(
   let mode: PriceCheckDraft['mode'] = 'equipment'
   if (item.rarity === 'Unique' && !unidentified) mode = 'unique'
   else if (item.rarity === 'Gem' || uncutGemMatch || /\bgems?\b/i.test(item.itemClass)) mode = 'gem'
-  else if (item.rarity === 'Currency') mode = 'currency'
+  else if (item.rarity === 'Currency' || (item.rarity === 'Normal' && CURRENCY_LIKE_CLASSES.has(itemClassLower))) mode = 'currency'
   else if (waystoneTier || category?.startsWith('map.')) mode = 'waystone'
   else if (category === 'jewel' || category === 'sanctum.relic') mode = 'jewel'
   else if (category?.startsWith('flask.')) mode = 'flask'
@@ -1320,15 +1359,40 @@ export function buildPriceCheckDraft(
     }
   }
 
-  const rawStats = (!unidentified && mode !== 'currency' && mode !== 'gem') ? matchItemModifiers(item) : []
-  const unmatchedModifiers = (!unidentified && mode !== 'currency' && mode !== 'gem') ? collectUnmatchedModifiers(item) : []
+  const isUltimatum = itemClassLower === 'inscribed ultimatum'
+  const rawStats = (!unidentified && (mode !== 'currency' || isUltimatum) && mode !== 'gem') ? matchItemModifiers(item) : []
+  const unmatchedModifiers = (!unidentified && (mode !== 'currency' || isUltimatum) && mode !== 'gem') ? collectUnmatchedModifiers(item) : []
+  if (!unidentified && category === 'accessory.belt') {
+    const charmSlots = parseFirstNumber(item.properties['Charm Slots'])
+    if (charmSlots && !rawStats.some(s => /\bcharm slots?\b/i.test(s.rawText))) {
+      rawStats.push({
+        key: 'implicit:implicit.stat_1416292992',
+        ids: ['implicit.stat_1416292992', 'explicit.stat_1416292992'],
+        exactIds: ['implicit.stat_1416292992'],
+        comparableIds: ['implicit.stat_1416292992', 'explicit.stat_1416292992'],
+        matchMode: 'effect',
+        comparableSupported: true,
+        pool: 'implicit',
+        originObserved: false,
+        label: `Has ${Math.round(charmSlots)} Charm Slots`,
+        rawText: `Has ${Math.round(charmSlots)} Charm Slots`,
+        rolled: Math.round(charmSlots),
+        unit: '',
+        priority: 84,
+        isPseudo: false,
+        isLocal: false,
+        isDamageRange: false,
+        statCategory: 'discrete',
+      })
+    }
+  }
   const totalKeys = defaultTotalKeys(rawStats)
 
   const isTablet = category === 'map.tablet'
   // EE2's relaxed gear comparison selects dependable totals, not a quota
   // of the highest-scoring unrelated affixes. The Smart action remains opt-in.
-  const useReferenceGearDefaults = mode === 'equipment' &&
-    /^(Rare|Magic)$/.test(item.rarity) && /^(armour|accessory)\./.test(category ?? '')
+  const useReferenceGearDefaults = useReferenceDefaults && mode === 'equipment' &&
+    /^(Rare|Magic)$/.test(item.rarity) && /^(armour|accessory)\./.test(category ?? '') && category !== 'armour.quiver'
   const referenceGearStat = (s: MatchedTradeStat) =>
     !s.isLocal && !s.conditional && (s.rolled ?? 0) > 0 && s.ids.length > 0 && s.pool !== 'rune' &&
     (['pseudo:ele-res', 'pseudo:chaos-res', 'pseudo:total-life', 'pseudo:movement-speed'].includes(s.key) ||
@@ -1373,7 +1437,8 @@ export function buildPriceCheckDraft(
   const otherAutoProperties = properties.filter(p => p.enabled && !defenceKeys.has(p.key)).length
   const primaryDefence = properties.some(p => p.enabled && defenceKeys.has(p.key) &&
     (p.copiedRoll ?? p.rolled) >= (p.key === 'es' ? 50 : 100))
-  const maxAutoStats = mode === 'equipment' ? (category?.startsWith('weapon.') ? 0 : Math.max(2, 4 - otherAutoProperties - Number(primaryDefence)))
+  const isCasterWeapon = category === 'weapon.wand' || category === 'weapon.staff' || category === 'weapon.sceptre'
+  const maxAutoStats = mode === 'equipment' ? (category?.startsWith('weapon.') && !isCasterWeapon ? 0 : Math.max(2, 4 - otherAutoProperties - Number(primaryDefence)))
     : mode === 'jewel' ? 3 : mode === 'flask' || isTablet ? 2 : 0
   const stats: PriceStatFilter[] = rawStats.map(s => {
     if (s.key === 'pseudo:map-affix-count' && waystoneTier) {
@@ -1732,7 +1797,7 @@ export function applyPriceCheckDraftControl(
       }
     }
     if (param === 'smart' && item) {
-      const rebuilt = buildPriceCheckDraft(item, draft.league, draft.tolerance, draft.boundMode)
+      const rebuilt = buildPriceCheckDraft(item, draft.league, draft.tolerance, draft.boundMode, false)
       return {
         draft: {
           ...rebuilt,
@@ -1934,11 +1999,15 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
 
   // Do not undervalue craftable equipment by mixing in locked copies, unless the
   // captured item itself is locked. Corrupted queries deliberately allow sanctified variants.
-  if (['equipment', 'jewel', 'flask'].includes(draft.mode) && ['Normal', 'Magic', 'Rare'].includes(draft.rarity)) {
+  const isAreaLevelClass = ['trial coins', 'inscribed ultimatum', 'expedition logbooks'].includes(draft.itemClass.toLowerCase())
+  if (!isAreaLevelClass && ['equipment', 'jewel', 'flask'].includes(draft.mode) && ['Normal', 'Magic', 'Rare'].includes(draft.rarity)) {
     if (!draft.isMirrored) miscFilters.mirrored = { option: 'false' }
     if (!draft.isSanctified && draft.corrupted !== 'yes') miscFilters.sanctified = { option: 'false' }
   }
 
+  if (draft.unidentified && draft.rarity !== 'Unique') {
+    miscFilters.identified = { option: 'false' }
+  }
   if (draft.unidentified && draft.unidentifiedTier && draft.unidentifiedTier >= 5) {
     miscFilters.unidentified_tier = { min: draft.unidentifiedTier }
     summaryLines.push('Unidentified tier: ' + draft.unidentifiedTier + '+')

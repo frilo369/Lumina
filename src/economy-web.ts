@@ -168,7 +168,7 @@ export function mountEconomyWeb(root: HTMLElement) {
   observer = new ResizeObserver(queue)
   observer.observe(slot)
   dialogs = new MutationObserver(queue)
-  root.querySelectorAll('dialog, .shell-mobile-menu').forEach(dialog => dialogs?.observe(dialog, { attributes: true, attributeFilter: ['open'] }))
+  dialogs.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
   window.addEventListener('resize', queue)
   window.addEventListener('scroll', queue, true)
   document.addEventListener('visibilitychange', queue)

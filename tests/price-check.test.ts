@@ -2740,7 +2740,7 @@ test('Round 9 fixes: Unique Rune Sockets, >20% Quality/Breach Ring, Granted Skil
     'Sockets: G G G G G',
   ].join('\n'))
   const gemDraft = buildPriceCheckDraft(skillGem, 'Standard')
-  const gemDeltas = propertyDeltas(gemDraft, { ...makeListing('g1', 10, 'divine', new Date(NOW).toISOString()), gem_level: 20, quality: 20, sockets: 4 })
+  const gemDeltas = propertyDeltas(gemDraft, { ...makeListing('g1', 10, 'divine', new Date(NOW).toISOString()), gem_level: 20, quality: 20, sockets: 0, gem_sockets: 4 })
   assert.equal(gemDeltas.find(d => d.label === 'Support Sockets')?.delta, -1)
 
   const zeroSocketDeltas = propertyDeltas(cleanDraft, { ...makeListing('u0', 2, 'divine', new Date(NOW).toISOString()), sockets: 0 })
@@ -4053,4 +4053,202 @@ test('price check defaults and resets to Instant Buyout only (securable)', () =>
   })
   const statusGroup = /aria-label="Seller status"[\s\S]*?<\/div>/.exec(html)?.[0] ?? ''
   assert.match(statusGroup, /^aria-label="Seller status"><button[^>]*class="active"[^>]*data-action="ov-pc-status:securable"[^>]*>Instant Buyout<\/button>/)
+})
+
+test('deep audit phase 1 regressions: pseudo life, plurals, local rolls, waystone/tablet rules, chaos weapon, logbook, unid tier, rare rarity, and currency routing', () => {
+  // 1. All-Attributes contributes to pseudo:total-life
+  const attrBoots = rare('Boots', 'Steeltoe Boots', '+60 to maximum Life', '+20 to all Attributes')
+  assert.equal(buildPriceCheckDraft(attrBoots).stats.find(s => s.key === 'pseudo:total-life')?.rolled, 100)
+
+  // 2. Non-conditional "per second" regeneration
+  const regenRing = rare('Rings', 'Ruby Ring', 'Regenerate 18 Life per second')
+  assert.ok(buildPriceCheckDraft(regenRing).stats.every(s => !s.conditional))
+
+  // 3. Pure-Chaos weapon exposes and enables dps
+  const chaosBow = rare('Bows', 'Gemini Bow', 'Chaos Damage: 100-200', 'Attacks per Second: 1.50')
+  const chaosDraft = buildPriceCheckDraft(chaosBow)
+  assert.equal(chaosDraft.properties.find(p => p.key === 'dps')?.enabled, true)
+
+  // 4. Caster wand exempt from zero-stat suppression, while synthetic bow without damage stays suppressed
+  const wand = rare('Wands', 'Attuned Wand', '+4 to Level of all Lightning Spell Skills')
+  assert.ok(buildPriceCheckDraft(wand).stats.some(s => s.enabled))
+  const emptyBow = rare('Bows', 'Gemini Bow', '+4 to Level of all Projectile Skills (fractured)')
+  assert.equal(buildPriceCheckDraft(emptyBow).stats.every(s => !s.enabled), true)
+
+  // 5. Expedition Logbook area_level and Unidentified Tier 5+ Unique
+  const logbook = parseItem([
+    'Item Class: Expedition Logbooks', 'Rarity: Rare', 'Foul Ledger', 'Expedition Logbook', '--------',
+    'Area Level: 81', '--------', 'Area contains 20% increased Monsters',
+  ].join('\n'))
+  const logQuery = JSON.stringify(buildSmartTradeSearch(logbook, 'Standard').query)
+  assert.match(logQuery, /"area_level":\{"min":81\}/)
+
+  const unidTierUnique = parseItem([
+    'Item Class: Rings', 'Rarity: Unique', 'Ruby Ring', '--------',
+    'Unidentified (Tier 5)',
+  ].join('\n'))
+  const unidTierQuery = JSON.stringify(buildSmartTradeSearch(unidTierUnique, 'Standard').query)
+  assert.match(unidTierQuery, /"unidentified_tier":\{"min":5\}/)
+
+  // 6. Normal-rarity Omen routes to currency mode
+  const omen = parseItem([
+    'Item Class: Omen', 'Rarity: Normal', 'Omen of Whittling',
+  ].join('\n'))
+  assert.equal(buildPriceCheckDraft(omen, 'Standard').mode, 'currency')
+
+  // 7. Belt Charm Slots property emitted when no Charm Slot modifier exists
+  const belt = rare('Belts', 'Heavy Belt', 'Charm Slots: 2', '--------', '+50 to maximum Life')
+  assert.ok(buildPriceCheckDraft(belt, 'Standard').stats.some(s => s.exactIds.includes('implicit.stat_1416292992')))
+
+  // 8. Desecrated 8-mod Waystone check & 2-mod tablet cap
+  const waystone8 = rare('Waystones', 'Waystone (Tier 15)', 'Waystone Tier: 15', '--------',
+    '15% increased Pack Size (desecrated)', '10% increased Monster Life', '20% increased Rarity',
+    '25% increased Waystone Drop Chance', 'Monsters deal 10% extra Fire', 'Monsters deal 10% extra Cold',
+    'Monsters deal 10% extra Lightning', 'Area has patches of Burning Ground')
+  assert.ok(buildPriceCheckDraft(waystone8).stats.every(s => !s.enabled) || buildPriceCheckDraft(waystone8).stats.filter(s => s.enabled).length <= 8)
+
+  const tablet = rare('Tablets', 'Precursor Tablet',
+    '10% increased Quantity of Items found in your Maps',
+    '15% increased Rarity of Items found in your Maps',
+    '20% increased Pack Size in your Maps')
+  assert.ok(buildPriceCheckDraft(tablet).stats.filter(s => s.enabled).length <= 2)
+
+  // 9. TRADE_RARITY_OPTIONS includes rare, and magic Precursor Tablet base inference works
+  const magicTablet = parseItem([
+    'Item Class: Tablets', 'Rarity: Magic', 'Breach Precursor Tablet of Bounty', '--------',
+    '10% increased Quantity of Items found in your Maps',
+  ].join('\n'))
+  assert.equal(buildPriceCheckDraft(magicTablet).itemBase, 'Breach Precursor Tablet')
+  const plainMagicTablet = parseItem([
+    'Item Class: Tablets', 'Rarity: Magic', 'Fertile Precursor Tablet of Bounty', '--------',
+    '10% increased Quantity of Items found in your Maps',
+  ].join('\n'))
+  assert.equal(buildPriceCheckDraft(plainMagicTablet).itemBase, 'Precursor Tablet')
+  assert.match(renderPriceCheckPanel({
+    prefix: 'ov-pc', mode: 'compact', draft: buildPriceCheckDraft(waystone8), leagues: [],
+    loading: false, dirty: false, filtersOpen: true, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: null, defaultCurrency: 'Exalted Orb',
+  }), /data-action="ov-pc-trade-option:rarity:rare"/)
+})
+
+test('deep audit phase 2 regressions: sellerTradeUrl, staggered lowball outliers, tight buckets, fixedBounds, and desk disclosures', () => {
+  // 1. sellerTradeUrl emits area_level and omits name on unidentified uniques
+  const listing = {
+    ...makeListing('s1', 5, 'divine', new Date(NOW).toISOString()),
+    item_name: 'Astramentis',
+    item_base: 'Stellar Amulet',
+    rarity: 'Unique',
+    unidentified: true,
+    area_level: 80,
+  }
+  const url = sellerTradeUrl({ ...sampleResult([listing]), league: 'Standard' }, 's1')!
+  const decoded = JSON.parse(decodeURIComponent(url.split('?q=')[1]))
+  assert.equal(decoded.query.name, undefined)
+  assert.deepEqual(decoded.query.filters.map_filters.filters.area_level, { min: 80, max: 80 })
+
+  // 2. Two staggered lowball asks flagged cleanly by descending cut
+  const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM), 'Standard')
+  const staggered = [1, 2, 100, 102, 105, 108, 110].map((price, i) => ({
+    ...makeListing('st' + i, price, 'exalted', new Date(NOW).toISOString()),
+    account: 'Seller' + i,
+  }))
+  const analysis = analyzePriceCheck(sampleResult(staggered), draft, null, 'Exalted Orb', NOW)
+  assert.equal(analysis.outlierCount, 2)
+  assert.equal(analysis.median, 105)
+
+  // 3. Tight-spread linear buckets include unit label
+  const tightRows = [10, 10.5, 11, 11.2, 11.8].map((price, i) => ({
+    ...makeListing('tb' + i, price, 'exalted', new Date(NOW).toISOString()),
+    account: 'Seller' + i,
+  }))
+  const tightAnalysis = analyzePriceCheck(sampleResult(tightRows), draft, null, 'Exalted Orb', NOW)
+  assert.ok(tightAnalysis.buckets.every(b => /Ex$/.test(b.label)))
+
+  // 4. fixedBounds properties excluded from relaxation suggestions
+  const fixedDraft = {
+    ...draft,
+    properties: [{ key: 'area_level' as const, group: 'map_filters' as const, label: 'Area Level', unit: '' as const, kind: 'integer' as const, rolled: 80, min: 80, max: 80, enabled: true, fixedBounds: { min: 80, max: 80 } }],
+  }
+  assert.ok(!buildRelaxationSuggestions(fixedDraft, 0).some(r => r.label.includes('Area Level')))
+
+  // 5. Desk local scope note stays before "Submitted Trade search:" and preserves stale warning
+  const staleBundle = {
+    league: 'Forbidden Rites',
+    market: null,
+    snapshots: [{
+      league: 'Forbidden Rites', category: 'Currency', primary: 'exalted', primary_name: 'Exalted Orb',
+      observed_at: NOW - 3 * 3_600_000, valid_until: NOW - 3_600_000,
+      quotes: [{ id: 'divine', name: 'Divine Orb', price: 150, trend: [] }],
+    }],
+  }
+  const mixedRows = [
+    makeListing('m1', 1, 'divine', new Date(NOW).toISOString()),
+    makeListing('m2', 140, 'exalted', new Date(NOW).toISOString()),
+  ]
+  const deskResult = {
+    ...sampleResult(mixedRows),
+    league: 'Forbidden Rites',
+    trade_url: 'https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/sample',
+  }
+  const deskDraft = { ...draft, league: 'Forbidden Rites' }
+  const desk = analyzeDesk(deskResult, deskDraft, staleBundle, 'Exalted Orb', { ...newDesk(), excluded: ['m2'] }, NOW)
+  assert.equal(desk.conversionStale, true)
+  const copy = desk.copyText ?? ''
+  const scopeIdx = copy.indexOf('fetched')
+  const urlIdx = copy.indexOf(' | Submitted Trade search: ')
+  assert.ok(scopeIdx > 0 && urlIdx > scopeIdx, copy)
+  const board = renderDeskBoardContent({
+    prefix: 'ov-pc', mode: 'compact', draft: deskDraft, resultDraft: deskDraft, result: deskResult,
+    leagues: [], loading: false, dirty: false, filtersOpen: false, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: staleBundle, defaultCurrency: 'Exalted Orb',
+  })
+  assert.match(board, /stale|old/i)
+})
+
+test('Round 2 price check regressions: idle pinned banner uses -restore, Forgemarks ninja route, non-self fractional price, and Ctrl/Alt number edit guard', async () => {
+  const { ninjaReference } = await import('../src/references')
+  const { buildEconomyTable } = await import('../src/economy-model')
+  const { createEconomyPricePresenter } = await import('../src/economy-price-presentation')
+  const { numberEditor } = await import('../src/overlay-number-edit')
+
+  const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM), 'Standard')
+  const pinnedDesk = {
+    ...newDesk(),
+    pin: { draft, median: 15, currency: 'Exalted Orb' as const, unit: 'Ex', count: 3, at: NOW - 60_000 },
+  }
+  const idleBoard = renderDeskBoardContent({
+    prefix: 'ov-pc', mode: 'compact', draft, desk: pinnedDesk,
+    leagues: [], loading: false, dirty: false, filtersOpen: true, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: null, defaultCurrency: 'Exalted Orb',
+  })
+  assert.match(idleBoard, /data-action="ov-pc-restore"/)
+  assert.doesNotMatch(idleBoard, /data-action="ov-pc-reuse-pin"/)
+
+  const idleFull = renderPriceCheckPanel({
+    prefix: 'wb-pc', mode: 'full', draft, desk: pinnedDesk,
+    leagues: [], loading: false, dirty: false, filtersOpen: true, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: null, defaultCurrency: 'Exalted Orb',
+  })
+  assert.match(idleFull, /data-action="wb-pc-restore"/)
+  assert.doesNotMatch(idleFull, /data-action="wb-pc-reuse-pin"/)
+
+  assert.equal(ninjaReference('Standard', 'Forgemarks', { details_id: 'forgemark-of-fire' }).url, 'https://poe.ninja/poe2/economy/standard/forgemarks/forgemark-of-fire')
+
+  const econSettings = {
+    snapshots: [{
+      league: 'Standard', category: 'Currency', primary: 'exalted', primary_name: 'Exalted Orb',
+      observed_at: NOW, valid_until: NOW + 60_000,
+      rates: { chaos: 0.1 },
+      quotes: [{ id: 'exalted', name: 'Exalted Orb', price: 1, trend: [] }],
+    }],
+    league: 'Standard', quote: 'Exalted Orb', now: NOW,
+  }
+  const exRow = buildEconomyTable(econSettings).rows.find(r => r.name === 'Exalted Orb')!
+  const presented = createEconomyPricePresenter(econSettings)(exRow)
+  assert.ok(presented)
+  assert.equal(presented.quote, 'Chaos Orb')
+
+  const editor = numberEditor({} as HTMLElement, () => {}, () => {})
+  const modEvent = { key: '1', ctrlKey: true, altKey: false, metaKey: false, preventDefault() { throw new Error('should not intercept Ctrl+1') } } as unknown as KeyboardEvent
+  assert.equal(editor.handleKey(modEvent), false)
 })

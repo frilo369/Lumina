@@ -554,3 +554,22 @@ test('fully accounted-for multi-rune copies replace only the chosen effect, incl
   assert.equal(getResistanceRunePreviewOptions(parseItem(raw.replace('+18% to Lightning Resistance', '+19% to Lightning Resistance'))), undefined)
   assert.equal(getResistanceRunePreviewOptions(parseItem(raw + '\n20% increased Defence (rune)')), undefined)
 })
+
+test('deep audit craft preview regressions: Bonded item name allowed, implicit/enchant untouched, and ele-res preserves untouched elements', () => {
+  // 1. Rare item named "Bonded Stride" is allowed while "12% increased Bonded Effect" mod stays rejected
+  const bondedName = boots.replace('Storm Stride', 'Bonded Stride').replace('Sockets: S S', 'Sockets: S')
+  assert.ok(getResistanceRunePreviewOptions(parseItem(bondedName)))
+  assert.equal(getResistanceRunePreviewOptions(parseItem(bondedName + '\n12% increased Bonded Effect')), undefined)
+
+  // 2. preview:ele-res stays active and updated when Fire resistance changes on a multi-res item
+  const multiRes = parseItem([
+    'Item Class: Boots', 'Rarity: Rare', 'Storm Stride', 'Wrapped Sandals', '--------',
+    'Sockets: S', '--------',
+    '+20% to Fire Resistance',
+    '+25% to Cold Resistance',
+  ].join('\n'))
+  const baseDraft = buildPriceCheckDraft(multiRes, 'Standard')
+  const preview = previewResistanceRunes(multiRes, ['Greater Desert Rune'])!
+  const compared = buildCraftComparisonDraft(baseDraft, preview.item, ['Fire'])!
+  assert.ok(compared.stats.some(s => s.key === 'preview:ele-res' && s.enabled && s.rolled === 63))
+})

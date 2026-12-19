@@ -375,6 +375,13 @@
   scrollbar-width: thin; scrollbar-gutter: stable; overscroll-behavior: contain;
   color: #b7c9d8; background: #101c27; border-block-end: 1px solid #293c4a;
 }
+.shell .pc-card .pc-feedback {
+  block-size: 38px; flex: 0 0 38px; position: relative; z-index: 4; overflow: visible;
+}
+.shell .pc-card .pc-feedback > :is(.pc-banner,.desk-validation) {
+  position: relative; box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+.shell .pc-card .pc-feedback > .desk-validation:empty { display: none; }
 .pc-card .pc-feedback > :is(.pc-banner,.desk-validation) {
   margin: 0; min-block-size: 37px; box-sizing: border-box; overflow-wrap: anywhere;
 }

@@ -971,3 +971,14 @@ test('currency HUD rows label the active-league provider and hide an unrelated p
   assert.match(unpriced, /No priced pair/)
   assert.doesNotMatch(unpriced, />0 <|trend-delta/)
 })
+
+test('deep audit overlay regressions: Preview in PoB2 hidden when showExternal is false or item is non-hand-off', t => {
+  installCompass(t)
+  const boots = parseItem('Item Class: Boots\nRarity: Rare\nGale Tread\nWrapped Sandals\n--------\nItem Level: 80\n--------\n+20% to Cold Resistance')
+  const hiddenExternal = overlayVerdict(boots, decodeState(null), undefined, false)
+  assert.doesNotMatch(hiddenExternal, /Preview in PoB2/)
+  const shownExternal = overlayVerdict(boots, decodeState(null), undefined, true)
+  assert.match(shownExternal, /Preview in PoB2/)
+  const currency = parseItem('Item Class: Stackable Currency\nRarity: Currency\nDivine Orb')
+  assert.doesNotMatch(overlayVerdict(currency, decodeState(null), undefined, true), /Preview in PoB2/)
+})

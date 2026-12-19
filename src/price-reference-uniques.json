@@ -71,9 +71,6 @@
     "Edge of Confluence",
     "Hiltless"
   ],
-  "Arched Greataxe": [
-    "INCOMPLETE"
-  ],
   "Array Buckler": [
     "Sunsplinter"
   ],
@@ -99,9 +96,6 @@
     "The Everlasting Gaze",
     "Ungil's Harmony"
   ],
-  "Bandit Hatchet": [
-    "INCOMPLETE"
-  ],
   "Barbed Spear": [
     "Saitha's Spear"
   ],
@@ -112,14 +106,10 @@
     "Ako's Answer"
   ],
   "Bastard Sword": [
-    "INCOMPLETE",
     "Shiversting"
   ],
   "Beaded Circlet": [
     "Visage of Ayah"
-  ],
-  "Bearded Axe": [
-    "INCOMPLETE"
   ],
   "Blacksteel Tower Shield": [
     "Chernobog's Pillar"
@@ -165,17 +155,11 @@
   "Broadhead Quiver": [
     "Asphyxia's Wrath"
   ],
-  "Broadsword": [
-    "INCOMPLETE"
-  ],
   "Bronze Greaves": [
     "The Infinite Pursuit"
   ],
   "Buckled Wraps": [
     "Killjoy"
-  ],
-  "Chain Flail": [
-    "INCOMPLETE"
   ],
   "Chain Mail": [
     "Coat of Red"
@@ -189,9 +173,6 @@
   ],
   "Changeling Talisman": [
     "Amor Mandragora"
-  ],
-  "Charred Shortsword": [
-    "INCOMPLETE"
   ],
   "Chieftain Cuirass": [
     "The Leviathan"
@@ -234,9 +215,6 @@
   "Conscripted Instrument": [
     "Penance"
   ],
-  "Corroded Longsword": [
-    "INCOMPLETE"
-  ],
   "Corsair Cap": [
     "The Black Insignia"
   ],
@@ -266,7 +244,6 @@
     "Igniferis"
   ],
   "Crone Knife": [
-    "INCOMPLETE",
     "Seske's Spoon"
   ],
   "Crucible Tower Shield": [
@@ -333,17 +310,11 @@
   "Dualstring Bow": [
     "Death's Harp"
   ],
-  "Dull Hatchet": [
-    "INCOMPLETE"
-  ],
   "Dyad Crossbow": [
     "Double Vision"
   ],
   "Effigial Tower Shield": [
     "The Wailing Wall"
-  ],
-  "Elegant Glaive": [
-    "INCOMPLETE"
   ],
   "Elementalist Robe": [
     "Gloamgown"
@@ -377,9 +348,6 @@
   "Execratus Hammer": [
     "Nebuloch"
   ],
-  "Executioner Greataxe": [
-    "INCOMPLETE"
-  ],
   "Expedition Tablet": [
     "Forgotten By Time"
   ],
@@ -389,9 +357,6 @@
   ],
   "Exquisite Vest": [
     "The Auspex"
-  ],
-  "Extended Cleaver": [
-    "INCOMPLETE"
   ],
   "Face Mask": [
     "Mask of the Sanguimancer"
@@ -585,14 +550,8 @@
   "Hexer's Robe": [
     "The Black Doubt"
   ],
-  "Holy Flail": [
-    "INCOMPLETE"
-  ],
   "Hooded Mask": [
     "Leer Cast"
-  ],
-  "Hook Axe": [
-    "INCOMPLETE"
   ],
   "Horned Crown": [
     "Bronzebeard"
@@ -604,8 +563,7 @@
     "Powertread"
   ],
   "Hunting Spear": [
-    "Chainsting",
-    "INCOMPLETE"
+    "Chainsting"
   ],
   "Incense Relic": [
     "The Last Flame"
@@ -638,7 +596,6 @@
     "Voll's Protector"
   ],
   "Ironhead Spear": [
-    "INCOMPLETE",
     "Tyranny's Grip"
   ],
   "Irradiated Tablet": [
@@ -720,9 +677,6 @@
   "Leatherbound Hood": [
     "Starkonja's Head"
   ],
-  "Light Halberd": [
-    "INCOMPLETE"
-  ],
   "Linen Belt": [
     "Keelhaul",
     "Midnight Braid",
@@ -783,9 +737,6 @@
   ],
   "Monument Greaves": [
     "Kaom's Roots"
-  ],
-  "Moon Dagger": [
-    "INCOMPLETE"
   ],
   "Morning Star": [
     "Brutus' Lead Sprinkler"
@@ -943,12 +894,6 @@
   ],
   "Ringmail Gauntlets": [
     "Jarngreipr"
-  ],
-  "Rippled Longsword": [
-    "INCOMPLETE"
-  ],
-  "Ritual Sword": [
-    "INCOMPLETE"
   ],
   "Ritual Tablet": [
     "Freedom of Faith"
@@ -1812,8 +1757,7 @@
     "Atziri's Splendour"
   ],
   "Sanctuary Sword": [
-    "Greentusk",
-    "INCOMPLETE"
+    "Greentusk"
   ],
   "Sapphire": [
     "Grand Spectrum",
@@ -1906,14 +1850,8 @@
   "Silver Charm": [
     "The Fall of the Axe"
   ],
-  "Simple Dagger": [
-    "INCOMPLETE"
-  ],
   "Siphoning Wand": [
     "Adonia's Ego"
-  ],
-  "Skinning Knife": [
-    "INCOMPLETE"
   ],
   "Slim Mace": [
     "Frostbreath"
@@ -1958,14 +1896,8 @@
     "Keeper of the Arc",
     "The Deepest Tower"
   ],
-  "Splintered Flail": [
-    "INCOMPLETE"
-  ],
   "Splintered Tower Shield": [
     "Dionadair"
-  ],
-  "Splitting Greataxe": [
-    "INCOMPLETE"
   ],
   "Stacked Sabatons": [
     "Obern's Bastion"
@@ -2114,9 +2046,6 @@
   "Twilight Longsword": [
     "Oro's Sacrifice"
   ],
-  "Twin Flail": [
-    "INCOMPLETE"
-  ],
   "Twisted Wand": [
     "Liminal Coil"
   ],
@@ -2153,8 +2082,7 @@
     "Irongrasp"
   ],
   "Vampiric Longsword": [
-    "Agnar",
-    "INCOMPLETE"
+    "Agnar"
   ],
   "Vase Relic": [
     "The Desperate Alliance"
@@ -2205,8 +2133,7 @@
     "Tetzlapokal's Desire"
   ],
   "War Spear": [
-    "Daevata's Wind",
-    "INCOMPLETE"
+    "Daevata's Wind"
   ],
   "Warden Bow": [
     "Ironbound"

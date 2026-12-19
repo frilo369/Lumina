@@ -264,11 +264,11 @@ export function catalogInput(item: Item): CatalogInspection {
 
 const aliases = new Map<string, Category>([
   ...['Amulets', 'Belts', 'Rings', 'Amulet', 'Belt', 'Ring'].map(value => [value, 'UniqueAccessories'] as const),
-  ...['Boots', 'Body Armours', 'Body Armour', 'Gloves', 'Helmets', 'Shields', 'Bucklers', 'Foci', 'Quivers'].map(value => [value, 'UniqueArmours'] as const),
+  ...['Boots', 'Body Armours', 'Body Armour', 'Gloves', 'Helmets', 'Shields', 'Tower Shields', 'Crest Shields', 'Targes', 'Bucklers', 'Foci', 'Quivers'].map(value => [value, 'UniqueArmours'] as const),
   ...['One Hand Axes', 'Two Hand Axes', 'Bows', 'Crossbows', 'One Hand Maces', 'Two Hand Maces', 'Sceptres', 'Wands',
-    'Staves', 'Quarterstaves', 'Spears', 'Daggers', 'Flails', 'Talismans', 'Claws', 'One Hand Swords', 'Two Hand Swords'].map(value => [value, 'UniqueWeapons'] as const),
+    'Staves', 'Quarterstaves', 'Spears', 'Daggers', 'Flails', 'Talismans', 'Claws', 'Traps', 'One Hand Swords', 'Two Hand Swords'].map(value => [value, 'UniqueWeapons'] as const),
   ...['Life Flasks', 'Mana Flasks', 'Utility Flasks', 'Flasks'].map(value => [value, 'UniqueFlasks'] as const),
-  ['Charms', 'UniqueCharms'], ['Jewels', 'UniqueJewels'], ['Relics', 'UniqueSanctumRelics'], ['Tablets', 'UniqueTablets'], ['Tablet', 'UniqueTablets'],
+  ['Charms', 'UniqueCharms'], ['Jewels', 'UniqueJewels'], ['Relics', 'UniqueSanctumRelics'], ['Tablets', 'UniqueTablets'], ['Tablet', 'UniqueTablets'], ['Precursor Tablets', 'UniqueTablets'],
 ])
 
 const currencyClasses = new Map<string, Category>([

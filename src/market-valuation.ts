@@ -10,6 +10,7 @@ export interface RateEvidence {
   observedAt?: number
   warning?: boolean
   source?: 'exchange' | 'poe.ninja' | 'mixed'
+  stale?: boolean
 }
 
 function combineRateEvidence(a: RateEvidence, b: RateEvidence): RateEvidence {
@@ -18,6 +19,7 @@ function combineRateEvidence(a: RateEvidence, b: RateEvidence): RateEvidence {
     observedAt: times.length ? Math.min(...times) : undefined,
     warning: Boolean(a.warning || b.warning),
     source: !a.source ? b.source : !b.source || a.source === b.source ? a.source : 'mixed',
+    ...(a.stale !== undefined || b.stale !== undefined ? { stale: Boolean(a.stale || b.stale) } : {}),
   }
 }
 
@@ -334,7 +336,10 @@ function evaluateNinjaCandidate(
   const selfCurrency = asTradeCurrency(matchedQuote.name)
   const rateEvidence: NonNullable<TriCurrencyValue['rateEvidence']> = {}
   const snapshotEvidence = (snap: EconomySnapshot): RateEvidence => ({
-    observedAt: snap.observed_at, warning: Boolean(snap.warning) || snap.valid_until < now, source: 'poe.ninja',
+    observedAt: snap.observed_at,
+    warning: Boolean(snap.warning) || snap.valid_until < now,
+    source: 'poe.ninja',
+    stale: Boolean(snap.warning) || snap.valid_until < now || (now - snap.observed_at > 2 * 60 * 60 * 1000),
   })
   const baseEvidence = snapshotEvidence(matchedSnapshot)
   const rates: Partial<Record<TradeCurrency, number>> = {}
@@ -344,11 +349,14 @@ function evaluateNinjaCandidate(
     rateEvidence[primaryCurrency] = selfCurrency === primaryCurrency ? {} : baseEvidence
   }
 
-  // Derive cross-rates using same-league Currency snapshots (checking all Currency snapshots so a focused single-quote wrapper never hides full trade-currency quotes).
+  // Derive cross-rates using same-league Currency snapshots, preferring fresh snapshots over stale ones.
   const currencySnaps = sorted.filter(s => s.category === 'Currency')
+  const exchangeMatrixForCross = market && league ? buildExchangeTradeMatrix(market, league) : undefined
   if (primaryCurrency && rates[primaryCurrency] !== undefined) {
     const baseValue = rates[primaryCurrency]!
     for (const currencySnap of currencySnaps) {
+      const snapEv = snapshotEvidence(currencySnap)
+      if (snapEv.stale) continue
       const primaryInCur = currencySnapshotValueInPrimary(currencySnap, primaryCurrency)
       if (!validPositive(primaryInCur)) continue
       for (const tc of TRADE_CURRENCIES) {
@@ -358,7 +366,7 @@ function evaluateNinjaCandidate(
           const derived = baseValue * (primaryInCur / tcInCur)
           if (validPositive(derived)) {
             rates[tc] = derived
-            rateEvidence[tc] = combineRateEvidence(rateEvidence[primaryCurrency] ?? {}, snapshotEvidence(currencySnap))
+            rateEvidence[tc] = combineRateEvidence(rateEvidence[primaryCurrency] ?? {}, snapEv)
           }
         }
       }
@@ -366,14 +374,48 @@ function evaluateNinjaCandidate(
     }
   }
 
-  // Fallback for any still-missing trade currency: use real observed GGG Exchange pairs in the SAME league.
+  // Fill any missing trade currency via fresh observed GGG Exchange pairs before falling back to stale Currency snapshots.
+  if (primaryCurrency && rates[primaryCurrency] !== undefined && exchangeMatrixForCross) {
+    for (const tc of TRADE_CURRENCIES) {
+      if (rates[tc] !== undefined) continue
+      const cross = exchangeMatrixForCross[primaryCurrency][tc]
+      if (cross && !cross.evidence.warning && cross.evidence.observedAt !== undefined &&
+          now - cross.evidence.observedAt <= 4 * 60 * 60 * 1000) {
+        const derived = rates[primaryCurrency]! * cross.rate
+        if (validPositive(derived)) {
+          rates[tc] = derived
+          rateEvidence[tc] = combineRateEvidence(rateEvidence[primaryCurrency] ?? {}, cross.evidence)
+        }
+      }
+    }
+  }
+
+  // Last resort: stale same-league Currency snapshots, then any remaining GGG Exchange pairs.
   if (primaryCurrency && rates[primaryCurrency] !== undefined) {
-    const missing = TRADE_CURRENCIES.some(tc => rates[tc] === undefined)
-    if (missing && market && league) {
-      const exchangeMatrix = buildExchangeTradeMatrix(market, league)
+    const baseValue = rates[primaryCurrency]!
+    for (const currencySnap of currencySnaps) {
+      const snapEv = snapshotEvidence(currencySnap)
+      if (!snapEv.stale) continue
+      const primaryInCur = currencySnapshotValueInPrimary(currencySnap, primaryCurrency)
+      if (!validPositive(primaryInCur)) continue
       for (const tc of TRADE_CURRENCIES) {
         if (rates[tc] !== undefined) continue
-        const cross = exchangeMatrix[primaryCurrency][tc]
+        const tcInCur = currencySnapshotValueInPrimary(currencySnap, tc)
+        if (validPositive(tcInCur)) {
+          const derived = baseValue * (primaryInCur / tcInCur)
+          if (validPositive(derived)) {
+            rates[tc] = derived
+            rateEvidence[tc] = combineRateEvidence(rateEvidence[primaryCurrency] ?? {}, snapEv)
+          }
+        }
+      }
+      if (TRADE_CURRENCIES.every(tc => rates[tc] !== undefined)) break
+    }
+    const missing = TRADE_CURRENCIES.some(tc => rates[tc] === undefined)
+    if (missing && exchangeMatrixForCross) {
+      for (const tc of TRADE_CURRENCIES) {
+        if (rates[tc] !== undefined) continue
+        const cross = exchangeMatrixForCross[primaryCurrency][tc]
         if (cross) {
           const derived = rates[primaryCurrency]! * cross.rate
           if (validPositive(derived)) {
@@ -386,7 +428,10 @@ function evaluateNinjaCandidate(
   }
 
   const trend = Array.isArray(matchedQuote.trend) ? matchedQuote.trend : []
-  const stale = Boolean(matchedSnapshot.warning) || matchedSnapshot.valid_until < now || (now - matchedSnapshot.observed_at > 2 * 60 * 60 * 1000)
+  const anyDerivedStale = Object.values(rateEvidence).some(ev => ev?.stale)
+  const stale = Boolean(matchedSnapshot.warning) || matchedSnapshot.valid_until < now ||
+    (now - matchedSnapshot.observed_at > 2 * 60 * 60 * 1000) ||
+    (!Object.keys(rates).some(tc => tc !== selfCurrency && !rateEvidence[tc as TradeCurrency]?.stale) && anyDerivedStale)
 
   return {
     name: matchedQuote.name,
@@ -438,11 +483,16 @@ function evaluateExchangeCandidate(
     if (tc === selfCurrency) continue
     const tcId = marketIdByName(market, league, tc)
     if (!tcId || tcId === itemId) continue
-    const history = indexedPairHistory(market, league, itemId, tcId)
+    const history = indexedPairHistory(market, league, itemId, tcId).filter(h => h.hour * 1000 <= now + 300_000)
     const latest = history.at(-1)
     if (!latest || !validPositive(latest.rate)) continue
     rates[tc] = latest.rate
-    rateEvidence[tc] = { observedAt: latest.hour * 1000, warning: Boolean(market.warning), source: 'exchange' }
+    rateEvidence[tc] = {
+      observedAt: latest.hour * 1000,
+      warning: Boolean(market.warning),
+      source: 'exchange',
+      stale: Boolean(market.warning) || now - latest.hour * 1000 > 4 * 60 * 60 * 1000,
+    }
     directCurrencies.push(tc)
     if (latest.hour > latestHour) latestHour = latest.hour
     const betterTrend = history.length > bestHistory.length ||
@@ -611,8 +661,9 @@ export function lookupCurrencyCardValuation(
   return value
 }
 
-export function rateObservationIsStale(observedAt?: number, stale = false): boolean {
-  return stale || (observedAt !== undefined && Date.now() - observedAt > 2 * 60 * 60 * 1000)
+export function rateObservationIsStale(observedAt?: number, stale = false, source?: 'exchange' | 'poe.ninja' | 'mixed' | 'none'): boolean {
+  const maxHours = source === 'exchange' ? 4 : 2
+  return stale || (observedAt !== undefined && Date.now() - observedAt > maxHours * 60 * 60 * 1000)
 }
 
 export function marketItemCandidates(
@@ -924,8 +975,8 @@ export function convertBetweenCurrencies(
   }
   // Honor the preferred path when it is fresh. A stale leg should not mask a
   // verified fresh alternative; never infer freshness from a missing timestamp.
-  const pick = candidates.find(({ evidence }) => validPositive(evidence.observedAt) &&
-    !rateObservationIsStale(evidence.observedAt, evidence.warning)) ?? candidates[0]
+  const pick = candidates.find(({ source, evidence }) => validPositive(evidence.observedAt) &&
+    !rateObservationIsStale(evidence.observedAt, evidence.stale ?? evidence.warning, source)) ?? candidates[0]
   if (!pick) return undefined
   const { unitRate, source, evidence } = pick
   const total = unitRate * quantity
@@ -940,7 +991,7 @@ export function convertBetweenCurrencies(
     total,
     inverseRate,
     source,
-    stale: rateObservationIsStale(evidence.observedAt, evidence.warning),
+    stale: rateObservationIsStale(evidence.observedAt, evidence.stale ?? evidence.warning, source),
   }
 }
 

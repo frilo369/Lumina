@@ -46,7 +46,7 @@ pub struct HostBounds {
     pub height: i32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Hosted {
     window: isize,
     parent: isize,
@@ -632,18 +632,42 @@ impl Hosted {
     /// A cold resize discards the initial frame; a warm return reuses it.
     pub fn stage(&self, bounds: HostBounds) -> Result<(), String> {
         let hwnd = self.window as HWND;
+        let parent = self.parent as HWND;
         unsafe {
-            if !self.alive()
-                || GetParent(hwnd) != self.parent as HWND
-                || SetWindowPos(
-                    hwnd,
-                    HWND_BOTTOM,
-                    bounds.x,
-                    bounds.y,
-                    bounds.width,
-                    bounds.height,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
-                ) == 0
+            if !self.alive() || GetParent(hwnd) != parent {
+                return Err("Could not prepare the editor surface.".into());
+            }
+            let mut client = mem::zeroed();
+            if GetClientRect(parent, &mut client) == 0 {
+                return Err("Lumina's window is no longer available.".into());
+            }
+            if bounds.width <= 0 || bounds.height <= 0 {
+                return Err("The editor has no visible space in Lumina.".into());
+            }
+            let x = bounds.x.clamp(0, client.right.max(0));
+            let y = bounds.y.clamp(0, client.bottom.max(0));
+            let width = bounds
+                .x
+                .saturating_add(bounds.width)
+                .clamp(x, client.right.max(x))
+                - x;
+            let height = bounds
+                .y
+                .saturating_add(bounds.height)
+                .clamp(y, client.bottom.max(y))
+                - y;
+            if width <= 0 || height <= 0 {
+                return Err("The editor has no visible space in Lumina.".into());
+            }
+            if SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            ) == 0
             {
                 return Err("Could not prepare the editor surface.".into());
             }
@@ -651,12 +675,26 @@ impl Hosted {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn verify_display(&self) -> Result<(), String> {
+        self.verify_display_while(|| true)
+    }
+
+    pub fn verify_display_while(
+        &self,
+        mut keep_waiting: impl FnMut() -> bool,
+    ) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let hwnd = self.window as HWND;
         let parent = self.parent as HWND;
         while self.alive() {
+            if !keep_waiting() {
+                return Ok(());
+            }
             unsafe {
+                if IsIconic(parent) != 0 {
+                    return Ok(());
+                }
                 let mut rect = mem::zeroed();
                 if IsWindowVisible(hwnd) != 0
                     && is_uncloaked(hwnd)
@@ -684,6 +722,9 @@ impl Hosted {
                         return Ok(());
                     }
                 }
+            }
+            if !keep_waiting() {
+                return Ok(());
             }
             if Instant::now() >= deadline {
                 break;

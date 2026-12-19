@@ -54,11 +54,18 @@ export function broadenComparison(draft: PriceCheckDraft): PriceCheckDraft | und
   }
   if (active.length < 2 && !weapon) return
   const wide = applyToleranceToDraft(draft, 'wide')
-  // Keep the best affix fixed, or the DPS band on a weapon.
-  const next = { ...draft, stats: wide.stats.map((s,i) =>
-    s.enabled && (weapon || s.key !== active[0]?.key) && s.statCategory !== 'skill_level' &&
-      s.statCategory !== 'discrete' ? s : draft.stats[i]),
-    broadened: 'Broadened · wider secondary rolls' }
+  // Keep the best affix fixed, or the DPS band on a weapon (widen DPS when no stats are active).
+  const widenDps = weapon && active.length === 0
+  const next = {
+    ...draft,
+    properties: widenDps
+      ? draft.properties.map((p, i) => p.enabled && ['dps', 'pdps', 'edps'].includes(p.key) && !p.fixedBounds ? wide.properties[i] : p)
+      : draft.properties,
+    stats: wide.stats.map((s,i) =>
+      s.enabled && (weapon || s.key !== active[0]?.key) && s.statCategory !== 'skill_level' &&
+        s.statCategory !== 'discrete' ? s : draft.stats[i]),
+    broadened: widenDps ? 'Broadened · wider DPS range' : 'Broadened · wider secondary rolls',
+  }
   if (JSON.stringify(compilePriceCheckQuery(next).payload) !== JSON.stringify(compilePriceCheckQuery(draft).payload)) return next
 }
 

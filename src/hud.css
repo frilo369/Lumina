@@ -111,8 +111,14 @@
 .overlay-panel .price-desk .pc-feedback { background: #101a23; }
 .overlay-panel .price-desk .pc-feedback-idle { color: var(--hud-label); padding: 5px 10px; font-size: 13px; }
 @media (min-width: 900px) {
-  .overlay-panel .price-desk .pc-feedback { block-size: 30px; flex-basis: 30px; }
-  .overlay-panel .price-desk .pc-feedback > :is(.pc-banner,.desk-validation) { min-block-size: 29px; padding-block: 4px; }
+  .overlay-panel .price-desk .pc-feedback { block-size: 30px; flex-basis: 30px; position: relative; z-index: 4; overflow: visible; }
+  .overlay-panel .price-desk .pc-feedback > :is(.pc-banner,.desk-validation) {
+    position: relative;
+    min-block-size: 29px;
+    padding-block: 4px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  }
+  .overlay-panel .price-desk .pc-feedback > .desk-validation:empty { display: none; }
 }
 .overlay-panel .price-desk .pc-filters-drawer { padding: 6px 8px; gap: 5px; }
 .overlay-panel .price-desk .pc-filter-toolbar .pc-bulk-chips { gap: 4px; }
@@ -284,7 +290,6 @@
   text-transform: uppercase;
   letter-spacing: .06em;
   color: #b5c9df;
-  padding-inline-end: 46px;
 }
 :is(.shell,.overlay-panel) .pc-card .pc-col-price strong {
   font-size: var(--text-md);
@@ -299,7 +304,7 @@
 }
 :is(.shell,.overlay-panel) .pc-card .pc-col-status small { font-size: var(--text-xs); }
 :is(.shell,.overlay-panel) .pc-card .pc-spec-line { font-size: var(--text-sm); color: #e2eaf5; }
-:is(.shell,.overlay-panel) .pc-card .pc-seller-line { font-size: var(--text-xs); color: #a3b8cc; }
+:is(.shell,.overlay-panel) .pc-card .pc-seller-line { font-size: var(--text-xs); color: #b6cbd9; }
 :is(.shell,.overlay-panel) .pc-card .pc-listing-detail { gap: 8px; padding: 10px 12px; }
 :is(.shell,.overlay-panel) .pc-card .pc-detail-title strong { font-size: var(--text-md); color: #ffe0a8; }
 :is(.shell,.overlay-panel) .pc-card .pc-detail-title > span:not(.gear-art) { font-size: var(--text-sm); }

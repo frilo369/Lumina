@@ -71,6 +71,15 @@ def prepare_theme(bundle, target):
         build = replace(build, '\tself:ProcessControlsInput(inputEvents, main.viewPort)',
                         '\tself.itemsTab:ConsumeLuminaPricePreview()\n\tskin.layout(self)\n\tself:ProcessControlsInput(inputEvents, main.viewPort)')
         build = replace(build, "self.spec.allocMode = (self.spec.allocMode + 1) % (self.itemsTab:GetWeaponSetCount() + 1)", "skin.selectPointMode(self)")
+        build = replace(build,
+                        'elseif event.type == "KeyUp" and event.key == "LEFTBUTTON" and self.controls.pointDisplay:IsMouseInBounds() then',
+                        'elseif event.type == "KeyUp" and event.key == "LEFTBUTTON" and not self.selControl and self.controls.pointDisplay:IsMouseInBounds() then')
+        build = replace(build,
+                        '\tself.viewMode = "IMPORT"\n\t\tself.importTab:RefreshAuthStatus()',
+                        '\tself.viewMode = "IMPORT"\n\t\tself.importTab:RefreshAuthStatus(true)')
+        build = replace(build,
+                        '\t\t\t\tif event.key == "i" then\n\t\t\t\t\t\tself.viewMode = "IMPORT"\n\t\t\t\t\tself.importTab:SelectControl(self.importTab.controls.importCodeIn)',
+                        '\t\t\t\tif event.key == "i" then\n\t\t\t\t\t\tself.viewMode = "IMPORT"\n\t\t\t\t\tself.importTab:RefreshAuthStatus(true)\n\t\t\t\t\tself.importTab:SelectControl(self.importTab.controls.importCodeIn)')
         begin = build.index('\tlocal sideBarWidth = 312')
         end = build.index('\tif self.viewMode == "IMPORT"', begin)
         build = build[:begin] + '\tlocal tabViewPort = skin.viewport(self)\n' + build[end:]
@@ -86,6 +95,9 @@ def prepare_theme(bundle, target):
         build = replace(build,
                         '\telseif action == "UPDATE" then\n\t\tlaunch:ApplyUpdate(launch.updateAvailable)\n\tend',
                         '\telseif action == "UPDATE" then\n\t\tlaunch:ApplyUpdate(launch.updateAvailable)\n\telseif action == "IMPORT_NEW" then\n\t\tmain:StartNewBuildFromCharacter()\n\tend')
+        build = replace(build,
+                        '\tmain:OpenPopup(300, 100, "Save Changes", controls)',
+                        '\tlocal promptWidth = DrawStringWidth(16, "VAR", "^7Do you want to save them " .. (modeDesc[mode] or "")) + 48\n\tmain:OpenPopup(math.max(300, promptWidth), 100, "Save Changes", controls)')
         # The bundle's native modules and game data are upgraded together by Lumina.
         launch = replace(read("Launch.lua"), "function launch:CheckForUpdate(inBackground)",
                          "function launch:CheckForUpdate(inBackground)\n\tif self.luminaEdition then self.lastUpdateCheck = GetTime(); return end")
@@ -123,13 +135,22 @@ def prepare_theme(bundle, target):
 \t\t\telse
 \t\t\t\tself.modes.BUILD.viewMode = targetView
 \t\t\t\tif targetView == "IMPORT" and self.modes.BUILD.importTab then
-\t\t\t\t\tself.modes.BUILD.importTab:RefreshAuthStatus()
+\t\t\t\t\tself.modes.BUILD.importTab:RefreshAuthStatus(true)
 \t\t\t\tend
 \t\t\tend
 \t\tend""")
         main = replace(main,
                        "\tself:CallMode(\"OnFrame\", self.inputEvents, self.viewPort)",
                        "\tself:ConsumeLuminaEditorCommand()\n\tself:CallMode(\"OnFrame\", self.inputEvents, self.viewPort)")
+        main = replace(main,
+                       "tokenExpiry = tostring(self.tokenExpiry)",
+                       "tokenExpiry = self.tokenExpiry and tostring(self.tokenExpiry) or nil")
+        main = replace(main,
+                       "function main:SetManifestBranch(branchName)\n",
+                       "function main:SetManifestBranch(branchName)\n\tif launch.luminaEdition then return end\n")
+        main = replace(main,
+                       '\tself.controls.about = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 72, 0, 68, 20 }, "About", function()\n\t\tself:OpenAboutPopup()\n\tend)',
+                       '\tself.controls.about = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 72, 0, 68, 20 }, "About", function()\n\t\tself:OpenAboutPopup()\n\tend)\n\tself.luminaFooterStyled = false')
         main = replace(main, "\nreturn main", """
 
 function main:StartNewBuildFromCharacter()
@@ -164,7 +185,7 @@ function main:OpenNewBuildPopup()
 	controls.cancel = new("ButtonControl"):ButtonControl(nil, { 0, 224, 96, 24 }, "Cancel", function()
 		main:ClosePopup()
 	end)
-	main:OpenPopup(504, 260, "Create New Build", controls, "importChar", "importChar", "cancel")
+	main:OpenPopup(504, 260, "Create New Build", controls, "importChar", nil, "cancel")
 end
 
 function main:ConsumeLuminaEditorCommand()
@@ -184,12 +205,12 @@ function main:ConsumeLuminaEditorCommand()
 	if not stamp or seconds < stamp or seconds - stamp > 120 then return end
 	if command == "import-character" then
 		local build = self.mode == "BUILD" and self.modes.BUILD
-		if build and not build.dbFileName and build.spec and build.spec:CountAllocNodes() == 0 and build.skillsTab and #build.skillsTab.socketGroupList == 0 then
+		if build and not build.dbFileName and build.spec and build.spec:CountAllocNodes() == 0 and build.skillsTab and #build.skillsTab.socketGroupList == 0 and build.itemsTab and next(build.itemsTab.items) == nil then
 			build.viewMode = "IMPORT"
 			if build.importTab then
-				build.importTab:RefreshAuthStatus()
+				build.importTab:RefreshAuthStatus(true)
 			end
-		elseif build and build.unsaved then
+		elseif build and (build.unsaved or build.modFlag) then
 			build:OpenSavePopup("IMPORT_NEW")
 		else
 			self:StartNewBuildFromCharacter()
@@ -204,7 +225,9 @@ return main""")
 \t\tmain:SetMode("BUILD", false, "Unnamed build")
 \tend)
 \tself.controls.newFolder = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.new, "RIGHT" }, { 8, 0, 90, 20 }, "New Folder", function()""",
-            """\tself.controls.new = new("ButtonControl"):ButtonControl({ "TOP", self.anchor, "TOP" }, { -334, 2, 60, 24 }, "New", function()
+            """\tlocal skin = LoadModule("Modules/Lumina")
+\tif skin and skin.styleFooter then skin.styleFooter(main) end
+\tself.controls.new = new("ButtonControl"):ButtonControl({ "TOP", self.anchor, "TOP" }, { -334, 2, 60, 24 }, "New", function()
 \t\tmain:OpenNewBuildPopup()
 \tend)
 \tself.controls.new.tooltipText = "Create a blank build, import your in-game PoE2 character, or paste a PoB2 share code."
@@ -222,8 +245,10 @@ return main""")
             ('{ 8, 0, 60, 20 }, "Delete"', '{ 8, 0, 60, 24 }, "Delete"'),
             ('{ 8, 0, 140, 20 }, buildSortDropList', '{ 8, 0, 140, 24 }, buildSortDropList'),
             ('{ 0, 75, 900, 0 }, self)', '{ 0, 84, 900, 0 }, self)'),
-            ('return main.screenH - 80', 'return main.screenH - 90'),
+            ('return main.screenH - 80', 'return main.screenH - (main.screenW < 1524 and 140 or 90)'),
+            ('\t\telse\n\t\t\treturn 900\n\t\tend', '\t\telse\n\t\t\treturn math.min(900, main.screenW - 24)\n\t\tend'),
             ('{ 0, 25, 640, 20 }, self.filterBuildList', '{ 0, 32, 640, 24 }, self.filterBuildList'),
+            ('self.controls.searchText.width = buildListWidth', 'self.controls.searchText.width = function() return math.min(640, main.screenW - 24) end'),
             ('elseif event.key == "n" and IsKeyDown("CTRL") then\n\t\t\t\tmain:SetMode("BUILD", false, "Unnamed build")',
              'elseif event.key == "n" and IsKeyDown("CTRL") then\n\t\t\t\tmain:OpenNewBuildPopup()'),
         ]:
@@ -233,6 +258,7 @@ return main""")
         api_lua = poe_api(read("Classes/PoEAPI.lua"))
         server_lua = launch_server(read("LaunchServer.lua"))
         viewer = replace(read("Classes/PassiveTreeView.lua"), "\tunseenPathHover = hoverNode", """
+    local luminaApplied = false
     if treeClick == "LEFT" and hoverNode and IsKeyDown("ALT") then
         build.luminaPinned = build.luminaPinned ~= hoverNode and hoverNode or nil
         build.luminaNode = hoverNode.id
@@ -241,9 +267,15 @@ return main""")
     if build.luminaApply then
         local node = build.luminaApply
         build.luminaApply = nil
-        if spec.nodes[node.id] == node then hoverNode, treeClick = node, "LEFT" end
+        if spec.nodes[node.id] == node then
+            hoverNode, treeClick, luminaApplied = node, "LEFT", true
+            self.traceMode, self.tracePath = false, nil
+        end
     end
 \tunseenPathHover = hoverNode""")
+        viewer = replace(viewer,
+                         'if node == hoverNode and (not node.unlockConstraint or self:checkUnlockConstraints(build, node)) and (node.type ~= "Socket" or not IsKeyDown("SHIFT")) and not IsKeyDown("CTRL") and not main.popups[1] then',
+                         'if not luminaApplied and node == hoverNode and (not node.unlockConstraint or self:checkUnlockConstraints(build, node)) and (node.type ~= "Socket" or not IsKeyDown("SHIFT")) and not IsKeyDown("CTRL") and not main.popups[1] then')
         viewer = replace(viewer, "self.zoomLevel = 3", "self.zoomLevel = 4")
         viewer = replace(viewer, '\t\tif self.searchStrResults[nodeId] then', """
         if node == build.luminaPinned then
@@ -272,7 +304,8 @@ return main""")
             (', "BOTTOMLEFT", -124,', ', "BOTTOMLEFT", -self.controls.treeHeatMap.labelWidth,'),
             ("local convertTwoLineHeight = 24", "local convertTwoLineHeight = row"),
             ('"TOPLEFT", 0, -38)', '"TOPLEFT", 0, -46)'),
-            ("64 + bottomDrawerHeight", "76 + bottomDrawerHeight"),
+            ("64 + bottomDrawerHeight + linesHeight + convertTwoLineHeight", "76 + bottomDrawerHeight + linesHeight + convertTwoLineHeight"),
+            ("64 + bottomDrawerHeight + linesHeight or", "76 + bottomDrawerHeight + linesHeight + convertTwoLineHeight or"),
             ("32 + bottomDrawerHeight", "38 + bottomDrawerHeight"),
             ("28 + bottomDrawerHeight", "35 + bottomDrawerHeight"),
             ("60 + bottomDrawerHeight", "73 + bottomDrawerHeight"),
@@ -296,6 +329,8 @@ return main""")
         # and drawing run sooner, and pause the work when the picker is closed.
         gem_select = replace(gem_select, "if now - start > 50 then",
                              "if now - start >= 6 then")
+        gem_select = replace(gem_select, "\t\t\tcoroutine.yield()\n\t\t\tstart = now",
+                             "\t\t\tcoroutine.yield()\n\t\t\tstart = GetTime()")
         gem_select = replace(gem_select, "if enabled and self.dpsBuilder then",
                              "if enabled and self.dropped and self.dpsBuilder then")
         for name, data in [("Build.lua", build), ("BuildList.lua", build_list), ("Launch.lua", launch), ("LaunchServer.lua", server_lua), ("Main.lua", main),

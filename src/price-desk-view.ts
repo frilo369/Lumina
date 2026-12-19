@@ -183,7 +183,7 @@ export function deskSummary(vm: PriceCheckViewModel, a: PriceCheckAnalysis) {
     a.sellerPolicy?.onePerSeller ? 'Only the cheapest remaining ask from each known account counts. Unnamed accounts stay separate.' : '',
     a.highWarning, a.sparseWarning, a.outlierWarning, a.exclusionNote, a.staleWarning, a.sellerWarning, a.scopeNote,
     a.rawFallback ? 'Using the currency with the most comparable asks. Mixed units need matching exchange rates.' : '',
-    a.conversionObservedAt ? 'Rates from ' + (a.conversionSource === 'exchange' ? 'GGG Exchange' : 'poe.ninja') +
+    a.conversionObservedAt ? 'Rates from ' + (a.conversionSource === 'exchange' ? 'GGG Exchange' : a.conversionSource === 'mixed' ? 'GGG Exchange and poe.ninja' : 'poe.ninja') +
       ' · ' + snapshotTime(a.conversionObservedAt) + (a.conversionStale ? ' · stale' : '') : '',
     'Floor is the lowest included ask. The middle half spans the 25th to 75th percentiles. Only the cheapest fetched listings are sampled. Asking prices can differ from completed sales.',
   ].filter(Boolean)

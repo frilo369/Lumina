@@ -128,3 +128,9 @@ test('PoB2 unchanged view marks only stats known to be equal in every slot', asy
   assert.doesNotMatch(html, /<tr data-pob-unchanged><th scope="row">(PoB2 Full DPS|Energy Shield)/)
   assert.match(html, /1 unchanged stat hidden/)
 })
+
+test('Chaos Inoculation snapshot resistance displays Immune (CI)', () => {
+  const ci = { effective: 100, cap: 100, overcap: 0 }
+  assert.equal(describePobResistance(ci, ci, 'Chaos'), 'Immune (CI)')
+  assert.equal(describePobResistance(ci, ci, 'Fire'), '100% / 100% cap (at cap)')
+})

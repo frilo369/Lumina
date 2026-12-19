@@ -1,6 +1,6 @@
 import { matchingBaseline, sameItemText, type BaselineSlot, type GearBaseline } from './gear'
 import { itemArtwork } from './item-card'
-import { comparisonProblem, isComparableGear, SAMPLE_CURRENT, SAMPLE_ITEM, type Item } from './items'
+import { comparisonProblem, isComparableGear, isCorruptedItem, SAMPLE_CURRENT, SAMPLE_ITEM, type Item } from './items'
 import { preferredBaseline, type AppState } from './state'
 import { checkUpgrade } from './upgrade'
 import { evaluateGoalRequirements, formatRecordedPriceMeta, type AskingPrice, type UpgradeGoal } from './upgrade-goal'
@@ -114,11 +114,11 @@ export function compareTable(drops: Drop[], reference: Drop, mode: Mode, inspect
     const id = drops.indexOf(drop)
     return '<th scope="col"><div class="dc-card">' +
       '<div class="dc-source">' + e(drop.source) + (item.itemLevel ? ' · ilvl ' + item.itemLevel : '') + '</div>' +
-      itemArtwork(item, 'lg', item.flags.includes('Corrupted')) +
+      itemArtwork(item, 'lg', isCorruptedItem(item)) +
       '<strong class="dc-name">' + e(item.name) + '</strong><small>' + e([item.rarity, item.base !== item.name ? item.base : '', ...item.flags].filter(Boolean).join(' · ')) + '</small>' +
       (index === 0 ? '<span class="dc-ref">' + icon('pin', 13) + 'Reference</span>' :
         '<button data-ref="' + id + '">Set reference</button>') +
-      (inspectable ? '<button data-inspect="' + id + '">Inspect ' + icon('arrow', 13) + '</button>' : '') +
+      (inspectable && index > 0 ? '<button data-inspect="' + id + '">Inspect ' + icon('arrow', 13) + '</button>' : '') +
       '</div></th>'
   }).join('')
   const cells = (label: string, contents: string[]) => '<tr><th scope="row">' + e(label) + '</th>' +
@@ -157,7 +157,10 @@ export function openDropCompare(host: HTMLElement, options: Options) {
   if (host.querySelector('#drop-compare[open]')) return
   const {active, saved, slot, sources, inspect, demo} = options
   const equipped = (slot && matchingBaseline(saved.gear, active, slot)) || preferredBaseline(saved, active)
-  const drops = comparableDrops(active, sources, demo ? undefined : equipped)
+  const extraBaselines = demo ? [] : saved.gear
+    .filter(entry => entry !== equipped)
+    .map(entry => ({ raw: entry.text, source: 'Saved slot ' + entry.slot }))
+  const drops = comparableDrops(active, [...extraBaselines, ...sources], demo ? undefined : equipped)
   if (!drops.length) return
   if (demo) drops[0].source = 'Sample baseline'
   let shown = drops.slice(0, limit)
@@ -189,7 +192,7 @@ export function openDropCompare(host: HTMLElement, options: Options) {
       '" title="' + e(d.source + ' · ' + d.item.name) + '">' + icon(d === reference ? 'pin' : shown.includes(d) ? 'check' : 'plus', 13) +
       '<span>' + e(d.item.name) + '</span></button>').join('')
     pane.innerHTML = shown.length > 1 ? compareTable(shown, reference, mode, Boolean(inspect), options.goal, drops.find(d => d.baseline)) :
-      '<section class="dc-alone">' + itemArtwork(reference.item, 'lg') + '<h3>' + e(reference.item.name) + '</h3><p>' +
+      '<section class="dc-alone">' + itemArtwork(reference.item, 'lg', isCorruptedItem(reference.item)) + '<h3>' + e(reference.item.name) + '</h3><p>' +
       (drops.length > 1 ? 'Select another item above.' : options.allowPaste ? 'Choose Add item and paste another piece of the same class.' :
         'Inspect another identified item of this class, then reopen Compare drops. Your recent captures appear here.') + '</p></section>'
     pane.scrollTop = pane.scrollLeft = 0

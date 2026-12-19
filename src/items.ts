@@ -52,8 +52,9 @@ const damageTypes = ['Physical Damage', ...elementalDamageTypes, 'Chaos Damage']
 const propertyNames = new Map([...defences, ...damageTypes, 'Quality', 'Sockets', 'Critical Hit Chance', 'Attacks per Second',
   'Reload Time', 'Weapon Range', 'Stack Size', 'Waystone Tier', 'Map Tier', 'Item Rarity', 'Item Quantity',
   'Monster Pack Size', 'Waystone Drop Chance', 'Monster Rarity', 'Monster Effectiveness', 'Revives Available', 'Area Level', 'Number of Trials',
-  'Level', 'Mana Cost', 'Cast Time', 'Attack Speed',
-  'Attack Damage', 'Limited to', 'Radius', 'Charm Slots', 'Duration'].map(name => [name.toLowerCase(), name]))
+  'Level', 'Mana Cost', 'Cost Multiplier', 'Reservation', 'Reservation Multiplier', 'Cooldown Time',
+  'Cast Time', 'Attack Speed', 'Attack Damage', 'Limited to', 'Radius', 'Charm Slots', 'Duration',
+  'Uses Remaining', 'Reward'].map(name => [name.toLowerCase(), name]))
 propertyNames.set('chance to block', 'Block Chance')
 propertyNames.set('pack size', 'Monster Pack Size')
 propertyNames.set('revives', 'Revives Available')
@@ -107,7 +108,7 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
 
   const add = (key: string, value: number) => { stats[key] = (stats[key] ?? 0) + value }
   for (const raw of modifiers) {
-    const line = raw.replace(/(\d)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
+    const line = raw.replace(/(\d)\s*\([+-]?[\d,]+(?:\.\d+)?\s*[-–]\s*[+-]?[\d,]+(?:\.\d+)?\)/g, '$1')
     if (isReminderLine(line)) continue
     const flat = line.match(/^([+-]\d+) to (maximum Life|maximum Mana|Spirit)$/i)
     if (flat) {
@@ -122,18 +123,28 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
       continue
     }
     // Unknown modifiers that touch a threshold must never be counted as a known zero.
-    for (const attribute of attributes) {
-      if (new RegExp('\\b(?:' + attribute + '|Attributes?)\\b', 'i').test(line)) uncertainStats.add(attribute)
+    const nonPlayerEntity = /\b(?:minions?|allies?|enemies?|monsters?)\b/i.test(line)
+    const isAttrReqOrScaling = /\battribute requirements\b/i.test(line) ||
+      /\bwhile you have at least\b/i.test(line) ||
+      /\bper\s+\d+\s+(?:strength|dexterity|intelligence|attributes?)\b/i.test(line)
+    if (!nonPlayerEntity && !isAttrReqOrScaling) {
+      for (const attribute of attributes) {
+        if (new RegExp('\\b(?:' + attribute + '|Attributes?)\\b', 'i').test(line)) uncertainStats.add(attribute)
+      }
     }
-    if (/\bResistances?\b/i.test(line) && !/^[+-]?\d+% to Maximum .+ Resistances?$/i.test(line)) {
+    const isMaxRes = /^[+-]?\d+% to (?:all )?Maximum (?:.+ )?Resistances?$/i.test(line)
+    const isEnemyRes = /\bpenetrat(?:e|es)\b/i.test(line) || /\bexposure\b/i.test(line) ||
+      /\b(?:enemies|monsters)\b.*\bresistances?\b/i.test(line)
+    if (!nonPlayerEntity && !isMaxRes && !isEnemyRes && /\bResistances?\b/i.test(line)) {
       const named = resistances.filter(type => new RegExp('\\b' + type + '\\b', 'i').test(line))
       for (const type of named.length ? named : /\belemental\b/i.test(line) ? elements : resistances) uncertainStats.add(type + ' Resistance')
     }
-    if (/\bMovement Speed\b/i.test(line)) uncertainStats.add('Movement Speed')
-    if (/\bmaximum Life\b/i.test(line)) uncertainStats.add('Maximum Life')
-    if (/\bmaximum Mana\b/i.test(line)) uncertainStats.add('Maximum Mana')
+    if (!nonPlayerEntity && !/\bmovement speed penalty\b/i.test(line) && /\bMovement Speed\b/i.test(line)) uncertainStats.add('Movement Speed')
+    const isResourceFlow = /\b(?:recover|regenerate|regeneration|leech|recoup|cost|gain|spend)\b/i.test(line)
+    if (!nonPlayerEntity && !isResourceFlow && /\bmaximum Life\b/i.test(line)) uncertainStats.add('Maximum Life')
+    if (!nonPlayerEntity && !isResourceFlow && /\bmaximum Mana\b/i.test(line)) uncertainStats.add('Maximum Mana')
     if (properties.Spirit !== undefined && /^\d+(?:\.\d+)?% (?:increased|reduced) Spirit$/i.test(line)) continue
-    if (/\bSpirit\b/i.test(line)) uncertainStats.add('Spirit')
+    if (!nonPlayerEntity && /\bSpirit\b/i.test(line)) uncertainStats.add('Spirit')
   }
 
   const attacks = truncatedNumber(properties['Attacks per Second'] ?? '')
@@ -263,6 +274,9 @@ const slotHints: Record<string, string[]> = {
   belts: ['Belt'],
   rings: ['Ring 1', 'Ring 2', 'Ring 3'],
   shields: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  'tower shields': ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  'crest shields': ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  targes: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
   bucklers: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
   foci: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
   quivers: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
@@ -302,7 +316,7 @@ export function itemDifference(next: Item, current: Item) {
 }
 
 function cleanRollRange(line: string) {
-  return line.replace(/(\d)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1').trim()
+  return line.replace(/(\d)\s*\([+-]?[\d,]+(?:\.\d+)?\s*[-–]\s*[+-]?[\d,]+(?:\.\d+)?\)/g, '$1').trim()
 }
 
 function statUnit(key: string) {

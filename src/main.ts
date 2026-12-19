@@ -43,7 +43,7 @@ import { chooseEconomyBoardRow, economyBoard, economyBoardCopy, expandEconomyBoa
 import { marketIdByName, orderedMarketLeagues, type MarketHistory } from './market'
 import './exchange-graphics.css'
 import { economyWebPage, mountEconomyWeb, parkEconomyWeb, queueNinjaCurrency } from './economy-web'
-import { mountPobWorkspace, pobWorkspace } from './pob-workspace'
+import { mountPobWorkspace, pobWorkspace, setPobWorkspaceProgress } from './pob-workspace'
 import { clearGraphicsHover, createExchangeGraphics, exchangeGraphics, graphicsCategories, graphicsCompareLimit, graphicsHours, graphicsOptions, graphicsPickerPageSize, graphicsPickerRows, graphicsScales, graphicsSources, graphicsTopMovers, keyGraphicsHover, moveGraphicsHover, selectGraphicsSeries } from './exchange-graphics'
 import { evaluateBulkBag, formatTriRate, isTradeCurrency, lookupCurrencyValuation, type PriceHistoryWindow } from './market-valuation'
 import { snapshotTime } from './item-insight-lines'
@@ -98,7 +98,7 @@ import { clearHoverTooltipCache, equippedItemTooltipText, installHoverTooltips, 
 import { calcsCache, calcsState, groupKey, keepBaseline, setBaseline, viewKey } from './planner/calcs-model'
 import { configState, parseSetting, settingChanged, settingText } from './planner/config-model'
 import { anointMatches, bestTier, craftState, defaultCraftTypeForSlot, defaultSelectedItemId, findTier, firstFittingSlot, formatCraftRoll, itemsCache, itemsState, seriesChoices, stripWeaponSetSlotSuffix, withItemClass, type CraftModTag, type StashFilter, type StashSort, type UniqueCategoryFilter } from './planner/items-model'
-import { ninjaCurrencyUrl, poe2dbItemReference, resolveCopiedNinjaCurrencyUrl } from './references'
+import { poe2dbItemReference, resolveCopiedNinjaCurrencyUrl, resolveNinjaCurrencyUrl } from './references'
 import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, redrawTree, setPowerMetric, syncPlannerTree, zoomTree } from './planner/tree-canvas'
 import { power, TREE_QUICK_FILTERS, treeState, type PowerFilter, type PowerSort } from './planner/tree-model'
 import { panPobTree, passiveResults, resetPobTreeCamera, treeMap, treeView, zoomPobTree } from './pob-tree'
@@ -207,11 +207,24 @@ function scheduleWbCooldownTick(secs: number) {
     }
     const ae = document.activeElement
     const editingPc = ae instanceof HTMLInputElement && ae.dataset.pcPrefix === 'wb-pc'
-    if (!editingPc) refreshWbPriceCheckDom()
     if (left <= 0) {
       window.clearInterval(wbCooldownTimer)
       wbCooldownTimer = undefined
+      if (!editingPc) {
+        refreshWbPriceCheckDom()
+      } else {
+        const feedback = document.querySelector<HTMLElement>('#wb-price-check-host .pc-feedback .pc-banner.is-warn')
+        feedback?.remove()
+        const host = document.getElementById('wb-price-check-host')
+        host?.addEventListener('focusout', () => {
+          window.setTimeout(() => {
+            if (wbCooldownRemainingSecs() <= 0) refreshWbPriceCheckDom()
+          }, 0)
+        }, { once: true })
+      }
+      return
     }
+    if (!editingPc) refreshWbPriceCheckDom()
   }, 1000)
 }
 
@@ -307,7 +320,7 @@ function syncWbDraftChanged() {
   const modeEl = host.querySelector<HTMLElement>('.match-mode')
   if (modeEl) modeEl.textContent = matchingMode(wbPcDraft)
   const filterBtn = host.querySelector<HTMLButtonElement>('[data-action="wb-pc-filters"]')
-  if (filterBtn) filterBtn.innerHTML = icon('settings', 13) + 'Filters (' + compiled.activeFilterCount + ')'
+  if (filterBtn) filterBtn.innerHTML = icon('settings', 16) + 'Filters (' + compiled.activeFilterCount + ')'
   const countEl = host.querySelector<HTMLElement>('[data-pc-active-count]')
   if (countEl) {
     countEl.textContent = formatFilterCountLabel(compiled, true)
@@ -315,11 +328,11 @@ function syncWbDraftChanged() {
   syncFilterScopeButtons(host, wbPcDraft, compiled)
   syncCraftPreviewRequest(host, wbPcDraft, 'wb-pc', previewOverlayBundle(), preferences.defaultCurrency,
     desktop && !wbPcLoading && !wbPcLoadingMore && wbCooldownRemainingSecs() === 0)
-  const searchBtn = host.querySelector<HTMLButtonElement>('[data-action="wb-pc-refresh"], [data-action="wb-pc-run"]')
-  if (searchBtn) {
+  const searchBtns = host.querySelectorAll<HTMLButtonElement>('[data-action="wb-pc-refresh"], [data-action="wb-pc-run"]')
+  searchBtns.forEach(searchBtn => {
     searchBtn.classList.add('is-accent-glow')
     if (wbPcResult && !wbPcLoading && searchBtn.lastChild?.nodeType === Node.TEXT_NODE) searchBtn.lastChild.textContent = 'Search Updated'
-  }
+  })
   host.querySelector('.pc-relax-row')?.remove()
 }
 
@@ -406,7 +419,7 @@ function ensureWbTradeLeagues(): Promise<void> {
     .then(list => {
       if (Array.isArray(list) && list.length) {
         wbTradeLeagues = list
-        if (wbPcDraft && !wbPcLoading && !wbPcLeaguePinned && !wbPcDirty && wbPcResult === undefined) {
+        if (wbPcDraft && !wbPcLoading && !wbPcLeaguePinned && wbPcResult === undefined && wbPcDraft.league === 'Standard') {
           wbPcDraft = { ...wbPcDraft, league: resolveWbTradeLeague() }
         }
         refreshWbPriceCheckDom()
@@ -437,7 +450,7 @@ async function runWbPriceCheck(force = false) {
   if (!wbTradeLeagues.length && !wbPcLeaguePinned && !preferences.league.trim() && draft.league === 'Standard') {
     await Promise.race([ensureWbTradeLeagues(), new Promise<void>(resolve => window.setTimeout(resolve, 1000))])
     if (serial !== wbPcSerial || state.inspected !== itemRaw || !wbPcDraft) return
-    if (wbTradeLeagues.length && !wbPcLeaguePinned && !wbPcDirty && !wbPcResult) {
+    if (wbTradeLeagues.length && !wbPcLeaguePinned && !wbPcResult && wbPcDraft.league === 'Standard') {
       wbPcDraft = { ...wbPcDraft, league: resolveWbTradeLeague() }
     }
     draft = wbPcDraft
@@ -1108,7 +1121,9 @@ function waitForPobAutoReturn(item: string, ticket: string) {
   const valid = () => active && page === 'builds' && item === state.inspected
   const expire = () => {
     cancel()
-    notify('The preview return expired. Choose Retry item preview to send it again, or Import swap results if you already sent them.')
+    notify(pending
+      ? 'The preview return expired. Send the swap results again from PoB2 Items.'
+      : 'The preview return expired. Choose Retry item preview to send it again, or Import swap results if you already sent them.')
   }
   const check = async () => {
     if (!valid()) return cancel()
@@ -2075,6 +2090,7 @@ function updatePobEditorStatus(message: string) {
   pobView.editorStatus = message
   const status = document.getElementById('pob-editor-status')
   if (status) status.textContent = message
+  setPobWorkspaceProgress(message)
 }
 
 function updateAccount() {
@@ -2112,6 +2128,13 @@ function updateItemIntelligence() {
   if (!current) return
   const item = safeItem(state.inspected)
   if (!item) return
+  const active = document.activeElement
+  const pcHost = current.querySelector('#wb-price-check-host')
+  if (pcHost && active && pcHost.contains(active) &&
+      (active instanceof HTMLInputElement || active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement)) {
+    // Do not destroy an active Price Check edit or open select menu during background enrichment.
+    return
+  }
   const snap = captureUiState(current)
   current.outerHTML = itemIntelligence(item, 'market', buildWbPriceCheckVm(item))
   const panel = document.getElementById('item-intelligence')
@@ -2384,6 +2407,10 @@ function selectItem(
       stopWbPriceCheck()
       wbPcDraft = { ...wbPcDraft, league: opts.league, broadened: undefined }
       wbPcResult = undefined
+      wbPcDesk = newDesk()
+      wbPcDirty = false
+      wbPcOnlyActive = false
+      wbPcExpandedId = ''
     }
   }
   nav(opts?.dest === 'pob-preview' ? 'builds' : 'exchange', () => {
@@ -2615,7 +2642,8 @@ async function dispatch(id: string, compassFocus = '') {
   if (!legacyWorkspaces.journal && /^(journal-|saved-session|search-runs|map-(?:start|stop))/.test(name)) return
   const rawTarget = colonIdx >= 0 ? id.slice(colonIdx + 1) : ''
   if (!legacyWorkspaces.exchange && name === 'search-currency') {
-    const url = preferences.proxy ? undefined : ninjaCurrencyUrl(decodeURIComponent(rawTarget), preferences.league, activeEconomySnapshots())
+    const league = preferences.league || activeEconomyLeague() || resolveWbTradeLeague()
+    const url = preferences.proxy ? undefined : resolveNinjaCurrencyUrl(decodeURIComponent(rawTarget), league, activeEconomySnapshots())
     nav('economy')
     queueNinjaCurrency(url)
     return
@@ -2690,13 +2718,17 @@ async function dispatch(id: string, compassFocus = '') {
       }
       const previous = host.querySelector('.pc-listing-item.is-expanded')
       previous?.classList.remove('is-expanded')
-      previous?.querySelector('.pc-listing-row')?.setAttribute('aria-expanded', 'false')
+      const prevBtn = previous?.querySelector('.pc-listing-row')
+      prevBtn?.setAttribute('aria-expanded', 'false')
+      prevBtn?.removeAttribute('aria-controls')
       previous?.querySelector('.pc-listing-detail')?.remove()
       wbPcExpandedId = wbPcExpandedId === listingId ? '' : listingId
       if (!wbPcExpandedId) return
       button.setAttribute('aria-expanded', 'true')
       button.closest('.pc-listing-item')?.classList.add('is-expanded')
       button.insertAdjacentHTML('afterend', renderListingModsDrawer(listing, 'wb-pc', wbPcResult?.draft))
+      const detailId = button.nextElementSibling?.id
+      if (detailId) button.setAttribute('aria-controls', detailId)
       button.nextElementSibling?.scrollIntoView({ block: 'nearest' })
       return
     }
@@ -2719,6 +2751,22 @@ async function dispatch(id: string, compassFocus = '') {
       wbPcExpandedId = ''
       wbPcDesk = { ...wbPcDesk, excluded: wbPcResult.excluded ?? [] }
       return refreshWbPriceCheckDom()
+    }
+    if (sub === 'unpin' && wbPcDesk.pin) {
+      wbPcDesk = { ...wbPcDesk, pin: undefined }
+      refreshWbPriceCheckDom()
+      return
+    }
+    if (sub === 'restore' && wbPcDesk.pin && draft) {
+      const pin = wbPcDesk.pin
+      if (wbPcResult) wbPcDesk = reusePinnedDeskSettings(wbPcResult, wbPcDesk)
+      wbPcDraft = pin.draft
+      wbPcDirty = Boolean(wbPcResult && wbPcDraft !== wbPcResult.draft)
+      wbPcFiltersOpen = true
+      wbPcLeaguePinned = true
+      wbPcOnlyActive = false
+      refreshWbPriceCheckDom()
+      return
     }
     if (wbPcResult && draft) {
       let deskHandled = true
@@ -2743,12 +2791,9 @@ async function dispatch(id: string, compassFocus = '') {
       } else if (sub === 'pin') {
         const analysis = analyzeDesk(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency, wbPcDesk)
         wbPcDesk = pinDeskEstimate(wbPcResult, wbPcResult.draft, wbPcDesk, analysis)
-      } else if (sub === 'unpin') {
-        wbPcDesk = { ...wbPcDesk, pin: undefined }
-      } else if (sub === 'revert' || (sub === 'restore' && wbPcDesk.pin)) {
-        if (sub === 'restore') wbPcDesk = reusePinnedDeskSettings(wbPcResult, wbPcDesk)
-        wbPcDraft = sub === 'restore' ? wbPcDesk.pin!.draft : wbPcResult.draft
-        wbPcDirty = wbPcDraft !== wbPcResult.draft
+      } else if (sub === 'revert') {
+        wbPcDraft = wbPcResult.draft
+        wbPcDirty = false
         wbPcFiltersOpen = true
         wbPcLeaguePinned = true
         wbPcOnlyActive = false
@@ -2817,7 +2862,9 @@ async function dispatch(id: string, compassFocus = '') {
       if (!updated) return
       if (sub === 'reset' || sub === 'bulk') wbPcOnlyActive = false
       wbPcDraft = updated.draft
-      wbPcDirty = true
+      wbPcDirty = sub !== 'reset' ? true : Boolean(wbPcResult && (
+        JSON.stringify(compilePriceCheckQuery(updated.draft).payload) !== JSON.stringify(compilePriceCheckQuery(wbPcResult.draft).payload)
+      ))
       refreshWbPriceCheckDom()
       if (updated.shouldSearch) return runWbPriceCheck(false)
       return
@@ -3075,8 +3122,8 @@ async function dispatch(id: string, compassFocus = '') {
       const request = ++pobPreviewRevision
       const ticket = await native.queuePobPricePreview(item.raw)
       if (request !== pobPreviewRevision || navAtStart !== navigationRevision || state.inspected !== item.raw) return
-      if (page !== 'builds') nav('builds')
-      waitForPobAutoReturn(item.raw, ticket)
+      if (page !== 'builds') nav('builds', () => waitForPobAutoReturn(item.raw, ticket))
+      else waitForPobAutoReturn(item.raw, ticket)
       notify('Preview sent to PoB2 Items. If another preview is open, close it to load this one.', true)
       return
     }
@@ -3303,7 +3350,10 @@ async function dispatch(id: string, compassFocus = '') {
     case 'wb-shortlist-pick': {
       const candidate = workbenchBuild.shortlist.find(row => row.id === target)
       if (!candidate) return
-      if (candidate.raw !== state.inspected) invalidateWbPriceCheck()
+      if (candidate.raw !== state.inspected) {
+        invalidateWbPriceCheck()
+        clearPobSwapRows()
+      }
       state.inspected = view.itemDraft = candidate.raw
       itemsState.paste = candidate.raw
       view.itemError = ''
@@ -3312,6 +3362,7 @@ async function dispatch(id: string, compassFocus = '') {
         refreshPob()
         if (desktop && preferences.character) syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView)
       } else {
+        ensureWbTradeLeagues()
         render()
         if (desktop) {
           void enrichItem(state.inspected, updateItemIntelligence)
@@ -4080,9 +4131,14 @@ async function dispatch(id: string, compassFocus = '') {
       const index = Number(target)
       const entry = recentItems()[index]
       if (!entry) return
-      const reopeningFromList = document.activeElement?.closest('#recent-items')
-      selectItem(parseItem(entry.text))
+      const parsed = safeItem(entry.text)
+      if (!parsed) return notify('That saved item copy could not be parsed.')
+      const reopeningFromList = Boolean(document.activeElement?.closest('#recent-items'))
+      selectItem(parsed)
       if (reopeningFromList) {
+        view.workbenchPasteOpen = true
+        view.recentOpen = true
+        render()
         const current = recentItems().findIndex(item => item.text === entry.text)
         root.querySelector<HTMLElement>('#recent-items [data-action="recent-item:' + current + '"]')?.focus({ preventScroll: true })
       }
@@ -7461,8 +7517,9 @@ root.addEventListener('input', event => {
   const stockEdit = event.target instanceof Element ? readBulkStockEdit(event.target, 'wb-pc') : undefined
   if (stockEdit) {
     if (stockEdit.valid && wbPcDraft) {
+      const prevBroadened = wbPcDraft.broadened
       const updated = applyPriceCheckDraftControl(wbPcDraft, undefined, 'trade-option', 'minimumStock:' + stockEdit.value)
-      if (updated) wbPcDraft = updated.draft
+      if (updated) wbPcDraft = { ...updated.draft, broadened: prevBroadened }
     }
     return
   }
@@ -7494,7 +7551,7 @@ root.addEventListener('input', event => {
     if (priceKey === 'priceMin' || priceKey === 'priceMax') {
       const trimmedPrice = input.value.trim()
       const parsedPrice = trimmedPrice === '' ? undefined : Number(trimmedPrice)
-      wbPcDraft = { ...wbPcDraft, [priceKey]: parsedPrice !== undefined && Number.isFinite(parsedPrice) ? parsedPrice : undefined }
+      wbPcDraft = { ...wbPcDraft, [priceKey]: parsedPrice !== undefined && Number.isFinite(parsedPrice) ? parsedPrice : undefined, broadened: undefined }
     } else {
       wbPcDraft = updatePriceCheckBound(wbPcDraft, kind, key, bound, input.value)
     }
@@ -9105,7 +9162,14 @@ window.addEventListener('keydown', event => {
     }
     return
   }
-  if (event.target instanceof HTMLInputElement && event.key === 'Enter' && event.target.dataset.pcPrefix === 'wb-pc') {
+  if (event.target instanceof HTMLInputElement && event.key === 'Enter' && event.target.id === 'wb-pc-anointment-name' && wbPcDraft) {
+    event.preventDefault()
+    if (!event.repeat && applyPriceCraftPreviewControl(wbPcDraft, 'wb-pc', 'preview-anointment', event.target.value)) {
+      refreshWbPriceCheckDom()
+    }
+    return
+  }
+  if (event.target instanceof HTMLInputElement && event.key === 'Enter' && event.target.type === 'number' && event.target.dataset.pcPrefix === 'wb-pc') {
     event.preventDefault()
     if (!event.repeat) void runWbPriceCheck(false)
     return
@@ -9459,8 +9523,8 @@ window.addEventListener('keydown', event => {
       preview.querySelector<HTMLInputElement>('#overlay-currency-query')?.focus()
       return
     }
-    if (!typing && (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '4')) {
-      const tabOrder: OverlayTab[] = ['item', 'currency', 'field', 'build']
+    if (!typing && (event.key === '1' || event.key === '2' || event.key === '3')) {
+      const tabOrder: OverlayTab[] = ['item', 'currency', 'field']
       closePreviewConverterMenu()
       overlayTab = tabOrder[Number(event.key) - 1]
       event.preventDefault()
@@ -9667,8 +9731,8 @@ if (desktop) {
     }),
     listenNative<{ raw: string; sequence: number }>('game-currency-copied', ({ raw, sequence }) => {
       const revision = ++currencyCopyRevision
-      if (!state.ninjaOnCurrencyCopy || preferences.proxy || root.querySelector('dialog[open]')) return
-      const league = preferences.league || view.league || activeEconomyLeague() || 'Standard'
+      if (!state.ninjaOnCurrencyCopy || preferences.proxy) return
+      const league = preferences.league || view.league || activeEconomyLeague() || resolveWbTradeLeague()
       const url = resolveCopiedNinjaCurrencyUrl(raw, league, activeEconomySnapshots())
       if (!url) return
       void native.openCopiedCurrencyOverlay(sequence, url).then(opened => {

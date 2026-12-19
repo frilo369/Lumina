@@ -1,6 +1,6 @@
 import { buildBulkTradeLink } from './bulk-trade'
 import { currencyLabel } from './currency-view'
-import { isStale, quoteFor, type ItemEstimate } from './intelligence'
+import { isStale, priceLookup, quoteFor, type ItemEstimate } from './intelligence'
 import { snapshotTime } from './item-insight-lines'
 import { sparklineSvg } from './market-valuation'
 import type { Item } from './items'
@@ -15,7 +15,7 @@ const LISTED: readonly ToggleOption[] = [['', 'Any time'], ['1day', 'Last day'],
   ['1week', '1 week'], ['2weeks', '2 weeks'], ['1month', '1 month'], ['2months', '2 months']]
 const STOCK_STATE: readonly ToggleOption[] = [['default', 'Copied item'], ['any', 'Any'], ['no', 'Exclude']]
 const IDENTIFIED: readonly ToggleOption[] = [['default', 'Copied item'], ['any', 'Any'], ['yes', 'Identified'], ['no', 'Unidentified']]
-const RARITIES: readonly ToggleOption[] = [['default', 'Default'], ['normal', 'Normal'], ['magic', 'Magic'], ['nonunique', 'Non-unique'], ['unique', 'Unique']]
+const RARITIES: readonly ToggleOption[] = [['default', 'Default'], ['normal', 'Normal'], ['magic', 'Magic'], ['rare', 'Rare'], ['nonunique', 'Non-unique'], ['unique', 'Unique']]
 
 export function renderAdvancedTradeOptions(draft: PriceCheckDraft, prefix: string) {
   const value = draft.tradeOptions ?? {}
@@ -25,11 +25,12 @@ export function renderAdvancedTradeOptions(draft: PriceCheckDraft, prefix: strin
       '" class="' + (id === selected ? 'active' : '') + '" aria-pressed="' + (id === selected) + '">' + e(label) + '</button>').join('') +
     '</div></div>'
   const gear = draft.mode !== 'currency' && draft.mode !== 'gem' && draft.mode !== 'waystone'
+  const showRarity = draft.mode !== 'currency' && draft.mode !== 'gem'
   return '<details class="pc-disclosure" data-details-key="' + prefix + '-other-trade-options"><summary><span>More Trade filters</span></summary>' +
     '<div class="pc-disclosure-body pc-observed">' +
     group('listed', 'Listing age on Trade', LISTED, value.listed ?? '') +
-    (gear ? group('rarity', 'Item rarity', RARITIES, value.rarity ?? 'default') +
-      group('identified', 'Identification', IDENTIFIED, value.identified ?? 'default') +
+    (showRarity ? group('rarity', 'Item rarity', RARITIES, value.rarity ?? 'default') : '') +
+    (gear ? group('identified', 'Identification', IDENTIFIED, value.identified ?? 'default') +
       group('mirrored', 'Mirrored items', STOCK_STATE, value.mirrored ?? 'default') +
       group('sanctified', 'Sanctified items', STOCK_STATE, value.sanctified ?? 'default') +
       group('fractured', 'Fractured items', STOCK_STATE, value.fractured ?? 'default') : '') +
@@ -108,8 +109,10 @@ export function readBulkStockEdit(input: Element, prefix: string) {
 export function renderSavedItemTrend(draft: PriceCheckDraft, prefix: string, bundle: MarketRateSource | null | undefined) {
   const item = safeItem(draft.itemKey)
   if (!item || !bundle) return ''
+  const lookup = priceLookup(item)
+  const target = lookup.name ? { ...item, name: lookup.name } : item
   const readings = bundle.snapshots.filter(s => s.league === draft.league && Number.isFinite(s.observed_at) && s.observed_at > 0)
-    .map(s => quoteFor(item, s)).filter((q): q is ItemEstimate => q !== undefined)
+    .map(s => quoteFor(target, s)).filter((q): q is ItemEstimate => q !== undefined)
     .sort((a, b) => b.snapshot.observed_at - a.snapshot.observed_at)
   const exact = readings[0]
   if (!exact) return ''

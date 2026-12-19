@@ -503,6 +503,7 @@ mod tests {
             ("economy_panel.rs", include_str!("economy_panel.rs")),
             ("trade.rs", include_str!("trade.rs")),
             ("economy.rs", include_str!("economy.rs")),
+            ("exchange.rs", include_str!("exchange.rs")),
             ("catalog.rs", include_str!("catalog.rs")),
         ] {
             let needle_lookup = concat!("get_webview", "_window(");

@@ -41,10 +41,11 @@ function setSelection(key: string, state: SocketSelection) {
   }
 }
 
-function materialEstimate(materials: Array<{ name: string; quantity: number }>, league: string, bundle: MarketRateSource | null | undefined) {
+function materialEstimate(materials: Array<{ name: string; quantity: number }>, league: string, bundle: MarketRateSource | null | undefined, now = Date.now()) {
   if (!bundle) return
   for (const snapshot of [...bundle.snapshots].sort((a, b) => b.observed_at - a.observed_at)) {
-    if (snapshot.league !== league || !Number.isFinite(snapshot.observed_at) || snapshot.observed_at <= 0 || isStale(snapshot)) continue
+    if (snapshot.league !== league || !snapshot.primary_name || !Number.isFinite(snapshot.observed_at) ||
+        snapshot.observed_at <= 0 || snapshot.observed_at > now || isStale(snapshot, now)) continue
     const prices = materials.map(({ name, quantity }) =>
       (quoteFor({ name, rarity: 'Currency', flags: [] }, snapshot)?.quote.price ?? NaN) * quantity)
     if (prices.length && prices.every(n => Number.isFinite(n) && n > 0)) {
@@ -58,7 +59,7 @@ export function applyPriceCraftPreviewControl(draft: PriceCheckDraft, prefix: st
   const item = safeItem(draft.itemKey)
   if (!item) return false
   const key = keyFor(draft, prefix)
-  if (action === 'preview-return') return previewRuns.delete(key)
+  if (action === 'preview-return') { pending.delete(key); return previewRuns.delete(key) }
   if (action === 'preview-anointment' || action === 'preview-clear-anointment') {
     if (!canPreviewAnointment(item)) return false
     if (action === 'preview-clear-anointment') {
@@ -146,6 +147,7 @@ export function applyPriceCraftPreviewControl(draft: PriceCheckDraft, prefix: st
     let name: string
     try { name = decodeURIComponent(target) } catch { return false }
     if (!options.choices.some(choice => choice.name === name)) return false
+    if (options.occupiedRunes?.[current.selected]?.name === name) return false
     const slots = [...current.slots]
     slots[current.selected] = name
     setSelection(key, { ...current, slots })
@@ -212,8 +214,9 @@ export async function runPriceCraftPreviewSearch(
     if (previewRuns.get(key)?.token !== token) return
     previewRuns.set(key, { token, fingerprint, draft: candidate, error: err instanceof Error ? err.message : String(err) })
   } finally {
+    const stillCurrent = previewRuns.get(key)?.token === token
     pending.delete(key)
-    refresh()
+    if (stillCurrent) refresh()
   }
 }
 
@@ -235,7 +238,7 @@ function renderPreviewSearchContent(draft: PriceCheckDraft, prefix: string, bund
   const analysis = analyzePriceCheck(result.result, result.draft, bundle, currency)
   return '<div class="pc-craft-result" role="status"><b>Comparable asking prices</b><p class="fine">' +
     (analysis.median === undefined ? 'No comparable priced asks.' :
-      'Sample median ' + priceHtml(analysis.medianLabel, analysis.displayCurrency, analysis.displayUnit) +
+      priceHtml(analysis.medianLabel, analysis.displayCurrency, analysis.displayUnit) +
         ' · ' + e(analysis.sampleCount) + ' asks') +
     ' · ' + e(result.result.league) + '. Does not price the exact modification or predict a sale.</p>' + actions + '</div>'
 }
@@ -302,8 +305,12 @@ function renderResistanceCraftPreview(draft: PriceCheckDraft, prefix: string, bu
   const preview = previewResistanceRunes(item, applied, current.selected)
   const cost = preview && materialEstimate(preview.materials, draft.league, bundle)
   const action = (id: string, label: string, pressed?: boolean, tip = '') => renderCraftAction(prefix, id, label, pressed, tip)
-  const runeLabels = options.choices.map(choice => action('preview-rune:' + encodeURIComponent(choice.name), choice.name,
-    current.slots[current.selected] === choice.name, '+' + choice.value + '% ' + choice.element + ' Resistance'))
+  const runeLabels = options.choices.map(choice => {
+    const alreadyEquipped = options.occupiedRunes?.[current.selected]?.name === choice.name
+    return action('preview-rune:' + encodeURIComponent(choice.name), choice.name,
+      current.slots[current.selected] === choice.name,
+      alreadyEquipped ? 'Already socketed in this slot' : '+' + choice.value + '% ' + choice.element + ' Resistance')
+  })
   return '<details class="pc-disclosure pc-craft-preview" data-details-key="' + prefix + '-craft-preview"><summary>' +
     '<span>Craft preview</span><small>' + (options.occupied ? 'Replace ' + e(options.occupiedRunes?.[current.selected]?.name ?? options.occupied.name) : applied.length ? applied.length + ' of ' + options.sockets + ' used' : options.sockets + ' empty') + '</small></summary>' +
     '<div class="pc-disclosure-body"><p class="fine">' + (options.occupied

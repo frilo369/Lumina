@@ -72,6 +72,6 @@ export function createEconomyPricePresenter(options: EconomyTableOptions) {
       if (candidate.amount >= 1) return candidate
       fractional = candidate
     }
-    return current ?? fractional
+    return (current && currencyKey(current.quote) !== currencyKey(row.name) ? current : undefined) ?? fractional ?? current
   }
 }

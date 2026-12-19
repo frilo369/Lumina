@@ -34,7 +34,8 @@ export function groupModifiers(lines: string[]): ModGroup[] {
       const name = /["“]([^"”]{1,160})["”]/.exec(metadata)?.[1]
       const tier = /\bTier:\s*(\d{1,2})/i.exec(metadata)?.[1]
       const tags = metadata.split(/Modifier/i, 1)[0].toLowerCase().split(/\W+/)
-      const explicitKind = tags.find(tag => special.has(tag as ModifierKind)) as ModifierKind | undefined
+      const explicitKind = (tags.includes('implicit') ? 'implicit'
+        : tags.find(tag => special.has(tag as ModifierKind))) as ModifierKind | undefined
       active = { kind: explicitKind ?? (affix ? 'explicit' : 'special'), affix, name, tier: tier ? Number(tier) : undefined, lines: [] }
       groups.push(active)
       continue

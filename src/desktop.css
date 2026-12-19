@@ -276,6 +276,8 @@
   .shell .pc-card .pc-filter-row > :first-child { grid-column: 1 / -1; }
   .shell .pc-card .pc-roll-snap { width: auto; justify-self: end; }
   .shell .pc-card :is(.pc-listing-row,.pc-listings-head) { grid-template-columns: 55px 60px minmax(0,1fr) 10px; gap: 4px; }
+  .shell .pc-card .pc-col-status { min-width: 0; overflow: hidden; }
+  .shell .pc-card .pc-col-status .pc-status-pill { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 }
 
 /* Guide. Keep the current reward alongside progress and stage controls. */

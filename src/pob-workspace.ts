@@ -7,6 +7,8 @@ type Bounds = { x: number; y: number; width: number; height: number }
 let selected: HTMLElement | null = null
 let observer: ResizeObserver | undefined
 let dialogs: MutationObserver | undefined
+let dpiQuery: MediaQueryList | undefined
+let dpiListener: (() => void) | undefined
 let frame = 0
 let desired = ''
 let serial = Promise.resolve()
@@ -32,6 +34,9 @@ export function pobWorkspace(canRetryPreview = false) {
     '</div>' +
   '</section>'
 }
+export function setPobWorkspaceProgress(message: string) {
+  if (!attached && !failed) paint(message)
+}
 function paint(message: string, error = false) {
   explanation = message
   failed = error
@@ -52,6 +57,7 @@ function sync() {
     const width = Math.floor(Math.min(innerWidth, r.right) * scale) - x
     const height = Math.floor(Math.min(innerHeight, r.bottom) * scale) - y
     if (width >= 240 && height >= 180) bounds = { x, y, width, height }
+    else if (!failed) paint('Resize Lumina larger to display Path of Building 2.')
   }
   const key = JSON.stringify(bounds)
   if (key === desired) return
@@ -79,12 +85,30 @@ function sync() {
     }
   })
 }
+function watchDpi() {
+  if (dpiQuery && dpiListener) dpiQuery.removeEventListener('change', dpiListener)
+  dpiQuery = undefined
+  dpiListener = undefined
+  if (!selected || typeof matchMedia !== 'function') return
+  const mq = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+  const onChange = () => {
+    watchDpi()
+    queue()
+  }
+  dpiQuery = mq
+  dpiListener = onChange
+  mq.addEventListener('change', onChange)
+}
+
 export function mountPobWorkspace(root: HTMLElement) {
   const next = root.querySelector<HTMLElement>('#pob-native-workspace')
   if (!desktop || next === selected) return
   selected = next
   observer?.disconnect()
   dialogs?.disconnect()
+  if (dpiQuery && dpiListener) dpiQuery.removeEventListener('change', dpiListener)
+  dpiQuery = undefined
+  dpiListener = undefined
   window.removeEventListener('resize', queue)
   window.removeEventListener('scroll', queue, true)
   document.removeEventListener('visibilitychange', queue)
@@ -97,7 +121,8 @@ export function mountPobWorkspace(root: HTMLElement) {
   observer = new ResizeObserver(queue)
   observer.observe(selected)
   dialogs = new MutationObserver(queue)
-  root.querySelectorAll('dialog, .shell-mobile-menu').forEach(dialog => dialogs?.observe(dialog, { attributes: true, attributeFilter: ['open'] }))
+  dialogs.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
+  watchDpi()
   window.addEventListener('resize', queue)
   window.addEventListener('scroll', queue, true)
   document.addEventListener('visibilitychange', queue)

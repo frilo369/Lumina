@@ -205,6 +205,8 @@ test('DOM pass preserves text, skips excluded subtrees and is idempotent', t => 
     '.shell-footer', '.brand', '.overlay-brand', '.overlay-tabs', '.overlay-footer', '.button.primary',
     '.item-card h3', '.item-title', '.item-name', '.overlay-history-name', '.planner-build-switch',
     '.overlay-compass-head h3', '.currency-label', '.eco-item-name', '.overlay-cur-name', '.overlay-cur-title',
+    '.overlay-ninja-orb', '.hud-item-copy', '.pc-detail-title', '.pc-seller-line', '.pc-detail-foot',
+    '.pc-league-wrap', '.overlay-conv-picker', '.overlay-conv-menu', '.conv-source', '.conv-target',
     '.pob-editbar-delta', '[data-action^="craft-template:"]', '[data-action^="default-currency:"]',
   ]
   for (const selector of excluded) {

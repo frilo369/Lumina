@@ -60,8 +60,8 @@ export function renderPobSwapSnapshot(swap: PobSwapRows): string {
           const after = row.resistances?.[element]
           return after?.effective === before.effective && after.cap === before.cap && after.overcap === before.overcap
         }),
-        baseline: e(describePobResistance(before, before)),
-        cells: slots.map(row => row.resistances ? e(describePobResistance(before, row.resistances[element])) : 'Unavailable'),
+        baseline: e(describePobResistance(before, before, element)),
+        cells: slots.map(row => row.resistances ? e(describePobResistance(before, row.resistances[element], element)) : 'Unavailable'),
       })
     }
   }

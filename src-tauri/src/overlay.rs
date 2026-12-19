@@ -438,6 +438,15 @@ fn ensure_overlay_styles(hwnd: HWND) -> bool {
     }
 }
 
+fn unregister_focus_escape(hwnd: HWND) {
+    unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
+            hwnd,
+            FOCUS_ESCAPE_HOTKEY_ID as i32,
+        );
+    }
+}
+
 unsafe extern "system" fn overlay_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -445,6 +454,22 @@ unsafe extern "system" fn overlay_wnd_proc(
     lparam: isize,
 ) -> isize {
     if number_keys::message(hwnd, msg, wparam, lparam) {
+        return 0;
+    }
+    if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_HOTKEY
+        && wparam == FOCUS_ESCAPE_HOTKEY_ID
+    {
+        unregister_focus_escape(hwnd);
+        if let Some(app) = OVERLAY_APP.get() {
+            let ui = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if ui.emit_to(LABEL, "overlay-focus-escaped", ()).is_err() {
+                    if let Some(wv) = ui.get_webview(LABEL) {
+                        let _ = release_overlay_input(wv);
+                    }
+                }
+            });
+        }
         return 0;
     }
     if msg == WM_MOUSEACTIVATE && !OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire) {
@@ -457,6 +482,7 @@ unsafe extern "system" fn overlay_wnd_proc(
             .compare_exchange(hwnd as isize, 0, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     {
+        unregister_focus_escape(hwnd);
         OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
         ORIGINAL_OVERLAY_WNDPROC.store(0, Ordering::Release);
     }
@@ -486,6 +512,7 @@ fn install_overlay_subclass(hwnd: HWND) -> Result<(), String> {
 }
 
 fn restore_no_activate(window: &Window, hwnd: HWND) {
+    unregister_focus_escape(hwnd);
     let _ = window.set_focusable(false);
     ensure_overlay_styles(hwnd);
     unsafe {
@@ -684,6 +711,12 @@ fn show_panel(window: &Window, owner: Option<isize>) -> Result<(), String> {
     // overlay stays cleanly above DX12 borderless/fullscreen-optimized gameplay without stealing focus.
     let mut style_changed = false;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
+            hwnd.0,
+            FOCUS_ESCAPE_HOTKEY_ID as i32,
+        );
+    }
     install_overlay_subclass(hwnd.0)?;
     if !keep_focusable {
         OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
@@ -805,8 +838,25 @@ fn request_inner_with_currency(
             let result = result.and_then(|window| {
                 if let Some(wv) = window.app_handle().get_webview(LABEL) {
                     let _ = wv.set_zoom(OVERLAY_ZOOM);
+                    #[cfg(target_os = "windows")]
+                    let _ = wv.with_webview(|platform| unsafe {
+                        if let Ok(settings) = platform
+                            .controller()
+                            .CoreWebView2()
+                            .and_then(|core| core.Settings())
+                        {
+                            let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                        }
+                    });
                 }
+                let _ = OVERLAY_APP.set(ui.clone());
                 let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
+                        hwnd.0,
+                        FOCUS_ESCAPE_HOTKEY_ID as i32,
+                    );
+                }
                 install_overlay_subclass(hwnd.0)?;
                 if !OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire) {
                     if let Some(host) = ui.get_window(LABEL) {
@@ -830,8 +880,10 @@ fn request_inner_with_currency(
 }
 
 pub fn hotkey(app: &AppHandle) {
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
     let manager = app.state::<Overlay>();
     let owner = foreground();
+    let seq = unsafe { GetClipboardSequenceNumber() };
     let (revision, is_recapture) = {
         let Ok(mut state) = manager.state.lock() else {
             return;
@@ -847,6 +899,18 @@ pub fn hotkey(app: &AppHandle) {
             };
             (rev, true)
         } else if state.inspection.is_some() || state.owner.is_some() {
+            if seq != 0
+                && !state.pinned
+                && LAST_AUTO_OPEN_SEQ
+                    .lock()
+                    .ok()
+                    .and_then(|slot| *slot)
+                    .is_some_and(|(auto_seq, at)| {
+                        auto_seq == seq && at.elapsed() < std::time::Duration::from_millis(800)
+                    })
+            {
+                return;
+            }
             drop(state);
             dismiss(app);
             return;
@@ -860,6 +924,9 @@ pub fn hotkey(app: &AppHandle) {
             (rev, false)
         }
     };
+    if seq != 0 {
+        LAST_HANDLED_CLIPBOARD_SEQ.store(seq, Ordering::Release);
+    }
     if !is_recapture {
         if let Err(error) = crate::focus::start(app) {
             if let Ok(mut state) = manager.state.lock() {
@@ -877,16 +944,24 @@ pub fn hotkey(app: &AppHandle) {
             .state
             .lock()
             .is_ok_and(|state| state.is_current_capture(revision, owner));
-        let text = if active && foreground() == owner {
-            arboard::Clipboard::new()
-                .and_then(|mut clipboard| clipboard.get_text())
-                .ok()
-                .filter(|text| {
-                    text.len() <= MAX_ITEM_BYTES && text.trim_start().starts_with("Item Class:")
-                })
-        } else {
-            None
-        };
+        let mut raw_clip = None;
+        if active && foreground() == owner {
+            for retry in 0..3 {
+                match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+                    Ok(value) => {
+                        raw_clip = Some(value);
+                        break;
+                    }
+                    Err(_) if retry < 2 => {
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        let text = raw_clip.filter(|text| {
+            text.len() <= MAX_ITEM_BYTES && text.trim_start().starts_with("Item Class:")
+        });
         let ui = app.clone();
         if app
             .run_on_main_thread(move || {
@@ -919,6 +994,12 @@ pub fn hotkey(app: &AppHandle) {
     });
 }
 
+const FOCUS_ESCAPE_HOTKEY_ID: usize = 0x4F00;
+static OVERLAY_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+static LAST_HANDLED_CLIPBOARD_SEQ: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+static LAST_AUTO_OPEN_SEQ: std::sync::Mutex<Option<(u32, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
 static CURRENCY_COPY_GENERATION: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
@@ -1029,6 +1110,9 @@ pub fn open_copied_currency_overlay(
         preserve_pin,
         Some(valid_url.to_string()),
     )?;
+    if let Ok(mut slot) = LAST_AUTO_OPEN_SEQ.lock() {
+        *slot = Some((sequence, std::time::Instant::now()));
+    }
     Ok(true)
 }
 
@@ -1068,7 +1152,11 @@ pub fn open_copied_price_check(webview: Webview, sequence: u32) -> Result<(), St
         Some(ticket.hwnd),
         Some("item"),
         preserve_pin,
-    )
+    )?;
+    if let Ok(mut slot) = LAST_AUTO_OPEN_SEQ.lock() {
+        *slot = Some((sequence, std::time::Instant::now()));
+    }
+    Ok(())
 }
 
 #[test]
@@ -1132,6 +1220,7 @@ fn copied_price_item_shape(text: &str) -> bool {
                     | "Rarity: Rare"
                     | "Rarity: Unique"
                     | "Rarity: Gem"
+                    | "Rarity: Currency"
             )
         )
         && lines
@@ -1146,6 +1235,18 @@ fn copied_price_items_are_distinct_from_currency_and_chat_text() {
     ));
     assert!(copied_price_item_shape(
         "Item Class: Skill Gems\nRarity: Gem\nIce Shot"
+    ));
+    assert!(copied_price_item_shape(
+        "Item Class: Trial Coins\nRarity: Currency\nDjinn Barya\n--------\nArea Level: 80"
+    ));
+    assert!(copied_price_item_shape(
+        "Item Class: Inscribed Ultimatum\nRarity: Currency\nInscribed Ultimatum\n--------\nArea Level: 75"
+    ));
+    assert!(copied_price_item_shape(
+        "Item Class: Expedition Logbooks\nRarity: Currency\nExpedition Logbook\n--------\nArea Level: 81"
+    ));
+    assert!(copied_price_item_shape(
+        "Item Class: Omen\nRarity: Currency\nOmen of Whittling"
     ));
     assert!(!copied_price_item_shape(
         "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb"
@@ -1287,16 +1388,20 @@ pub fn set_currency_copy_watch(
         while CURRENCY_COPY_GENERATION.load(Ordering::Acquire) == generation {
             std::thread::sleep(std::time::Duration::from_millis(90));
             let sequence = unsafe { GetClipboardSequenceNumber() };
-            if sequence == 0 || sequence == seen {
+            if sequence == 0
+                || sequence == seen
+                || sequence == LAST_HANDLED_CLIPBOARD_SEQ.load(Ordering::Acquire)
+            {
                 continue;
             }
-            seen = sequence;
             let hwnd = foreground();
             if !is_game_window(hwnd as HWND) {
+                seen = sequence;
                 continue;
             }
             let manager = app.state::<Overlay>();
             let mut raw = None;
+            let mut read_completed = false;
             for retry in 0..3 {
                 if !manager.state.lock().is_ok_and(|state| !state.reading) {
                     break;
@@ -1304,6 +1409,7 @@ pub fn set_currency_copy_watch(
                 match read_game_clipboard(hwnd, sequence, generation) {
                     Ok(result) => {
                         raw = result;
+                        read_completed = true;
                         break;
                     }
                     Err(()) if retry < 2 => {
@@ -1312,6 +1418,10 @@ pub fn set_currency_copy_watch(
                     Err(()) => break,
                 }
             }
+            if !read_completed {
+                continue;
+            }
+            seen = sequence;
             let Some(raw) = raw else {
                 continue;
             };
@@ -1433,6 +1543,7 @@ fn dismiss_impl(app: &AppHandle, restore_owner_focus: bool) {
             if let Ok(hwnd) = window.hwnd() {
                 let fg = foreground();
                 overlay_was_fg = is_overlay_related_window(fg, hwnd.0 as isize, main_hwnd);
+                unregister_focus_escape(hwnd.0);
                 let _ = window.set_focusable(false);
                 ensure_overlay_styles(hwnd.0);
                 unsafe {
@@ -1671,6 +1782,7 @@ pub fn focus_overlay_input(webview: Webview) -> Result<(), String> {
     }
     let window = webview.window();
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    unregister_focus_escape(hwnd.0);
     let should_focus = window
         .state::<Overlay>()
         .state
@@ -1713,6 +1825,14 @@ pub fn focus_overlay_input(webview: Webview) -> Result<(), String> {
         restore_no_activate(&window, hwnd.0);
         return Err("Windows did not grant keyboard focus to the inspector.".into());
     }
+    unsafe {
+        let _ = windows_sys::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
+            hwnd.0,
+            FOCUS_ESCAPE_HOTKEY_ID as i32,
+            0,
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.into(),
+        );
+    }
     Ok(())
 }
 
@@ -1724,6 +1844,7 @@ pub fn release_overlay_input(webview: Webview) -> Result<(), String> {
     let window = webview.window();
     OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    unregister_focus_escape(hwnd.0);
     let main_hwnd = window
         .app_handle()
         .get_window("main")

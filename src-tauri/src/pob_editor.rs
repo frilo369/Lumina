@@ -29,11 +29,44 @@ const STORE: &str = "pob2-lumina-0.25.0-r2";
 const PRICE_PREVIEW_FILE: &str = ".lumina-price-preview";
 const EDITOR_COMMAND_FILE: &str = ".lumina-editor-command";
 const MAX_SETTINGS: u64 = 32 * 1024 * 1024;
+const SHIPPED_FILES: &[(&str, &str)] = &[
+    ("Launch.lua", "Launch.lua"),
+    ("LaunchServer.lua", "LaunchServer.lua"),
+    ("Main.lua", "Modules/Main.lua"),
+    ("Build.lua", "Modules/Build.lua"),
+    ("BuildList.lua", "Modules/BuildList.lua"),
+    ("Lumina.lua", "Modules/Lumina.lua"),
+    ("LuminaControls.lua", "Modules/LuminaControls.lua"),
+    ("ButtonControl.lua", "Classes/ButtonControl.lua"),
+    ("DropDownControl.lua", "Classes/DropDownControl.lua"),
+    ("EditControl.lua", "Classes/EditControl.lua"),
+    ("CheckBoxControl.lua", "Classes/CheckBoxControl.lua"),
+    ("ListControl.lua", "Classes/ListControl.lua"),
+    ("SectionControl.lua", "Classes/SectionControl.lua"),
+    ("PopupDialog.lua", "Classes/PopupDialog.lua"),
+    ("Tooltip.lua", "Classes/Tooltip.lua"),
+    ("NotesTab.lua", "Classes/NotesTab.lua"),
+    ("CalcsTab.lua", "Classes/CalcsTab.lua"),
+    ("CalcSectionControl.lua", "Classes/CalcSectionControl.lua"),
+    ("CompareTab.lua", "Classes/CompareTab.lua"),
+    ("SkillsTab.lua", "Classes/SkillsTab.lua"),
+    ("GemSelectControl.lua", "Classes/GemSelectControl.lua"),
+    ("ItemsTab.lua", "Classes/ItemsTab.lua"),
+    ("ImportTab.lua", "Classes/ImportTab.lua"),
+    ("ConfigTab.lua", "Classes/ConfigTab.lua"),
+    ("PoEAPI.lua", "Classes/PoEAPI.lua"),
+    ("PassiveTreeView.lua", "Classes/PassiveTreeView.lua"),
+    ("TreeTab.lua", "Classes/TreeTab.lua"),
+    ("Citadel.jpg", "Assets/LuminaCitadel.jpg"),
+    ("Stone.jpg", "Assets/LuminaStone.jpg"),
+    ("Planner.jpg", "Assets/LuminaPlanner.jpg"),
+];
 
 #[derive(Default)]
 pub struct Editor(
     std::sync::Mutex<Option<Hosted>>,
     Mutex<Option<HiddenProcess>>,
+    std::sync::Arc<std::sync::atomic::AtomicU64>,
 );
 
 fn editor_folder(window: &WebviewWindow) -> Result<PathBuf, String> {
@@ -275,37 +308,7 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
     if !status.success() || !installed(&contents) {
         return Err("The portable PoB2 editor did not extract completely.".into());
     }
-    for (name, path) in [
-        ("Launch.lua", "Launch.lua"),
-        ("LaunchServer.lua", "LaunchServer.lua"),
-        ("Main.lua", "Modules/Main.lua"),
-        ("Build.lua", "Modules/Build.lua"),
-        ("BuildList.lua", "Modules/BuildList.lua"),
-        ("Lumina.lua", "Modules/Lumina.lua"),
-        ("LuminaControls.lua", "Modules/LuminaControls.lua"),
-        ("ButtonControl.lua", "Classes/ButtonControl.lua"),
-        ("DropDownControl.lua", "Classes/DropDownControl.lua"),
-        ("EditControl.lua", "Classes/EditControl.lua"),
-        ("CheckBoxControl.lua", "Classes/CheckBoxControl.lua"),
-        ("ListControl.lua", "Classes/ListControl.lua"),
-        ("SectionControl.lua", "Classes/SectionControl.lua"),
-        ("PopupDialog.lua", "Classes/PopupDialog.lua"),
-        ("Tooltip.lua", "Classes/Tooltip.lua"),
-        ("NotesTab.lua", "Classes/NotesTab.lua"),
-        ("CalcsTab.lua", "Classes/CalcsTab.lua"),
-        ("CalcSectionControl.lua", "Classes/CalcSectionControl.lua"),
-        ("CompareTab.lua", "Classes/CompareTab.lua"),
-        ("SkillsTab.lua", "Classes/SkillsTab.lua"),
-        ("GemSelectControl.lua", "Classes/GemSelectControl.lua"),
-        ("ItemsTab.lua", "Classes/ItemsTab.lua"),
-        ("ImportTab.lua", "Classes/ImportTab.lua"),
-        ("PoEAPI.lua", "Classes/PoEAPI.lua"),
-        ("PassiveTreeView.lua", "Classes/PassiveTreeView.lua"),
-        ("TreeTab.lua", "Classes/TreeTab.lua"),
-        ("Citadel.jpg", "Assets/LuminaCitadel.jpg"),
-        ("Stone.jpg", "Assets/LuminaStone.jpg"),
-        ("Planner.jpg", "Assets/LuminaPlanner.jpg"),
-    ] {
+    for (name, path) in SHIPPED_FILES {
         fs::copy(resources.join(name), contents.join(path))
             .map_err(|_| "Could not prepare Lumina's editor theme.")?;
     }
@@ -571,6 +574,7 @@ fn prepare_windowed_engine(folder: &Path) -> Result<(), String> {
     let directory = cfg
         .parent()
         .ok_or("Could not locate the editor window settings.")?;
+    fs::create_dir_all(directory).map_err(|_| "Could not prepare the editor window settings.")?;
     let mut staged = tempfile::NamedTempFile::new_in(directory)
         .map_err(|_| "Could not prepare the editor window settings.")?;
     staged
@@ -616,8 +620,10 @@ fn prepare_frame_signal(folder: &Path, bundled: &Path) -> Result<(), String> {
     );
     hosted.push_str(include_str!("pob-ready.lua"));
     let current = fs::read_to_string(&path).map_err(|_| "Could not read the editor launcher.")?;
+    let is_lumina_patched =
+        current.contains("self.luminaEdition = true") && current.contains(".lumina-frame");
     if current != hosted {
-        if current != original {
+        if current != original && !is_lumina_patched {
             return Err(
                 "The editor launcher has changed. Could not safely add the display check.".into(),
             );
@@ -672,24 +678,49 @@ pub async fn open_pob_editor_host(
         .0 as isize;
     let state = window.state::<Editor>();
     let mut editor = state.1.lock().await;
-    {
+    let resume = {
         let mut host = state
             .0
             .lock()
             .map_err(|_| "Could not access the editor host.")?;
         if let Some(current) = host.as_ref().filter(|host| host.alive()) {
-            let current = *current;
-            drop(host);
-            if fs::read(folder.join(".lumina-frame")).as_deref().ok() != Some(b"ready") {
-                let child = editor.as_ref().ok_or("Editor process unavailable.")?;
-                current.stage(size)?;
-                wait_for_frame(&folder, child, b"ready")?;
+            Some(*current)
+        } else {
+            if let Some(stale) = host.take() {
+                let _ = stale.place(None);
             }
-            return Ok(());
+            None
         }
-        if let Some(stale) = host.take() {
-            let _ = stale.place(None);
+    };
+    if let Some(current) = resume {
+        let marker_path = folder.join(".lumina-frame");
+        if fs::read(&marker_path).as_deref().ok() != Some(b"ready") {
+            let child = editor.take().ok_or("Editor process unavailable.")?;
+            let work_folder = folder.clone();
+            let (child, result) = spawn_blocking(move || {
+                let res = current
+                    .stage(size)
+                    .and_then(|()| wait_for_frame(&work_folder, &child, b"ready"));
+                (child, res)
+            })
+            .await
+            .map_err(|_| "Resuming the bundled PoB2 editor was interrupted.")?;
+            if result.is_err() {
+                crate::pob_host::close_startup_window(child.id());
+                if let Ok(mut active) = state.0.lock() {
+                    if active.as_ref().is_some_and(|h| *h == current) {
+                        let _ = current.place(None);
+                        *active = None;
+                    }
+                }
+                let _ = fs::remove_file(&marker_path);
+                *editor = None;
+            } else {
+                *editor = Some(child);
+            }
+            return result;
         }
+        return Ok(());
     }
     if !installed(&folder) {
         install(&window, &folder).await?;
@@ -705,6 +736,7 @@ pub async fn open_pob_editor_host(
         .map_err(|_| "Could not locate the bundled launcher.")?;
     let previous = editor.take();
     let worker_window = window.clone();
+    let cleanup_folder = folder.clone();
     let (child, result) = spawn_blocking(move || {
         let mut child = match previous {
             Some(child) if !child.exited()? => child,
@@ -718,22 +750,12 @@ pub async fn open_pob_editor_host(
                 }
                 prepare_windowed_engine(&folder)?;
                 prepare_frame_signal(&folder, &bundled)?;
-                for (file, directory) in [
-                    ("Lumina.lua", "Modules"),
-                    ("LuminaControls.lua", "Modules"),
-                    ("Main.lua", "Modules"),
-                    ("BuildList.lua", "Modules"),
-                    ("ButtonControl.lua", "Classes"),
-                    ("PassiveTreeView.lua", "Classes"),
-                    ("GemSelectControl.lua", "Classes"),
-                    ("SkillsTab.lua", "Classes"),
-                    ("ItemsTab.lua", "Classes"),
-                    ("ImportTab.lua", "Classes"),
-                    ("PoEAPI.lua", "Classes"),
-                    ("Build.lua", "Modules"),
-                    ("LaunchServer.lua", ""),
-                ] {
-                    refresh_bundle_file(folder.join(directory).join(file), &bundled.with_file_name(file))?;
+                for &(file, rel_path) in SHIPPED_FILES {
+                    // Launch.lua is extended by prepare_frame_signal above.
+                    if file == "Launch.lua" {
+                        continue;
+                    }
+                    refresh_bundle_file(folder.join(rel_path), &bundled.with_file_name(file))?;
                 }
                 HiddenProcess::spawn(&executable, &folder)?
             }
@@ -760,7 +782,18 @@ pub async fn open_pob_editor_host(
     })
     .await
     .map_err(|_| "Opening the bundled PoB2 editor was interrupted.")??;
-    *editor = Some(child);
+    if result.is_err() {
+        crate::pob_host::close_startup_window(child.id());
+        if let Ok(mut active) = state.0.lock() {
+            if let Some(stale) = active.take() {
+                let _ = stale.place(None);
+            }
+        }
+        let _ = fs::remove_file(cleanup_folder.join(".lumina-frame"));
+        *editor = None;
+    } else {
+        *editor = Some(child);
+    }
     result
 }
 
@@ -771,24 +804,38 @@ pub async fn update_pob_editor_host(
 ) -> Result<(), String> {
     editor_folder(&window)?;
     let state = window.state::<Editor>();
-    let mut slot = state
-        .0
-        .lock()
-        .map_err(|_| "Could not access the editor host.")?;
-    if let Some(host) = slot.as_ref() {
-        if host.alive() {
-            let host = *host;
-            drop(slot);
+    let generation = state.2.clone();
+    let my_gen = generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    let active_host = {
+        let mut slot = state
+            .0
+            .lock()
+            .map_err(|_| "Could not access the editor host.")?;
+        if let Some(host) = slot.as_ref() {
+            if host.alive() {
+                Some(*host)
+            } else {
+                let _ = host.place(None);
+                *slot = None;
+                return Err("The bundled PoB2 editor closed. Retry to start it again.".into());
+            }
+        } else {
+            None
+        }
+    };
+    if let Some(host) = active_host {
+        return spawn_blocking(move || {
             host.place(bounds)?;
-            return if bounds.is_some() {
-                host.verify_display()
+            if bounds.is_some() {
+                host.verify_display_while(|| {
+                    generation.load(std::sync::atomic::Ordering::Acquire) == my_gen
+                })
             } else {
                 Ok(())
-            };
-        }
-        let _ = host.place(None);
-        *slot = None;
-        return Err("The bundled PoB2 editor closed. Retry to start it again.".into());
+            }
+        })
+        .await
+        .map_err(|_| "Updating the bundled PoB2 editor was interrupted.")?;
     }
     if bounds.is_some() {
         return Err("The editor is disconnected. Retry to reconnect.".into());
@@ -836,7 +883,7 @@ pub async fn close_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
         }
         // A destroyed HWND can precede process exit. A pending save prompt
         // keeps the app alive, and immediate relaunch waits for a clean exit.
-        crate::pob_host::wait_for_exit(exit, 5000)
+        crate::pob_host::wait_for_exit(exit, 1000)
     })
     .await
     .map_err(|_| "Closing the bundled editor was interrupted.")?
@@ -880,7 +927,24 @@ mod tests {
         assert_eq!(fs::read_to_string(settings).unwrap(), "keep me");
         fs::write(&launcher, "custom launcher").unwrap();
         assert!(prepare_frame_signal(folder, &source).is_err());
-        assert_eq!(fs::read_to_string(launcher).unwrap(), "custom launcher");
+        assert_eq!(fs::read_to_string(&launcher).unwrap(), "custom launcher");
+        // Earlier Lumina-patched Launch.lua should upgrade cleanly.
+        let older_lumina = "self.luminaEdition = true\n-- .lumina-frame older patch\nerrMsg = PCall(self.main.Init, self.main)";
+        fs::write(&launcher, older_lumina).unwrap();
+        prepare_frame_signal(folder, &source).unwrap();
+        assert_eq!(fs::read(&launcher).unwrap(), first);
+    }
+
+    #[test]
+    fn windowed_engine_settings_creates_missing_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path();
+        assert!(!folder.join("SimpleGraphic").exists());
+        prepare_windowed_engine(folder).unwrap();
+        let text =
+            fs::read_to_string(folder.join("SimpleGraphic").join("SimpleGraphic.cfg")).unwrap();
+        assert!(text.contains("set vid_fullscreen \"0\""));
+        assert!(text.contains("set vid_last \"1024,700,32,32,0\""));
     }
 
     // The interactive native smoke test uses its own editor profile and a
@@ -1167,5 +1231,34 @@ mod tests {
             fs::read_to_string(temp.path().join(EDITOR_COMMAND_FILE)).unwrap(),
             "12345 import-character"
         );
+    }
+
+    #[test]
+    fn shipped_files_cover_patched_tabs_and_refresh_preserves_player_files() {
+        for required in [
+            "NotesTab.lua",
+            "DropDownControl.lua",
+            "TreeTab.lua",
+            "ImportTab.lua",
+            "ItemsTab.lua",
+            "PoEAPI.lua",
+            "LaunchServer.lua",
+        ] {
+            assert!(
+                SHIPPED_FILES.iter().any(|(name, _)| *name == required),
+                "SHIPPED_FILES missing {required}"
+            );
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let bundled = temp.path().join("bundled.lua");
+        let target = temp.path().join("Classes/NotesTab.lua");
+        let settings = temp.path().join("Settings.xml");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&bundled, "-- refreshed notes").unwrap();
+        fs::write(&target, "-- stale notes").unwrap();
+        fs::write(&settings, "<PathOfBuilding2/>").unwrap();
+        refresh_bundle_file(target.clone(), &bundled).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "-- refreshed notes");
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "<PathOfBuilding2/>");
     }
 }

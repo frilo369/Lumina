@@ -414,7 +414,7 @@ function scopeButtonMeta(stat: PriceStatFilter, autoCompacted: boolean): {
   if (autoCompacted) {
     return {
       label: 'Exact (limit)',
-      title: 'Automatically narrowed to ' + stat.pool + ' origin to fit PoE2 Trade’s unauthenticated filter limit. Uncheck or lock another modifier to restore Any origin, or click to lock Exact origin.',
+      title: 'Automatically narrowed to ' + stat.pool + ' origin to fit PoE2 Trade’s unauthenticated filter limit. Click to lock Any origin (may shift compaction to another modifier or require unchecking one).',
       exact: false,
       autoExact: true,
     }
@@ -654,7 +654,7 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
         '<button type="button" class="button pc-mini-btn" data-action="' + p + '-revert" title="Restore the filters used for the displayed results"' +
           (vm.result && vm.dirty && !vm.loading && !vm.loadingMore ? '' : ' disabled') + '>Undo edits</button>' +
         '<button type="button" class="button pc-mini-btn" data-action="' + p + '-reset">Reset</button>' +
-        '<button type="button" class="button pc-mini-btn' + (mode === 'compact' || vm.dirty ? ' primary' : '') + '" data-action="' + p + '-refresh"' + (vm.loading || vm.loadingMore ? ' disabled' : '') + '>' +
+        '<button type="button" class="button pc-mini-btn' + (mode === 'compact' || vm.dirty ? ' primary' : '') + '" data-action="' + p + '-' + (vm.result ? 'refresh' : 'run') + '"' + (vm.loading || vm.loadingMore ? ' disabled' : '') + '>' +
           icon('search', 12) + (vm.loading ? 'Searching…' : mode === 'compact' && vm.result ? (vm.dirty ? 'Search changes' : 'Refresh') : 'Search Now') + '</button>' +
       '</div>' +
     '</div></div>'
@@ -876,6 +876,8 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
     const usedStaleWarning = analysis.conversionStale && analysis.conversionObservedAt
       ? '<p class="fine pc-raw-note">Estimate uses stale currency rates. Oldest rate: ' +
         e(snapshotTime(analysis.conversionObservedAt)) + ' (' + e(rateSource) + ').</p>' : ''
+    const freshRateNote = !analysis.conversionStale && analysis.conversionSource && analysis.conversionObservedAt
+      ? '<p class="fine pc-raw-note">Converted via ' + e(rateSource) + ' · ' + e(snapshotTime(analysis.conversionObservedAt)) + '.</p>' : ''
     const rateWarning = usedStaleWarning + (analysis.staleRateExclusion
       ? '<p class="fine pc-raw-note">' + e(analysis.staleRateExclusion) + '</p>' : '')
     const missing = result.missing_details ?? 0
@@ -884,14 +886,14 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
         (missing === 1 ? ' requested listing.' : ' requested listings.') + ' Those asks are not in the estimate.</p>'
       : ''
     if (mode === 'compact') {
-      resultHtml = deskSummary(vm, analysis) + missingNote + rateWarning +
-        (analysis.unknownAgeWarning ? '<p class="fine pc-raw-note"><strong>Freshness unverified.</strong> <span>' +
-          e(analysis.unknownAgeWarning) + '</span></p>' : '') +
-        (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
-        listingDistribution(analysis, vm.prefix) + renderListingsTable(vm, analysis, result)
+      resultHtml = renderCompactResultBody(vm, analysis, result, missingNote, rateWarning)
     } else {
       const countText = result.total >= 10000 ? '10,000+ matching' : `${result.total.toLocaleString()} matching`
-      const sampleMeta = `${analysis.fetchedCount} lowest fetched · ${analysis.comparableCount} comparable` +
+      const fetchedTotal = result.listings.length
+      const fetchedLabel = analysis.fetchedCount < fetchedTotal
+        ? `${analysis.fetchedCount} of ${fetchedTotal} fetched`
+        : `${fetchedTotal} lowest fetched`
+      const sampleMeta = `${fetchedLabel} · ${analysis.comparableCount} comparable` +
         (analysis.sampleCount < analysis.comparableCount ? ` (${analysis.sampleCount} in median)` : '')
       const freshText = (result.cached ? 'Cached · ' : '') + snapshotTime(result.fetched_at)
       const { displayCurrency, displayUnit } = analysis
@@ -937,7 +939,7 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
         (analysis.rawFallback ? '<p class="fine pc-raw-note">Showing raw listing currency (' + e(analysis.displayCurrency) + ') — refresh Currency economy to convert mixed currencies.</p>' : '') +
         missingNote +
         (analysis.exclusionNote ? '<p class="fine pc-raw-note">' + e(analysis.exclusionNote) + '</p>' : '') +
-        rateWarning +
+        rateWarning + freshRateNote +
         (analysis.outlierWarning ? '<div class="pc-banner is-warn">' + icon('bolt', 13) + '<span>' + e(analysis.outlierWarning) + '</span></div>' : '') +
         (analysis.sellerWarning ? '<div class="pc-banner is-warn">' + icon('info', 13) + '<span>' + e(analysis.sellerWarning) + '</span></div>' : '') +
         (analysis.unknownAgeWarning ? '<p class="fine pc-raw-note">' + e(analysis.unknownAgeWarning) + '</p>' : '') +
@@ -946,12 +948,14 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
       resultHtml = statsGrid + retainedSampleLabel(analysis) +
         deskToolbar(vm, analysis) +
         notesHtml +
+        (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
         listingDistribution(analysis, vm.prefix) +
         renderListingsTable(vm, analysis, result) +
         '<p class="fine pc-disclaimer">Cheapest-first Trade asking prices (' + e(result.league) + ', ' + e(sampleMeta) + '), not completed sales.</p>'
     }
   } else if (!result && !vm.error && vm.cooldownRemainingSecs === 0) {
-    resultHtml = mode === 'compact' ? deskIntro(vm, vm.filtersOpen) + (vm.filtersOpen ? '' : renderActiveSummary(vm)) : '<div class="pc-idle-note">' +
+    const pinnedIdle = renderPinnedIdleBanner(vm)
+    resultHtml = mode === 'compact' ? pinnedIdle + deskIntro(vm, vm.filtersOpen) + (vm.filtersOpen ? '' : renderActiveSummary(vm)) : pinnedIdle + '<div class="pc-idle-note">' +
       '<p class="fine">Inspect live asking prices, review sample spreads, and refine modifier bounds.' + '</p>' +
       '</div>'
   }
@@ -972,6 +976,45 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
     extraResults + footerHtml + '</section>'
 }
 
+function renderPinnedIdleBanner(vm: PriceCheckViewModel): string {
+  const pin = vm.desk?.pin
+  if (!pin) return ''
+  const p = vm.prefix
+  return '<div class="wb-desk-bar" data-no-poe-terms>' +
+    '<div class="desk-pin"><span>Pinned ' + e(formatCompactPrice(pin.median) + ' ' + pin.unit) +
+    ' (' + e(pin.count) + ' asks · ' + e(snapshotTime(pin.at)) + ')</span>' +
+    '<button type="button" class="desk-tool" data-action="' + p + '-restore">Reuse filters</button>' +
+    '<button type="button" class="desk-tool" data-action="' + p + '-unpin">Unpin</button></div></div>'
+}
+
+function renderCompactResultBody(
+  vm: PriceCheckViewModel,
+  analysis: PriceCheckAnalysis,
+  result: TradePriceCheckResult,
+  missingNote?: string,
+  rateWarning?: string,
+): string {
+  const rateSource = analysis.conversionSource === 'exchange' ? 'GGG Exchange'
+    : analysis.conversionSource === 'mixed' ? 'GGG Exchange and poe.ninja' : 'poe.ninja'
+  const computedRateWarning = rateWarning ?? (
+    (analysis.conversionStale && analysis.conversionObservedAt
+      ? '<p class="fine pc-raw-note">Estimate uses stale currency rates. Oldest rate: ' +
+        e(snapshotTime(analysis.conversionObservedAt)) + ' (' + e(rateSource) + ').</p>' : '') +
+    (analysis.staleRateExclusion
+      ? '<p class="fine pc-raw-note">' + e(analysis.staleRateExclusion) + '</p>' : '')
+  )
+  const missing = result.missing_details ?? 0
+  const computedMissing = missingNote ?? (missing > 0
+    ? '<p class="fine pc-raw-note">Trade did not return details for ' + e(missing.toLocaleString()) +
+      (missing === 1 ? ' requested listing.' : ' requested listings.') + ' Those asks are not in the estimate.</p>'
+    : '')
+  return deskSummary(vm, analysis) + computedMissing + computedRateWarning +
+    (analysis.unknownAgeWarning ? '<p class="fine pc-raw-note"><strong>Freshness unverified.</strong> <span>' +
+      e(analysis.unknownAgeWarning) + '</span></p>' : '') +
+    (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
+    listingDistribution(analysis, vm.prefix) + renderListingsTable(vm, analysis, result)
+}
+
 export function renderDeskBoardContent(vm: PriceCheckViewModel): string {
   const { draft, result } = vm
   let resultHtml = ''
@@ -984,10 +1027,9 @@ export function renderDeskBoardContent(vm: PriceCheckViewModel): string {
       '<small>Matching ' + e(draft.itemName) + ' against live seller listings</small></div></div>'
   } else if (result && !result.rate_limited_secs) {
     analysis = analyzeDesk(result, vm.resultDraft ?? draft, vm.bundle, vm.defaultCurrency, vm.desk ?? newDesk())
-    resultHtml = deskSummary(vm, analysis) + (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
-      listingDistribution(analysis, vm.prefix) + renderListingsTable(vm, analysis, result)
+    resultHtml = renderCompactResultBody(vm, analysis, result)
   } else if (!result && !vm.error && vm.cooldownRemainingSecs === 0) {
-    resultHtml = deskIntro(vm, vm.filtersOpen) + (vm.filtersOpen ? '' : renderActiveSummary(vm))
+    resultHtml = renderPinnedIdleBanner(vm) + deskIntro(vm, vm.filtersOpen) + (vm.filtersOpen ? '' : renderActiveSummary(vm))
   }
   const footer = result || vm.error
     ? renderPriceCheckFooter(vm, analysis, result?.trade_url ?? '', '')

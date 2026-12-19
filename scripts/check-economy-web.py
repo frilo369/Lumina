@@ -74,11 +74,11 @@ with sync_playwright() as pw:
     page.wait_for_function("economyCalls.at(-1)?.section === 'tree'")
     expect(fallback).to_be_hidden()
     assert page.evaluate("economyCalls.at(-2).mode === 'show'")
-    # Without a matching snapshot a currency result must leave the previous section.
+    # A verified currency result leaves the previous section directly via its PoE Ninja URL.
     page.keyboard.press("Control+k")
     page.fill("#global-search", "Divine Orb")
     page.keyboard.press("Enter")
-    page.wait_for_function("economyCalls.at(-1)?.section === 'economy'")
+    page.wait_for_function("economyCalls.at(-1)?.mode === 'show' && /\\/currency\\/divine-orb$/.test(economyCalls.at(-1)?.currencyUrl ?? '')")
 
     # Two clicks during a slow native transition should keep the newer destination.
     page.evaluate("window.delayPark = true")
