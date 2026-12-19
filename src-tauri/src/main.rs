@@ -642,6 +642,7 @@ fn main() {
             planner::planner_gear_preview,
             planner::planner_compare_snapshot,
             pob_editor::queue_pob_price_preview,
+            pob_editor::queue_pob_character_import,
             pob_editor::take_pob_swap_result,
             pob_editor::take_pob_equipped_base,
             pob_editor::open_pob_editor_host,

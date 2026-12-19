@@ -16,6 +16,8 @@ let explanation = 'Starting Path of Building 2…'
 
 export function pobWorkspace(canRetryPreview = false) {
   return (desktop ? '<div class="pob-native-toolbar" role="group" aria-label="Lumina Build Planner tools">' +
+    '<button type="button" class="button primary pob-native-import-btn" data-action="pob-import-character" title="Start a new build and import your in-game PoE2 character (passives, jewels, gear, skills, and quests)">' +
+    icon('shield', 15) + 'Import in-game character</button>' +
     '<button type="button" class="button" data-action="pob-price-equipped">Compare equipped base</button>' +
     '<button type="button" class="button" data-action="pob-price-copied" title="Open a copied game item or compare a verified PoB2 base. This does not edit the build or start a Trade query.">' +
     icon('market', 15) + 'Price copied item</button>' +

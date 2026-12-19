@@ -3009,6 +3009,12 @@ async function dispatch(id: string, compassFocus = '') {
       }
       return nav('guides')
     }
+    case 'pob-import-character': {
+      if (!desktop || page !== 'builds') return
+      await native.queuePobCharacterImport()
+      notify('Opening Character Import in Path of Building 2…')
+      return
+    }
     case 'pob-import-swap':
     case 'pob-import-swap-clipboard': {
       if (!desktop || page !== 'builds') return

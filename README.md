@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-x64-1b2638?style=flat-square&logo=windows&logoColor=8ce6d6" alt="Windows x64">
   <img src="https://img.shields.io/badge/PoE2-1.0.0.3.3-1b2638?style=flat-square&labelColor=101826&color=ffcf89" alt="PoE2 1.0.0.3.3">
-  <img src="https://img.shields.io/badge/version-0.2.30-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.30">
+  <img src="https://img.shields.io/badge/version-0.2.31-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.31">
   <img src="https://img.shields.io/badge/offline-first-1b2638?style=flat-square&labelColor=101826&color=93ebc2" alt="Offline-First">
 </p>
 
@@ -48,7 +48,7 @@
 | **In-Game Overlay** | Non-activating 1.3× scaled HUD (`1664×1092` logical) that keeps PoE2 focused, supports direct keyboard limit editing, pinning, dragging, and one-click **Price Check**, **Currency**, and **Field Guide** tabs. |
 | **Instant Buyout Price Check** | Queries official PoE2 Trade **Instant Buyout** (`securable`) listings by default—no in-person sellers unless you opt in—with Smart/Exact origin matching, roll deltas, tier tags (`P2`/`S1`), outlier detection, and one-click **Secure on Trade**. |
 | **Built-in PoE Ninja** | Opens `poe.ninja/poe2` natively inside both the desktop app and the overlay **Currency** tab—with quick-jump orbs (**Divine**, **Exalted**, **Chaos**, **Annul**), copied stack badges, **Back** / **Reload** (`R`) / **Search** (`/`), and a **Converter & Offline** fallback. |
-| **Build Planner (PoB2)** | Bundles **Path of Building 2** (`0.25.0`) offline directly inside Lumina, with one-click item handoff from Price Check for safe read-only swap previews. |
+| **Build Planner (PoB2)** | Bundles **Path of Building 2** (`0.25.0`) offline directly inside Lumina with one-click **Import from In-Game Character** (passives, weapon sets, jewels, quest bonuses, equipped gear, runes, and skills directly from Path of Exile 2), plus safe read-only item swap previews from Price Check. |
 | **Lumina Craft** | Plan crafting **Budgets**, simulate outcomes (**Emulator** & **Simulator**), inspect exact affix probabilities (**Calculator**), browse modifier pools, and manage saved crafting **Inventory**. |
 | **Field Guide & Waystones** | Acts 1–6 campaign and endgame boss/reward reference with per-character reward checklists, plus a **Waystone Checker** that scores up to 24 Waystones/Tablets and builds stash search regexes. |
 | **Game Database** | Fast offline SQLite catalog covering **PoE2 1.0.0.3.3** (24,022 records: item bases, uniques, gems, 11,250 affixes, 5,450 passives, Atlas passives, bosses, areas, and mechanics). |

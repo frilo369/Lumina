@@ -13,8 +13,10 @@ function launch:OnFrame()
     local ok, err = pcall(function()
         assert(not self.promptMsg, self.promptMsg)
         local build = main.modes.BUILD
-        assert(main.mode == "BUILD" and build.spec.curClassName == "Ranger","Fixture did not open")
-        assert(build.controls.luminaCompare,"Editor skin did not initialize")
+        if step <= #tabs+9 then
+            assert(main.mode == "BUILD" and build.spec.curClassName == "Ranger","Fixture did not open")
+            assert(build.controls.luminaCompare,"Editor skin did not initialize")
+        end
         if step < #tabs then
             build.controls[tabs[step+1]]:Click()
         elseif step == #tabs then
@@ -219,6 +221,89 @@ function launch:OnFrame()
                 "Preview changed saved item data or marked the build dirty")
             local again = build.calcsTab:GetMiscCalculator()
             assert(again({}).Life==baseline.Life,"Preview changed the original calculator output")
+            -- Close the fixture build cleanly before testing the New Build -> Character Import flow.
+            build:CloseBuild()
+        elseif step == #tabs+10 then
+            assert(main.mode == "LIST", "Did not enter build list mode")
+            local listMode = main.modes.LIST
+            assert(listMode.controls.luminaImportChar and listMode.controls.luminaImportChar.luminaPrimary,
+                "Build list is missing primary Import Character button")
+            listMode.controls.new:Click()
+        elseif step == #tabs+11 then
+            local popup = main.popups[1]
+            assert(popup and popup.title == "Create New Build", "Create New Build popup did not open")
+            assert(popup.controls.importChar and popup.controls.importChar.luminaPrimary,
+                "Create New Build popup missing primary character import button")
+            assert(popup.controls.blank and popup.controls.importCode,
+                "Create New Build popup missing blank/code options")
+            popup.controls.importChar:Click()
+        elseif step == #tabs+12 then
+            local newBuild = main.modes.BUILD
+            assert(main.mode == "BUILD" and newBuild.viewMode == "IMPORT", "Import Character did not open Import tab")
+            assert(newBuild.buildName == "Unnamed build", "New character import did not start an unnamed build")
+            local imp = newBuild.importTab
+            assert(imp.controls.charImportAll and imp.controls.charImportAll.luminaPrimary,
+                "Import tab missing primary full character import button")
+            assert(imp.controls.authenticateButton and imp.controls.authenticateButton.luminaPrimary,
+                "Import tab missing primary Authorize button")
+            imp.charImportMode = "SELECTCHAR"
+            local mockChar = {
+                name = "LuminaHero",
+                class = "Ranger",
+                level = 35,
+                league = "Standard",
+                passives = {
+                    hashes = {},
+                    specialisations = { set1 = {} },
+                    skill_overrides = {},
+                    quest_stats = { "+30 to Spirit" },
+                    jewel_data = {},
+                    mastery_effects = {},
+                },
+                jewels = {},
+                equipment = {
+                    {
+                        inventoryId = "Ring",
+                        frameType = 2,
+                        name = "Storm Coil",
+                        typeLine = "Ruby Ring",
+                        id = "qa-ring-1",
+                        ilvl = 35,
+                        implicitMods = { "+20% to Fire Resistance" },
+                        explicitMods = { "+55 to maximum Life" },
+                    },
+                },
+                skills = {
+                    {
+                        typeLine = "Lightning Arrow",
+                        properties = {
+                            { name = "Level", values = { { "10" } } },
+                            { name = "Quality", values = { { "+10%" } } },
+                        },
+                        socketedItems = {},
+                    },
+                },
+            }
+            imp:ImportFullCharacter(mockChar)
+            assert(newBuild.buildName == "LuminaHero", "Full character import did not auto-name new build")
+            assert(newBuild.characterLevel == 35, "Full character import did not set level")
+            assert(newBuild.controls.levelScalingButton.label == "Manual", "Full character import did not switch level mode to Manual")
+            assert(newBuild.spec.curClassName == "Ranger", "Full character import did not set class")
+            assert(imp.lastImportedSummary and imp.lastImportedSummary:find("LuminaHero", 1, true) and imp.lastImportedSummary:find("Level 35", 1, true),
+                "Full character import summary missing expected details")
+            assert(imp.controls.charPostTree:IsShown() and imp.controls.charPostSave:IsShown(),
+                "Post-import quick actions are not shown")
+            assert(#newBuild.skillsTab.socketGroupList > 0, "Full character import did not import skills")
+            assert(imp.charImportStatus:find("Full character imported", 1, true), "Full character import status missing success message")
+            -- Exercise the Import tab scrollbar draw path and command mailbox IPC.
+            imp:Draw({ x = 0, y = 0, width = 900, height = 560 }, {})
+            local cmdPath = "../.lumina-editor-command"
+            local cmdFile = assert(io.open(cmdPath, "wb"))
+            cmdFile:write(tostring(os.time()), " import-character")
+            cmdFile:close()
+            main.luminaNextCmdCheck = 0
+            main:ConsumeLuminaEditorCommand()
+            assert(not io.open(cmdPath, "rb"), "Editor command mailbox was not consumed")
         else
             local f=assert(io.open("lumina-smoke.txt","w"))
             f:write("PASS"); f:close()

@@ -167,6 +167,7 @@ export const native = {
   overlayEconomyPanel: (args: { mode: 'show' | 'hide' | 'close' | 'section'; bounds?: { x: number; y: number; width: number; height: number }; section?: 'economy' | 'menu' | 'back' | 'reload' | 'focus-search'; currencyUrl?: string }) =>
     invoke<void>('overlay_economy_panel', args),
   queuePobPricePreview: (raw: string) => invoke<string>('queue_pob_price_preview', { raw }),
+  queuePobCharacterImport: () => invoke<void>('queue_pob_character_import'),
   comparePob: (text: string) => invoke<PobReport>('compare_pob', { text }),
   simulatePob: (id: string, scenario: PobScenario) => invoke<PobReport>('calculate_pob', { id, scenario }),
   savePobVariant: (id: string, scenario: PobScenario) => invoke<PobImport>('save_pob_variant', { id, scenario }),

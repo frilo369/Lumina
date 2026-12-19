@@ -27,6 +27,7 @@ const PREVIOUS: &[&str] = &[
 ];
 const STORE: &str = "pob2-lumina-0.25.0-r2";
 const PRICE_PREVIEW_FILE: &str = ".lumina-price-preview";
+const EDITOR_COMMAND_FILE: &str = ".lumina-editor-command";
 const MAX_SETTINGS: u64 = 32 * 1024 * 1024;
 
 #[derive(Default)]
@@ -89,6 +90,34 @@ pub fn queue_pob_price_preview(window: WebviewWindow, raw: String) -> Result<Str
     let ticket = format!("{}-{}", std::process::id(), stamp.as_nanos());
     stage_price_preview(directory, raw.trim(), stamp.as_secs(), &ticket)?;
     Ok(ticket)
+}
+
+fn stage_editor_command(directory: &Path, command: &str, stamp: u64) -> Result<(), String> {
+    if command != "import-character" {
+        return Err("Unsupported Build Planner command.".into());
+    }
+    fs::create_dir_all(directory).map_err(|_| "Could not open Lumina's Build Planner folder.")?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| "Could not prepare the Build Planner command.")?;
+    write!(staged, "{stamp} {command}")
+        .map_err(|_| "Could not write the Build Planner command.")?;
+    staged
+        .persist(directory.join(EDITOR_COMMAND_FILE))
+        .map_err(|_| "Could not deliver the Build Planner command.")?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn queue_pob_character_import(window: WebviewWindow) -> Result<(), String> {
+    let folder = editor_folder(&window)?;
+    let directory = folder
+        .parent()
+        .ok_or("The local Build Planner folder is unavailable.")?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "The system time is unavailable.")?
+        .as_secs();
+    stage_editor_command(directory, "import-character", stamp)
 }
 
 enum PobHandoff {
@@ -248,8 +277,10 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
     }
     for (name, path) in [
         ("Launch.lua", "Launch.lua"),
+        ("LaunchServer.lua", "LaunchServer.lua"),
         ("Main.lua", "Modules/Main.lua"),
         ("Build.lua", "Modules/Build.lua"),
+        ("BuildList.lua", "Modules/BuildList.lua"),
         ("Lumina.lua", "Modules/Lumina.lua"),
         ("LuminaControls.lua", "Modules/LuminaControls.lua"),
         ("ButtonControl.lua", "Classes/ButtonControl.lua"),
@@ -267,6 +298,8 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
         ("SkillsTab.lua", "Classes/SkillsTab.lua"),
         ("GemSelectControl.lua", "Classes/GemSelectControl.lua"),
         ("ItemsTab.lua", "Classes/ItemsTab.lua"),
+        ("ImportTab.lua", "Classes/ImportTab.lua"),
+        ("PoEAPI.lua", "Classes/PoEAPI.lua"),
         ("PassiveTreeView.lua", "Classes/PassiveTreeView.lua"),
         ("TreeTab.lua", "Classes/TreeTab.lua"),
         ("Citadel.jpg", "Assets/LuminaCitadel.jpg"),
@@ -688,11 +721,17 @@ pub async fn open_pob_editor_host(
                 for (file, directory) in [
                     ("Lumina.lua", "Modules"),
                     ("LuminaControls.lua", "Modules"),
+                    ("Main.lua", "Modules"),
+                    ("BuildList.lua", "Modules"),
+                    ("ButtonControl.lua", "Classes"),
                     ("PassiveTreeView.lua", "Classes"),
                     ("GemSelectControl.lua", "Classes"),
                     ("SkillsTab.lua", "Classes"),
                     ("ItemsTab.lua", "Classes"),
+                    ("ImportTab.lua", "Classes"),
+                    ("PoEAPI.lua", "Classes"),
                     ("Build.lua", "Modules"),
+                    ("LaunchServer.lua", ""),
                 ] {
                     refresh_bundle_file(folder.join(directory).join(file), &bundled.with_file_name(file))?;
                 }
@@ -1116,5 +1155,17 @@ mod tests {
         .unwrap()
         .contains("<Mode mode=\"BUILD\">"));
         assert!(with_startup_build("<Other></Other>", "x", "y").is_err());
+    }
+
+    #[test]
+    fn stage_editor_command_writes_valid_command_and_rejects_unknown() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(stage_editor_command(temp.path(), "unknown", 100).is_err());
+        assert!(!temp.path().join(EDITOR_COMMAND_FILE).exists());
+        stage_editor_command(temp.path(), "import-character", 12345).unwrap();
+        assert_eq!(
+            fs::read_to_string(temp.path().join(EDITOR_COMMAND_FILE)).unwrap(),
+            "12345 import-character"
+        );
     }
 }

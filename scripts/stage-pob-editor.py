@@ -7,7 +7,7 @@ import tempfile
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-from pob_editor_controls import styled_controls
+from pob_editor_controls import launch_server, poe_api, styled_controls
 from pob_pin import PORTABLE_SHA, PORTABLE_SIZE, VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +77,15 @@ def prepare_theme(bundle, target):
         begin = build.index('\t-- Draw top bar background')
         end = build.index('\tself:DrawControls(main.viewPort)', begin)
         build = build[:begin] + '\tskin.draw(self, tabViewPort)\n' + build[end:]
+        build = replace(build,
+                        '\t\t["UPDATE"] = "before updating?",',
+                        '\t\t["UPDATE"] = "before updating?",\n\t\t["IMPORT_NEW"] = "before starting a new character import?",')
+        build = replace(build,
+                        '\t\telseif mode == "UPDATE" then\n\t\t\tlaunch:ApplyUpdate(launch.updateAvailable)\n\t\tend',
+                        '\t\telseif mode == "UPDATE" then\n\t\t\tlaunch:ApplyUpdate(launch.updateAvailable)\n\t\telseif mode == "IMPORT_NEW" then\n\t\t\tmain:StartNewBuildFromCharacter()\n\t\tend')
+        build = replace(build,
+                        '\telseif action == "UPDATE" then\n\t\tlaunch:ApplyUpdate(launch.updateAvailable)\n\tend',
+                        '\telseif action == "UPDATE" then\n\t\tlaunch:ApplyUpdate(launch.updateAvailable)\n\telseif action == "IMPORT_NEW" then\n\t\tmain:StartNewBuildFromCharacter()\n\tend')
         # The bundle's native modules and game data are upgraded together by Lumina.
         launch = replace(read("Launch.lua"), "function launch:CheckForUpdate(inBackground)",
                          "function launch:CheckForUpdate(inBackground)\n\tif self.luminaEdition then self.lastUpdateCheck = GetTime(); return end")
@@ -94,6 +103,135 @@ def prepare_theme(bundle, target):
     DrawImage(nil, 0, self.screenH - 48, width, 48)
     SetDrawColor(.08, .092, .105)
     DrawImage(nil, 1, self.screenH - 47, width-2, 46)""")
+        main = replace(main,
+                       """\t\tif self.newModeChangeToTree then
+\t\t\tself.modes[self.mode].viewMode = "TREE"
+\t\tend
+\t\tself.newModeChangeToTree = false""",
+                       """\t\tif self.newModeChangeToTree then
+\t\t\tself.modes[self.mode].viewMode = "TREE"
+\t\tend
+\t\tself.newModeChangeToTree = false
+\t\tif self.newModeViewMode and self.mode == "BUILD" and self.modes.BUILD then
+\t\t\tlocal targetView = self.newModeViewMode
+\t\t\tself.newModeViewMode = nil
+\t\t\tif targetView == "IMPORT_CODE" then
+\t\t\t\tself.modes.BUILD.viewMode = "IMPORT"
+\t\t\t\tif self.modes.BUILD.importTab and self.modes.BUILD.importTab.controls.importCodeIn then
+\t\t\t\t\tself.modes.BUILD.importTab:SelectControl(self.modes.BUILD.importTab.controls.importCodeIn)
+\t\t\t\tend
+\t\t\telse
+\t\t\t\tself.modes.BUILD.viewMode = targetView
+\t\t\t\tif targetView == "IMPORT" and self.modes.BUILD.importTab then
+\t\t\t\t\tself.modes.BUILD.importTab:RefreshAuthStatus()
+\t\t\t\tend
+\t\t\tend
+\t\tend""")
+        main = replace(main,
+                       "\tself:CallMode(\"OnFrame\", self.inputEvents, self.viewPort)",
+                       "\tself:ConsumeLuminaEditorCommand()\n\tself:CallMode(\"OnFrame\", self.inputEvents, self.viewPort)")
+        main = replace(main, "\nreturn main", """
+
+function main:StartNewBuildFromCharacter()
+	self.newModeViewMode = "IMPORT"
+	self:SetMode("BUILD", false, "Unnamed build")
+end
+
+function main:StartNewBuildFromCode()
+	self.newModeViewMode = "IMPORT_CODE"
+	self:SetMode("BUILD", false, "Unnamed build")
+end
+
+function main:OpenNewBuildPopup()
+	local controls = { }
+	controls.subtitle = new("LabelControl"):LabelControl(nil, { 0, 22, 0, 16 }, "^7How would you like to create your new build?")
+	controls.importChar = new("ButtonControl"):ButtonControl(nil, { 0, 50, 444, 32 }, "Import from In-Game Character (Path of Exile)", function()
+		main:ClosePopup()
+		main:StartNewBuildFromCharacter()
+	end)
+	controls.importChar.luminaPrimary = true
+	controls.importCharHint = new("LabelControl"):LabelControl(nil, { 0, 86, 0, 14 }, "^8Fetch class, level, passive tree, weapon sets, jewels, quests, gear & skills.")
+	controls.blank = new("ButtonControl"):ButtonControl(nil, { 0, 112, 444, 28 }, "Start Blank Build", function()
+		main:ClosePopup()
+		main:SetMode("BUILD", false, "Unnamed build")
+	end)
+	controls.blankHint = new("LabelControl"):LabelControl(nil, { 0, 144, 0, 14 }, "^8Begin with an empty passive tree and configure everything manually.")
+	controls.importCode = new("ButtonControl"):ButtonControl(nil, { 0, 168, 444, 28 }, "Import PoB2 Share Code or URL", function()
+		main:ClosePopup()
+		main:StartNewBuildFromCode()
+	end)
+	controls.importCodeHint = new("LabelControl"):LabelControl(nil, { 0, 200, 0, 14 }, "^8Paste a Path of Building 2 share code or build website link.")
+	controls.cancel = new("ButtonControl"):ButtonControl(nil, { 0, 224, 96, 24 }, "Cancel", function()
+		main:ClosePopup()
+	end)
+	main:OpenPopup(504, 260, "Create New Build", controls, "importChar", "importChar", "cancel")
+end
+
+function main:ConsumeLuminaEditorCommand()
+	if self.popups and self.popups[1] then return end
+	local now = GetTime()
+	if self.luminaNextCmdCheck and self.luminaNextCmdCheck > now then return end
+	self.luminaNextCmdCheck = now + 200
+	local path = "../.lumina-editor-command"
+	local handle = io.open(path, "rb")
+	if not handle then return end
+	local payload = handle:read(512)
+	handle:close()
+	if not os.remove(path) then return end
+	local stamp, command = (payload or ""):match("^(%d+)%s+([%w%-_]+)%s*$")
+	stamp = tonumber(stamp)
+	local seconds = os.time()
+	if not stamp or seconds < stamp or seconds - stamp > 120 then return end
+	if command == "import-character" then
+		local build = self.mode == "BUILD" and self.modes.BUILD
+		if build and not build.dbFileName and build.spec and build.spec:CountAllocNodes() == 0 and build.skillsTab and #build.skillsTab.socketGroupList == 0 then
+			build.viewMode = "IMPORT"
+			if build.importTab then
+				build.importTab:RefreshAuthStatus()
+			end
+		elseif build and build.unsaved then
+			build:OpenSavePopup("IMPORT_NEW")
+		else
+			self:StartNewBuildFromCharacter()
+		end
+	end
+end
+
+return main""")
+        build_list = replace(
+            read("Modules/BuildList.lua"),
+            """\tself.controls.new = new("ButtonControl"):ButtonControl({ "TOP", self.anchor, "TOP" }, { -259, 0, 60, 20 }, "New", function()
+\t\tmain:SetMode("BUILD", false, "Unnamed build")
+\tend)
+\tself.controls.newFolder = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.new, "RIGHT" }, { 8, 0, 90, 20 }, "New Folder", function()""",
+            """\tself.controls.new = new("ButtonControl"):ButtonControl({ "TOP", self.anchor, "TOP" }, { -334, 2, 60, 24 }, "New", function()
+\t\tmain:OpenNewBuildPopup()
+\tend)
+\tself.controls.new.tooltipText = "Create a blank build, import your in-game PoE2 character, or paste a PoB2 share code."
+\tself.controls.luminaImportChar = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.new, "RIGHT" }, { 8, 0, 144, 24 }, "Import Character", function()
+\t\tmain:StartNewBuildFromCharacter()
+\tend)
+\tself.controls.luminaImportChar.luminaPrimary = true
+\tself.controls.luminaImportChar.tooltipText = "Create a new build and import your in-game PoE2 character's passives, jewels, gear, skills, and quest rewards."
+\tself.controls.newFolder = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.luminaImportChar, "RIGHT" }, { 8, 0, 90, 24 }, "New Folder", function()""",
+        )
+        for old_bl, new_bl in [
+            ('{ 8, 0, 60, 20 }, "Open"', '{ 8, 0, 60, 24 }, "Open"'),
+            ('{ 8, 0, 60, 20 }, "Copy"', '{ 8, 0, 60, 24 }, "Copy"'),
+            ('{ 8, 0, 60, 20 }, "Rename"', '{ 8, 0, 60, 24 }, "Rename"'),
+            ('{ 8, 0, 60, 20 }, "Delete"', '{ 8, 0, 60, 24 }, "Delete"'),
+            ('{ 8, 0, 140, 20 }, buildSortDropList', '{ 8, 0, 140, 24 }, buildSortDropList'),
+            ('{ 0, 75, 900, 0 }, self)', '{ 0, 84, 900, 0 }, self)'),
+            ('return main.screenH - 80', 'return main.screenH - 90'),
+            ('{ 0, 25, 640, 20 }, self.filterBuildList', '{ 0, 32, 640, 24 }, self.filterBuildList'),
+            ('elseif event.key == "n" and IsKeyDown("CTRL") then\n\t\t\t\tmain:SetMode("BUILD", false, "Unnamed build")',
+             'elseif event.key == "n" and IsKeyDown("CTRL") then\n\t\t\t\tmain:OpenNewBuildPopup()'),
+        ]:
+            if old_bl not in build_list:
+                raise ValueError("Unexpected upstream BuildList layout: " + old_bl)
+            build_list = build_list.replace(old_bl, new_bl, 1)
+        api_lua = poe_api(read("Classes/PoEAPI.lua"))
+        server_lua = launch_server(read("LaunchServer.lua"))
         viewer = replace(read("Classes/PassiveTreeView.lua"), "\tunseenPathHover = hoverNode", """
     if treeClick == "LEFT" and hoverNode and IsKeyDown("ALT") then
         build.luminaPinned = build.luminaPinned ~= hoverNode and hoverNode or nil
@@ -160,8 +298,8 @@ def prepare_theme(bundle, target):
                              "if now - start >= 6 then")
         gem_select = replace(gem_select, "if enabled and self.dpsBuilder then",
                              "if enabled and self.dropped and self.dpsBuilder then")
-        for name, data in [("Build.lua", build), ("Launch.lua", launch), ("Main.lua", main),
-                           ("PassiveTreeView.lua", viewer), ("TreeTab.lua", tree),
+        for name, data in [("Build.lua", build), ("BuildList.lua", build_list), ("Launch.lua", launch), ("LaunchServer.lua", server_lua), ("Main.lua", main),
+                           ("PassiveTreeView.lua", viewer), ("TreeTab.lua", tree), ("PoEAPI.lua", api_lua),
                            ("GemSelectControl.lua", gem_select), *styled_controls(read)]:
             (target / name).write_text(data, encoding="utf-8", newline="\n")
     for name in ["Lumina.lua", "LuminaControls.lua", "Citadel.jpg", "Stone.jpg", "Planner.jpg"]:

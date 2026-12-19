@@ -28,3 +28,4 @@
   border-bottom: 1px solid var(--line);
 }
 .pob-native-toolbar .button { min-height: 27px; font-size: 12px; }
+.pob-native-import-btn { margin-right: auto; }
