@@ -13,7 +13,7 @@ sha2 = "=0.10.9"
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "=0.18.0", default-features = false }
 tao = "=0.38.0"
-winreg = "=0.56.0"
+winreg = { version = "=0.56.0", features = ["transactions"] }
 wry = "=0.58.2"
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",

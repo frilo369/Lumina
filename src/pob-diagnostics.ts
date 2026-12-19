@@ -36,7 +36,7 @@ const CORE_SLOTS = new Set(['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet'
 
 export function coreEquipment(report: PobReport) {
   const equipped = new Set(report.equipment.map(item => item.slot))
-  const slots = [...new Set(report.slots.filter(slot => CORE_SLOTS.has(slot.replace(/ Swap$/, ''))))]
+  const slots = [...new Set(report.slots.filter(slot => CORE_SLOTS.has(slot.replace(/ (?:Swap|Set 3)$/, ''))))]
   const emptyCoreSlots = slots.filter(slot => !equipped.has(slot))
   return { totalCoreSlots: slots.length, equippedCount: slots.length - emptyCoreSlots.length, emptyCoreSlots }
 }

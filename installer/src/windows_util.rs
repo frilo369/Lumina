@@ -31,9 +31,8 @@ use windows_sys::{
                 TH32CS_SNAPPROCESS,
             },
             Threading::{
-                OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
-                CREATE_NO_WINDOW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-                PROCESS_TERMINATE,
+                OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, CREATE_NO_WINDOW,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
             },
         },
         UI::{
@@ -270,13 +269,6 @@ pub fn free_space(path: &Path) -> Result<u64, String> {
         .ancestors()
         .find(|parent| parent.is_dir())
         .ok_or("The drive is unavailable.")?;
-    if fs::metadata(folder)
-        .map_err(|err| path_error(folder, err))?
-        .permissions()
-        .readonly()
-    {
-        return Err(path_error(folder, "The folder is read-only."));
-    }
     OpenOptions::new()
         .read(true)
         .access_mode(FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY)
@@ -390,31 +382,18 @@ pub fn close_lumina(target: &Path, allowed: bool) -> Result<(), String> {
             (&processes as *const Vec<LuminaProcess>) as LPARAM,
         )
     };
-    let deadline = Instant::now() + Duration::from_millis(2200);
+    // Older versions can hide on WM_CLOSE and newer versions can be
+    // waiting for a build save. Neither is permission to force-terminate.
+    let deadline = Instant::now() + Duration::from_secs(10);
     for process in &processes {
-        let ms = deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis() as u32;
-        unsafe { WaitForSingleObject(process.handle.0, ms) };
-    }
-    let deadline = Instant::now() + Duration::from_millis(800);
-    for process in &processes {
-        if unsafe { WaitForSingleObject(process.handle.0, 0) } == WAIT_OBJECT_0 {
-            continue;
-        }
-        let terminate = unsafe { OpenProcess(PROCESS_TERMINATE, 0, process.pid) };
-        if !terminate.is_null() {
-            let terminate = Handle(terminate);
-            // The original handle identifies the approved process even if Windows recycles a PID.
-            if unsafe { WaitForSingleObject(process.handle.0, 0) } != WAIT_OBJECT_0 {
-                unsafe { TerminateProcess(terminate.0, 0) };
-            }
-        }
         let ms = deadline
             .saturating_duration_since(Instant::now())
             .as_millis() as u32;
         if unsafe { WaitForSingleObject(process.handle.0, ms) } != WAIT_OBJECT_0 {
-            return Err("Setup could not close Lumina. Quit Lumina and retry.".into());
+            return Err(
+                "Save any open build, choose Quit Lumina in the Windows tray, then retry setup."
+                    .into(),
+            );
         }
     }
     Ok(())
@@ -461,4 +440,34 @@ pub fn remove_user_data() -> Result<(), String> {
 
 pub fn temp_root() -> PathBuf {
     env::temp_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn free_space_allows_directories_with_windows_readonly_attribute() {
+        let dir = env::temp_dir().join(format!(
+            "lumina-ro-dir-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&dir, perms).unwrap();
+        let res = free_space(&dir.join("Lumina"));
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(&dir, perms);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            res.is_ok(),
+            "expected writable folder with readonly attr to pass: {res:?}"
+        );
+    }
 }

@@ -1,0 +1,18 @@
+/* Comparison sources remain visible without requiring a chart hover. */
+.shell .gfx-stage-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; }
+.shell .gfx-stage-legend span::before {
+  content: ''; display: inline-block; margin-right: 5px; width: 15px; vertical-align: middle;
+  border-top: 2px solid currentColor;
+}
+.shell .gfx-stage-legend span.is-estimate::before { border-top-style: dashed; }
+.shell .gfx-stage-legend small, .shell .gfx-stage-caption > p { color: var(--muted); }
+.shell .gfx-stage-caption > p { margin: 3px 0; }
+.shell .gfx-curve.is-estimate { stroke-dasharray: 6 4; }
+.shell .gfx-compared-row .gfx-series-source { white-space: normal; overflow-wrap: anywhere; }
+.shell .gfx-styles { min-width: 0; }
+.shell .gfx-styles > summary { font-size: .78rem; cursor: pointer; width: fit-content; }
+.shell .gfx-styles[open] > .gfx-options { padding-top: 5px; }
+@media (max-width: 560px) {
+  .shell .gfx-stage-legend small { flex-basis: 100%; }
+  .shell .gfx-stage-caption .fine { font-size: .72rem; }
+}

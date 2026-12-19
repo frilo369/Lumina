@@ -52,8 +52,17 @@ export function notesStatusHtml() {
 }
 
 /** PoB2 build notes: plain text with PoB2 colour codes, saved with the build. */
-export function plannerNotesTab(busy: boolean) {
-  const off = busy || notesState.loading ? ' disabled' : ''
+export function plannerNotesTab(busy: boolean, report: object, build: string) {
+  // Loading is scheduled after rendering. Never expose a previous build or undo
+  // snapshot for editing in the gap before the native read starts.
+  const draft = notesState.build === build && notesDirty()
+  const pending = notesState.loading || (notesState.report !== report && !draft)
+  const failed = !pending && !!notesState.failed
+  const text = pending || failed ? '' : notesState.text
+  const off = busy || pending || failed ? ' disabled' : ''
+  const canApply = draft && !off
+  // HTML consumes the first line feed after a textarea opening tag.
+  const contents = '\n' + e(text)
   return '<div class="planner-notes">' +
     '<div class="planner-notes-bar" role="toolbar" aria-label="Note colours"><div class="planner-notes-colours">' + noteColours.map(([label, code]) =>
       '<button type="button" class="note-colour" data-action="planner-note-colour:' + e(code) + '" style="--note:' + (code === '^7' ? 'var(--text)' : '#' + code.slice(2)) + '"' +
@@ -62,9 +71,10 @@ export function plannerNotesTab(busy: boolean) {
     '<div class="planner-notes-body' + (notesState.preview ? ' has-preview' : '') + '">' +
     '<label class="sr-only" for="planner-notes-text">Build notes</label>' +
     '<textarea id="planner-notes-text" spellcheck="true" maxlength="60000" placeholder="Leveling plan, gear priorities, swaps and anything else this build needs. PoB2 colour codes such as ^xB97123 colour the text after them."' + off + '>' +
-    e(notesState.text) + '</textarea>' +
-    (notesState.preview ? '<div class="planner-notes-preview" id="planner-notes-preview" data-scroll-key="planner-notes-preview" aria-label="Notes preview">' + notesPreviewHtml() + '</div>' : '') + '</div>' +
-    '<div class="planner-notes-foot"><p class="fine" id="planner-notes-status" role="status">' + notesStatusHtml() + '</p>' +
-    '<button type="button" class="button" data-action="planner-notes-reset"' + (notesDirty() && !busy ? '' : ' disabled') + '>Revert</button>' +
-    '<button type="button" class="button primary" data-action="planner-notes-apply"' + (notesDirty() && !busy ? '' : ' disabled') + '>' + icon('check', 14) + 'Apply notes</button></div></div>'
+    contents + '</textarea>' +
+    (notesState.preview ? '<div class="planner-notes-preview" id="planner-notes-preview" data-scroll-key="planner-notes-preview" role="region" tabindex="0" aria-label="Notes preview">' + (pending || failed ? '' : notesPreviewHtml(text)) + '</div>' : '') + '</div>' +
+    '<div class="planner-notes-foot"><p class="fine" id="planner-notes-status" role="status">' + (pending ? 'Reading notes…' : notesStatusHtml()) + '</p>' +
+    (failed ? '<button type="button" class="button" data-action="planner-notes-retry">Retry</button>' : '') +
+    '<button type="button" class="button" data-action="planner-notes-reset"' + (canApply ? '' : ' disabled') + '>Revert</button>' +
+    '<button type="button" class="button primary" data-action="planner-notes-apply"' + (canApply ? '' : ' disabled') + '>' + icon('check', 14) + 'Apply notes</button></div></div>'
 }

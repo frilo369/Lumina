@@ -1,0 +1,30 @@
+.shell main#main:has(> .pob-native-workspace) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  scrollbar-gutter: auto;
+  overflow: hidden;
+}
+.pob-native-workspace {
+  flex: 1;
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  place-items: center;
+}
+.pob-native-message { text-align: center; max-width: 60ch; padding: 20px; }
+.pob-native-message h1 { margin: 0 0 10px; }
+.pob-native-message [hidden] { display: none !important; }
+
+.pob-native-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 34px;
+  padding: 2px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.pob-native-toolbar .button { min-height: 27px; font-size: 12px; }

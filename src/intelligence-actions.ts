@@ -178,23 +178,41 @@ export async function refreshLibraryDiagnostics() {
   }
 }
 
-/** Lists the library once per run and migrates saved v1 builds (content-hash ids) into it. */
-export async function ensureLibrary() {
-  if (planner.listed) return
+let libraryLoad: Promise<void> | undefined
+let libraryRevision = 0
+
+/** Startup and navigation share a load. Restore needs a fresh migration of its own saved IDs. */
+export function ensureLibrary(reload = false): Promise<void> {
+  if (!reload && libraryLoad) return libraryLoad
+  if (!reload && planner.listed) return Promise.resolve()
+  planner.listed = false
+  const revision = ++libraryRevision
+  libraryLoad = loadLibrary(revision).finally(() => {
+    if (revision === libraryRevision) libraryLoad = undefined
+  })
+  return libraryLoad
+}
+
+async function loadLibrary(revision: number) {
   const legacy = preferences.characters.filter(row => legacyBuildId(row.id))
   if (legacy.length) {
     // Older Lumina versions only read hash ids; keep their list so a downgrade can restore it.
     try { localStorage.setItem('lumina.planner.legacy-v1', JSON.stringify(legacy)) } catch { /* optional backup */ }
   }
   try {
-    planner.metas = await plannerApi.list(legacy)
+    const metas = await plannerApi.list(legacy)
+    if (revision !== libraryRevision) return libraryLoad
+    const issues = await plannerApi.diagnose().catch(() => [])
+    if (revision !== libraryRevision) return libraryLoad
+    planner.metas = metas
+    planner.issues = issues
     planner.listError = ''
   } catch (error) {
+    if (revision !== libraryRevision) return libraryLoad
     planner.listError = String(error instanceof Error ? error.message : error)
     planner.issues = []
     throw error
   }
-  await refreshLibraryDiagnostics()
   planner.listed = true
   const beforeCharacter = preferences.character
   const beforeCharacters = JSON.stringify(preferences.characters)

@@ -314,11 +314,30 @@ pub fn open(loaded: Loaded, creation: Option<Value>) -> Result<Value, String> {
         Some(creation) => json!({"cmd": "open", "creation": creation}),
         None => json!({"cmd": "open", "xml": loaded.draft, "base": loaded.base}),
     };
-    state.loaded = None;
-    let result = state.call(&request)?;
-    state.loaded = Some(loaded);
-    state.restarted = false;
-    Ok(result)
+    let previous = state.loaded.take();
+    match state.call(&request) {
+        Ok(result) => {
+            state.loaded = Some(loaded);
+            state.restarted = false;
+            Ok(result)
+        }
+        Err(err) => {
+            state.worker = None;
+            state.loaded = previous;
+            Err(err)
+        }
+    }
+}
+
+/// Runs a read-only query against the open build without clearing `restarted`.
+pub fn query(id: &str, request: Value) -> Result<Value, String> {
+    let mut state = session()
+        .lock()
+        .map_err(|_| "The planner engine is unavailable.")?;
+    if state.loaded.as_ref().is_none_or(|loaded| loaded.id != id) {
+        return Err("Open this build in the planner first.".into());
+    }
+    state.call(&request)
 }
 
 /// Runs a request against the open build and records the worker's new draft XML.
@@ -353,6 +372,14 @@ pub fn loaded() -> Option<Loaded> {
 /// Updates the recovery copy after the library saves or reverts the open build.
 pub fn set_loaded(loaded: Option<Loaded>) {
     if let Ok(mut state) = session().lock() {
+        state.loaded = loaded;
+    }
+}
+
+/// Restores the recovery copy and drops any half-mutated worker so the next call recovers cleanly.
+pub fn restore_loaded(loaded: Option<Loaded>) {
+    if let Ok(mut state) = session().lock() {
+        state.worker = None;
         state.loaded = loaded;
     }
 }

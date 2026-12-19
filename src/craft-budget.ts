@@ -178,6 +178,21 @@ export interface CraftBudgetTotals {
   allUnavailable: boolean
 }
 
+export function craftBudgetSimulatorSeed(plan: CraftBudget, totals: CraftBudgetTotals) {
+  if (!plan.materials.length || totals.unpricedMaterials.length || totals.prices.length !== plan.materials.length ||
+      !Number.isFinite(totals.perAttempt) || totals.perAttempt <= 0 || totals.perAttempt > 1_000_000_000 ||
+      !Number.isSafeInteger(plan.attempts) || plan.attempts < 1 || plan.attempts > 10_000 ||
+      !isBudgetCurrency(plan.currency)) return undefined
+  if (plan.hitChance !== undefined && (!Number.isFinite(plan.hitChance) || plan.hitChance < 0 || plan.hitChance > 100)) return undefined
+  return {
+    probabilityPercent: plan.hitChance,
+    attemptCost: totals.perAttempt,
+    attempts: plan.attempts,
+    costUnit: plan.currency,
+    source: 'Saved budget (materials only): ' + plan.name + (plan.league ? ' / ' + plan.league : ''),
+  }
+}
+
 export function evaluateCraftBudget(plan: CraftBudget, history?: MarketHistory): CraftBudgetTotals {
   const prices = budgetPrices(plan, history)
   const baseResolved = resolveCraftBaseCost(plan, history)

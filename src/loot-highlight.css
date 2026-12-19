@@ -1,0 +1,6 @@
+.shell .loot-preview { flex: 0 0 auto; min-width: 0; padding-block: 8px; }
+.shell .loot-preview > summary { cursor: pointer; font-weight: 650; }
+.shell .loot-preview-body { max-height: min(36vh, 320px); overflow: auto; padding-top: 7px; }
+.shell .loot-preview .tool-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 8px; }
+.shell .loot-preview-label { display: inline-block; padding: 3px 7px; border: 1px solid currentColor; border-radius: 4px; }
+.shell .stone-lead-risk { display: block; padding-top: 3px; overflow-wrap: anywhere; }

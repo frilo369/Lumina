@@ -23,3 +23,17 @@ export function currencyOption(value: string, name: string, selected: string, de
   return '<option value="' + e(value) + '"' + (value === selected ? ' selected' : '') + '>' +
     currencyLabel(name, fallback) + detail + '</option>'
 }
+
+export function currencyMark(name: string) {
+  const art = currencyIconHtml(name)
+  return art ? '<span class="money-unit" role="img" title="' + e(name) + '" aria-label="' + e(name) + '">' + art + '</span>' : e(name)
+}
+
+const units = new Map([['Ex', 'Exalted Orb'], ['Div', 'Divine Orb'], ['Ch', 'Chaos Orb']])
+/** Render a formatted price. Clipboard and journal values stay plain text. */
+export function priceHtml(label: string, name?: string, unit?: string) {
+  const suffix = unit ?? label.split(' ').at(-1)!
+  const currency = name ?? units.get(suffix)
+  if (!currency || !suffix || !label.endsWith(' ' + suffix)) return e(label)
+  return e(label.slice(0, -suffix.length)) + currencyMark(currency)
+}

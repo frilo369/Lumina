@@ -11,20 +11,32 @@ use std::{
 };
 use tauri::{
     async_runtime::{spawn_blocking, Mutex},
-    State, WebviewWindow,
+    AppHandle, Manager, State, Webview,
 };
 
+#[path = "economy_observed.rs"]
+mod observed_history;
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_MEMO_FILE: u64 = 512 * 1024;
-pub const DEFAULT_ECONOMY_ORIGIN: &str = "https://poe.ninja/";
+// Retained only as a key for historical data, never as a desktop network target.
+const LEGACY_ECONOMY_ORIGIN: &str = "https://poe.ninja/";
+const ECONOMY_PROXY_REQUIRED: &str = "Configure an economy proxy in Settings to refresh poe.ninja. Saved estimates and completed GGG exchange data remain separate.";
 const OVERLAY_CORE_CATEGORIES: &[&str] = &[
     "Currency",
     "Fragments",
+    "Abyss",
+    "UncutGems",
+    "LineageSupportGems",
     "Essences",
-    "Ritual",
     "SoulCores",
+    "Idols",
     "Runes",
+    "Ritual",
+    "Expedition",
+    "Delirium",
     "Breach",
+    "Verisium",
+    "Forgemarks",
 ];
 const EXCHANGE_HOUR: u64 = 3600;
 const EXCHANGE_HISTORY_HOURS: u32 = 6;
@@ -47,6 +59,7 @@ const CATEGORIES: &[&str] = &[
     "Delirium",
     "Breach",
     "Verisium",
+    "Forgemarks",
     "UniqueWeapons",
     "UniqueArmours",
     "UniqueAccessories",
@@ -88,6 +101,12 @@ pub struct Snapshot {
     category: String,
     primary: String,
     primary_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secondary: Option<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    rates: HashMap<String, f64>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    rate_names: HashMap<String, String>,
     observed_at: u64,
     valid_until: u64,
     quotes: Vec<Quote>,
@@ -111,6 +130,44 @@ pub struct Quote {
     listings: Option<u32>,
     trend: Vec<Option<f64>>,
     trend_pair: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level_required: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    high_volume_pair_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    high_volume_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    price_basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equipment: Option<EquipmentDetails>,
+}
+
+/// Literal display details from the documented PoE 2 stash overview.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct EquipmentDetails {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    properties: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    requirements: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    implicits: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    explicits: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    grants: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    utility: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    flavour: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limited_to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    radius: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -162,6 +219,7 @@ struct RawOverview {
 #[derive(Deserialize)]
 struct RawCore {
     primary: String,
+    secondary: Option<String>,
     #[serde(default)]
     items: Vec<ItemName>,
     #[serde(default)]
@@ -180,6 +238,7 @@ struct ItemName {
 #[serde(rename_all = "camelCase")]
 struct RawQuote {
     id: serde_json::Value,
+    #[serde(default, deserialize_with = "optional_provider_id")]
     item_id: Option<String>,
     details_id: Option<String>,
     name: Option<String>,
@@ -189,9 +248,108 @@ struct RawQuote {
     primary_value: f64,
     volume_primary_value: Option<f64>,
     max_volume_currency: Option<String>,
+    max_volume_rate: Option<f64>,
     listing_count: Option<u32>,
+    category: Option<String>,
+    level_required: Option<u32>,
+    property_modifiers: Option<serde_json::Value>,
+    requirement_modifiers: Option<serde_json::Value>,
+    implicit_modifiers: Option<serde_json::Value>,
+    explicit_modifiers: Option<serde_json::Value>,
+    granted_skill_modifiers: Option<serde_json::Value>,
+    utility_modifiers: Option<serde_json::Value>,
+    flavour_text: Option<serde_json::Value>,
+    limited_to: Option<serde_json::Value>,
+    radius: Option<serde_json::Value>,
     #[serde(alias = "sparkLine")]
     sparkline: Option<Trend>,
+}
+
+const EQUIPMENT_TEXT_MAX: usize = 400;
+const EQUIPMENT_LINE_MAX: usize = 16;
+
+fn equipment_text(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()
+        && value.chars().take(EQUIPMENT_TEXT_MAX + 1).count() <= EQUIPMENT_TEXT_MAX
+        && !value.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        }))
+    .then_some(value)
+}
+
+fn equipment_lines(value: Option<&serde_json::Value>) -> Vec<String> {
+    fn add(item: &serde_json::Value, lines: &mut Vec<String>) {
+        // Only literal strings and modifier entries with their own text.
+        if let Some(text) = item
+            .as_str()
+            .or_else(|| item.get("text").and_then(serde_json::Value::as_str))
+        {
+            let remaining = EQUIPMENT_LINE_MAX.saturating_sub(lines.len());
+            lines.extend(
+                text.lines()
+                    .filter_map(equipment_text)
+                    .take(remaining)
+                    .map(str::to_owned),
+            );
+        }
+    }
+    let mut lines = Vec::new();
+    if let Some(value) = value {
+        if let Some(group) = value.as_array() {
+            for item in group.iter().take(EQUIPMENT_LINE_MAX * 4) {
+                add(item, &mut lines);
+                if lines.len() == EQUIPMENT_LINE_MAX {
+                    break;
+                }
+            }
+        } else {
+            add(value, &mut lines);
+        }
+    }
+    lines
+}
+
+fn equipment_scalar(value: Option<&serde_json::Value>) -> Option<String> {
+    let value = value?;
+    value
+        .as_str()
+        .and_then(equipment_text)
+        .map(str::to_owned)
+        .or_else(|| {
+            value
+                .as_u64()
+                .filter(|number| *number <= u32::MAX.into())
+                .map(|number| number.to_string())
+        })
+}
+
+impl RawQuote {
+    fn equipment_details(&self) -> Option<EquipmentDetails> {
+        let details = EquipmentDetails {
+            properties: equipment_lines(self.property_modifiers.as_ref()),
+            requirements: equipment_lines(self.requirement_modifiers.as_ref()),
+            implicits: equipment_lines(self.implicit_modifiers.as_ref()),
+            explicits: equipment_lines(self.explicit_modifiers.as_ref()),
+            grants: equipment_lines(self.granted_skill_modifiers.as_ref()),
+            utility: equipment_lines(self.utility_modifiers.as_ref()),
+            flavour: equipment_lines(self.flavour_text.as_ref()),
+            limited_to: equipment_scalar(self.limited_to.as_ref()),
+            radius: equipment_scalar(self.radius.as_ref()),
+        };
+        (details != EquipmentDetails::default()).then_some(details)
+    }
+}
+
+fn optional_provider_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|id| match id {
+        serde_json::Value::String(text) => Some(text),
+        serde_json::Value::Number(number) if number.is_u64() => Some(number.to_string()),
+        _ => None,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -234,7 +392,7 @@ fn is_direct_poe_ninja(url: &Url) -> bool {
 fn origin(value: &str) -> Result<Url, String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Ok(Url::parse(DEFAULT_ECONOMY_ORIGIN).expect("default poe.ninja origin"));
+        return Ok(Url::parse(LEGACY_ECONOMY_ORIGIN).expect("default poe.ninja origin"));
     }
     if trimmed.len() > 253 {
         return Err("The economy source URL is too long.".into());
@@ -250,46 +408,27 @@ fn origin(value: &str) -> Result<Url, String> {
         || url.path() != "/"
     {
         return Err(
-            "Use poe.ninja (default), your own HTTPS proxy origin, or a local loopback test proxy."
+            "Use your shared HTTPS economy proxy origin, or a local loopback development proxy."
                 .into(),
         );
     }
     if is_direct_poe_ninja(&url) {
-        return Ok(Url::parse(DEFAULT_ECONOMY_ORIGIN).expect("default poe.ninja origin"));
+        return Ok(Url::parse(LEGACY_ECONOMY_ORIGIN).expect("default poe.ninja origin"));
     }
     Ok(url)
 }
 
 fn leagues_endpoint(url: &Url) -> Url {
-    if is_direct_poe_ninja(url) {
-        Url::parse("https://poe.ninja/poe2/api/economy/leagues").expect("poe.ninja leagues URL")
-    } else {
-        url.join("v1/leagues").expect("validated proxy")
-    }
+    url.join("v1/leagues").expect("validated proxy")
 }
 
 fn prices_endpoint(url: &Url, league: &str, category: &str) -> Url {
-    if is_direct_poe_ninja(url) {
-        let stash = category.starts_with("Unique") || category == "PrecursorTablets";
-        let path = if stash {
-            "https://poe.ninja/poe2/api/economy/stash/current/item/overview"
-        } else {
-            "https://poe.ninja/poe2/api/economy/exchange/current/overview"
-        };
-        let mut parsed = Url::parse(path).expect("poe.ninja overview URL");
-        parsed
-            .query_pairs_mut()
-            .append_pair("league", league)
-            .append_pair("type", category);
-        parsed
-    } else {
-        let mut parsed = url.join("v1/prices").expect("validated proxy");
-        parsed
-            .query_pairs_mut()
-            .append_pair("league", league)
-            .append_pair("category", category);
-        parsed
-    }
+    let mut parsed = url.join("v1/prices").expect("validated proxy");
+    parsed
+        .query_pairs_mut()
+        .append_pair("league", league)
+        .append_pair("category", category);
+    parsed
 }
 
 fn normalize(
@@ -303,6 +442,10 @@ fn normalize(
         return Err("The economy response has an unsupported format.".into());
     }
     let stash = category.starts_with("Unique") || category == "PrecursorTablets";
+    let secondary = data
+        .core
+        .secondary
+        .filter(|id| !id.is_empty() && id.len() <= 80);
     let items = data
         .core
         .items
@@ -321,6 +464,21 @@ fn normalize(
             _ => &primary,
         })
         .to_owned();
+    let rates = data
+        .core
+        .rates
+        .into_iter()
+        .filter(|(id, rate)| !id.is_empty() && id.len() <= 80 && rate.is_finite() && *rate > 0.0)
+        .collect::<HashMap<_, _>>();
+    let rate_names = rates
+        .keys()
+        .filter_map(|id| {
+            items
+                .get(id.as_str())
+                .filter(|item| !item.name.trim().is_empty() && item.name.len() <= 200)
+                .map(|item| (id.clone(), item.name.clone()))
+        })
+        .collect();
     let mut quotes = Vec::new();
     let mut ids = HashSet::new();
     for raw in data
@@ -333,6 +491,7 @@ fn normalize(
         } else {
             raw.id.as_str().unwrap_or_default().to_owned()
         };
+        let equipment = if stash { raw.equipment_details() } else { None };
         let name = raw
             .name
             .or_else(|| items.get(id.as_str()).map(|item| item.name.clone()));
@@ -360,7 +519,10 @@ fn normalize(
         let id = if stash {
             format!(
                 "{}:{}",
-                raw.details_id.or(raw.item_id).unwrap_or_default(),
+                raw.details_id
+                    .as_deref()
+                    .or(raw.item_id.as_deref())
+                    .unwrap_or_default(),
                 id
             )
         } else {
@@ -370,31 +532,54 @@ fn normalize(
             id,
             name,
             details_id,
-            base: raw.base_type,
-            variant: raw.variant,
-            corrupted: raw.corrupted,
+            base: raw
+                .base_type
+                .filter(|s| !s.trim().is_empty() && s.len() <= 200),
+            variant: raw
+                .variant
+                .filter(|s| !s.trim().is_empty() && s.len() <= 200),
+            corrupted: raw.corrupted.filter(|_| stash),
             price: raw.primary_value,
             volume: raw
                 .volume_primary_value
-                .filter(|v| v.is_finite() && *v > 0.0),
-            listings: raw.listing_count,
+                .filter(|v| !stash && v.is_finite() && *v >= 0.0),
+            listings: raw.listing_count.filter(|_| stash),
+            item_id: raw
+                .item_id
+                .filter(|s| stash && !s.is_empty() && s.len() <= 160),
+            provider_category: raw
+                .category
+                .filter(|s| stash && !s.is_empty() && s.len() <= 160),
+            level_required: raw.level_required.filter(|_| stash),
+            high_volume_pair_id: raw
+                .max_volume_currency
+                .clone()
+                .filter(|s| !stash && !s.is_empty() && s.len() <= 80),
+            high_volume_rate: raw
+                .max_volume_rate
+                .filter(|rate| !stash && rate.is_finite() && *rate > 0.0),
+            price_basis: Some("overview-line".into()),
+            equipment,
             trend: raw
                 .sparkline
                 .map(|trend| trend.data.into_iter().take(60).collect())
                 .unwrap_or_default(),
-            trend_pair: raw.max_volume_currency.map(|id| {
-                items
-                    .get(id.as_str())
-                    .map(|item| item.name.clone())
-                    .unwrap_or(id)
-            }),
+            trend_pair: raw
+                .max_volume_currency
+                .filter(|s| !stash && !s.is_empty() && s.len() <= 80)
+                .map(|id| {
+                    items
+                        .get(id.as_str())
+                        .map(|item| item.name.clone())
+                        .unwrap_or(id)
+                }),
         });
     }
     if quotes.is_empty() {
         return Err("The provider has no supported prices for this category.".into());
     }
     if category == "Currency" {
-        for (id, units) in data.core.rates.into_iter().chain([(primary.clone(), 1.0)]) {
+        for (id, units) in rates.clone().into_iter().chain([(primary.clone(), 1.0)]) {
             if let Some(item) = items.get(id.as_str()) {
                 let price = 1.0 / units;
                 if price.is_finite() && price > 0.0 && !quotes.iter().any(|q| q.id == id) {
@@ -410,6 +595,13 @@ fn normalize(
                         listings: None,
                         trend: Vec::new(),
                         trend_pair: None,
+                        item_id: None,
+                        provider_category: None,
+                        level_required: None,
+                        high_volume_pair_id: None,
+                        high_volume_rate: None,
+                        price_basis: Some("core-rate".into()),
+                        equipment: None,
                     });
                 }
             }
@@ -421,6 +613,9 @@ fn normalize(
         category,
         primary,
         primary_name,
+        secondary,
+        rates,
+        rate_names,
         observed_at,
         valid_until,
         quotes,
@@ -429,8 +624,8 @@ fn normalize(
     })
 }
 
-fn folder(window: &WebviewWindow) -> Result<PathBuf, String> {
-    crate::data_dir(window)
+fn folder(app: &AppHandle) -> Result<PathBuf, String> {
+    crate::data_dir_for_app(app)
         .map(|dir| dir.join("economy-v1"))
         .map_err(|_| "Lumina’s economy cache is unavailable.".into())
 }
@@ -530,19 +725,67 @@ fn read_cached_exchange_sync(
     })
 }
 
+fn is_private_league(name: &str) -> bool {
+    let trimmed = name.trim();
+    let Some(start) = trimmed.rfind("(PL") else {
+        return false;
+    };
+    let rest = &trimmed[start + 3..];
+    rest.ends_with(')')
+        && rest.len() > 1
+        && rest[..rest.len() - 1].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn league_rank(name: &str) -> u8 {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return 7;
+    }
+    if is_private_league(clean) {
+        return 6;
+    }
+    let lower = clean.to_ascii_lowercase();
+    if lower == "standard" {
+        return 2;
+    }
+    if lower == "hardcore" {
+        return 3;
+    }
+    if lower == "early access" {
+        return 4;
+    }
+    if lower == "hc early access" || lower == "hardcore early access" {
+        return 5;
+    }
+    if lower.starts_with("hc ") || lower.starts_with("hardcore ") {
+        return 1;
+    }
+    0
+}
+
 fn first_exchange_league(history: &CachedExchangeHistory) -> Option<String> {
-    let mut leagues = BTreeSet::new();
+    let mut counts: HashMap<String, usize> = HashMap::new();
     for row in &history.markets {
         let league = row.league.trim();
         if !league.is_empty() && league.len() <= 80 {
-            leagues.insert(league.to_owned());
+            *counts.entry(league.to_owned()).or_insert(0) += 1;
         }
     }
-    leagues
-        .iter()
-        .find(|league| !league.eq_ignore_ascii_case("Standard"))
-        .or_else(|| leagues.iter().next())
-        .cloned()
+    counts
+        .into_iter()
+        .min_by(|(a_name, a_count), (b_name, b_count)| {
+            (
+                league_rank(a_name),
+                std::cmp::Reverse(*a_count),
+                a_name.as_str(),
+            )
+                .cmp(&(
+                    league_rank(b_name),
+                    std::cmp::Reverse(*b_count),
+                    b_name.as_str(),
+                ))
+        })
+        .map(|(name, _)| name)
 }
 
 fn first_cached_league_sync(base_folder: &Path, url: &Url) -> Option<String> {
@@ -703,6 +946,9 @@ impl Snapshot {
             category: self.category.clone(),
             primary: self.primary.clone(),
             primary_name: self.primary_name.clone(),
+            secondary: self.secondary.clone(),
+            rates: self.rates.clone(),
+            rate_names: self.rate_names.clone(),
             observed_at: self.observed_at,
             valid_until: self.valid_until,
             quotes: self
@@ -747,6 +993,9 @@ async fn save<T: Serialize + Send + 'static>(path: PathBuf, value: T) -> Result<
 
 impl Session {
     async fn request(&mut self, url: Url, etag: Option<&str>) -> Result<reqwest::Response, String> {
+        if is_direct_poe_ninja(&url) {
+            return Err(ECONOMY_PROXY_REQUIRED.into());
+        }
         let key = url.origin().ascii_serialization();
         let now = milliseconds();
         self.resume.retain(|_, until| *until > now);
@@ -909,16 +1158,16 @@ fn proxy_reports_stale(headers: &header::HeaderMap) -> bool {
 
 #[tauri::command]
 pub async fn market_leagues(
-    window: WebviewWindow,
+    webview: Webview,
     provider: State<'_, MarketProvider>,
     proxy: String,
     online: Option<bool>,
 ) -> Result<Vec<League>, String> {
-    if window.label() != "main" {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Open Exchange to refresh economy data.".into());
     }
     let url = origin(&proxy)?;
-    let folder = folder(&window)?;
+    let folder = folder(webview.app_handle())?;
     let path = origin_folder(&folder, &url).join("leagues.json");
     let legacy = folder.join("leagues.json");
     let mut session = if online == Some(false) {
@@ -937,6 +1186,9 @@ pub async fn market_leagues(
     let Some(session) = session.as_mut() else {
         return Ok(previous.map(|old| old.rows).unwrap_or_default());
     };
+    if is_direct_poe_ninja(&url) {
+        return Err(ECONOMY_PROXY_REQUIRED.to_owned());
+    }
     if let Some(old) = previous.as_ref().filter(|old| old.expires > milliseconds()) {
         return Ok(old.rows.clone());
     }
@@ -955,11 +1207,7 @@ pub async fn market_leagues(
                 .ok_or(error)
         }
     };
-    let policy = cache_policy_with_fallback(
-        response.headers(),
-        milliseconds(),
-        if is_direct_poe_ninja(&url) { 300 } else { 0 },
-    );
+    let policy = cache_policy_with_fallback(response.headers(), milliseconds(), 0);
     let etag = response_etag(response.headers())
         .or_else(|| previous.as_ref().and_then(|old| old.etag.clone()));
     let stale = proxy_reports_stale(response.headers());
@@ -1021,7 +1269,7 @@ pub async fn market_leagues(
 
 #[tauri::command]
 pub async fn market_snapshot(
-    window: WebviewWindow,
+    webview: Webview,
     provider: State<'_, MarketProvider>,
     proxy: String,
     league: String,
@@ -1029,8 +1277,12 @@ pub async fn market_snapshot(
     online: bool,
     name: Option<String>,
 ) -> Result<Option<Snapshot>, String> {
+    if !matches!(webview.label(), "main" | "overlay") || webview.window().label() != webview.label()
+    {
+        return Err("Economy quotes are only available inside Lumina.".into());
+    }
     let url = origin(&proxy)?;
-    let folder = folder(&window)?;
+    let folder = folder(webview.app_handle())?;
     let legacy = file(&folder, &league, &category)?;
     let path = file(&origin_folder(&folder, &url), &league, &category)?;
     let name = name.as_deref();
@@ -1046,7 +1298,7 @@ pub async fn market_snapshot(
                 (row.origin == url.as_str()
                     && row.snapshot.league == league
                     && row.snapshot.category == category)
-                    .then(|| row.snapshot.named(&name))
+                    .then(|| saved_only_snapshot(row.snapshot.named(&name), &url))
             })
             .await
             .map_err(|_| "The saved quote could not be read.".to_owned());
@@ -1055,14 +1307,19 @@ pub async fn market_snapshot(
             .await
             .map(|mut row| {
                 row.snapshot.needs_refresh = row.snapshot.valid_until <= milliseconds();
-                row.snapshot
+                saved_only_snapshot(row.snapshot, &url)
             }));
     }
-    if window.label() != "main" {
+    if webview.label() != "main" {
         return Err("Open Exchange to refresh economy data.".into());
     }
     let mut session = provider.session.lock().await;
     let old = saved_snapshot(&path, legacy.clone(), &url, &league, &category).await;
+    if is_direct_poe_ninja(&url) {
+        return old
+            .map(|row| Some(saved_only_snapshot(row.snapshot.select(name), &url)))
+            .ok_or_else(|| ECONOMY_PROXY_REQUIRED.to_owned());
+    }
     let now = milliseconds();
     if let Some(value) = old
         .as_ref()
@@ -1078,11 +1335,10 @@ pub async fn market_snapshot(
         Ok(response) => response,
         Err(warning) => return snapshot_fallback(old, warning, name),
     };
-    let policy = cache_policy_with_fallback(
-        response.headers(),
-        now,
-        if is_direct_poe_ninja(&url) { 300 } else { 0 },
-    );
+    let policy = cache_policy_with_fallback(response.headers(), now, 0);
+    if !policy.retain || policy.must_revalidate {
+        observed_history::clear(&path).await;
+    }
     if !policy.retain {
         let matches = load::<Saved>(legacy.clone())
             .await
@@ -1108,7 +1364,8 @@ pub async fn market_snapshot(
             .ok_or("The proxy returned no usable snapshot.")?
             .snapshot;
         result.valid_until = policy.expires;
-        if let Some(observed) = observed {
+        // A conditional confirmation extends cache validity, not the age of the price observation.
+        if let Some(observed) = observed.filter(|observed| *observed < result.observed_at) {
             result.observed_at = observed;
         }
         result
@@ -1130,7 +1387,7 @@ pub async fn market_snapshot(
         upstream_stale.then(|| "The proxy is serving its last saved snapshot.".into());
     if policy.retain && !upstream_stale {
         if let Err(warning) = save(
-            path,
+            path.clone(),
             Saved {
                 origin: url.to_string(),
                 etag,
@@ -1141,21 +1398,58 @@ pub async fn market_snapshot(
         .await
         {
             snapshot.warning = Some(warning);
+        } else if !unchanged && !policy.must_revalidate && observed.is_some() {
+            observed_history::remember(&path, &snapshot, now).await;
         }
     }
     Ok(Some(snapshot.select(name)))
 }
 
 #[tauri::command]
+pub async fn local_market_observations(
+    webview: Webview,
+    proxy: String,
+    league: String,
+    category: String,
+    item: observed_history::ItemKey,
+    denomination: String,
+    days: u64,
+) -> Result<Vec<observed_history::Point>, String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
+        return Err("Open Exchange to view local market history.".into());
+    }
+    let url = origin(&proxy)?;
+    let scoped = file(
+        &origin_folder(&folder(webview.app_handle())?, &url),
+        &league,
+        &category,
+    )?;
+    spawn_blocking(move || {
+        observed_history::observed(&scoped, &item, &denomination, days, milliseconds())
+    })
+    .await
+    .map_err(|_| "Local market history could not be read.".to_owned())
+}
+
+fn saved_only_snapshot(mut snapshot: Snapshot, url: &Url) -> Snapshot {
+    if is_direct_poe_ninja(url) {
+        snapshot.needs_refresh = false;
+        snapshot.warning = Some(ECONOMY_PROXY_REQUIRED.to_owned());
+    }
+    snapshot
+}
+
+#[tauri::command]
 pub async fn overlay_market_bundle(
-    window: WebviewWindow,
+    webview: Webview,
     proxy: Option<String>,
     league: Option<String>,
 ) -> Result<OverlayMarketBundle, String> {
-    if !matches!(window.label(), "overlay" | "main") {
+    if !matches!(webview.label(), "overlay" | "main") || webview.window().label() != webview.label()
+    {
         return Err("Economy cache is only available inside Lumina.".into());
     }
-    let data_dir = crate::data_dir(&window)?;
+    let data_dir = crate::data_dir_for_app(webview.app_handle())?;
     let economy_folder = data_dir.join("economy-v1");
     let proxy_url = origin(proxy.as_deref().unwrap_or("")).ok();
     let requested_league = league
@@ -1168,7 +1462,7 @@ pub async fn overlay_market_bundle(
         .unwrap_or_default()
         .as_secs();
     let now_ms = milliseconds();
-    let names = crate::catalog::exchange_names(window.clone())
+    let names = crate::catalog::exchange_names(webview.app_handle().clone())
         .await
         .unwrap_or_default();
 
@@ -1189,14 +1483,21 @@ pub async fn overlay_market_bundle(
         let snapshots = match proxy_url.as_ref() {
             Some(url) if !league.is_empty() => {
                 read_cached_snapshots_sync(&economy_folder, url, &league, now_ms)
+                    .into_iter()
+                    .map(|snapshot| saved_only_snapshot(snapshot, url))
+                    .collect()
             }
             _ => Vec::new(),
         };
+        let warning = proxy_url
+            .as_ref()
+            .filter(|url| is_direct_poe_ninja(url))
+            .map(|_| ECONOMY_PROXY_REQUIRED.to_owned());
         OverlayMarketBundle {
             market,
             snapshots,
             league,
-            warning: None,
+            warning,
         }
     })
     .await
@@ -1236,11 +1537,7 @@ async fn fetch_leagues_internal(
                 .ok_or(error)
         }
     };
-    let policy = cache_policy_with_fallback(
-        response.headers(),
-        milliseconds(),
-        if is_direct_poe_ninja(url) { 300 } else { 0 },
-    );
+    let policy = cache_policy_with_fallback(response.headers(), milliseconds(), 0);
     let etag = response_etag(response.headers())
         .or_else(|| previous.as_ref().and_then(|old| old.etag.clone()));
     let stale = proxy_reports_stale(response.headers());
@@ -1299,7 +1596,7 @@ async fn fetch_category_internal(
     league: &str,
     category: &str,
     force: bool,
-) -> Result<(), String> {
+) -> Result<Option<Snapshot>, String> {
     let legacy = file(folder, league, category)?;
     let path = file(&origin_folder(folder, url), league, category)?;
     let mut session = provider.session.lock().await;
@@ -1310,17 +1607,16 @@ async fn fetch_category_internal(
             cached.snapshot.valid_until > now && cached.snapshot.warning.is_none()
         })
     {
-        return Ok(());
+        return Ok(None);
     }
     let endpoint = prices_endpoint(url, league, category);
     let response = session
         .request(endpoint, old.as_ref().and_then(|row| row.etag.as_deref()))
         .await?;
-    let policy = cache_policy_with_fallback(
-        response.headers(),
-        now,
-        if is_direct_poe_ninja(url) { 300 } else { 0 },
-    );
+    let policy = cache_policy_with_fallback(response.headers(), now, 0);
+    if !policy.retain || policy.must_revalidate {
+        observed_history::clear(&path).await;
+    }
     if !policy.retain {
         let matches = load::<Saved>(legacy.clone())
             .await
@@ -1346,7 +1642,8 @@ async fn fetch_category_internal(
             .ok_or("The economy source returned no usable snapshot.")?
             .snapshot;
         result.valid_until = policy.expires;
-        if let Some(observed) = observed {
+        // A conditional confirmation extends cache validity, not the age of the price observation.
+        if let Some(observed) = observed.filter(|observed| *observed < result.observed_at) {
             result.observed_at = observed;
         }
         result
@@ -1363,33 +1660,42 @@ async fn fetch_category_internal(
     snapshot.warning =
         upstream_stale.then(|| "The economy source is serving its last saved snapshot.".into());
     if policy.retain && !upstream_stale {
-        let _ = save(
-            path,
+        if let Err(warning) = save(
+            path.clone(),
             Saved {
                 origin: url.to_string(),
                 etag,
                 must_revalidate: policy.must_revalidate,
-                snapshot,
+                snapshot: snapshot.clone(),
             },
         )
-        .await;
+        .await
+        {
+            snapshot.warning = Some(warning);
+        } else if !unchanged && !policy.must_revalidate && observed.is_some() {
+            observed_history::remember(&path, &snapshot, now).await;
+        }
     }
-    Ok(())
+    Ok(Some(snapshot))
 }
 
 #[tauri::command]
 pub async fn refresh_overlay_economy(
-    window: WebviewWindow,
+    webview: Webview,
     provider: State<'_, MarketProvider>,
     proxy: Option<String>,
     league: Option<String>,
     force: Option<bool>,
 ) -> Result<OverlayMarketBundle, String> {
-    if !matches!(window.label(), "overlay" | "main") {
+    if !matches!(webview.label(), "overlay" | "main") || webview.window().label() != webview.label()
+    {
         return Err("Economy refresh is only available inside Lumina.".into());
     }
     let url = origin(proxy.as_deref().unwrap_or(""))?;
-    let economy_folder = folder(&window)?;
+    if is_direct_poe_ninja(&url) {
+        return overlay_market_bundle(webview, proxy, league).await;
+    }
+    let economy_folder = folder(webview.app_handle())?;
     let requested = league
         .as_deref()
         .map(str::trim)
@@ -1401,9 +1707,9 @@ pub async fn refresh_overlay_economy(
             let leagues = fetch_leagues_internal(&provider, &economy_folder, &url).await?;
             leagues
                 .iter()
-                .find(|row| !row.id.eq_ignore_ascii_case("Standard"))
-                .or_else(|| leagues.first())
-                .map(|row| row.id.clone())
+                .enumerate()
+                .min_by_key(|(idx, row)| (league_rank(&row.id), *idx))
+                .map(|(_, row)| row.id.clone())
                 .ok_or("No PoE2 economy leagues are available.")?
         }
     };
@@ -1411,6 +1717,7 @@ pub async fn refresh_overlay_economy(
     let mut any_ok = false;
     let mut first_error = None;
     let mut failed = Vec::new();
+    let mut fresh = Vec::new();
     let mut iter = OVERLAY_CORE_CATEGORIES.iter().copied();
     while let Some(category) = iter.next() {
         match fetch_category_internal(
@@ -1423,7 +1730,12 @@ pub async fn refresh_overlay_economy(
         )
         .await
         {
-            Ok(()) => any_ok = true,
+            Ok(snapshot) => {
+                any_ok = true;
+                if let Some(snapshot) = snapshot {
+                    fresh.push(snapshot);
+                }
+            }
             Err(error) => {
                 failed.push(category);
                 let abort = error.contains("Could not reach")
@@ -1440,13 +1752,24 @@ pub async fn refresh_overlay_economy(
         }
     }
     let mut bundle =
-        overlay_market_bundle(window, Some(url.to_string()), Some(active_league)).await?;
+        overlay_market_bundle(webview, Some(url.to_string()), Some(active_league)).await?;
+    for snapshot in fresh {
+        bundle
+            .snapshots
+            .retain(|existing| existing.category != snapshot.category);
+        bundle.snapshots.push(snapshot);
+    }
     if !any_ok && bundle.snapshots.is_empty() {
         if let Some(error) = first_error {
             return Err(error);
         }
     }
-    bundle.warning = partial_refresh_warning(&failed);
+    bundle.warning = partial_refresh_warning(&failed).or_else(|| {
+        bundle
+            .snapshots
+            .iter()
+            .find_map(|snapshot| snapshot.warning.clone())
+    });
     Ok(bundle)
 }
 
@@ -1466,6 +1789,143 @@ fn partial_refresh_warning(failed: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stash_tooltip_groups_are_bounded_scoped_and_cached_without_changing_quotes() {
+        let overlong = "x".repeat(401);
+        let raw = serde_json::json!({"core":{"primary":"exalted"},"lines":[{
+            "id":18,"itemId":"base-variant","detailsId":"test-jewel","name":"Test jewel",
+            "category":"Jewel","levelRequired":49,"variant":"Known variant","listingCount":0,"primaryValue":9,
+            "propertyModifiers":[{"text":" Armour: 140 ", "optional":false}, {"html":"<strong>wrong</strong>"}, overlong],
+            "requirementModifiers":["Level 49\r\nStrength: 48", "\u{202E}label"],
+            "implicitModifiers":[{"text":"Implicit resistance"}],
+            "explicitModifiers":["Explicit resistance"],
+            "grantedSkillModifiers":[{"text":"Grants test skill"}],
+            "utilityModifiers":[{ "text": "Utility effect" }],
+            "flavourText":"Some lore\r\nAnother line",
+            "limitedTo":1,"radius":"Large"
+        },{
+            "id":19,"name":"Missing metadata","primaryValue":42,
+            "propertyModifiers":false,"requirementModifiers":{"name":"unsupported shape"},
+            "utilityModifiers": [false,{"text":{}}],"limitedTo":{},"radius":-1
+        },{
+            "id":20,"name":"Overfull","primaryValue":3,
+            "propertyModifiers":vec!["short"; 100]
+        }]});
+        let stash = normalize(
+            serde_json::from_value(raw).unwrap(),
+            "Test".into(),
+            "UniqueJewels".into(),
+            1,
+            2,
+        )
+        .unwrap();
+        assert_eq!(stash.quotes.len(), 3);
+        let fixture_index = |name: &str| {
+            stash
+                .quotes
+                .iter()
+                .position(|quote| quote.name == name)
+                .unwrap()
+        };
+        let fixture = fixture_index("Test jewel");
+        let missing = fixture_index("Missing metadata");
+        let overfull = fixture_index("Overfull");
+        assert_eq!(stash.quotes[fixture].price, 9.0);
+        assert_eq!(stash.quotes[fixture].listings, Some(0));
+        assert_eq!(stash.quotes[fixture].level_required, Some(49));
+        assert_eq!(stash.quotes[missing].price, 42.0);
+        assert!(stash.quotes[missing].equipment.is_none());
+        let bounded = stash.quotes[overfull].equipment.as_ref().unwrap();
+        assert_eq!(bounded.properties.len(), EQUIPMENT_LINE_MAX);
+        let encoded = serde_json::to_value(&stash).unwrap();
+        assert_eq!(
+            encoded["quotes"][fixture]["equipment"],
+            serde_json::json!({
+                "properties":["Armour: 140"],"requirements":["Level 49","Strength: 48"],
+                "implicits":["Implicit resistance"],"explicits":["Explicit resistance"],
+                "grants":["Grants test skill"],"utility":["Utility effect"],
+                "flavour":["Some lore","Another line"],"limitedTo":"1","radius":"Large"
+            })
+        );
+        assert!(encoded["quotes"][missing].get("equipment").is_none());
+        let decoded: Snapshot = serde_json::from_value(encoded).unwrap();
+        assert_eq!(
+            decoded.quotes[fixture]
+                .equipment
+                .as_ref()
+                .unwrap()
+                .radius
+                .as_deref(),
+            Some("Large")
+        );
+
+        let exchange = normalize(
+            serde_json::from_value(serde_json::json!({"core":{"primary":"exalted"},"lines":[{
+                "id":"fixture","name":"Fixture Currency","primaryValue":5,
+                "propertyModifiers":["Ignore stash details on exchange"],"radius":"Do not display"
+            }]}))
+            .unwrap(),
+            "Test".into(),
+            "Currency".into(),
+            1,
+            2,
+        )
+        .unwrap();
+        assert_eq!(exchange.quotes[0].price, 5.0);
+        assert!(exchange.quotes[0].equipment.is_none());
+    }
+
+    #[test]
+    fn overview_metadata_separates_exchange_volume_and_stash_listing_evidence() {
+        let mark = serde_json::from_value(serde_json::json!({
+            "core": {"primary":"divine","secondary":"exalted","items":[{"id":"exalted","name":"Exalted Orb"}],
+                "rates":{"exalted":200}},
+            "lines":[{"id":"mark","name":"Fixture mark","primaryValue":0.25,"volumePrimaryValue":12,
+                "maxVolumeCurrency":"exalted","maxVolumeRate":50,"listingCount":99,"sparkline":{"data":[0,null,3]}}]
+        })).unwrap();
+        let summary = normalize(mark, "Fixture".into(), "Forgemarks".into(), 100, 200).unwrap();
+        let quote = &summary.quotes[0];
+        assert_eq!(summary.secondary.as_deref(), Some("exalted"));
+        assert_eq!(summary.rates["exalted"], 200.0);
+        assert_eq!(summary.rate_names["exalted"], "Exalted Orb");
+        assert_eq!(quote.volume, Some(12.0));
+        assert_eq!(quote.listings, None);
+        assert_eq!(quote.high_volume_pair_id.as_deref(), Some("exalted"));
+        assert_eq!(quote.high_volume_rate, Some(50.0));
+        assert_eq!(quote.trend, [Some(0.0), None, Some(3.0)]);
+
+        let stash = serde_json::from_value(serde_json::json!({
+            "core": {"primary":"divine"},
+            "lines":[{"id":17,"itemId":1024,"name":"Fixture item","detailsId":"fixture-item","baseType":"Siege Crossbow",
+                "category":"Crossbows","variant":"Known roll","corrupted":true,"primaryValue":4,
+                "volumePrimaryValue":999,"listingCount":0,"levelRequired":72,"sparkLine":{"data":[0,null,3]}}]
+        })).unwrap();
+        let summary = normalize(stash, "Fixture".into(), "UniqueWeapons".into(), 100, 200).unwrap();
+        let quote = &summary.quotes[0];
+        assert_eq!(quote.item_id.as_deref(), Some("1024"));
+        assert_eq!(quote.provider_category.as_deref(), Some("Crossbows"));
+        assert_eq!(quote.base.as_deref(), Some("Siege Crossbow"));
+        assert_eq!(quote.variant.as_deref(), Some("Known roll"));
+        assert_eq!(quote.level_required, Some(72));
+        assert_eq!(quote.listings, Some(0));
+        assert_eq!(quote.volume, None);
+        assert_eq!(quote.corrupted, Some(true));
+    }
+
+    #[test]
+    fn desktop_refuses_legacy_direct_network_before_creating_http_client() {
+        let url = origin("").unwrap();
+        assert!(is_direct_poe_ninja(&url));
+        let endpoint = prices_endpoint(&url, "Fixture", "Forgemarks");
+        assert_eq!(endpoint.path(), "/v1/prices");
+        let mut session = Session::default();
+        let result = tauri::async_runtime::block_on(session.request(endpoint, None));
+        assert_eq!(result.unwrap_err(), ECONOMY_PROXY_REQUIRED);
+        assert!(session.client.is_none());
+        let endpoint = leagues_endpoint(&origin("http://127.0.0.1:4388").unwrap());
+        assert_eq!(endpoint.as_str(), "http://127.0.0.1:4388/v1/leagues");
+    }
 
     #[test]
     fn partial_overlay_refresh_names_failed_categories() {
@@ -1529,14 +1989,14 @@ mod tests {
         assert_eq!(snap.quotes[1].price, 1.0);
         assert_eq!(snap.quotes[0].trend_pair.as_deref(), Some("Divine Orb"));
         assert_eq!(snap.quotes[0].trend, [Some(0.0), None, Some(6.0)]);
-        assert_eq!(origin("").unwrap().as_str(), DEFAULT_ECONOMY_ORIGIN);
+        assert_eq!(origin("").unwrap().as_str(), LEGACY_ECONOMY_ORIGIN);
         assert_eq!(
             origin("https://poe.ninja").unwrap().as_str(),
-            DEFAULT_ECONOMY_ORIGIN
+            LEGACY_ECONOMY_ORIGIN
         );
         assert_eq!(
             origin("https://www.poe.ninja/").unwrap().as_str(),
-            DEFAULT_ECONOMY_ORIGIN
+            LEGACY_ECONOMY_ORIGIN
         );
         assert!(origin("http://192.168.1.2:4388").is_err());
         assert!(origin("http://127.0.0.1:4388").is_ok());
@@ -1647,6 +2107,9 @@ mod tests {
                 category: "Currency".into(),
                 primary: "exalted".into(),
                 primary_name: "Exalted Orb".into(),
+                secondary: None,
+                rates: HashMap::new(),
+                rate_names: HashMap::new(),
                 observed_at: 100,
                 valid_until: 200,
                 quotes: vec![Quote {
@@ -1661,6 +2124,13 @@ mod tests {
                     listings: Some(40),
                     trend: vec![Some(0.0), Some(2.5)],
                     trend_pair: Some("Exalted Orb".into()),
+                    item_id: None,
+                    provider_category: None,
+                    level_required: None,
+                    high_volume_pair_id: None,
+                    high_volume_rate: None,
+                    price_basis: None,
+                    equipment: None,
                 }],
                 warning: None,
                 needs_refresh: false,
@@ -1682,6 +2152,9 @@ mod tests {
                 category: "Fragments".into(),
                 primary: "divine".into(),
                 primary_name: "Divine Orb".into(),
+                secondary: None,
+                rates: HashMap::new(),
+                rate_names: HashMap::new(),
                 observed_at: 100,
                 valid_until: 500,
                 quotes: vec![Quote {
@@ -1696,6 +2169,13 @@ mod tests {
                     listings: None,
                     trend: Vec::new(),
                     trend_pair: None,
+                    item_id: None,
+                    provider_category: None,
+                    level_required: None,
+                    high_volume_pair_id: None,
+                    high_volume_rate: None,
+                    price_basis: None,
+                    equipment: None,
                 }],
                 warning: None,
                 needs_refresh: false,
@@ -1717,6 +2197,9 @@ mod tests {
                 category: "Runes".into(),
                 primary: "exalted".into(),
                 primary_name: "Exalted Orb".into(),
+                secondary: None,
+                rates: HashMap::new(),
+                rate_names: HashMap::new(),
                 observed_at: 100,
                 valid_until: 500,
                 quotes: Vec::new(),
@@ -1790,6 +2273,38 @@ mod tests {
         assert_eq!(
             first_exchange_league(&history).as_deref(),
             Some("Forbidden Rites")
+        );
+    }
+
+    #[test]
+    fn first_exchange_league_prefers_active_challenge_over_private_and_standard() {
+        assert!(OVERLAY_CORE_CATEGORIES.contains(&"Forgemarks"));
+        let hour = 10 * EXCHANGE_HOUR;
+        let row = |league: &str| ExchangeRow {
+            hour,
+            league: league.to_owned(),
+            from: "CurrencyModValues".into(),
+            to: "CurrencyAddModToRare".into(),
+            from_volume: 10,
+            to_volume: 200,
+        };
+        let history = CachedExchangeHistory {
+            markets: vec![
+                row("Conflonquerors (PL89210)"),
+                row("Early Access"),
+                row("Standard"),
+                row("HC Conquerors of Wraeclast"),
+                row("Conquerors of Wraeclast"),
+            ],
+            names: HashMap::new(),
+            missing_hours: 0,
+            observed_at: hour,
+            saved: true,
+            warning: None,
+        };
+        assert_eq!(
+            first_exchange_league(&history).as_deref(),
+            Some("Conquerors of Wraeclast")
         );
     }
 }

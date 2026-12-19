@@ -4,6 +4,8 @@ mod account;
 mod account_oauth;
 mod catalog;
 mod economy;
+mod economy_ad_filter;
+mod economy_panel;
 mod exchange;
 mod focus;
 mod logs;
@@ -11,6 +13,7 @@ mod overlay;
 mod planner;
 mod pob;
 mod pob_editor;
+mod pob_host;
 mod pob_session;
 mod trade;
 
@@ -144,15 +147,15 @@ impl ShortcutBindings {
 }
 
 fn update_shortcut(
-    window: WebviewWindow,
+    webview: tauri::Webview,
     binding: tauri::State<Binding>,
     action: ShortcutAction,
     raw: String,
 ) -> Result<(), String> {
-    if window.label() != "main" {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Configure shortcuts in the dashboard.".into());
     }
-    let app = window.app_handle();
+    let app = webview.app_handle();
     let shortcut = parse_shortcut(&raw)?;
     let mut active = binding
         .0
@@ -190,79 +193,115 @@ struct WorkbenchSelection {
 }
 
 fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
+fn complete_overlay_handoff(
+    deliver: impl FnOnce() -> Result<(), String>,
+    reveal: impl FnOnce() -> Result<(), String>,
+    leave_overlay: impl FnOnce(),
+    focus: impl FnOnce(),
+) -> Result<(), String> {
+    deliver()?;
+    reveal()?;
+    leave_overlay();
+    focus();
+    Ok(())
+}
+
+fn handoff_overlay_to_main<T: serde::Serialize + Clone>(
+    app: &AppHandle,
+    event: &str,
+    payload: T,
+) -> Result<(), String> {
+    let main = app
+        .get_window("main")
+        .ok_or("Lumina's desktop window is unavailable.")?;
+    complete_overlay_handoff(
+        || {
+            app.emit_to("main", event, payload)
+                .map_err(|error| error.to_string())
+        },
+        || {
+            if main.is_minimized().map_err(|error| error.to_string())? {
+                main.unminimize().map_err(|error| error.to_string())?;
+            }
+            main.show().map_err(|error| error.to_string())
+        },
+        || overlay::dismiss_without_focus_restore(app),
+        || {
+            let _ = main.set_focus();
+        },
+    )
+}
+
 #[tauri::command]
-fn open_panel(window: WebviewWindow, panel: String) -> Result<(), String> {
-    if window.label() != "overlay" {
+fn open_panel(webview: tauri::Webview, panel: String) -> Result<(), String> {
+    if webview.label() != "overlay" || webview.window().label() != "overlay" {
         return Err("This request belongs to the inspector.".into());
     }
-    let app = window.app_handle();
-    if !matches!(
-        panel.as_str(),
-        "guides" | "builds" | "exchange" | "settings"
-    ) {
+    let app = webview.app_handle();
+    if !matches!(panel.as_str(), "guides" | "builds" | "economy" | "settings") {
         return Err("Unknown panel.".into());
     }
-    overlay::dismiss(app);
-    app.emit_to("main", "overlay-panel", panel)
-        .map_err(|error| error.to_string())?;
-    show_main(app);
-    Ok(())
+    handoff_overlay_to_main(app, "overlay-panel", panel)
 }
 
 #[tauri::command]
 fn send_to_workbench(
-    window: WebviewWindow,
+    webview: tauri::Webview,
     text: String,
     slot: Option<u8>,
     league: Option<String>,
     dest: Option<String>,
 ) -> Result<(), String> {
-    if window.label() != "overlay" {
+    if webview.label() != "overlay" || webview.window().label() != "overlay" {
         return Err("This request belongs to the inspector.".into());
     }
-    let app = window.app_handle();
+    let app = webview.app_handle();
     if text.len() > overlay::MAX_ITEM_BYTES {
         return Err("Item text is too large.".into());
     }
-    overlay::dismiss(app);
-    app.emit_to(
-        "main",
+    if dest.as_deref() == Some("pob-preview") && text.len() > 16384 {
+        return Err("That item is too large for a PoB2 preview.".into());
+    }
+    handoff_overlay_to_main(
+        app,
         "workbench-item",
         WorkbenchSelection {
             text,
             slot,
             league: league.filter(|s| s.len() <= 80),
-            dest: dest.filter(|s| matches!(s.as_str(), "price-check" | "gear" | "baselines")),
+            dest: dest.filter(|s| {
+                matches!(
+                    s.as_str(),
+                    "price-check" | "gear" | "baselines" | "pob-preview"
+                )
+            }),
         },
     )
-    .map_err(|error| error.to_string())?;
-    show_main(app);
-    Ok(())
 }
 
 #[tauri::command]
 fn set_capture_shortcut(
-    window: WebviewWindow,
+    webview: tauri::Webview,
     binding: tauri::State<Binding>,
     value: String,
 ) -> Result<(), String> {
-    update_shortcut(window, binding, ShortcutAction::Capture, value)
+    update_shortcut(webview, binding, ShortcutAction::Capture, value)
 }
 
 #[tauri::command]
 fn set_economy_shortcut(
-    window: WebviewWindow,
+    webview: tauri::Webview,
     binding: tauri::State<Binding>,
     shortcut: String,
 ) -> Result<(), String> {
-    update_shortcut(window, binding, ShortcutAction::Economy, shortcut)
+    update_shortcut(webview, binding, ShortcutAction::Economy, shortcut)
 }
 
 #[tauri::command]
@@ -308,12 +347,68 @@ async fn read_build(window: WebviewWindow, path: String) -> Result<String, Strin
     .map_err(|error| error.to_string())?
 }
 
+fn craft_of_exile_import_allowed(url: &reqwest::Url) -> bool {
+    if url.path() != "/" || url.fragment().is_some() || url.as_str().len() > 7000 {
+        return false;
+    }
+    let mut game = false;
+    let mut item = false;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "game" if !game && value == "poe2" => game = true,
+            "eimport"
+                if !item
+                    && value.starts_with("Item Class: ")
+                    && value.contains("\nRarity: ")
+                    && value
+                        .chars()
+                        .all(|c| !c.is_control() || matches!(c, '\n' | '\t')) =>
+            {
+                item = true
+            }
+            _ => return false,
+        }
+    }
+    game && item
+}
+
+#[cfg(test)]
+mod craft_reference_tests {
+    use super::craft_of_exile_import_allowed;
+    use reqwest::Url;
+
+    #[test]
+    fn craft_reference_limits_external_import_to_two_documented_fields() {
+        let mut good = Url::parse("https://beta.craftofexile.com/").unwrap();
+        good.query_pairs_mut()
+            .append_pair("game", "poe2")
+            .append_pair("eimport", "Item Class: Rings\nRarity: Rare\nA ring");
+        assert!(craft_of_exile_import_allowed(&good));
+        let mut extra = good.clone();
+        extra.query_pairs_mut().append_pair("other", "value");
+        assert!(!craft_of_exile_import_allowed(&extra));
+        let mut duplicate = good.clone();
+        duplicate.query_pairs_mut().append_pair("game", "poe2");
+        assert!(!craft_of_exile_import_allowed(&duplicate));
+        let mut path = good.clone();
+        path.set_path("/internal");
+        assert!(!craft_of_exile_import_allowed(&path));
+        let mut fragment = good.clone();
+        fragment.set_fragment(Some("x"));
+        assert!(!craft_of_exile_import_allowed(&fragment));
+        let invalid =
+            Url::parse("https://beta.craftofexile.com/?game=poe2&eimport=not-an-item").unwrap();
+        assert!(!craft_of_exile_import_allowed(&invalid));
+    }
+}
+
 #[tauri::command]
 fn open_reference(app: AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid reference link.")?;
     let supported = match parsed.host_str() {
         Some("www.pathofexile.com" | "pathofexile2.com" | "www.poe2wiki.net" | "poe2db.tw") => true,
+        Some("beta.craftofexile.com") => craft_of_exile_import_allowed(&parsed),
         Some("poe.ninja") => {
             matches!(parsed.path(), "/poe2/economy" | "/poe2/builds")
                 || parsed.path().starts_with("/poe2/economy/")
@@ -338,7 +433,7 @@ pub fn local_path(path: &Path) -> bool {
         && matches!(path.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
-pub fn data_dir(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
+pub fn data_dir_for_app(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     if let Some(custom) = std::env::var_os("LUMINA_DATA_DIR").filter(|value| !value.is_empty()) {
         let path = std::path::PathBuf::from(custom);
         if local_path(&path) {
@@ -346,17 +441,62 @@ pub fn data_dir(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
         }
         return Err("Lumina’s data folder must be on a local drive.".into());
     }
-    window
-        .path()
+    app.path()
         .app_local_data_dir()
         .map_err(|_| "The application data folder is unavailable.".into())
 }
 
+pub fn data_dir(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
+    data_dir_for_app(window.app_handle())
+}
+
 #[tauri::command]
-fn quit_lumina(window: WebviewWindow) {
-    if window.label() == "main" {
-        window.app_handle().exit(0);
+fn quit_lumina(webview: tauri::Webview) {
+    if webview.label() == "main" && webview.window().label() == "main" {
+        request_orderly_quit(webview.app_handle());
     }
+}
+
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn quit_pending() -> bool {
+    CLOSING.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn request_orderly_quit(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    if CLOSING.swap(true, Ordering::AcqRel) {
+        show_main(app);
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // The editor belongs to the app, not the current webview. Failure to
+        // park another workspace must not skip orderly editor shutdown.
+        let _ = economy_panel::close_overlay_panel(&app);
+        let _ = economy_panel::park_panel(&app);
+        let closed = pob_editor::close_owned_editor(app.clone()).await;
+        if matches!(closed, Ok(true)) {
+            app.exit(0);
+            return;
+        }
+
+        // Show Path of Building's own save prompt. Once the process exits,
+        // finish this same Quit instead of requiring a second menu click.
+        show_main(&app);
+        let _ = app.emit("pob-quit-pending", ());
+        if let Ok(false) = closed {
+            if pob_editor::wait_for_owned_editor(app.clone())
+                .await
+                .unwrap_or(false)
+            {
+                app.exit(0);
+                return;
+            }
+        }
+        CLOSING.store(false, Ordering::Release);
+        let _ = app.emit("pob-quit-paused", ());
+    });
 }
 
 fn main() {
@@ -427,14 +567,20 @@ fn main() {
         .manage(trade::TradeState::default())
         .manage(pob_editor::Editor::default())
         .invoke_handler(tauri::generate_handler![
+            economy_panel::economy_panel,
+            economy_panel::overlay_economy_panel,
             overlay::preview_overlay,
             overlay::open_overlay_tab,
             overlay::set_overlay_pinned,
             overlay::move_overlay_by,
             overlay::reset_overlay_position,
             overlay::read_inspection,
+            overlay::set_currency_copy_watch,
+            overlay::open_copied_price_check,
+            overlay::open_copied_currency_overlay,
             overlay::show_inspection,
             overlay::focus_overlay_input,
+            overlay::edit_overlay_number,
             overlay::release_overlay_input,
             overlay::dismiss_overlay,
             open_panel,
@@ -461,6 +607,7 @@ fn main() {
             catalog::catalog_inspect,
             economy::market_leagues,
             economy::market_snapshot,
+            economy::local_market_observations,
             economy::overlay_market_bundle,
             economy::refresh_overlay_economy,
             trade::trade_leagues,
@@ -496,6 +643,12 @@ fn main() {
             planner::planner_quarantine_draft,
             planner::planner_gear_preview,
             planner::planner_compare_snapshot,
+            pob_editor::queue_pob_price_preview,
+            pob_editor::take_pob_swap_result,
+            pob_editor::take_pob_equipped_base,
+            pob_editor::open_pob_editor_host,
+            pob_editor::update_pob_editor_host,
+            pob_editor::close_pob_editor_host,
             pob_editor::open_pob_editor
         ])
         .setup(|app| {
@@ -508,7 +661,7 @@ fn main() {
             }
             tray.on_menu_event(|app, event| match event.id().as_ref() {
                 "show" => show_main(app),
-                "quit" => app.exit(0),
+                "quit" => request_orderly_quit(app),
                 _ => {}
             })
             .on_tray_icon_event(|tray, event| {
@@ -524,6 +677,9 @@ fn main() {
                 }
             })
             .build(app)?;
+            if let Some(window) = app.get_webview_window("main") {
+                pob_editor::prepare_bundle(window);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -532,7 +688,7 @@ fn main() {
                     api.prevent_close();
                     overlay::dismiss(window.app_handle());
                     if window.label() == "main" {
-                        let _ = window.hide();
+                        request_orderly_quit(window.app_handle());
                     }
                 }
             }
@@ -540,6 +696,15 @@ fn main() {
         .build(context)
         .expect("failed to initialize Lumina")
         .run(|app, event| {
+            if let RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = event
+            {
+                api.prevent_exit();
+                request_orderly_quit(app);
+            }
             if let RunEvent::Exit = event {
                 account::stop(app);
                 focus::stop();
@@ -553,6 +718,34 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_handoff_only_dismisses_after_the_desktop_accepts_it() {
+        use std::cell::RefCell;
+        for (failed, expected) in [
+            (Some("deliver"), vec!["deliver"]),
+            (Some("reveal"), vec!["deliver", "reveal"]),
+            (None, vec!["deliver", "reveal", "dismiss", "focus"]),
+        ] {
+            let steps = RefCell::new(Vec::new());
+            let step = |name| {
+                steps.borrow_mut().push(name);
+                if failed == Some(name) {
+                    Err(name.to_owned())
+                } else {
+                    Ok(())
+                }
+            };
+            let result = complete_overlay_handoff(
+                || step("deliver"),
+                || step("reveal"),
+                || steps.borrow_mut().push("dismiss"),
+                || steps.borrow_mut().push("focus"),
+            );
+            assert_eq!(steps.into_inner(), expected);
+            assert_eq!(result.is_err(), failed.is_some());
+        }
+    }
 
     #[test]
     fn parses_shortcuts_and_detects_capture_vs_economy_conflicts() {

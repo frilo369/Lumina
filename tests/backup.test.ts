@@ -231,6 +231,59 @@ test('export and import agree on exact 3 MB UTF-8 byte limit with compact fallba
   assert.throws(() => decodeBackup(oversizedRaw), /up to 3 MB/)
 })
 
+test('damaged v2 backups cannot silently reset the workspace to defaults', () => {
+  const bundle = JSON.parse(encodeBackup(buildSampleWorkspace()))
+  for (const field of ['state', 'intelligence', 'craftLibrary', 'exchangeWatch', 'recentItems', 'upgradeGoals']) {
+    assert.throws(() => decodeBackup(JSON.stringify({ ...bundle, [field]: undefined })), /incomplete|supported/)
+  }
+  for (const state of [{}, { ...bundle.state, campaigns: [] }, { ...bundle.state, campaigns: [{}] }, { ...bundle.state, gear: 'broken' }]) {
+    assert.throws(() => decodeBackup(JSON.stringify({ ...bundle, state })), /incomplete/)
+  }
+  assert.throws(() => decodeBackup(JSON.stringify({ version: 1, state: {} })), /no workspace data/)
+  assert.throws(() => decodeBackup(JSON.stringify({ version: 1, state: { unknown: true } })), /no workspace data/)
+  assert.throws(() => decodeBackup(JSON.stringify({ ...bundle, intelligence: {} })), /incomplete/)
+  assert.throws(() => decodeBackup(JSON.stringify({ ...bundle, craftLibrary: { budgets: [] } })), /incomplete/)
+  assert.equal(decodeBackup(JSON.stringify({ version: 1, state: { inspected: 'legacy' } })).state.inspected, 'legacy')
+})
+
+test('backup restore refuses silently dropped rows even when the sections exist', () => {
+  const valid = JSON.parse(encodeBackup(buildSampleWorkspace()))
+  for (const rows of [
+    valid.state.gear, valid.state.campaigns, valid.state.campaigns[0].checked,
+    valid.state.session.entries, valid.state.journalArchive, valid.state.pinned,
+    valid.craftLibrary.budgets, valid.craftLibrary.budgets[0].materials,
+    valid.intelligence.characters, valid.recentItems, valid.upgradeGoals, valid.exchangeWatch,
+  ]) {
+    rows.push(null)
+    assert.throws(() => decodeBackup(JSON.stringify(valid)), /incomplete or damaged/)
+    rows.pop()
+  }
+  assert.doesNotThrow(() => decodeBackup(JSON.stringify(valid)))
+})
+
+test('both game-copy preferences stay local across restore and restart, including old backups', () => {
+  for (const version of [1, 2]) {
+    for (const enabled of [true, false]) {
+      const local = { ...decodeState(null), ninjaOnCurrencyCopy: enabled, priceCheckOnGameCopy: !enabled }
+      const storage = createMockStorage({ 'lumina.v1': JSON.stringify(local) })
+      const backup = JSON.parse(encodeBackup(buildSampleWorkspace()))
+      backup.version = version
+      if (version === 1) {
+        delete backup.state.ninjaOnCurrencyCopy
+        delete backup.state.priceCheckOnGameCopy
+      } else {
+        backup.state.ninjaOnCurrencyCopy = !enabled
+        backup.state.priceCheckOnGameCopy = enabled
+      }
+      applyBackupToStorage(decodeBackup(JSON.stringify(backup)), storage)
+      const restored = decodeState(storage.getItem('lumina.v1'))
+      assert.equal(restored.ninjaOnCurrencyCopy, enabled)
+      assert.equal(restored.priceCheckOnGameCopy, !enabled)
+      assert.equal(restored.campaignId, 'c1')
+    }
+  }
+})
+
 test('applyBackupToStorage validates schema strictly and rolls back atomically on halfway write failure', () => {
   assert.throws(() => decodeBackup(JSON.stringify({ version: 2, state: {}, exchangeWatch: {} })), /watchlist section is corrupted/)
   assert.throws(() => decodeBackup(JSON.stringify({ version: 2, state: {}, upgradeGoals: 'bad' })), /upgrade goals section is corrupted/)

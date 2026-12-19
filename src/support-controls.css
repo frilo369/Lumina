@@ -1,0 +1,42 @@
+/* Account, Journal and Settings: lead with the task, not a wall of equally loud controls. */
+#account-panel .account-connection-actions,
+.journal-workspace .journal-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+#account-panel .account-connection-actions [data-action="account:disconnect"],
+#account-panel [data-action="clear-oauth-config"],
+.journal-workspace #journal-undo-btn,
+[id^="settings-section-"] [data-action^="clear-shortcut:"] {
+  background: transparent;
+  box-shadow: none;
+}
+.journal-workspace .journal-quick-actions { margin-top: var(--space-2); }
+.journal-workspace #journal-undo-btn[hidden] { display: none; }
+.journal-workspace .compact-inline-row { flex-wrap: wrap; }
+.journal-workspace .compact-inline-row select { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+.journal-workspace .compact-inline-form > input { flex-basis: 140px; min-width: 0; }
+[id^="settings-section-"] .shortcut-input-row { flex-wrap: wrap; }
+[id^="settings-section-"] .shortcut-input-row input { flex: 1 1 160px; min-width: 0; }
+[id^="settings-section-"] input[type=file] { max-width: 100%; }
+[id^="settings-section-"] input::file-selector-button {
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  margin-inline-end: var(--space-2);
+  padding: 6px 10px;
+}
+[id^="settings-section-"] input::file-selector-button:hover { border-color: var(--aqua); }
+/* Preserve the filled primary hierarchy when a search or form submit restores focus. */
+.journal-workspace #journal-form .button.primary:is(:focus-visible, :active) {
+  background: var(--metal);
+  color: #191108;
+}
+.shell [id^="settings-section-"] .shortcut-input-row .button[data-action^="clear-shortcut:"]:not(:hover,:focus-visible) {
+  background: transparent;
+}

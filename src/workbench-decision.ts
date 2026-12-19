@@ -1,3 +1,4 @@
+import { priceHtml } from './currency-view'
 import { budgetCurrencies, evaluateCraftBudget, type CraftBudget } from './craft-budget'
 import { craftLibrary } from './craft-view'
 import { currencyPatch } from './currency-catalog'
@@ -42,6 +43,7 @@ export interface WorkbenchDecisionContext {
   buildName: string
   loadout: string
   slot: string
+  goalSlot: string
   league: string
   sourceRequested: 'saved' | 'draft'
   sourceUsed: 'saved' | 'draft'
@@ -82,19 +84,24 @@ export function resolveWorkbenchDecisionContext(item?: ReturnType<typeof safeIte
       ?? upgradeGoalsStore.list.find(g => g.buildId === selected.id)
     : undefined
 
-  const normalizedOverride = slotOverride ? slotOverride.replace(/ Swap$/, '') : ''
-  const slot = normalizedOverride
+  const actualOverride = slotOverride
+    ? (baseReport?.slots.includes(slotOverride)
+        ? slotOverride
+        : baseReport?.slots.find(s => s.replace(/ (?:Swap|Set 3)$/, '') === slotOverride.replace(/ (?:Swap|Set 3)$/, '')) ?? slotOverride)
+    : ''
+  const slot = actualOverride
     || (selected && baseReport && item
       ? resolveWorkbenchSlot(item, baseReport.slots, selected.id, intel.comparisonSlot)
       : (intel.comparisonSlot
         || firstSavedGoalForBuild?.slot
         || (baseReport?.slots.includes('Boots') ? 'Boots' : baseReport?.slots[0] ?? '')))
+  const goalSlot = slot.replace(/ (?:Swap|Set 3)$/, '')
 
-  const goal = selected && slot ? findUpgradeGoal(upgradeGoalsStore.list, selected.id, loadout, slot) : undefined
+  const goal = selected && goalSlot ? findUpgradeGoal(upgradeGoalsStore.list, selected.id, loadout, goalSlot) : undefined
   const linkedCraft = goal?.craftBudgetId
     ? craftLibrary.budgets.find(b => b.id === goal.craftBudgetId)
-    : (selected && slot
-        ? craftLibrary.budgets.find(b => b.link?.buildId === selected.id && b.link?.slot === slot && (!loadout || !b.link.loadout || b.link.loadout === loadout))
+    : (selected && goalSlot
+        ? craftLibrary.budgets.find(b => b.link?.buildId === selected.id && b.link?.slot === goalSlot && (!loadout || !b.link.loadout || b.link.loadout === loadout))
         : undefined)
 
   return {
@@ -102,6 +109,7 @@ export function resolveWorkbenchDecisionContext(item?: ReturnType<typeof safeIte
     buildName: selected?.name ?? '',
     loadout,
     slot,
+    goalSlot,
     league: activeEconomyLeague() || preferences.league || view.league || 'Standard',
     sourceRequested,
     sourceUsed,
@@ -180,10 +188,10 @@ export function formatBudgetBadge(candidate: Pick<ShortlistCandidate, 'askingPri
   const fullPrice = 'Recorded ' + amount(candidate.askingPrice.amount) + ' ' + shortCurrencyName(candidate.askingPrice.currency)
   const metaNote = formatRecordedPriceMeta(candidate.askingPrice)
   const fit = evaluateBudgetFit(candidate.askingPrice, goal, view.market)
-  if (!goal) return '<span class="pill is-accent" title="' + e(metaNote) + '">' + e(shortPrice) + '</span>'
-  if (fit.status === 'within') return '<span class="pill is-good" title="' + e(fullPrice + ' · Within budget · ' + metaNote) + '">✓ ' + e(shortPrice) + '</span>'
-  if (fit.status === 'over') return '<span class="pill is-danger" title="' + e(fullPrice + ' · Over budget · ' + metaNote) + '">▲ ' + e(shortPrice) + '</span>'
-  return '<span class="pill is-warn" title="' + e(fullPrice + ' · Conversion unavailable · ' + metaNote) + '">? ' + e(shortPrice) + '</span>'
+  if (!goal) return '<span class="pill is-accent" title="' + e(metaNote) + '">' + priceHtml(shortPrice) + '</span>'
+  if (fit.status === 'within') return '<span class="pill is-good" title="' + e(fullPrice + ' · Within budget · ' + metaNote) + '">✓ ' + priceHtml(shortPrice) + '</span>'
+  if (fit.status === 'over') return '<span class="pill is-danger" title="' + e(fullPrice + ' · Over budget · ' + metaNote) + '">▲ ' + priceHtml(shortPrice) + '</span>'
+  return '<span class="pill is-warn" title="' + e(fullPrice + ' · Conversion unavailable · ' + metaNote) + '">? ' + priceHtml(shortPrice) + '</span>'
 }
 
 export function askingPriceBar(
@@ -308,7 +316,7 @@ export function upgradeGoalStrip(ctx: WorkbenchDecisionContext, activeTab?: 'com
     ? '<div class="wb-goal-summary">' +
         '<div class="wb-goal-copy">' +
           '<span class="eyebrow">Upgrade goal</span>' +
-          '<strong>' + e(ctx.slot + ' · ' + amount(goal.budgetAmount) + ' ' + shortCurrencyName(goal.budgetCurrency)) + '</strong>' +
+          '<strong>' + e(ctx.goalSlot + ' · ' + amount(goal.budgetAmount) + ' ' + shortCurrencyName(goal.budgetCurrency)) + '</strong>' +
           '<span class="wb-goal-scope">' + e(ctx.buildName + (ctx.loadout ? ' · ' + ctx.loadout : '')) + '</span>' +
           (savedCount ? '<span class="pill is-accent">' + savedCount + ' saved ' + (savedCount === 1 ? 'candidate' : 'candidates') + '</span>' : '') +
           (itemFilterChips.length
@@ -326,7 +334,7 @@ export function upgradeGoalStrip(ctx: WorkbenchDecisionContext, activeTab?: 'com
     : '<div class="wb-goal-summary is-empty">' +
         '<div class="wb-goal-copy">' +
           '<span class="eyebrow">Upgrade goal</span>' +
-          '<span class="muted">No budget, trade filters, or build targets saved for <b>' + e(ctx.slot) + '</b> (' + e(ctx.buildName + (ctx.loadout ? ' · ' + ctx.loadout : '')) + ').</span>' +
+          '<span class="muted">No budget, trade filters, or build targets saved for <b>' + e(ctx.goalSlot) + '</b> (' + e(ctx.buildName + (ctx.loadout ? ' · ' + ctx.loadout : '')) + ').</span>' +
         '</div>' +
         '<div class="wb-goal-actions">' +
           '<button type="button" class="button' + (upgradeGoalsStore.editorOpen ? '' : ' accent') + '" data-action="wb-goal-toggle">' + icon('target', 13) + (upgradeGoalsStore.editorOpen ? 'Close' : 'Set upgrade goal') + '</button>' +
@@ -340,7 +348,7 @@ export function upgradeGoalStrip(ctx: WorkbenchDecisionContext, activeTab?: 'com
           '<label>Budget currency<select id="wb-goal-currency" name="budgetCurrency">' +
             budgetCurrencies.map(c => '<option value="' + e(c) + '"' + (c === curCurrency ? ' selected' : '') + '>' + e(c) + '</option>').join('') +
           '</select></label>' +
-          '<label>Target slot<input type="text" value="' + e(ctx.slot + (ctx.loadout ? ' · ' + ctx.loadout : '')) + '" disabled></label>' +
+          '<label>Target slot<input type="text" value="' + e(ctx.goalSlot + (ctx.loadout ? ' · ' + ctx.loadout : '')) + '" disabled></label>' +
         '</div>' +
         '<div class="wb-goal-section">' +
           '<div class="wb-goal-section-head"><span class="eyebrow">Item filters (trade search)</span><span class="fine">Minimum stats on the item itself. Sent to PoE2 Trade.</span></div>' +
@@ -506,8 +514,8 @@ export function buyVsCraftPanel(ctx: WorkbenchDecisionContext, activeItemRaw: st
       '<div class="wb-dec-summary-row">' +
         '<span class="wb-dec-sum-kind">Buy</span>' +
         '<strong class="wb-dec-sum-name">' + e(row.cand.name) + '</strong>' +
-        '<span class="pill ' + fitTone + '">' + e(shortPrice) + '</span>' +
-        '<span class="wb-dec-sum-note">' + e(fitShort + ' · ' + verdictShort) + '</span>' +
+        '<span class="pill ' + fitTone + '">' + priceHtml(shortPrice) + '</span>' +
+        '<span class="wb-dec-sum-note">' + priceHtml(fitShort) + ' · ' + e(verdictShort) + '</span>' +
       '</div>',
     )
   }
@@ -686,7 +694,7 @@ export function buyVsCraftPanel(ctx: WorkbenchDecisionContext, activeItemRaw: st
   } else {
     craftHtml = '<article class="wb-dec-card is-craft is-empty">' +
       '<div class="wb-dec-head"><div><span class="eyebrow">Craft option</span><strong>No linked craft budget yet</strong>' +
-        '<small>Carry over the item base, iLvl, target modifiers, and upgrade goal into Crafting Bench to compare crafting vs buying.</small></div></div>' +
+        '<small>Carry over the item base, iLvl, target modifiers, and upgrade goal into Lumina Craft to compare crafting vs buying.</small></div></div>' +
       '<div class="wb-dec-actions">' +
         '<button type="button" class="button accent" data-action="wb-plan-craft">' + icon('flask', 15) + 'Plan linked craft budget</button>' +
       '</div></article>'

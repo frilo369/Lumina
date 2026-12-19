@@ -142,10 +142,12 @@ export function updateSidebarPreview(report: PlannerReport, previewStats: Record
 }
 
 export function weaponSetToggle(report: PlannerReport, busy: boolean) {
-  const current = report.weapon_set === 2 ? 2 : 1
-  return '<div class="planner-segmented planner-weapon-set" role="group" aria-label="Active weapon set">' + [1, 2].map(set =>
+  const current = report.weapon_set ?? 1
+  const sets = report.weapon_set_count === 3 || current === 3 ? [1, 2, 3] : [1, 2]
+  return '<div class="planner-segmented planner-weapon-set" role="group" aria-label="Active weapon set">' + sets.map(set =>
     '<button type="button" data-action="planner-weapon-set:' + set + '" aria-pressed="' + (current === set) + '"' +
-    (busy ? ' disabled' : '') + '>Weapon Set ' + (set === 1 ? 'I' : 'II') + '</button>'
+    (sets.length === 3 ? ' aria-label="Weapon Set ' + ['I', 'II', 'III'][set - 1] + '"' : '') +
+    (busy ? ' disabled' : '') + '>' + (sets.length === 3 ? 'Set ' : 'Weapon Set ') + ['I', 'II', 'III'][set - 1] + '</button>'
   ).join('') + '</div>'
 }
 

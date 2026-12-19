@@ -1,0 +1,74 @@
+.craft-simulator { display: grid; gap: 12px; min-width: 0; }
+.craft-simulator :is(h2,h3,p) { margin: 0; }
+.craft-sim-form { display: grid; gap: 12px; }
+.craft-sim-shared,.craft-sim-strategies {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.craft-sim-form label { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.craft-sim-form input { box-sizing: border-box; width: 100%; min-width: 0; }
+.craft-sim-strategy {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 133px), 1fr));
+  margin: 0; min-width: 0; padding: 9px; border: 1px solid var(--edge); border-radius: var(--radius);
+}
+.craft-sim-strategy legend,.craft-sim-assumptions summary { font-weight: 650; }
+.craft-sim-assumptions summary { cursor: pointer; }
+.craft-sim-assumptions p { padding-block-start: 5px; }
+.craft-sim-error { color: var(--red); }
+.craft-sim-results { display: grid; gap: 6px; min-width: 0; }
+.craft-sim-table-wrap { overflow-x: auto; }
+.craft-sim-results table { width: 100%; border-collapse: collapse; margin: 0; }
+.craft-sim-results :is(th,td) { border-bottom: 1px solid var(--edge); padding: 6px; text-align: left; }
+.craft-sim-results td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.craft-staged-simulator { border-top: 1px solid var(--edge); padding-block-start: 9px; min-width: 0; }
+.craft-staged-simulator > summary { cursor: pointer; font-weight: 650; }
+.craft-staged-content { display: grid; gap: 8px; margin-block-start: 10px; min-width: 0; }
+.craft-staged-content .craft-sim-strategies { grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); }
+.craft-branch-simulator .craft-sim-strategies { grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); }
+.craft-branch-step select { min-width: 0; width: 100%; }
+.craft-branch-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); gap: 6px; margin: 0;
+}
+.craft-branch-metrics > div { padding: 5px 7px; min-width: 0; border: 1px solid var(--edge); border-radius: var(--radius); }
+.craft-branch-metrics dt { font-size: var(--text-xs, 12px); }
+.craft-branch-metrics dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+.craft-branch-simulator .craft-sim-form > label { max-width: 300px; }
+
+.craft-branch-editor { display: grid; gap: 5px; min-width: 0; }
+.craft-branch-graph {
+  position: relative; min-width: 0; height: clamp(258px, 36vw, 390px); border: 1px solid var(--edge);
+  border-radius: var(--radius); isolation: isolate; overflow: hidden;
+  background-color: var(--ink);
+  background-image: radial-gradient(circle at 1px 1px, #87a7b141 1px, transparent 0);
+  background-size: 16px 16px;
+}
+.craft-branch-graph svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.craft-branch-editor .is-hit { --branch-edge: #74ddbd; }
+.craft-branch-editor .is-miss { --branch-edge: #f0bd8e; }
+.craft-branch-edge { fill: none; stroke: var(--branch-edge); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.craft-branch-edge.is-miss { stroke-dasharray: 5 4; }
+.craft-branch-graph marker path { fill: var(--branch-edge); }
+.craft-branch-legend { display: flex; gap: 12px; font-size: 12px; }
+.craft-branch-legend span::before { content: ''; display: inline-block; width: 14px; margin-inline: 0 5px; vertical-align: middle; border-top: 2px solid var(--branch-edge); }
+.craft-branch-legend .is-miss::before { border-top-style: dashed; }
+.craft-branch-graph-node {
+  position: absolute; transform: translate(-50%,-50%); width: 18%; min-width: 49px; z-index: 1;
+  display: grid; place-items: center; gap: 1px; padding: 4px 2px; min-height: 30px;
+  border-radius: 5px; border: 1px solid #6e9c97; background: #182b36; color: #e4f0f3;
+  font-size: clamp(11px, 1.5vw, 12px); line-height: 1.15; text-align: center;
+}
+button.craft-branch-graph-node { touch-action: none; cursor: grab; user-select: none; }
+button.craft-branch-graph-node:active { cursor: grabbing; }
+button.craft-branch-graph-node:focus-visible { z-index: 2; outline: 2px solid #8fe9ce; outline-offset: 2px; }
+.craft-branch-graph-node small { font-size: 0.83em; font-weight: 500; }
+.craft-branch-graph-node.is-empty { border-style: dashed; border-color: #96adb8; }
+.craft-branch-graph-node.is-terminal { width: 21%; font-weight: 700; }
+.craft-branch-graph-node.is-stop { border-color: #bb8f6d; }
+
+.craft-branch-library { display: grid; gap: 7px; border: 1px solid var(--edge); padding: 8px; border-radius: var(--radius); }
+.craft-branch-library label { display: grid; gap: 3px; min-width: 0; font-size: 12px; }
+.craft-branch-library :is(input,select,textarea) { min-width: 0; width: 100%; box-sizing: border-box; }
+.craft-branch-save-row { display: flex; align-items: end; flex-wrap: wrap; gap: 4px 7px; }
+.craft-branch-save-row label { flex: 1 0 min(120px, 100%); max-width: 280px; }
+.craft-branch-save-confirm { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px; border: 1px solid var(--edge); border-radius: var(--radius); }
+.craft-branch-save-confirm p { width: 100%; }
+.craft-branch-library .craft-staged-content > .button { justify-self: start; }

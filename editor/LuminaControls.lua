@@ -24,7 +24,7 @@ function ui.frame(x,y,w,h,interior,border)
     ui.rect(x+1,y+1,w-2,h-2,interior or ui.panel)
 end
 
-function ui.fit(text,size,width,font)
+local function fit(text,size,width,font)
     text = tostring(text or "")
     font = font or "VAR"
     if width<=0 then return "" end
@@ -41,6 +41,20 @@ function ui.fit(text,size,width,font)
     end
     local clipped = utf8.sub(text,1,last)
     return (clipped:gsub("%^x%x?%x?%x?%x?%x?$",""):gsub("%^$","")).."..."
+end
+
+-- Keep the render path cheap for button labels, metrics and list headings.
+-- A bounded cache resets as a unit so search text cannot accumulate forever.
+local fitted, entryCount = {}, 0
+function ui.fit(text,size,width,font)
+    text, font = tostring(text or ""), font or "VAR"
+    local key = font .. "\\0" .. size .. "\\0" .. width .. "\\0" .. text
+    local value = fitted[key]
+    if value ~= nil then return value end
+    value = fit(text,size,width,font)
+    if entryCount >= 512 then fitted, entryCount = {}, 0 end
+    fitted[key], entryCount = value, entryCount + 1
+    return value
 end
 
 local calcCaptions = {

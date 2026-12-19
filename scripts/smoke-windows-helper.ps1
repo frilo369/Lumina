@@ -58,7 +58,24 @@ public class SmokeHelper : Form {
     [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventDelegate cb, uint pid, uint tid, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string title);
+    private delegate bool WindowVisitor(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visit, IntPtr data);
+    private uint watchedPid;
+    private IntPtr OwnedWindow(string title) {
+        IntPtr match = IntPtr.Zero;
+        if (watchedPid == 0) return match;
+        EnumWindows((hwnd, data) => {
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid != watchedPid) return true;
+            var text = new StringBuilder(128);
+            GetWindowText(hwnd, text, text.Capacity);
+            if (!String.Equals(text.ToString(), title, StringComparison.Ordinal)) return true;
+            match = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return match;
+    }
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
@@ -184,6 +201,7 @@ public class SmokeHelper : Form {
 
         if (op == "WATCH_PID") {
             uint pid = uint.Parse(arg);
+            watchedPid = pid;
             if (visHook != IntPtr.Zero) UnhookWinEvent(visHook);
             if (fgHook != IntPtr.Zero) UnhookWinEvent(fgHook);
             overlayShows = 0; overlayHides = 0; overlayActivations = 0;
@@ -217,6 +235,18 @@ public class SmokeHelper : Form {
             testClipboardSequence = GetClipboardSequenceNumber();
             return "OK";
         }
+        if (op == "TEST_KEY") {
+            if (GetForegroundWindow() != this.Handle) return "ERR test window lost focus";
+            ushort code = ushort.Parse(arg);
+            if (code != 8 && code != 13 && code != 27 && code != 50 && code != 52 && code != 97) return "ERR unexpected key";
+            var inputs = new INPUT[] { Key(code, 0), Key(code, KEYEVENTF_KEYUP) };
+            return "OK sent=" + SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+        if (op == "PROBE_DIGIT") {
+            bool free = RegisterHotKey(this.Handle, 9002, 0, 50);
+            if (free) UnregisterHotKey(this.Handle, 9002);
+            return free ? "OK free=1" : "OK free=0";
+        }
         if (op == "SEND_HOTKEY") {
             // Format: mods_csv vk (e.g. "17,16 68" for Ctrl+Shift+D)
             var tok = arg.Split(' ');
@@ -241,7 +271,7 @@ public class SmokeHelper : Form {
             return "OK";
         }
         if (op == "WINDOW_STATE") {
-            IntPtr hwnd = FindWindow(null, arg);
+            IntPtr hwnd = OwnedWindow(arg);
             bool vis = hwnd != IntPtr.Zero && IsWindowVisible(hwnd);
             RECT r = new RECT();
             uint dpi = 96;
@@ -262,7 +292,7 @@ public class SmokeHelper : Form {
         if (op == "RESIZE_MAIN") {
             var wh = arg.Split(' ');
             int w = int.Parse(wh[0]), h = int.Parse(wh[1]);
-            IntPtr hwnd = FindWindow(null, "Lumina");
+            IntPtr hwnd = OwnedWindow("Lumina");
             if (hwnd == IntPtr.Zero) return "ERR main not found";
             uint dpi = GetDpiForWindow(hwnd);
             double scale = dpi / 96.0;
@@ -272,9 +302,9 @@ public class SmokeHelper : Form {
             return "OK dpi=" + dpi + " pw=" + pw + " ph=" + ph;
         }
         if (op == "CLOSE_MAIN") {
-            IntPtr hwnd = FindWindow(null, "Lumina");
+            IntPtr hwnd = OwnedWindow("Lumina");
             if (hwnd == IntPtr.Zero) return "ERR main not found";
-            PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            if (!PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero)) return "ERR could not post close";
             return "OK";
         }
         return "ERR unknown";

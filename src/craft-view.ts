@@ -1,9 +1,12 @@
-import { budgetCurrencies, craftOddsEstimate, decodeCraftLibrary, evaluateCraftBudget, isBudgetCurrency, updateMaterial, type BudgetCurrency, type CraftBudget, type CraftLibrary, type CraftLink } from './craft-budget'
+import { budgetCurrencies, craftBudgetSimulatorSeed, craftOddsEstimate, decodeCraftLibrary, evaluateCraftBudget, isBudgetCurrency, updateMaterial, type BudgetCurrency, type CraftBudget, type CraftLibrary, type CraftLink } from './craft-budget'
+import { renderCraftDecisionPanel, updateCraftDecisionForm } from './craft-decision-view'
 import { currencyGroups } from './currency-catalog'
 import { currencyIconHtml, currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
 import { gearVisual } from './planner/gear-art'
 import { desktop } from './native'
+import { orderedMarketLeagues } from './market'
 import { state, view } from './state'
+import { writeLocalStores } from './storage'
 import { action, amount, dateHour, e, icon, panelTitle, referenceAction } from './ui'
 import { shortCurrencyName, upgradeGoalsStore } from './upgrade-goal'
 
@@ -19,38 +22,49 @@ function readLibrary(): CraftLibrary {
 }
 
 export const craftLibrary = readLibrary()
+let committedLibrary = JSON.stringify(craftLibrary)
 export function activeCraft(): CraftBudget {
   return craftLibrary.budgets.find(b => b.id === craftLibrary.activeId) ?? craftLibrary.budgets[0]
 }
 export const craftView = { material: '', count: '1' }
 
-export function openQuickCraftBudget(name: string, hitChanceRaw?: string) {
+export function runCraftDecisionForm(form: HTMLFormElement) {
+  updateCraftDecisionForm(form, activeCraft(), view.market)
+}
+
+export function openQuickCraftBudget(name: string, hitChanceRaw?: string, defaultLeague?: string) {
   const cleanName = name.trim().slice(0, 100) || 'New craft'
   const match = craftLibrary.budgets.find(b => !b.link && b.name.toLowerCase() === cleanName.toLowerCase())
-  if (match?.id) {
-    selectCraftBudget(match.id)
-  } else {
-    const current = activeCraft()
-    if (current.link || current.materials.length > 0 || current.name !== 'New craft') {
-      addCraftBudget(cleanName)
-    }
+  const current = activeCraft()
+  const empty = !current.link && !current.materials.length && current.name === 'New craft' &&
+    !current.baseCost && current.hitChance === undefined && current.attempts === 1
+  const cur = match ?? (empty ? current : undefined)
+  if (!cur && craftLibrary.budgets.length >= 20) throw new Error('Lumina can keep up to 20 saved craft budgets.')
+  const next: CraftBudget = cur ?? { id: crypto.randomUUID(), name: cleanName, currency: current.currency,
+    attempts: 1, materials: [], league: current.league }
+  // Validate before changing selection or saving a new budget.
+  const chance = hitChanceRaw === undefined ? next.hitChance : hitChanceRaw.trim() ? Number(hitChanceRaw) : undefined
+  const league = next.league || defaultLeague || ''
+  if (league.length > 80 || (chance !== undefined && (!Number.isFinite(chance) || chance < 0.01 || chance > 100))) {
+    throw new Error('Check the craft league and optional hit chance (0.01–100%).')
   }
-  const cur = activeCraft()
-  saveCraftSettings(
-    cleanName,
-    cur.league,
-    cur.currency,
-    cur.attempts,
-    hitChanceRaw !== undefined ? hitChanceRaw : (cur.hitChance !== undefined ? String(cur.hitChance) : ''),
-  )
+  Object.assign(next, { name: cleanName, league, hitChance: chance })
+  if (!cur) craftLibrary.budgets.push(next)
+  craftLibrary.activeId = next.id!
+  saveCraft()
 }
 
 function saveCraft() {
   try {
-    localStorage.setItem(libraryKey, JSON.stringify(craftLibrary))
-    localStorage.setItem(budgetKey, JSON.stringify(activeCraft()))
-  } catch {
-    throw new Error('Windows could not save the craft budget.')
+    const snapshot = JSON.stringify(craftLibrary)
+    writeLocalStores(localStorage, [
+      { key: libraryKey, value: snapshot },
+      { key: budgetKey, value: JSON.stringify(activeCraft()) },
+    ], 'save the craft budget')
+    committedLibrary = snapshot
+  } catch (error) {
+    Object.assign(craftLibrary, JSON.parse(committedLibrary))
+    throw error
   }
 }
 
@@ -58,6 +72,16 @@ export function replaceCraftLibrary(next: CraftLibrary, persistStorage = true) {
   craftLibrary.activeId = next.activeId
   craftLibrary.budgets = next.budgets
   if (persistStorage) saveCraft()
+  else committedLibrary = JSON.stringify(craftLibrary)
+}
+
+export function createMaterialsOnlyBudget(name: string, materials: CraftBudget['materials'], league: string) {
+  if (!materials.length || craftLibrary.budgets.length >= 20) throw new Error('A new materials budget is unavailable or the saved-budget limit was reached.')
+  const id = crypto.randomUUID()
+  const next: CraftBudget = { id, name: name.slice(0, 100), league,
+    currency: activeCraft().currency, attempts: 1, materials: materials.map(({ name, count }) => ({ name, count })) }
+  replaceCraftLibrary({ activeId: id, budgets: [...craftLibrary.budgets, next] })
+  return id
 }
 
 export function selectCraftBudget(id: string) {
@@ -99,12 +123,16 @@ export interface LinkedCraftSeed {
  * without overwriting unrelated saved budgets), carrying over base, iLvl, target mods, league, and goal.
  */
 export function openLinkedCraftBudget(seed: LinkedCraftSeed): CraftBudget {
+  const hasIdentity = Boolean(seed.link.buildId || seed.link.slot || seed.link.itemBase)
   const existing = seed.link.goalId
     ? craftLibrary.budgets.find(b => b.link?.goalId === seed.link.goalId)
-    : craftLibrary.budgets.find(b =>
-        b.link?.buildId === seed.link.buildId &&
-        b.link?.slot === seed.link.slot &&
-        b.link?.itemBase === seed.link.itemBase)
+    : hasIdentity
+      ? craftLibrary.budgets.find(b =>
+          Boolean(b.link) &&
+          b.link?.buildId === seed.link.buildId &&
+          b.link?.slot === seed.link.slot &&
+          b.link?.itemBase === seed.link.itemBase)
+      : undefined
 
   if (existing) {
     existing.link = {
@@ -376,6 +404,7 @@ export function craftSummary() {
       '</b>. Enter a manual unit price or load a league with a direct Exchange pair.</p>' : '') +
     (!view.market && view.marketError ? '<p class="callout error" role="alert">' + e(view.marketError) + '</p>' : '') +
     (current.materials.length || current.baseCost ? '<div class="actions controls">' + action('Copy budget summary', 'craft-copy', 'copy') +
+      (craftBudgetSimulatorSeed(current, craftTotals()) ? action('Prepare Simulator', 'craft-budget-sim', 'pulse') : '') +
       (canLog ? action('Record cost in journal', 'craft-log', 'plus') : '') +
       (current.materials.length ? action('Clear materials', 'craft-clear', 'close') : '') + '</div>' : '') +
     '<p class="fine">Assumes ' + (current.baseCost ? '1× starting base cost + ' : '') + current.attempts.toLocaleString() +
@@ -392,9 +421,9 @@ export function craftMaterialMatches() {
     currencyLabel(name, true) + '</button>').join('') + '</div>'
 }
 
-export function craftPage() {
+export function craftPage(embedded = false) {
   const current = activeCraft()
-  const leagues = [...new Set(view.market?.markets.map(row => row.league) ?? [])].sort()
+  const leagues = orderedMarketLeagues(view.market?.markets ?? [])
   if (current.league && !leagues.includes(current.league)) leagues.unshift(current.league)
   const { prices, perAttempt } = craftTotals()
   const linkedGoal = current.link?.goalId
@@ -417,15 +446,15 @@ export function craftPage() {
       '</div>'
     : ''
   const baseCur = current.baseCost?.currency ?? current.currency
-  return '<div class="craft-workspace"><section class="tool-banner craft-banner"><div><h1>Crafting Bench</h1><p>Price the starting base and materials per attempt before spending.</p></div>' +
-    (desktop ? action(view.marketBusy ? 'Loading snapshots…' : 'Load Exchange rates', 'market', 'refresh') : '') + '</section>' +
+  return '<div class="craft-workspace"><section class="tool-banner craft-banner"><div>' + (embedded ? '<h2>Budget</h2>' : '<h1>Lumina Craft</h1>') + '<p>Estimate materials and cost per attempt.</p></div>' +
+    (desktop ? '<button type="button" class="button" data-action="market"' + (view.marketBusy ? ' disabled aria-busy="true"' : '') + '>' + icon('refresh', 16) + (view.marketBusy ? 'Loading exchange rates…' : view.market ? 'Refresh exchange rates' : 'Load exchange rates') + '</button>' : '') + '</section>' +
     '<div class="tool-columns craft-workspace-grid"><section class="panel tool-pane-left" data-scroll-key="craft-left">' + panelTitle('flask', 'Craft budget') +
     linkBanner +
     '<div class="tool-controls"><label>Saved budget<select id="craft-budget-select">' + craftLibrary.budgets.map(row =>
       '<option value="' + e(row.id) + '"' + (row.id === current.id ? ' selected' : '') + '>' +
       e(row.name + (row.link?.slot && !row.name.toLowerCase().includes(row.link.slot.toLowerCase()) ? ' · ' + row.link.slot : '')) + '</option>').join('') +
-    '</select></label><div class="actions">' + action('New', 'craft-budget-new', 'plus') + action('Duplicate', 'craft-budget-clone', 'copy') +
-    (craftLibrary.budgets.length > 1 ? action('Delete', 'craft-budget-delete', 'close') : '') + '</div></div>' +
+    '</select></label><div class="actions">' + action('New budget', 'craft-budget-new', 'plus') + action('Duplicate', 'craft-budget-clone', 'copy') +
+    (craftLibrary.budgets.length > 1 ? action('Delete budget', 'craft-budget-delete', 'close') : '') + '</div></div>' +
     '<form id="craft-plan-form" class="mt"><label class="field" for="craft-name">Item or goal</label><input id="craft-name" name="name" maxlength="100" required value="' +
     e(current.name) + '"><div class="tool-controls mt"><label>Exchange league<select name="league"><option value="">Manual pricing only</option>' +
     leagues.map(league => '<option' + (current.league === league ? ' selected' : '') + '>' + e(league) + '</option>').join('') +
@@ -439,10 +468,19 @@ export function craftPage() {
     e(current.hitChance ?? '') + '"></label></div>' +
     (!current.league ? '<p class="craft-pricing-hint">Manual pricing · Select a league or load Exchange rates for auto-prices</p>' : '') +
     '<div class="actions controls"><button type="submit" class="button primary">' + icon('check', 16) + 'Apply budget</button></div></form><div id="craft-summary" class="tool-divider"><h3>Cost summary</h3>' +
-    craftSummary() + '</div><div class="actions controls">' + action('Find bases and affixes', 'database-find:' +
-      encodeURIComponent(current.name === 'New craft' ? '' : current.name), 'search') +
-    referenceAction('PoE2DB Crafting', 'https://poe2db.tw/us/Crafting') + '</div></section><section class="panel tool-pane-right" data-scroll-key="craft-right">' +
+    craftSummary() + '</div>' + renderCraftDecisionPanel(current, view.market) + '<details class="secondary-disclosure" data-details-key="craft-references"><summary data-focus-key="craft-references-title">Crafting references</summary><div class="actions">' +
+    action('Find bases and affixes', 'database-find:' + encodeURIComponent(current.name === 'New craft' ? '' : current.name), 'search') +
+    referenceAction('PoE2DB Crafting', 'https://poe2db.tw/us/Crafting') + '</div></details></section><section class="panel tool-pane-right" data-scroll-key="craft-right">' +
     panelTitle('market', 'Materials per attempt') +
+    '<form id="craft-material-form" class="secondary-start-form"><div class="tool-controls craft-add-row">' +
+    '<label class="craft-material-field" for="craft-material-name">Add a material<input id="craft-material-name" ' +
+    'name="name" maxlength="100" required placeholder="Base, orb, essence…" value="' + e(craftView.material) + '"></label>' +
+    '<label>Quantity<input id="craft-material-count" name="count" type="number" min="1" max="100000" required value="' + e(craftView.count) + '"></label>' +
+    '<label>Manual unit price<input name="price" type="number" min="0" max="1000000000" step="any" placeholder="Use market"></label>' +
+    '<button type="submit" class="button primary">' + icon('plus', 16) + 'Add material</button></div>' +
+    '<div id="craft-material-matches">' + craftMaterialMatches() + '</div><p class="fine">Manual prices are in ' +
+    currencyLabel(current.currency, true) + ' per unit.</p></form>' +
+    '<details class="secondary-disclosure" data-details-key="craft-shortcuts"><summary data-focus-key="craft-shortcuts-title">Starter templates &amp; quick currency</summary>' +
     '<p class="field">Starter templates</p><div class="quick-chips craft-preset-chips" role="group" aria-label="PoE2 craft starter templates">' +
     craftTemplates.map(template => {
       const lead = template.materials[0]?.name
@@ -455,14 +493,7 @@ export function craftPage() {
       '<button type="button" class="chip" data-action="craft-quick-material:' + e(encodeURIComponent(item.name)) + '">' +
       currencyIconHtml(item.name, true) + '<span>+1 ' + e(item.label) + '</span></button>').join('') +
     '</div>' +
-    '<form id="craft-material-form" class="tool-divider"><div class="tool-controls craft-add-row">' +
-    '<label class="craft-material-field" for="craft-material-name">Add a material<input id="craft-material-name" ' +
-    'name="name" maxlength="100" required placeholder="Base, orb, essence…" value="' + e(craftView.material) + '"></label>' +
-    '<label>Quantity<input id="craft-material-count" name="count" type="number" min="1" max="100000" required value="' + e(craftView.count) + '"></label>' +
-    '<label>Manual unit price<input name="price" type="number" min="0" max="1000000000" step="any" placeholder="Use market"></label>' +
-    '<button type="submit" class="button primary">' + icon('plus', 16) + 'Add material</button></div>' +
-    '<div id="craft-material-matches">' + craftMaterialMatches() + '</div><p class="fine">Manual prices are in ' +
-    currencyLabel(current.currency, true) + ' per unit.</p></form>' +
+    '</details>' +
     (current.materials.length ? '<div class="craft-materials mt">' + current.materials.map((material, index) => {
       const price = prices[index]
       const lineCost = price ? material.count * price.unit : undefined
@@ -483,8 +514,8 @@ export function craftPage() {
         material.count + '"></label><label>Unit price <input data-focus-key="craft-mat-price-' + index + '" name="price" type="number" min="0" max="1000000000" step="any" value="' +
         e(material.price?.currency === current.currency ? material.price.amount : '') + '" placeholder="' +
         (material.price && material.price.currency !== current.currency ? 'Replace saved price' : 'Use market') + '"></label><button type="submit" class="button">Update</button>' +
-        '<button type="button" class="icon-button" aria-label="' + e('Remove ' + material.name) + '" data-action="craft-remove:' + index + '">' +
+        '<button type="button" class="icon-button" aria-label="' + e('Remove ' + material.name) + '" title="' + e('Remove ' + material.name) + '" data-action="craft-remove:' + index + '">' +
         icon('close', 16) + '</button></form></article>'
-    }).join('') + '</div>' : '<p class="muted mt">Add any item or currency you expect to consume in each attempt.</p>') +
+    }).join('') + '</div>' : '<p class="muted mt">No materials yet. Add the first material or choose a starter template.</p>') +
     '</section></div></div>'
 }

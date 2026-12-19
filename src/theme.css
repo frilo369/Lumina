@@ -1,24 +1,27 @@
 :root {
   color-scheme: dark;
-  --background: #0b0a09;
-  --surface: #141210;
-  --raised: #1c1814;
-  --ink: #0f0d0c;
-  --gold: #c9a45f;
-  --gold-light: #edd299;
-  --ivory: #f2e4c7;
-  --text: #ece2d1;
-  --muted: #b2a694;
-  --edge: #352c21;
-  --crimson: #521e1a;
-  --crimson-deep: #351311;
-  --crimson-edge: #864839;
-  --warm: #d5c4a6;
-  --bronze: #8a673c;
-  --bronze-subtle: #4f3d28;
-  --warm-surface: #251d14;
-  --green: #7dd98e;
-  --red: #eb8e82;
+  --background: #0b1016;
+  --surface: #121b24;
+  --raised: #1b2834;
+  --ink: #0c131b;
+  --aqua: #81dfcf;
+  --selection: #19393f;
+  --selection-border: #366462;
+  --gold: #e0bb7b;
+  --gold-light: #f3d59e;
+  --ivory: #faf4e8;
+  --text: #e1e8f0;
+  --muted: #a4b5c5;
+  --edge: #2b3947;
+  --crimson: #21484a;
+  --crimson-deep: #112d34;
+  --crimson-edge: #406e70;
+  --warm: #cbd6df;
+  --bronze: #927b53;
+  --bronze-subtle: #34424d;
+  --warm-surface: #24343f;
+  --green: #78ddba;
+  --red: #ff968a;
   --amber: #efc572;
   --info: #8bbce3;
   --good-bg: #142117;
@@ -50,8 +53,8 @@
   --poe-speed: #7dd9ba;
   --poe-corrupted: #f05252;
   --poe-honour: #e6c67e;
-  --shadow-card: 0 4px 16px #00000052, inset 0 1px 0 #edd29914;
-  --shadow-lift: 0 8px 24px #0000006e, inset 0 1px 0 #edd29926;
+  --shadow-card: 0 3px 12px #03070c35;
+  --shadow-lift: 0 6px 22px #0005;
   --sans: "Figtree Variable", "Segoe UI", sans-serif;
   --display: "Cinzel", Georgia, serif;
   --serif: Georgia, "Times New Roman", serif;
@@ -62,15 +65,28 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --ctrl-sm: 30px;
+  --ctrl-md: 34px;
+  --ctrl-lg: 38px;
+  --active-bg: #16373c;
+  --active-border: #468a84;
+  --active-fg: #9ff5e6;
   --gutter: clamp(14px, 1.6vw, 26px);
-  --radius: 5px;
-  --card-radius: 8px;
+  --radius: 7px;
+  --card-radius: 12px;
   --fast: 150ms ease;
   --finial: url("./assets/finial.svg");
   --corners: url("./assets/corners.svg");
   --rule: linear-gradient(90deg, transparent, var(--bronze) 50%, transparent);
-  --metal: linear-gradient(180deg, #efd39c 0%, #cf9f58 56%, #a87b3b 100%);
-  --glass: linear-gradient(175deg, #191613, var(--surface) 78%);
+  --metal: linear-gradient(120deg, #f6dbab, #deb475);
+  --glass: linear-gradient(135deg, #15212b, var(--surface) 70%);
   background: var(--background);
   color: var(--text);
   font: 16px/1.44 var(--sans);
@@ -122,7 +138,7 @@ h3 { font-family: var(--sans); font-size: 14px; }
 @media (forced-colors: none) {
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background-color: var(--background); }
-  ::-webkit-scrollbar-thumb { border: 2px solid var(--background); border-radius: 5px; background-color: #5a452d; }
+  ::-webkit-scrollbar-thumb { border: 2px solid var(--background); border-radius: 5px; background-color: #465f70; }
   ::-webkit-scrollbar-thumb:hover { background-color: var(--gold); }
 }
 @media (prefers-reduced-motion: reduce) {

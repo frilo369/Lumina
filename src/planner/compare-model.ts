@@ -304,10 +304,12 @@ const CONFIG_FALLBACK_LABELS: Record<string, string> = {
 /** Finds configuration differences between two PoB2 builds (full settings or fallback assumptions). */
 export function compareConfig(left: PobReport, right: PobReport): ConfigDifference[] {
   const diffs: ConfigDifference[] = []
+  const settingKeys = new Set<string>()
   if (left.settings.length && right.settings.length) {
     const leftMap = new Map(left.settings.map(s => [s.key, s]))
     const rightMap = new Map(right.settings.map(s => [s.key, s]))
-    const keys = new Set([...leftMap.keys(), ...rightMap.keys()])
+    for (const key of leftMap.keys()) settingKeys.add(key)
+    for (const key of rightMap.keys()) settingKeys.add(key)
     const fmtVal = (s?: PobReport['settings'][number]) => {
       if (!s) return '—'
       const v = s.value ?? s.default ?? s.placeholder
@@ -316,8 +318,8 @@ export function compareConfig(left: PobReport, right: PobReport): ConfigDifferen
       const choice = s.choices?.find(c => c.value === v)
       return choice ? choice.label : String(v)
     }
-    for (const key of keys) {
-      if (key === 'customMods') continue
+    for (const key of settingKeys) {
+      if (key === 'customMods' || key.startsWith('customMods:')) continue
       const a = leftMap.get(key)
       const b = rightMap.get(key)
       const va = fmtVal(a)
@@ -335,6 +337,7 @@ export function compareConfig(left: PobReport, right: PobReport): ConfigDifferen
     return String(v)
   }
   for (const key of keys) {
+    if (settingKeys.has(key) || key === 'customMods' || key.startsWith('customMods:')) continue
     const va = fmtRaw(lc[key])
     const vb = fmtRaw(rc[key])
     if (va !== vb) diffs.push({ key, label: CONFIG_FALLBACK_LABELS[key] ?? key, left: va, right: vb })

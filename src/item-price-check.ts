@@ -1,4 +1,7 @@
-import { comparisonProblem, isComparableGear, itemDifference, type Item } from './items'
+import { getPobSwapRows } from './pob-swap-results'
+import { renderPobSwapSnapshot } from './pob-swap-view'
+import { canHandOffPobItem } from './pob-price-handoff'
+import { POB_BASE_COMPARISON, comparisonProblem, isComparableGear, itemDifference, type Item } from './items'
 import { editedBaseline, preferredBaseline, state, view } from './state'
 import { baselineKey, baselineLabel, baselineSlots, matchingBaselines } from './gear'
 import { checkUpgrade, guardrailStats, type Guardrails } from './upgrade'
@@ -164,7 +167,8 @@ function manualBaselineDrawerHtml(item: Item | undefined) {
 
 export function itemPriceCheckTab(priceCheck?: PriceCheckViewModel) {
   const item = safeItem(state.inspected)
-  const comparable = Boolean(item && isComparableGear(item))
+  const pobBase = Boolean(item?.flags.includes(POB_BASE_COMPARISON))
+  const comparable = Boolean(item && isComparableGear(item) && !pobBase)
   const mapItem = Boolean(item && isMapItem(item))
   const compactMode = Boolean(item && !view.itemError && !view.workbenchPasteOpen)
 
@@ -221,27 +225,33 @@ export function itemPriceCheckTab(priceCheck?: PriceCheckViewModel) {
       (state.gear.length || view.baselineDraft !== undefined ? manualBaselineDrawerHtml(undefined) : '')
   }
 
+  const swap = getPobSwapRows(item.raw)
   const rightBody =
+    (swap ? renderPobSwapSnapshot(swap) : '') +
     (mapItem ? '<section class="panel mb">' + panelTitle('shield', 'Map risk check') + mapRiskDetails(item.modifiers, state.ignoredMapRisks) + '</section>' : '') +
     (desktop
       ? itemIntelligence(item, 'market', priceCheck)
       : '<section class="panel">' + empty('market', 'Live Trade & Catalog', 'Run live Trade price checks and ExileData lookups inside the Windows desktop app.') + '</section>') +
     (comparable ? manualBaselineDrawerHtml(item) : '')
 
-  const buildCta = desktop && comparable && preferences.characters.length
-    ? '<button type="button" class="button" data-action="wb-compare-in-gear">' + icon('build', 15) + 'Compare in Gear</button>'
-    : desktop
-      ? '<button type="button" class="button" data-nav="builds">' + icon('build', 15) + (preferences.characters.length ? 'Build Planner' : 'Import a build') + '</button>'
-      : ''
+  const buildCta = desktop && canHandOffPobItem(item)
+    ? '<button type="button" class="button" data-action="wb-preview-in-pob" title="Open a read-only item preview in the current build">' +
+      icon('compare', 15) + 'Preview in PoB2</button>' +
+      '<button type="button" class="button" data-action="wb-copy-to-pob" title="Copy this item, then paste it into Items in the embedded editor">' +
+      icon('build', 15) + 'Copy to PoB2</button>'
+    : desktop ? '<button type="button" class="button" data-nav="builds">' + icon('build', 15) + 'Build Planner</button>' : ''
+
 
   return inputBar +
     (workbenchBuild.shortlist.length ? '<div class="mt">' + shortlistStrip(item, resolveWorkbenchDecisionContext(item)) + '</div>' : '') +
     '<div class="two-cols mt wb-workspace">' +
       '<section class="wb-card-col">' +
+        (pobBase ? '<p class="fine" role="status"><strong>PoB2 base comparison only.</strong> No item rolls or equipment stats were imported. Copy the real item from the game for an exact price check.</p>' : '') +
         itemCard(item, false, true) +
         '<div class="wb-card-actions">' +
-          (desktop ? '<button type="button" class="button primary" data-action="wb-pc-run"' + (priceCheck?.loading ? ' disabled' : '') + '>' + icon('search', 15) + (priceCheck?.loading ? 'Checking…' : 'Price Check') + '</button>' : '') +
+          (desktop ? '<button type="button" class="button primary" data-action="wb-pc-run"' + (priceCheck?.loading || priceCheck?.loadingMore ? ' disabled' : '') + '>' + icon('search', 15) + (priceCheck?.loading ? 'Checking…' : 'Price Check') + '</button>' : '') +
           '<button type="button" class="button accent" data-action="trade">' + icon('external', 15) + 'Search on Trade</button>' +
+          (comparable && !item.flags.includes('Unidentified') ? action('Compare drops', 'compare-drops', 'compare') : '') +
           action('Copy criteria', 'criteria', 'copy') +
           action('Database', 'database-find:' + encodeURIComponent(item.rarity === 'Unique' ? item.name : item.base || item.name), 'search') +
           buildCta +

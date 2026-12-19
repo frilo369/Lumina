@@ -1,0 +1,14 @@
+name = "lumina-economy"
+main = "economy-worker.mjs"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+LUMINA_PROXY_CONTACT = "SET_PUBLIC_SUPPORT_URL"
+
+[[kv_namespaces]]
+binding = "ECONOMY_SNAPSHOTS"
+id = "SET_NAMESPACE_ID"

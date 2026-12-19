@@ -40,21 +40,44 @@ export const account = {
   busy: '', error: '', character: '', filter: '', includeFilters: false,
 }
 let revision = 0
+let statusRevision = 0
+let saving = false
 
 export async function readAccountStatus() {
+  if (account.busy || saving) return
+  await refreshStatus()
+}
+
+async function refreshStatus() {
   const token = revision
-  const status = await invoke<Status>('account_status')
-  if (token !== revision) return
+  const read = ++statusRevision
+  try {
+    const status = await invoke<Status>('account_status')
+    if (token === revision && read === statusRevision) applyStatus(status)
+  } catch (error) {
+    if (token === revision && read === statusRevision) throw error
+  }
+}
+
+function applyStatus(status: Status) {
+  if (!Array.isArray(status?.scopes)) throw new Error('Account status is unavailable. Reopen the account page to try again.')
   account.status = status
   if (!status.scopes.length && !status.pending) clearAccountData()
 }
 
 export async function saveAccountConfig(clientId: string, port?: number) {
-  const token = ++revision
-  const status = await invoke<Status>('account_save_config', { clientId, port })
-  if (token !== revision) return
-  account.status = status
-  account.error = ''
+  if (saving) throw new Error('OAuth settings are already being saved.')
+  if (account.busy || account.status?.pending) {
+    throw new Error('Cancel or finish the active sign-in before changing OAuth settings.')
+  }
+  ++revision
+  saving = true
+  try {
+    applyStatus(await invoke<Status>('account_save_config', { clientId, port }))
+    account.error = ''
+  } finally {
+    saving = false
+  }
 }
 
 function clearAccountData() {
@@ -84,6 +107,7 @@ async function loadCharacters(refresh: boolean) {
 }
 
 export async function accountAction(action: string, refresh: () => void, selection?: string) {
+  if (saving) return
   if (action === 'disconnect') {
     if (account.busy === 'Disconnecting…') return
     ++revision
@@ -93,7 +117,10 @@ export async function accountAction(action: string, refresh: () => void, selecti
     if (account.status) account.status = { ...account.status, pending: false, scopes: [] }
     refresh()
     try { await invoke('account_disconnect') }
-    catch (error) { account.error = String(error) }
+    catch (error) {
+      account.error = String(error)
+      await refreshStatus().catch(() => undefined)
+    }
     finally { account.busy = ''; refresh() }
     return
   }
@@ -106,7 +133,8 @@ export async function accountAction(action: string, refresh: () => void, selecti
     if (action === 'connect') {
       const status = await invoke<Status>('account_connect', { filters: account.includeFilters })
       if (token !== revision) return
-      account.status = status
+      clearAccountData()
+      applyStatus(status)
       account.busy = 'Loading your PoE2 character…'
       refresh()
     }
@@ -115,7 +143,7 @@ export async function accountAction(action: string, refresh: () => void, selecti
       const refreshData = action === 'refresh'
       if (scopes.includes('account:profile')) await request('profile', refreshData).catch(error => { if (token === revision) account.error = String(error) })
       if (token === revision && scopes.includes('account:characters')) await loadCharacters(refreshData)
-      if (token === revision && account.error) await readAccountStatus()
+      if (token === revision && account.error) await refreshStatus()
     }
     if (action === 'character' && selection) {
       if (account.character !== selection) account.data.character = undefined
@@ -138,7 +166,7 @@ export async function accountAction(action: string, refresh: () => void, selecti
   } catch (error) {
     if (token !== revision) return
     account.error = String(error)
-    await readAccountStatus().catch(() => undefined)
+    await refreshStatus().catch(() => undefined)
   } finally {
     if (token === revision) { account.busy = ''; refresh() }
   }

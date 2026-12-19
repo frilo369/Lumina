@@ -12,7 +12,8 @@ OUT_PATH = ROOT / "src" / "trade-stats-data.json"
 STATS_URL = "https://www.pathofexile.com/api/trade2/data/stats"
 STATIC_URL = "https://www.pathofexile.com/api/trade2/data/static"
 HEADERS = {
-    "User-Agent": "OAuth poe2lumina/0.1.29 (contact: lumina-catalog-builder)",
+    "User-Agent": "OAuth poe2lumina/" + json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+                  + " (contact: https://github.com/frilo369/Lumina)",
     "Accept": "application/json",
 }
 

@@ -1,4 +1,4 @@
-export type GuideGroup = 'Act 1' | 'Act 2' | 'Act 3' | 'Act 4' | 'Interludes' | 'Endgame'
+export type GuideGroup = 'Act 1' | 'Act 2' | 'Act 3' | 'Act 4' | 'Act 5' | 'Act 6' | 'Endgame'
 export type GuideRewardKind = 'permanent' | 'choice' | 'encounter' | 'none'
 
 export interface GuideSource {
@@ -40,10 +40,10 @@ export interface Guide {
   confirmInGame?: string
 }
 
-export const GUIDE_GROUPS: readonly GuideGroup[] = ['Act 1', 'Act 2', 'Act 3', 'Act 4', 'Interludes', 'Endgame']
-export const CAMPAIGN_GROUPS: readonly GuideGroup[] = ['Act 1', 'Act 2', 'Act 3', 'Act 4', 'Interludes']
+export const GUIDE_GROUPS: readonly GuideGroup[] = ['Act 1', 'Act 2', 'Act 3', 'Act 4', 'Act 5', 'Act 6', 'Endgame']
+export const CAMPAIGN_GROUPS: readonly GuideGroup[] = ['Act 1', 'Act 2', 'Act 3', 'Act 4', 'Act 5', 'Act 6']
 
-const CHECKED_DATE = '2026-12-06'
+const CHECKED_DATE = '2026-12-12'
 
 export const guides: Guide[] = [
   {
@@ -70,7 +70,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Beira of the Rotten Pack', url: 'https://www.poe2wiki.net/wiki/Beira_of_the_Rotten_Pack' },
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -97,7 +97,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: The Crowbell', url: 'https://www.poe2wiki.net/wiki/The_Crowbell' },
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -124,7 +124,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: The King in the Mists', url: 'https://www.poe2wiki.net/wiki/The_King_in_the_Mists' },
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -152,7 +152,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
       { label: 'PoE2Wiki: The Lost Lute', url: 'https://www.poe2wiki.net/wiki/The_Lost_Lute' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -176,7 +176,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Lachlann of Endless Lament', url: 'https://www.poe2wiki.net/wiki/Lachlann_of_Endless_Lament' },
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -202,7 +202,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Count Geonor', url: 'https://www.poe2wiki.net/wiki/Count_Geonor' },
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -228,7 +228,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Candlemass, the Living Rite', url: 'https://www.poe2wiki.net/wiki/Candlemass,_the_Living_Rite' },
       { label: 'PoE2DB: Act 1', url: 'https://poe2db.tw/us/Act_1' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -255,7 +255,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Kabala, Constrictor Queen', url: 'https://www.poe2wiki.net/wiki/Kabala,_Constrictor_Queen' },
       { label: 'PoE2DB: Act 2', url: 'https://poe2db.tw/us/Act_2' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -291,7 +291,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Ancient Vows', url: 'https://www.poe2wiki.net/wiki/Ancient_Vows' },
       { label: 'PoE2DB: Act 2', url: 'https://poe2db.tw/us/Act_2' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
     confirmInGame: 'Early Access values verified in PoB2 0.23.1; confirm exact altar wording if a future patch adjusts Charm bonuses.',
   },
@@ -320,7 +320,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Act 2', url: 'https://poe2db.tw/us/Act_2' },
       { label: "PoE2Wiki: Tradition's Toll", url: "https://www.poe2wiki.net/wiki/Tradition's_Toll" },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -346,7 +346,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: The Spires of Deshar', url: 'https://www.poe2wiki.net/wiki/The_Spires_of_Deshar' },
       { label: 'PoE2DB: Act 2', url: 'https://poe2db.tw/us/Act_2' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -370,7 +370,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Jamanra, the Abomination', url: 'https://www.poe2wiki.net/wiki/Jamanra,_the_Abomination' },
       { label: 'PoE2DB: Act 2', url: 'https://poe2db.tw/us/Act_2' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -398,7 +398,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Act 3', url: 'https://poe2db.tw/us/Act_3' },
       { label: 'PoE2Wiki: Mighty Silverfist', url: 'https://www.poe2wiki.net/wiki/Mighty_Silverfist' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -426,7 +426,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Act 3', url: 'https://poe2db.tw/us/Act_3' },
       { label: 'PoE2Wiki: Blackjaw, the Remnant', url: 'https://www.poe2wiki.net/wiki/Blackjaw,_the_Remnant' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -453,7 +453,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Ignagduk, the Bog Witch', url: 'https://www.poe2wiki.net/wiki/Ignagduk,_the_Bog_Witch' },
       { label: 'PoE2DB: Act 3', url: 'https://poe2db.tw/us/Act_3' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -490,7 +490,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: The Slithering Dead', url: 'https://www.poe2wiki.net/wiki/The_Slithering_Dead' },
       { label: 'PoE2DB: Act 3', url: 'https://poe2db.tw/us/Act_3' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
     confirmInGame: 'Confirmed against bundled PoB2 0.23.1 QuestRewards; double-check Servi’s dialog if a patch alters draught values.',
   },
@@ -519,7 +519,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Act 3', url: 'https://poe2db.tw/us/Act_3' },
       { label: 'PoE2Wiki: Sacrificial Heart', url: 'https://www.poe2wiki.net/wiki/Sacrificial_Heart' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -543,7 +543,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Doryani', url: 'https://www.poe2wiki.net/wiki/Doryani' },
       { label: 'PoE2DB: Act 3', url: 'https://poe2db.tw/us/Act_3' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -596,7 +596,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Eye of Hinekora', url: 'https://www.poe2wiki.net/wiki/Eye_of_Hinekora' },
       { label: 'PoE2DB: Eye of Hinekora', url: 'https://poe2db.tw/us/Eye_of_Hinekora' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -632,7 +632,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Tribal Medicine', url: 'https://poe2db.tw/us/Tribal_Medicine' },
       { label: 'PoE2Wiki: Tribal Medicine', url: 'https://www.poe2wiki.net/wiki/Tribal_Medicine' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -660,7 +660,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Yama the White', url: 'https://www.poe2wiki.net/wiki/Yama_The_White_(boss)' },
       { label: 'PoE2DB: Halls of the Dead', url: 'https://poe2db.tw/us/Halls_of_the_Dead' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -689,14 +689,14 @@ export const guides: Guide[] = [
     },
     relatedId: 'yama',
     tips: [
-      'Elemental Resistance tattoos help hit the 75% cap heading into Interludes and Maps; Attribute tattoos ease gem/gear requirements.',
+      'Elemental Resistance tattoos help hit the 75% cap heading into Acts 5–6 and Maps; Attribute tattoos ease gem/gear requirements.',
     ],
     wiki: 'Halls_of_the_Dead',
     sources: [
       { label: 'PoE2Wiki: Halls of the Dead', url: 'https://www.poe2wiki.net/wiki/Halls_of_the_Dead' },
       { label: 'PoE2DB: Halls of the Dead', url: 'https://poe2db.tw/us/Halls_of_the_Dead' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -725,7 +725,7 @@ export const guides: Guide[] = [
       { label: 'PoE2DB: Dark Mists', url: 'https://poe2db.tw/us/Dark_Mists' },
       { label: 'PoE2Wiki: Dark Mists', url: 'https://www.poe2wiki.net/wiki/Dark_Mists' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -759,215 +759,159 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Abandoned Prison', url: 'https://www.poe2wiki.net/wiki/Abandoned_Prison' },
       { label: 'PoE2DB: Abandoned Prison', url: 'https://poe2db.tw/us/Abandoned_Prison' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
-    id: 'oswin',
-    name: 'Oswin, the Dread Warden',
-    group: 'Interludes',
-    zone: 'Wolvenhold',
-    kindLabel: 'Interlude 1 Boss · Skill Points',
-    tags: ['Permanent reward', 'Boss', 'Ogham', 'Skill points'],
-    aliases: ['oswin', 'wolvenhold', 'interlude 1', 'book of specialisation', 'passive points'],
-    summary: 'Optional boss in Wolvenhold (Interlude 1) that drops a Book of Specialisation (+2 Weapon Set Passive Skill Points).',
-    whereToGo: 'Explore the inner fortress courtyards of Wolvenhold during Interlude 1 (The Curse of Holten).',
-    whatToDo: 'Defeat Oswin, the Dread Warden.',
-    reward: '+2 Weapon Set Passive Skill Points',
-    rewardKind: 'permanent',
-    rewardDetail: 'Book of Specialisation (+2 passive skill points).',
-    claimStep: 'Pick up the Book of Specialisation dropped by Oswin and right-click it in your inventory.',
+    id: 'act5-oriath-progression',
+    name: 'Oriath Campaign (Act 5)',
+    group: 'Act 5',
+    zone: 'Oriath Harbour',
+    zones: ['The Hideaway', 'Slums of Theopolis', 'The Cisterns', 'Plaza of Patrons', 'Eternal Pantheon',
+      'The Grand Arena', 'Estate of the High Templar', 'The Procession Hall', 'Heretical Temple', 'Fallen Estates',
+      'Garrisoned Estate', 'The Undercroft', 'Gardens of Cecilia'],
+    kindLabel: 'Act 5 · Oriath Zones & Bosses',
+    tags: ['Act 5', 'Oriath', 'Boss'],
+    aliases: ['act 5', 'oriath', 'theopolis', 'pantheon', 'grand arena', 'procession hall', 'passives', 'spirit'],
+    summary: 'Act 5 brings the 1.0 campaign back to Oriath (replacing Early Access Interludes). Clear optional encounters and run /passives to check permanent rewards.',
+    whereToGo: 'Progress from Oriath Harbour and Slums of Theopolis through Eternal Pantheon, The Grand Arena, Estate of the High Templar, and Heretical Temple toward Square of the Saviour.',
+    whatToDo: 'Follow the main Oriath questline and check optional side zones (Enslavement Quarry, The Cisterns, The Hallowed Tombs, Blighted Crypt, Den of Pleasure, Cradle of the Nine, Twilight Watchtower).',
+    rewardKind: 'none',
     tips: [
-      'Keep moving laterally around his sweeping cold/physical arcs and watch for summoned adds.',
+      'Type /passives in PoE2 chat to verify whether any Act 5 optional side boss or quest book was missed before advancing to Act 6.',
+      'Key bosses in the 1.0 catalog include Odyg, Phanos, Thrax, Siro, Nero, and Kyros.',
     ],
-    wiki: 'Wolvenhold',
-    source: 'https://poe2db.tw/us/Quest',
+    confirmInGame: 'Zone names and bosses are verified in the PoE2 1.0 catalog; confirm exact Act 5 permanent reward books in game with /passives.',
+    wiki: 'Act_5',
     sources: [
-      { label: 'PoE2DB: Wolvenhold', url: 'https://poe2db.tw/us/Wolvenhold' },
-      { label: 'PoE2Wiki: Wolvenhold', url: 'https://www.poe2wiki.net/wiki/Wolvenhold' },
+      { label: 'GGG 1.0.0 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4023062' },
+      { label: 'PoE2DB: Act 5', url: 'https://poe2db.tw/us/Act_5' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
-    id: 'khari-life',
-    name: 'Skullmaw Stairway',
-    group: 'Interludes',
-    zone: 'The Khari Crossing',
-    kindLabel: 'Hidden Shrine · Life',
-    tags: ['Permanent reward', 'Life'],
-    aliases: ['molten shrine', "molten one's gift", 'skullmaw', 'max life', 'life', 'khari'],
-    summary: 'Hidden cave in The Khari Crossing containing Molten One’s Gift for a permanent 5% increased maximum Life.',
-    whereToGo: 'Search the northern and northeastern desert borders of The Khari Crossing for a giant titan skull cave entrance (Skullmaw Stairway / Molten Shrine).',
-    whatToDo: 'Enter Skullmaw Stairway, walk to the molten altar, and loot Molten One’s Gift.',
-    reward: '5% increased maximum Life',
-    rewardKind: 'permanent',
-    rewardDetail: 'Permanent 5% increased maximum Life (additive % maximum Life).',
-    claimStep: 'Loot Molten One’s Gift inside Skullmaw Stairway and right-click it in your inventory.',
-    caveat: 'Known map-marker pitfall: approaching the skull entrance can cross off the world-map icon without granting the bonus. If your Life did not increase, Ctrl+Click the entrance to open a new instance, step inside, and use Molten One’s Gift.',
-    relatedId: 'khari-points',
+    id: 'oriath-side-areas',
+    name: 'Oriath side encounters',
+    group: 'Act 5',
+    zone: 'The Hallowed Tombs',
+    zones: ['Blighted Crypt', 'Enslavement Quarry', 'Den of Pleasure', 'Cradle of the Nine', 'Twilight Watchtower'],
+    kindLabel: 'Area and boss reference',
+    tags: ['Oriath', 'Boss'],
+    aliases: ['Caelus', 'Heart of the Blight', 'Valen', 'Armando', 'Paulius', 'Pruvius'],
+    summary: 'Find side encounters by boss or area while exploring Oriath.',
+    whereToGo: 'The Hallowed Tombs connect to Eternal Pantheon and Blighted Crypt. Reach Den of Pleasure from Fallen Estates or The Undercroft.',
+    whatToDo: 'Look for Caelus in The Hallowed Tombs, Heart of the Blight in Blighted Crypt and Armando in Den of Pleasure.',
     tips: [
-      'The Khari Crossing has two tracked permanent rewards — grab both Skullmaw Stairway and Clearing the Way before leaving.',
+      'Enslavement Quarry · Valen, the Dread Carnifex',
+      'Cradle of the Nine · Paulius, Protector of the Nine',
+      'Twilight Watchtower · Pruvius, the Unbroken',
     ],
-    wiki: 'The_Khari_Crossing',
-    source: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya',
-    sources: [
-      { label: 'PoE2DB: The Stolen Barya', url: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya' },
-      { label: 'PoE2Wiki: The Khari Crossing', url: 'https://www.poe2wiki.net/wiki/The_Khari_Crossing' },
-    ],
-    confirmedPatch: '0.5.5',
+    rewardKind: 'none',
+    caveat: 'Boss locations are listed separately from confirmed permanent rewards.',
+    wiki: 'Act_5',
+    sources: [{ label: 'PoE2DB · Act 5', url: 'https://poe2db.tw/us/Act_5' }],
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
-    id: 'khari-points',
-    name: 'Clearing the Way',
-    group: 'Interludes',
-    zone: 'The Khari Crossing',
-    zones: ['The Khari Bazaar'],
-    kindLabel: 'Side Quest · Skill Points',
-    tags: ['Permanent reward', 'Boss', 'Quest', 'Skill points'],
-    aliases: ['risu', 'akthi', 'anundr', 'scorpion', 'sandworm', 'passive points', 'book of specialisation', 'khari'],
-    summary: 'Defeat Akthi and Anundr in The Khari Crossing and return to Risu in The Khari Bazaar for +2 Weapon Set Passive Skill Points.',
-    whereToGo: 'Pick up Clearing the Way from Risu in The Khari Bazaar, then search The Khari Crossing for the twin-boss pit.',
-    whatToDo: 'Defeat both Akthi, the Final Sting and Anundr, the Sandworm, then return to Risu in The Khari Bazaar.',
-    reward: '+2 Weapon Set Passive Skill Points',
-    rewardKind: 'permanent',
-    rewardDetail: 'Book of Specialisation (+2 passive skill points).',
-    claimStep: 'Turn the quest in to Risu in The Khari Bazaar and right-click the Book of Specialisation in your inventory.',
-    caveat: 'If killing both bosses nearly simultaneously fails to advance the quest, reset The Khari Crossing (Ctrl+Click the zone entrance → New) and defeat them again.',
-    relatedId: 'khari-life',
+    id: 'lumerius',
+    name: 'Lumerius, the Saviour',
+    group: 'Act 5',
+    zone: 'Square of the Saviour',
+    zones: ['Noble Terraces'],
+    kindLabel: 'Act 5 Pinnacle Story Boss',
+    tags: ['Act 5', 'Boss', 'Oriath'],
+    aliases: ['lumerius', 'saviour', 'square of the saviour', 'noble terraces', 'magnus', 'act 5 boss'],
+    summary: 'Act 5 climax in Square of the Saviour after confronting Magnus, Gavel of the Saviour in Noble Terraces.',
+    whereToGo: 'Ascend through Noble Terraces (level 60) into Square of the Saviour.',
+    whatToDo: 'Defeat Magnus, Gavel of the Saviour, then defeat Lumerius, the Saviour to advance into Act 6.',
+    rewardKind: 'none',
     tips: [
-      'Focus down Akthi (poison projectiles) or stay clear of Anundr’s quicksand slow pools first so they do not trap you.',
+      'Check your Elemental Resistances and Flask charges before entering Square of the Saviour at area level 60.',
+      'Run /passives after Act 5 to confirm no optional Oriath reward was left behind.',
     ],
-    wiki: 'The_Khari_Crossing',
-    source: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya',
+    confirmInGame: 'Boss and area names are verified in the PoE2 1.0 catalog; confirm any quest turn-in rewards in game.',
+    wiki: 'Square_of_the_Saviour',
     sources: [
-      { label: 'PoE2DB: The Stolen Barya', url: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya' },
-      { label: 'PoE2Wiki: The Khari Crossing', url: 'https://www.poe2wiki.net/wiki/The_Khari_Crossing' },
+      { label: 'GGG 1.0.0 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4023062' },
+      { label: 'PoE2DB: Act 5', url: 'https://poe2db.tw/us/Act_5' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
-    id: 'orbala-boon',
-    name: 'Orbala’s Pillar (Seven Pillars)',
-    group: 'Interludes',
-    zone: 'Qimah',
-    kindLabel: 'World Pillars · Swappable Choice',
-    tags: ['Permanent reward', 'Choice', 'Movement speed', 'Resistances'],
-    aliases: ['seven pillars', 'qimah', 'movement speed', 'cooldown', 'all attributes', 'all res', 'presence', 'alima', 'experience', 'boon'],
-    summary: 'Choose 1 of 7 active boons at the Seven Pillars in Qimah (Interlude 2). You can switch anytime by returning.',
-    whereToGo: 'Explore Qimah in Interlude 2 until you find the cluster of Seven Pillars.',
-    whatToDo: 'Inspect the pillars and activate the single boon that fits your current character.',
-    reward: 'Choice of 1 of 7 permanent boons (swappable)',
-    rewardKind: 'choice',
-    rewardDetail: 'One active pillar boon at a time — swappable anytime.',
-    claimStep: 'Click your chosen pillar in Qimah. Return anytime to switch to a different boon.',
-    choices: {
-      mode: 'swappable',
-      note: 'Pick 1 of 7 — only one boon is active at a time, and you can return to Qimah to swap anytime.',
-      options: [
-        { label: '+5% to all Elemental Resistances' },
-        { label: '3% increased Movement Speed' },
-        { label: '15% increased Global Armour, Evasion and Energy Shield' },
-        { label: '20% increased Presence Area of Effect' },
-        { label: '12% increased Cooldown Recovery Rate' },
-        { label: '+5 to all Attributes' },
-        { label: "Alima's Disgrace", detail: '+5% Experience Gain, but applies negative values to all six other pillar stats' },
-      ],
-    },
+    id: 'act6-dreams',
+    name: 'The Four Dreams (Act 6)',
+    group: 'Act 6',
+    zone: "Asala's Dream",
+    zones: ["Doryani's Dream", "Tavakai's Dream", "Oriana's Dream", 'Corrupted Expanse'],
+    kindLabel: 'Act 6 · Boss Encounters',
+    tags: ['Act 6', 'Boss', 'Dreams'],
+    aliases: ['act 6', 'asala', 'doryani', 'tavakai', 'oriana', 'dream', 'corrupted expanse'],
+    summary: 'Act 6 progresses through Corrupted Expanse and four Dream realms before entering the Domain of the Beast.',
+    whereToGo: 'Traverse Corrupted Expanse (level 61) and enter Asala’s Dream, Doryani’s Dream, Tavakai’s Dream, and Oriana’s Dream.',
+    whatToDo: 'Defeat Asala, the Divine Sekhema; Doryani, the Prodigium; Tavakai, the Ngakuramakoi; and Oriana, the Fractured.',
+    rewardKind: 'none',
     tips: [
-      'Take +5% to all Elemental Resistances while fixing early-map gear, then swap to Movement Speed or Cooldown Recovery once capped.',
+      'Expect mixed elemental and chaos pressure across the Dream bosses — check your flasks and charms before each Dream.',
     ],
-    wiki: 'Qimah',
-    source: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya',
+    confirmInGame: 'Area and boss names are verified in the PoE2 1.0 catalog; confirm exact Dream quest order and rewards in game.',
+    wiki: 'Act_6',
     sources: [
-      { label: 'PoE2DB: The Stolen Barya', url: 'https://poe2db.tw/us/Interlude_The_Stolen_Barya' },
-      { label: 'PoE2Wiki: Qimah', url: 'https://www.poe2wiki.net/wiki/Qimah' },
+      { label: 'GGG 1.0.0 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4023062' },
+      { label: 'PoE2DB: Act 6', url: 'https://poe2db.tw/us/Act_6' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
-    id: 'lythara',
-    name: 'Lythara, the Wayward Spear',
-    group: 'Interludes',
-    zone: 'Kriar Village',
-    kindLabel: 'Interlude 3 Boss · Spirit',
-    tags: ['Permanent reward', 'Boss', 'Spirit'],
-    aliases: ['spirit', 'lythara', 'kriar village', 'interlude 3', '40 spirit'],
-    summary: 'Optional boss in Kriar Village (Interlude 3) granting +40 maximum Spirit (bringing campaign Spirit total to +100).',
-    whereToGo: 'Search the outer shrine plateau of Kriar Village during Interlude 3.',
-    whatToDo: 'Defeat Lythara, the Wayward Spear.',
-    reward: '+40 maximum Spirit',
-    rewardKind: 'permanent',
-    rewardDetail: 'Permanent +40 Spirit (brings total campaign Spirit to +100 with King in the Mists and Ignagduk).',
-    claimStep: 'Pick up the Spirit reward item dropped by Lythara and right-click it in your inventory.',
+    id: 'the-beast',
+    name: 'The Beast',
+    group: 'Act 6',
+    zone: 'Nexus of Nightmare',
+    zones: ['Domain of the Beast', 'All That Remains'],
+    kindLabel: 'Act 6 Final Campaign Boss',
+    tags: ['Act 6', 'Boss', 'Campaign finale'],
+    aliases: ['beast', 'the beast', 'nexus of nightmare', 'domain of the beast', 'all that remains', 'act 6 boss', 'endgame unlock'],
+    summary: 'Final confrontation of the 6-act campaign in Nexus of Nightmare (area level 64) before Endgame Atlas mapping.',
+    whereToGo: 'Progress through Domain of the Beast into Nexus of Nightmare and All That Remains.',
+    whatToDo: 'Defeat The Beast to complete the PoE2 1.0 story campaign and transition to the 75-point Endgame Atlas.',
+    rewardKind: 'none',
     tips: [
-      'Avoid standing in a straight line with her spear throws and sidestep when she vaults into the air.',
+      'Type /passives after completing Act 6 to confirm your character has claimed all permanent Spirit, Resistance, and Weapon Set Passive Skill Points across Acts 1–6 before rolling Waystones.',
     ],
-    wiki: 'Kriar_Village',
-    source: 'https://poe2db.tw/us/Quest',
+    confirmInGame: 'Area and boss names are verified in the PoE2 1.0 catalog; confirm post-campaign Endgame unlock turn-ins in game.',
+    wiki: 'Nexus_of_Nightmare',
     sources: [
-      { label: 'PoE2DB: Kriar Village', url: 'https://poe2db.tw/us/Kriar_Village' },
-      { label: 'PoE2Wiki: Kriar Village', url: 'https://www.poe2wiki.net/wiki/Kriar_Village' },
+      { label: 'GGG 1.0.0 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4023062' },
+      { label: 'PoE2DB: Act 6', url: 'https://poe2db.tw/us/Act_6' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
-    id: 'yeti',
-    name: 'The Abominable Yeti',
-    group: 'Interludes',
-    zone: 'Howling Caves',
-    kindLabel: 'Interlude 3 Boss · Skill Points',
-    tags: ['Permanent reward', 'Boss', 'Cold', 'Skill points'],
-    aliases: ['yeti', 'abominable yeti', 'howling caves', 'interlude 3', 'book of specialisation', 'passive points'],
-    summary: 'Optional Cold boss in Howling Caves (Interlude 3) rewarding +2 Weapon Set Passive Skill Points.',
-    whereToGo: 'Explore Howling Caves in Interlude 3 to reach the Yeti’s icy cavern.',
-    whatToDo: 'Defeat The Abominable Yeti.',
-    reward: '+2 Weapon Set Passive Skill Points',
-    rewardKind: 'permanent',
-    rewardDetail: 'Book of Specialisation (+2 passive skill points).',
-    claimStep: 'Pick up the Book of Specialisation from The Abominable Yeti and right-click it in your inventory.',
+    id: 'conquerors-strongholds',
+    name: 'Conquerors Strongholds',
+    group: 'Endgame',
+    zone: 'Rathmire Castle',
+    zones: ['Morukoa Castle', 'Lazarin Castle', 'The Last Bastion'],
+    kindLabel: '1.0 League · Strongholds & Fracturing',
+    tags: ['Endgame', 'Conquerors', 'League', 'Boss'],
+    aliases: ['conquerors', 'stronghold', 'castle', 'varric', 'eldra', 'laukoto', 'rithva', 'bloated miller', 'fracturing'],
+    summary: 'Conquerors of Wraeclast endgame league encounters: align with a faction, raid enemy castles, and defeat Warlords for Bloodvials, Signets, and Fracturing materials.',
+    whereToGo: 'Work with Varric and your chosen faction to open Stronghold castles on your endgame map.',
+    whatToDo: 'Clear castle defences, defeat Warlords (Eldra, Laukoto, Rithva) and The Bloated Miller, and claim treasury rewards.',
+    rewardKind: 'none',
     tips: [
-      'Keep moving out of falling icicles and dodge behind the Yeti during its breath sweeps.',
+      'Inspect Stronghold currencies and Bloodvials in Exchange → Currency directory under the Conquerors group.',
     ],
-    wiki: 'Howling_Caves',
-    source: 'https://poe2db.tw/us/Quest',
+    confirmInGame: 'Castle areas, Warlords, and Conquerors materials are verified in the 1.0 catalog; confirm faction unlock rules in game.',
+    wiki: 'Conquerors_of_Wraeclast',
     sources: [
-      { label: 'PoE2DB: Howling Caves', url: 'https://poe2db.tw/us/Howling_Caves' },
-      { label: 'PoE2Wiki: Howling Caves', url: 'https://www.poe2wiki.net/wiki/Howling_Caves' },
+      { label: 'GGG 1.0.0 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4023062' },
     ],
-    confirmedPatch: '0.5.5',
-    checkedDate: CHECKED_DATE,
-  },
-  {
-    id: 'siege-of-oriath',
-    name: 'Siege of Oriath',
-    group: 'Interludes',
-    zone: 'Kingsmarch',
-    kindLabel: 'Epilogue Quest · Skill Points',
-    tags: ['Permanent reward', 'Quest', 'Epilogue', 'Skill points'],
-    aliases: ['epilogue', 'hooded one', 'kingsmarch', 'passive points', 'book of specialisation', '24'],
-    summary: 'Epilogue hand-in in Kingsmarch after finishing all three Interludes, granting the final +2 Weapon Set Passive Skill Points (24 total).',
-    whereToGo: 'Complete Recruit the Ezomytes, Recruit the Maraketh, and Recruit the Vaal, then return to Kingsmarch.',
-    whatToDo: 'Speak with The Hooded One in Kingsmarch to turn in Siege of Oriath and unlock Endgame mapping.',
-    reward: '+2 Weapon Set Passive Skill Points',
-    rewardKind: 'permanent',
-    rewardDetail: 'Final Book of Specialisation (+2 passive skill points, 24/24 campaign total).',
-    claimStep: 'Accept the Book of Specialisation from The Hooded One in Kingsmarch and right-click it in your inventory.',
-    caveat: 'If The Hooded One does not offer the final book, check your Interlude quest log for any unfinished sub-boss or turn-in.',
-    tips: [
-      'Confirm your Passive Tree top-right counter reads 24/24 Weapon Set points and 100 Spirit before diving into Endgame Waystones.',
-    ],
-    wiki: 'Kingsmarch',
-    source: 'https://poe2db.tw/us/Quest',
-    sources: [
-      { label: 'PoE2DB: Kingsmarch', url: 'https://poe2db.tw/us/Kingsmarch' },
-      { label: 'PoE2Wiki: Kingsmarch', url: 'https://www.poe2wiki.net/wiki/Kingsmarch' },
-    ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -984,14 +928,14 @@ export const guides: Guide[] = [
     rewardKind: 'none',
     tips: [
       'Watch for combinations: Minus Max Resistances + Extra Elemental Damage, or Reduced Recovery + Hazardous Ground.',
-      'Customize ignored risk groups in Waystone Checker or Atlas Desk to generate a PoE2 stash regex for bulk rolling.',
+      'Customize ignored risk groups in Waystone Checker to generate a PoE2 stash regex for bulk rolling.',
     ],
     wiki: 'Waystone',
     sources: [
       { label: 'PoE2Wiki: Waystone', url: 'https://www.poe2wiki.net/wiki/Waystone' },
       { label: 'PoE2DB: Waystones', url: 'https://poe2db.tw/us/Waystones' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -1017,7 +961,7 @@ export const guides: Guide[] = [
       { label: 'PoE2Wiki: Arbiter of Ash', url: 'https://www.poe2wiki.net/wiki/Arbiter_of_Ash' },
       { label: 'PoE2DB: The Burning Monolith', url: 'https://poe2db.tw/us/The_Burning_Monolith' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
   {
@@ -1029,33 +973,33 @@ export const guides: Guide[] = [
     kindLabel: 'Pinnacle Boss · Lightning & Physical',
     tags: ['Pinnacle', 'Boss', 'Lightning'],
     aliases: ['arbiter of divinity', 'origin tower', 'origin core', 'origin spark', 'origin cradle', 'phyx', 'phya', 'fortress'],
-    summary: 'Top Precursor Fortress pinnacle encounter in 0.5.5. Requires forging the Origin Core from Patriarch and Matriarch Halls.',
+    summary: 'Top Precursor Fortress pinnacle encounter. Requires forging the Origin Core from Patriarch and Matriarch Halls.',
     whereToGo: 'After defeating Arbiter of Ash, clear Patriarch Halls (Phyx → Origin Spark) and Matriarch Halls (Phya → Origin Cradle), forge the Origin Core at the reactor, and ascend The Origin Tower.',
     whatToDo: 'Defeat both phases of Arbiter of Divinity while absorbing Orbs of Divinity to survive Phase 2 clone barrages.',
     rewardKind: 'none',
     relatedId: 'arbiter',
-    caveat: 'In PoE2 0.5.5, defeating repeatable Arbiter of Divinity with a non-quest Origin Core completes the Fortress for the map owner.',
+    caveat: 'Defeating repeatable Arbiter of Divinity with a non-quest Origin Core completes the Fortress for the map owner.',
     tips: [
       'Prioritize capped Lightning Resistance and strong physical hit mitigation for spear lunges.',
       'Below ~40% HP, grab Orbs of Divinity when clones spawn so the protective buff blocks screen-wide onslaughts.',
     ],
     wiki: 'The_Origin_Tower',
     sources: [
-      { label: 'GGG 0.5.5 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4000864' },
+      { label: 'GGG 1.0.0 Notes', url: 'https://www.pathofexile.com/forum/view-thread/4023062' },
       { label: 'PoE2DB: The Origin Tower', url: 'https://poe2db.tw/us/The_Origin_Tower' },
     ],
-    confirmedPatch: '0.5.5',
+    confirmedPatch: '1.0',
     checkedDate: CHECKED_DATE,
   },
 ]
 
 function normalizedReference(value: string) {
   return value
-    .trim()
     .toLowerCase()
     .replaceAll('’', "'")
     .replace(/[_.,:/\-]+/g, ' ')
     .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function compactSearchForm(value: string) {
@@ -1125,10 +1069,13 @@ export function guidesForZone(zone: string): Guide[] {
   return [...primary.sort(byPriority), ...secondary.sort(byPriority)]
 }
 
-function fieldMatchScore(field: string, tokens: readonly string[], phrase: string, compactPhrase: string, weight: number): number {
-  const norm = normalizedReference(field)
+function searchField(value: string) {
+  const norm = normalizedReference(value)
+  return { norm, compact: norm.replaceAll("'", '') }
+}
+
+function fieldMatchScore({ norm, compact }: ReturnType<typeof searchField>, tokens: readonly string[], phrase: string, compactPhrase: string, weight: number): number {
   if (!norm) return 0
-  const compact = compactSearchForm(field)
   let score = 0
   if (norm.includes(phrase) || compact.includes(compactPhrase)) score += weight * 2
   for (const token of tokens) {
@@ -1138,33 +1085,41 @@ function fieldMatchScore(field: string, tokens: readonly string[], phrase: strin
   return score
 }
 
-export function guideMatches(guide: Guide, query: string): boolean {
-  const normQuery = normalizedReference(query)
-  if (!normQuery) return true
-  const compactQuery = compactSearchForm(query)
-  const haystack = [
-    guide.name,
-    guide.group,
-    ...guideZones(guide),
-    guide.kindLabel,
-    guide.summary,
-    guide.whereToGo,
-    guide.whatToDo,
-    guide.reward ?? '',
-    guide.rewardDetail ?? '',
-    guide.claimStep ?? '',
-    ...(guide.choices?.options.flatMap(opt => [opt.label, opt.detail ?? '']) ?? []),
-    ...(guide.aliases ?? []),
-    ...guide.tags,
-  ].join(' ')
-  const normHaystack = normalizedReference(haystack)
-  const compactHaystack = compactSearchForm(haystack)
-  const tokens = normQuery.split(/\s+/).filter(Boolean)
-  const compactTokens = compactQuery.split(/\s+/).filter(Boolean)
-  return tokens.every((token, index) => {
-    const compactToken = compactTokens[index] ?? token.replaceAll("'", '')
-    return normHaystack.includes(token) || (compactToken.length > 0 && compactHaystack.includes(compactToken))
+function indexGuide(g: Guide) {
+  const weighted = (value: string, weight: number) => ({ ...searchField(value), weight })
+  const name = weighted(g.name, 120)
+  const zone = weighted(g.zone, 100)
+  const fields = [
+    name, zone, weighted(g.reward ?? '', 95), weighted((g.aliases ?? []).join(' '), 80),
+    weighted(g.tags.join(' '), 60), weighted([g.group, ...(g.zones ?? [])].join(' '), 50),
+    weighted([g.kindLabel, g.summary, g.whereToGo, g.whatToDo, g.claimStep, g.rewardDetail,
+      g.choices?.note, ...(g.choices?.options.flatMap(opt => [opt.label, opt.detail]) ?? []),
+      ...g.tips, g.caveat, g.confirmInGame].join(' '), 20),
+  ]
+  return { name, zone, fields, norm: fields.map(f => f.norm).join(' '), compact: fields.map(f => f.compact).join(' ') }
+}
+
+// Only the shipped guide entries are immutable. Custom pools can change between searches.
+const bundled = new Set(guides)
+const guideIndex = new WeakMap<Guide, ReturnType<typeof indexGuide>>()
+function indexedGuide(guide: Guide) {
+  const cached = guideIndex.get(guide)
+  if (cached) return cached
+  const entry = indexGuide(guide)
+  if (bundled.has(guide)) guideIndex.set(guide, entry)
+  return entry
+}
+
+function matchesTokens(entry: ReturnType<typeof indexGuide>, tokens: string[]) {
+  return tokens.every(token => {
+    const compact = token.replaceAll("'", '')
+    return entry.norm.includes(token) || (compact.length > 0 && entry.compact.includes(compact))
   })
+}
+
+export function guideMatches(guide: Guide, query: string): boolean {
+  const norm = normalizedReference(query)
+  return !norm || matchesTokens(indexedGuide(guide), norm.split(' '))
 }
 
 export function searchGuides(
@@ -1195,15 +1150,14 @@ export function searchGuides(
 
   const scored: { guide: Guide; score: number; index: number }[] = []
   pool.forEach((guide, index) => {
-    if (!guideMatches(guide, query)) return
+    const entry = indexedGuide(guide)
+    if (!matchesTokens(entry, tokens)) return
     let score = 0
-    const normName = normalizedReference(guide.name)
-    const compactName = compactSearchForm(guide.name)
+    const { norm: normName, compact: compactName } = entry.name
     const bareName = normName.replace(/^the /, '')
     const compactBareName = compactName.replace(/^the /, '')
 
-    const normZone = normalizedReference(guide.zone)
-    const compactZone = compactSearchForm(guide.zone)
+    const { norm: normZone, compact: compactZone } = entry.zone
     const bareZone = normZone.replace(/^the /, '')
     const compactBareZone = compactZone.replace(/^the /, '')
 
@@ -1226,27 +1180,9 @@ export function searchGuides(
       score += 450
     }
 
-    score += fieldMatchScore(guide.name, tokens, normQuery, compactQuery, 120)
-    score += fieldMatchScore(guide.zone, tokens, normQuery, compactQuery, 100)
-    score += fieldMatchScore(guide.reward ?? '', tokens, normQuery, compactQuery, 95)
-    score += fieldMatchScore((guide.aliases ?? []).join(' '), tokens, normQuery, compactQuery, 80)
-    score += fieldMatchScore(guide.tags.join(' '), tokens, normQuery, compactQuery, 60)
-    score += fieldMatchScore(guide.group + ' ' + (guide.zones ?? []).join(' '), tokens, normQuery, compactQuery, 50)
-    score += fieldMatchScore(
-      [
-        guide.kindLabel,
-        guide.summary,
-        guide.whereToGo,
-        guide.whatToDo,
-        guide.claimStep ?? '',
-        ...(guide.choices?.options.flatMap(opt => [opt.label, opt.detail ?? '']) ?? []),
-        ...guide.tips,
-      ].join(' '),
-      tokens,
-      normQuery,
-      compactQuery,
-      20,
-    )
+    entry.fields.forEach(field => {
+      score += fieldMatchScore(field, tokens, normQuery, compactQuery, field.weight)
+    })
 
     if (zoneIds.has(guide.id)) score += 15
     if (pinnedIds.has(guide.id)) score += 5

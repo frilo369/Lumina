@@ -1,12 +1,12 @@
-import { marketItemName, marketPairKey, pairHistory, parseMarketWatch, type MarketPair } from './market'
+import { isPrivateLeague, leagueRank, marketItemName, marketPairKey, orderedMarketLeagues, pairHistory, parseMarketWatch, type MarketHistory, type MarketPair } from './market'
 import { view, state } from './state'
 import { action, amount, dateHour, e, empty, formatRelativeAge, icon, panelTitle, referenceAction } from './ui'
 import { economyPanel } from './intelligence-view'
 import { currencyGroups } from './currency-catalog'
-import { currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
+import { priceHtml, currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
 import { currencyDirectory, directory } from './currency-directory'
 import { exchangeGraphics, exchangeGraphicsTab } from './exchange-graphics'
-import { intel, isCategory, isStale, preferences, type EconomySnapshot } from './intelligence'
+import { intel, isStale, preferences, type EconomySnapshot } from './intelligence'
 import { snapshotTime } from './item-insight-lines'
 import {
   TRADE_CURRENCIES,
@@ -17,6 +17,7 @@ import {
   lookupCurrencyValuation,
   marketMovers,
   rateObservationIsStale,
+  resolveNinjaCategory,
   searchAllMarketItems,
   sparklineSvg,
   type BulkBagItem,
@@ -24,6 +25,8 @@ import {
 } from './market-valuation'
 import { itemPriceCheckTab } from './item-price-check'
 import type { PriceCheckViewModel } from './price-check-view'
+import { renderEconomyBoardControls, renderEconomyBoardDetail, renderEconomyBoardHealth, renderEconomyCategories,
+  renderEconomyMarketTable, selectedEconomyBoardRow, type EconomyBoardContext } from './economy-market-board'
 import { ninjaReference, poe2dbCatalogReference } from './references'
 
 const watchKey = 'lumina.exchange-watch.v1'
@@ -130,6 +133,7 @@ function changeBadge(changePct: number | undefined): string {
 
 const CATEGORY_ORDER = [
   'Currency',
+  'Conquerors',
   'Ritual',
   'Breach',
   'Abyss',
@@ -148,6 +152,7 @@ const CATEGORY_ORDER = [
 
 const CATEGORY_ICON_ITEM: Record<string, string> = {
   Currency: 'Divine Orb',
+  Conquerors: 'Crimson Copper',
   Ritual: 'Omen of Whittling',
   Breach: 'Breachstone',
   Abyss: 'Ancient Collarbone',
@@ -243,82 +248,24 @@ export function economyCategoryItems(
   return rows
 }
 
-export function economyLookupMatches() {
-  if (!economyLookup.query.trim()) return []
-  return searchAllMarketItems(economyLookup.query, view.market, activeEconomySnapshots(), activeEconomyLeague(), 18)
+export function economyBoardContext(): EconomyBoardContext {
+  return { league: activeEconomyLeague(), market: view.market, snapshots: activeEconomySnapshots(),
+    categories: economyCategoryGroups(), pins: preferences.pinnedCurrencies, base: preferences.defaultCurrency, proxyConfigured: Boolean(preferences.proxy) }
 }
 
-export function economyLookupResults(): string {
-  const snapshots = activeEconomySnapshots()
-  const league = activeEconomyLeague()
-  const activeCurrency = preferences.defaultCurrency
-  const short = currencyShortLabel[activeCurrency]
-
-  if (economyLookup.query.trim()) {
-    const results = economyLookupMatches()
-    if (!results.length) {
-      economyLookup.activeIndex = -1
-      return '<p class="fine" role="status" aria-live="polite">No matching items found. Try another currency, fragment, omen, essence, soul core, or unique.</p>'
-    }
-    if (economyLookup.activeIndex >= results.length) economyLookup.activeIndex = results.length - 1
-    return '<div id="economy-lookup-listbox" class="quick-chips economy-lookup-list" data-scroll-key="exchange-search-results" role="listbox" aria-label="Matching economy items">' +
-      results.map((item, idx) => {
-        const selected = item.name.toLowerCase() === economyLookup.selected.toLowerCase()
-        const isActive = idx === economyLookup.activeIndex
-        const rate = item.valuation.rates[activeCurrency]
-        const priceHint = rate !== undefined ? formatTriRate(rate) + ' ' + short : '—'
-        return '<button type="button" id="economy-lookup-opt-' + idx + '" tabindex="-1" class="chip eco-cat-item' +
-          (selected ? ' active' : '') + (isActive ? ' is-active-opt' : '') +
-          '" role="option" aria-selected="' + selected +
-          '" data-action="economy-lookup-pick:' + encodeURIComponent(item.name) + '">' +
-          '<span class="eco-cat-item-name">' + currencyLabel(item.name, true) + '</span>' +
-          '<b class="eco-cat-item-price' + (rate === undefined ? ' is-muted' : '') + '">' + e(priceHint) + '</b>' +
-          '</button>'
-      }).join('') + '</div>'
-  }
-
-  const groups = economyCategoryGroups()
-  const openCat = economyLookup.category
-  const categoryBar = '<div class="eco-cat-strip" role="group" aria-label="Currency and league categories">' +
-    groups.map(g => {
-      const isOpen = openCat === g.name
-      return '<button type="button" class="chip eco-cat-chip' + (isOpen ? ' active' : '') + '" aria-expanded="' + isOpen +
-        '" data-action="economy-lookup-category:' + encodeURIComponent(g.name) + '">' +
-        currencyLabel(g.iconItem, true).replace(e(g.iconItem), e(g.label)) +
-        '<small class="eco-cat-count">' + g.items.length + '</small>' +
-      '</button>'
-    }).join('') + '</div>'
-
-  if (!openCat) return categoryBar
-
-  const items = economyCategoryItems(openCat, view.market, snapshots, league, activeCurrency)
-  const pricedCount = items.filter(row => row.valuation.rates[activeCurrency] !== undefined).length
-  const compactUnit = activeCurrency === 'Exalted Orb' ? 'Ex' : activeCurrency === 'Divine Orb' ? 'Div' : 'Ch'
-  const drawer = '<div class="eco-cat-drawer" role="region" aria-label="' + e(openCat + ' items') + '">' +
-    '<div class="eco-cat-head">' +
-      '<div><strong>' + e(openCat) + '</strong>' +
-        '<small>' + items.length + ' items' + (pricedCount ? ' · ' + pricedCount + ' priced in ' + e(short) : ' · offline list') + '</small></div>' +
-      '<button type="button" class="icon-button" data-action="economy-lookup-category:" aria-label="Close category list" title="Close category list">' + icon('close', 14) + '</button>' +
-    '</div>' +
-    '<div class="eco-cat-grid" data-scroll-key="eco-cat-grid" role="listbox" aria-label="' + e(openCat + ' currencies') + '">' +
-      items.map(row => {
-        const selected = row.name.toLowerCase() === economyLookup.selected.toLowerCase()
-        const rate = row.valuation.rates[activeCurrency]
-        const priceText = rate !== undefined ? formatTriRate(rate) + ' ' + compactUnit : '—'
-        const fullTitle = rate !== undefined ? row.name + ' · ' + formatTriRate(rate) + ' ' + short : row.name
-        return '<button type="button" class="eco-cat-item' + (selected ? ' is-selected' : '') + '" role="option" aria-selected="' + selected +
-          '" title="' + e(fullTitle) + '" data-action="economy-lookup-pick:' + encodeURIComponent(row.name) + '">' +
-          '<span class="eco-cat-item-name">' + currencyLabel(row.name, true) + '</span>' +
-          '<b class="eco-cat-item-price' + (rate === undefined ? ' is-muted' : '') + '">' + e(priceText) + '</b>' +
-        '</button>'
-      }).join('') +
-    '</div>' +
-  '</div>'
-
-  return categoryBar + drawer
+export function economyLookupResults() {
+  return renderEconomyMarketTable(economyBoardContext(), economyLookup.query, economyLookup.selected)
 }
 
 export function economyLookupCard(): string {
+  const ctx = economyBoardContext()
+  const selected = selectedEconomyBoardRow(ctx, economyLookup.selected)
+  return renderEconomyBoardDetail(ctx, selected, economyLookup.selected) +
+    '<details class="eco-board-toolbox" data-details-key="board-converter"><summary>Converter &amp; item tools</summary>' +
+    economyLookupTools() + '</details>'
+}
+
+function economyLookupTools(): string {
   const snapshots = activeEconomySnapshots()
   const league = preferences.league || activeEconomyLeague()
   const targetName = economyLookup.selected.trim() ||
@@ -336,9 +283,9 @@ export function economyLookupCard(): string {
     (timeLabel && valuation.observedAt ? '<span class="pill ' + (stale ? 'is-warn' : 'is-muted') + '">' +
       e('Observed ' + formatRelativeAge(valuation.observedAt) + ' · ' + timeLabel) + '</span>' : '') +
     (leagueMismatch ? '<span class="pill is-warn">' + e('Showing ' + valuation.league + ' — no rate in ' + league) + '</span>' : '') +
-    (stale ? action('Stale — Refresh rates', valuation.source === 'poe.ninja' ? 'ninja-refresh' : 'market', 'refresh') : '') +
+    (stale ? action('Stale — Refresh rates', valuation.source === 'poe.ninja' ? 'exchange-refresh-all' : 'market', 'refresh') : '') +
     '</div>'
-  const ninjaCat = valuation.ninjaCategory && isCategory(valuation.ninjaCategory) ? valuation.ninjaCategory : undefined
+  const ninjaCat = resolveNinjaCategory(valuation)
   const ninjaLink = ninjaReference(
     valuation.league || league,
     ninjaCat,
@@ -368,7 +315,7 @@ export function economyLookupCard(): string {
   const convTo = economyLookup.convertTo.trim() || (convFrom.toLowerCase() === preferences.defaultCurrency.toLowerCase()
     ? (preferences.defaultCurrency === 'Exalted Orb' ? 'Divine Orb' : 'Exalted Orb')
     : preferences.defaultCurrency)
-  const convChoices = [...new Map([valuation.name, convFrom, convTo, ...TRADE_CURRENCIES, 'Orb of Annulment', 'Fracturing Orb', 'Mirror of Kalandra']
+  const convChoices = [...new Map([valuation.name, convFrom, convTo, ...TRADE_CURRENCIES, ...preferences.pinnedCurrencies, 'Orb of Annulment', 'Fracturing Orb', 'Mirror of Kalandra']
     .map(choice => [choice.toLowerCase(), choice] as const)).values()]
   const convOptionHtml = (current: string) => convChoices.map(choice =>
     '<option value="' + e(choice) + '"' + (choice.toLowerCase() === current.toLowerCase() ? ' selected' : '') + '>' + e(choice) + '</option>').join('')
@@ -523,34 +470,18 @@ export function economySpotlights(): string {
 }
 
 export function economyUnifiedPanel(detailExtras = ''): string {
-  const matches = economyLookupMatches()
-  const expanded = Boolean(economyLookup.query.trim() && matches.length)
-  const activeDesc = expanded && economyLookup.activeIndex >= 0 && economyLookup.activeIndex < matches.length
-    ? ' aria-activedescendant="economy-lookup-opt-' + economyLookup.activeIndex + '"'
-    : ''
-  const defaultCurrencyBar = '<div class="quick-chips exchange-default-currency" role="group" aria-label="Default trade currency"><span>Default currency</span>' +
-    TRADE_CURRENCIES.map(tc => {
-      const active = preferences.defaultCurrency === tc
-      return '<button type="button" class="chip' + (active ? ' active' : '') + '" data-action="default-currency:' + e(tc) + '" aria-pressed="' + active + '">' +
-        e(currencyShortLabel[tc]) + '</button>'
-    }).join('') + '</div>'
-  const browsing = economyLookupIsBrowsing()
-  const spotlights = '<div class="exchange-spotlights">' + economySpotlights() + '</div>'
-  return '<div class="exchange-live-grid" id="economy-unified-panel">' +
-    '<section class="panel exchange-browse-col" aria-label="Economy browser">' +
-    '<div class="economy-lookup-bar">' +
-    '<div class="search-field">' + icon('search', 18) +
-    '<input id="economy-lookup-query" type="search" role="combobox" aria-autocomplete="list" aria-expanded="' + expanded +
-    '" aria-controls="economy-lookup-listbox"' + activeDesc + ' aria-describedby="economy-lookup-hint" value="' + e(economyLookup.query) +
-    '" placeholder="Search currencies, league items, or uniques…" aria-label="Search economy items"></div>' + defaultCurrencyBar + '</div>' +
-    '<p id="economy-lookup-hint" class="sr-only">Use the Up and Down arrow keys to browse search results and Enter to select.</p>' +
-    '<div class="exchange-browse-content" data-scroll-key="exchange-browse">' +
-    '<div id="economy-lookup-results">' + economyLookupResults() + '</div>' +
-    (browsing ? '' : spotlights) + '</div>' +
-    '<div id="economy-lookup-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>' +
-    '</section><section class="exchange-detail-col" aria-label="Currency valuation" data-scroll-key="exchange-detail">' +
-    '<div id="economy-lookup-card">' + economyLookupCard() + '</div>' +
-    detailExtras + (browsing ? spotlights : '') + '</section></div>'
+  const context = economyBoardContext()
+  return '<div id="economy-unified-panel" class="eco-market-board" data-no-poe-terms>' +
+    '<div class="eco-board-top"><div><span class="eco-board-kicker">Price observatory</span>' +
+    '<h2>Market board</h2></div><div id="economy-board-health">' + renderEconomyBoardHealth(context) + '</div></div>' +
+    '<div class="eco-board-grid"><div id="economy-board-categories" class="eco-board-rail-host" data-scroll-key="board-categories">' +
+    renderEconomyCategories(context) + '</div><section class="eco-board-main" aria-label="Market prices">' +
+    renderEconomyBoardControls(context, economyLookup.query) +
+    '<div id="economy-lookup-results" class="eco-board-results" data-scroll-key="exchange-browse">' + economyLookupResults() + '</div>' +
+    '<div id="economy-lookup-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div></section>' +
+    '<aside class="eco-board-detail" aria-label="Market item details" data-scroll-key="exchange-detail">' +
+    '<div id="economy-lookup-card">' + economyLookupCard() + '</div>' + detailExtras +
+    '<details class="eco-board-toolbox" data-details-key="board-source-method"><summary>Source notes</summary><p class="fine">GGG rows describe completed exchange hours. poe.ninja Exchange snapshots and stash listing estimates are separate observations, not the same sale feed. Gaps and undefined fields are left blank.</p><p class="fine">Refreshing poe.ninja requires a configured proxy in Settings; saved observations can still be viewed offline. GGG Exchange is independent.</p></details></aside></div></div>'
 }
 function readWatch() {
   try { return parseMarketWatch(localStorage.getItem(watchKey)) } catch { return [] }
@@ -649,39 +580,65 @@ export function conversionResult() {
     '</small>'
 }
 
-export function exchange(priceCheck?: PriceCheckViewModel) {
+function exchangeLeagueChoices(market: MarketHistory | undefined, activeLeague: string): string[] {
+  const rankOrder = new Map<string, number>()
+  const add = (value: string) => {
+    const clean = value.trim()
+    if (!clean || rankOrder.has(clean)) return
+    rankOrder.set(clean, rankOrder.size)
+  }
+  for (const row of intel.leagues) add(row.id)
+  for (const name of orderedMarketLeagues(market?.markets ?? [])) {
+    if (!isPrivateLeague(name)) add(name)
+  }
+  if (activeLeague) add(activeLeague)
+  return [...rankOrder.keys()].sort((a, b) =>
+    leagueRank(a) - leagueRank(b) || (rankOrder.get(a) ?? 0) - (rankOrder.get(b) ?? 0),
+  )
+}
+
+export function exchange(priceCheck?: PriceCheckViewModel, showLegacyExchange = true) {
   const { market, league, spend, receive, marketBusy, marketError } = view
-  const activeTab = directory.open ? 'directory' : view.exchangeTab
+  const activeTab = !showLegacyExchange ? 'price-check' : directory.open ? 'directory' : view.exchangeTab
   const bagCount = bulkBag.length
+  const activeLeague = activeEconomyLeague()
+  const leagueChoices = exchangeLeagueChoices(market, activeLeague)
+  const leaguePickerControl = (activeTab === 'live' || activeTab === 'graphics') && leagueChoices.length > 0
+    ? '<select id="exchange-league-select" class="exchange-league-select" aria-label="Exchange league">' +
+      leagueChoices.map(name => '<option value="' + e(name) + '"' + (name === activeLeague ? ' selected' : '') + '>' + e(name) + '</option>').join('') +
+      '</select>'
+    : ''
 
   const tabBar = '<div class="exchange-tab-row">' +
     '<div class="sub-tabs" role="tablist" aria-label="Exchange sections">' +
       '<button type="button" role="tab" id="exchange-tab-rates" class="sub-tab' + (activeTab === 'live' ? ' active' : '') + '" data-action="exchange-tab:rates" aria-selected="' + (activeTab === 'live') + '" tabindex="' + (activeTab === 'live' ? 0 : -1) + '">' +
-        icon('search', 18) + '<span>Live Prices</span></button>' +
+        icon('search', 18) + '<span>Market</span></button>' +
       '<button type="button" role="tab" id="exchange-tab-graphics" class="sub-tab' + (activeTab === 'graphics' ? ' active' : '') + '" data-action="exchange-tab:graphics" aria-selected="' + (activeTab === 'graphics') + '" tabindex="' + (activeTab === 'graphics' ? 0 : -1) + '">' +
         icon('pulse', 18) + '<span>Graphics</span></button>' +
-      '<button type="button" role="tab" id="exchange-tab-price-check" class="sub-tab' + (activeTab === 'price-check' ? ' active' : '') + '" data-action="exchange-tab:price-check" aria-selected="' + (activeTab === 'price-check') + '" tabindex="' + (activeTab === 'price-check' ? 0 : -1) + '">' +
-        icon('sword', 18) + '<span>Item Price Check</span></button>' +
       '<button type="button" role="tab" id="exchange-tab-official" class="sub-tab' + (activeTab === 'official' ? ' active' : '') + '" data-action="exchange-tab:official" aria-selected="' + (activeTab === 'official') + '" tabindex="' + (activeTab === 'official' ? 0 : -1) + '">' +
         icon('market', 18) + '<span>Official Exchange</span>' + (exchangeWatch.length ? '<span class="sub-tab-badge">' + exchangeWatch.length + '</span>' : '') + '</button>' +
       '<button type="button" role="tab" id="exchange-tab-directory" class="sub-tab' + (activeTab === 'directory' ? ' active' : '') + '" data-action="exchange-tab:directory" aria-selected="' + (activeTab === 'directory') + '" tabindex="' + (activeTab === 'directory' ? 0 : -1) + '">' +
         icon('coins', 18) + '<span>Currency Directory</span></button>' +
     '</div></div>'
 
+  const liveRefreshing = view.graphicsBusy || intel.economyBusy || marketBusy
   const commands = '<div class="actions exchange-commands">' +
+    leaguePickerControl +
     (activeTab === 'live'
       ? '<button type="button" class="button' + (view.bulkBagOpen ? ' active' : '') + '" data-action="exchange-bag-toggle" aria-pressed="' + view.bulkBagOpen + '">' +
-          icon('coins', 16) + (bagCount ? 'Bulk Bag (' + bagCount + ')' : 'Bulk Bag') + '</button>'
-      : '') +
-    (activeTab === 'graphics'
-      ? '<button type="button" id="gfx-refresh-toolbar" class="button" data-action="gfx-refresh"' +
-        (view.graphicsBusy || marketBusy ? ' aria-disabled="true"' : '') + '>' +
-        icon('refresh', 16) + (view.graphicsBusy || marketBusy ? 'Refreshing…' : 'Refresh live rates') + '</button>'
-      : action(marketBusy ? 'Loading…' : 'Refresh GGG rates', 'market', 'refresh')) + '</div>'
+          icon('coins', 16) + (bagCount ? 'Bulk Bag (' + bagCount + ')' : 'Bulk Bag') + '</button>' +
+        '<button type="button" id="exchange-refresh-all" class="button" data-action="exchange-refresh-all"' +
+          (liveRefreshing ? ' aria-disabled="true"' : '') + '>' +
+          icon('refresh', 16) + (liveRefreshing ? 'Refreshing…' : 'Refresh live rates') + '</button>'
+      : activeTab === 'graphics'
+        ? '<button type="button" id="gfx-refresh-toolbar" class="button" data-action="gfx-refresh"' +
+            (liveRefreshing ? ' aria-disabled="true"' : '') + '>' +
+            icon('refresh', 16) + (liveRefreshing ? 'Refreshing…' : 'Refresh live rates') + '</button>'
+        : action(marketBusy ? 'Loading…' : 'Refresh GGG rates', 'market', 'refresh')) + '</div>'
 
-  const header = '<div class="exchange-workspace"><header class="exchange-header page-heading"><h1>Currency Exchange</h1>' +
-    tabBar + commands + '</header>' +
-    (marketError || market?.warning ? '<p class="callout error exchange-warning" role="alert">' + e(marketError || market?.warning) + '</p>' : '')
+  const header = '<div class="exchange-workspace"><header class="exchange-header page-heading"><h1>' + (activeTab === 'price-check' ? 'Item Price Check' : 'Currency Exchange') + '</h1>' +
+    (activeTab === 'price-check' ? '' : tabBar + commands) + '</header>' +
+    (activeTab !== 'price-check' && (marketError || market?.warning) ? '<p class="callout error exchange-warning" role="alert">' + e(marketError || market?.warning) + '</p>' : '')
   const tabContent = (content: string) =>
     header + '<div class="exchange-tab-content exchange-' + activeTab + '" data-scroll-key="exchange-' + activeTab + '">' + content + '</div></div>'
 
@@ -703,15 +660,20 @@ export function exchange(priceCheck?: PriceCheckViewModel) {
     const rawOpen = Boolean(intel.economyBusy || intel.economyError || intel.economy?.warning || (intel.economy && isStale(intel.economy)))
     const rawDrawer = rawNinja
       ? '<details class="panel mt wb-baseline-drawer" id="exchange-ninja-drawer" data-details-key="exchange-ninja-drawer"' + (rawOpen ? ' open' : '') + '>' +
-          '<summary>Raw poe.ninja category snapshots &amp; watchlist' +
+          '<summary>Saved source snapshots &amp; watchlist' +
             (preferences.watch.length ? ' · ' + preferences.watch.length + ' watched' : '') +
           '</summary>' + rawNinja + '</details>'
       : ''
-    const error = intel.economyError ? '<p class="callout error" role="alert">' + e(intel.economyError) + '</p>' : ''
+    const suggestedLeague = intel.leagues[0]?.id
+    const recoveryAction = intel.economyError.includes('absent from the current feed') && suggestedLeague
+      ? ' ' + action('Switch to ' + suggestedLeague, 'exchange-switch-league:' + encodeURIComponent(suggestedLeague), 'arrow')
+      : ''
+    const error = intel.economyError ? '<p class="callout error" role="alert">' + e(intel.economyError) + recoveryAction + '</p>' : ''
     return header + error + economyUnifiedPanel(bagSection + rawDrawer) + '</div>'
   }
 
-  const leagues = market ? [...new Set(market.markets.map(row => row.league))].sort() : []
+  const baseLeagues = market ? orderedMarketLeagues(market.markets) : []
+  const leagues = league && !baseLeagues.includes(league) ? [league, ...baseLeagues] : baseLeagues
   const rows = pairHistory(market?.markets ?? [], league, spend, receive)
   const latest = rows.at(-1)
   const first = rows[0]

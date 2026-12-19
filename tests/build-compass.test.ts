@@ -1,3 +1,4 @@
+import { legacyWorkspaces } from '../src/workspace-policy'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -191,13 +192,16 @@ test('fresh Overview pairs the actual shortcut loop with four actionable readine
   assert.match(html, /Path of Exile 2 Companion · Standard/)
   assert.match(html, /class="overview-game-loop"[^>]*>.*Copy an item.*Ctrl\+C.*Open the overlay.*<kbd>Ctrl\+Shift\+D<\/kbd>.*Check price and gear fit.*<kbd>Esc<\/kbd>/)
   assert.match(html, /data-action="quickstart-sample"/)
-  assert.match(html, /class="overview-readiness"/)
+  assert.match(html, /<details class="overview-disclosure overview-readiness"[^>]*data-details-key="overview-setup"/)
   assert.match(html, /Ctrl\+Shift\+D \/ Ctrl\+Shift\+E/)
-  for (const text of ['No build yet', 'Off (optional)', 'Not loaded yet']) assert.ok(html.includes(text))
+  for (const text of ['Path of Building 2', 'Off (optional)', 'Not loaded yet']) assert.ok(html.includes(text))
   assert.doesNotMatch(html, /overview-quick-strip|run-compass-panel/)
 })
 
-test('returning Overview renders saved readiness, an escaped pinned note, and tab and reward links', t => {
+test('preserved legacy Overview renders saved readiness and pinned notes', t => {
+  const prior = { ...legacyWorkspaces }
+  t.after(() => Object.assign(legacyWorkspaces, prior))
+  Object.assign(legacyWorkspaces, { planner: true, journal: true })
   memoryStorage(t)
   t.mock.method(Date, 'now', () => now)
   const previous = { metas: planner.metas, character: preferences.character, report: intel.report, session: state.session }
@@ -223,7 +227,7 @@ test('returning Overview renders saved readiness, an escaped pinned note, and ta
   assert.ok(html.includes('data-action="home-resume-build:' + meta.id + '"'))
   assert.match(html, /data-action="home-open-reward:clearfell"/)
   assert.match(html, /id="home-live-session"/)
-  assert.match(html, /class="overview-readiness"/)
+  assert.match(html, /<details class="overview-disclosure overview-readiness"[^>]*data-details-key="overview-setup"/)
   const draft = { ...meta, dirty: true }
   planner.metas = [draft]
   intel.report = { id: draft.id, data: report }
@@ -343,4 +347,18 @@ test('0.1.34 regressions: Compass rounding & lifecycle sync, craft odds floor, a
   const chartSvg = priceHistoryChartSvg([0, 2, 1, 3, 2, 4, 3], 0.5, 220, 84, 7)
   assert.ok(chartSvg.includes('<svg'))
   assert.doesNotMatch(chartSvg, />—<\/text>/)
+})
+
+test('evaluateItemBuildFit omits uncertain Maximum Life from guaranteed fit chips', () => {
+  const snap = buildCompassFromReport(meta, report)
+  const uncertainLifeBoots = parseItem([
+    'Item Class: Boots',
+    'Rarity: Rare',
+    'Tempest Stride',
+    'Iron Greaves',
+    '--------',
+    '+45 to maximum Life',
+    '10% reduced maximum Life while stationary',
+  ].join('\n'))
+  assert.equal(evaluateItemBuildFit(uncertainLifeBoots, snap), undefined)
 })

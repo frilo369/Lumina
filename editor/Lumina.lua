@@ -1,7 +1,7 @@
 -- Native chrome for Lumina's pinned PoB2 editor. Coordinates use PoB's virtual pixels.
 local skin = {}
 local image, stone, overview
-local gold, ivory, muted = "^xF0C987", "^xF5EDE0", "^xC2C0B8"
+local gold, ivory, muted = "^xF3D59E", "^xFAF4E8", "^xA4B5C5"
 local blue, green, red = "^xB4D8FF", "^xBFE1A0", "^xFFAA9E"
 local tabs = {
     {"modeTree", 88}, {"modeSkills", 88}, {"modeItems", 88}, {"modeCalcs", 88},
@@ -28,11 +28,11 @@ local function rect(x, y, w, h, r, g, b, a)
 end
 
 local function panel(x, y, w, h, titleBar)
-    rect(x, y, w, h, .45, .36, .23)
+    rect(x, y, w, h, .22, .31, .37)
     if titleBar then
-        rect(x+1, y+1, w-2, h-2, .14, .132, .115)
+        rect(x+1, y+1, w-2, h-2, .09, .15, .20)
     else
-        rect(x+1, y+1, w-2, h-2, .08, .092, .105)
+        rect(x+1, y+1, w-2, h-2, .065, .10, .14)
     end
 end
 
@@ -56,10 +56,10 @@ local function button(self, viewPort, noTooltip)
     local size = math.min(textSize(), h - (h < 28 and 5 or 9))
     panel(x, y, w, h, true)
     if selected then
-        rect(x+1, y+1, w-2, h-2, .30, .218, .105)
-        rect(x+1, y+h-4, w-2, 3, .95, .71, .37)
+        rect(x+1, y+1, w-2, h-2, .10, .23, .25)
+        rect(x+1, y+h-4, w-2, 3, .51, .87, .81)
     elseif hovered then
-        rect(x+1, y+1, w-2, h-2, .24, .205, .152)
+        rect(x+1, y+1, w-2, h-2, .15, .23, .29)
     elseif not enabled then
         rect(x+1, y+1, w-2, h-2, .10, .11, .12)
     end
@@ -73,8 +73,12 @@ local function button(self, viewPort, noTooltip)
 end
 
 local function place(control, x, y, w, h)
-    control:SetAnchor("TOPLEFT", nil, "TOPLEFT", x, y)
-    control.width, control.height = w, h
+    if control.anchor.point ~= "TOPLEFT" or control.anchor.other ~= nil or control.anchor.otherPoint ~= "TOPLEFT" or control.anchor.collapse or control.x ~= x or control.y ~= y
+        or control.width ~= w or control.height ~= h then
+        control:SetAnchor("TOPLEFT", nil, "TOPLEFT", x, y)
+        control.width, control.height = w, h
+        control.luminaAnchored = control.anchor
+    end
 end
 
 local function shortWindow()
@@ -211,13 +215,7 @@ local function setupSummary(build)
     c.luminaStats.Draw = button
 end
 
-local function drawInspector(build, control, vp)
-    local node = nodeOf(build)
-    local body = textSize()
-    local w,h = control:GetSize()
-    if h<24 then return end
-    local x,y = control:GetPos()
-    panel(x, y, w, h)
+local function inspectorRows(build, node, body, w)
     local rows, height = {}, 8
     local contentWidth = w-28
     local function add(size, text, color, heading)
@@ -250,9 +248,12 @@ local function drawInspector(build, control, vp)
         height = height+5
         for _,line in ipairs(node.sd or {}) do add(body,line,blue) end
         if not node.alloc and node.path then
-            local cost = #node.intuitiveLeapLikesAffecting>0 and 1 or #build.spec:GetEffectiveAllocationPath(node)
-            height = height+4
-            add(body,"Path cost: "..cost..(cost==1 and " node" or " nodes"),ivory)
+            local path = #node.intuitiveLeapLikesAffecting>0 and {node} or build.spec:GetEffectiveAllocationPath(node)
+            if path then
+                local cost = #path
+                height = height+4
+                add(body,"Path cost: "..cost..(cost==1 and " node" or " nodes"),ivory)
+            end
         end
         local comparison = build.luminaComparison
         if comparison and comparison.node == node and comparison.revision == build.outputRevision then
@@ -276,6 +277,38 @@ local function drawInspector(build, control, vp)
             if #rows==first then add(body,"No change to listed stats.",muted) end
         end
     end
+    return rows, height
+end
+
+local function drawInspector(build, control, vp)
+    local w,h = control:GetSize()
+    if h<24 then return end
+    local x,y = control:GetPos()
+    panel(x, y, w, h)
+    local body = textSize()
+    local viewer = build.treeTab.viewer
+    local dragging = viewer.dragging
+    local cached = control.luminaRows
+    -- Keep the last inspected node stable while panning, rather than wrapping
+    -- text and recomputing a path for every passive passing under the pointer.
+    if not dragging or not cached or cached.width ~= w or cached.font ~= body then
+        local node = nodeOf(build)
+        local comparison = build.luminaComparison
+        local path = node and node.path
+        local allocated = node and node.alloc
+        if not cached or cached.node ~= node or cached.width ~= w or cached.font ~= body
+            or cached.pinned ~= build.luminaPinned or cached.spec ~= build.spec
+            or cached.revision ~= build.outputRevision or cached.path ~= path
+            or cached.allocated ~= allocated or cached.mode ~= build.spec.allocMode
+            or cached.comparison ~= comparison then
+            local rows, height = inspectorRows(build, node, body, w)
+            cached = {rows=rows, height=height, node=node, width=w, font=body,
+                pinned=build.luminaPinned, spec=build.spec, revision=build.outputRevision,
+                path=path, allocated=allocated, mode=build.spec.allocMode, comparison=comparison}
+            control.luminaRows = cached
+        end
+    end
+    local node, rows, height = cached.node, cached.rows, cached.height
     local scroll = control.controls.scrollBar
     if control.node ~= node then
         control.node = node
@@ -305,6 +338,14 @@ local function drawInspector(build, control, vp)
     SetViewport()
 end
 
+local function pointPairs(str)
+    local rows = {}
+    for used,max in StripEscapes(str or ""):gmatch("(%d+)%s*/%s*(%d+)") do
+        rows[#rows + 1] = {used, max}
+    end
+    return rows
+end
+
 local function pointMode(control, x, y)
     local left,top = control:GetPos()
     local w,h = control:GetSize()
@@ -312,6 +353,11 @@ local function pointMode(control, x, y)
     if y<top+h/2 then
         if x<left+w/2 then return 0 end
         return
+    end
+    local count = #pointPairs(control.str)
+    if count >= 5 then
+        local col = math.floor((x - left) / (w / 3))
+        return math.max(1, math.min(3, col + 1))
     end
     return x<left+w/2 and 1 or 2
 end
@@ -340,37 +386,55 @@ local function setup(build)
         local x,y = ctl:GetPos()
         local width,height = ctl:GetSize()
         local halfW,halfH = width/2,height/2
-        local labels = {"Passives","Weapon set I","Weapon set II","Ascendancy"}
-        local shortLabels = {"Passives","Weapon I","Weapon II","Ascendancy"}
-        local tones = {gold,red,green,blue}
-        local columns, rows = {0,0,1,1}, {0,1,1,0}
+        local pairsList = pointPairs(ctl.str)
+        local five = #pairsList >= 5
+        local labels = five and {"Passives","Weapon set I","Weapon set II","Weapon set III","Ascendancy"}
+            or {"Passives","Weapon set I","Weapon set II","Ascendancy"}
+        local shortLabels = five and {"Passives","Wpn I","Wpn II","Wpn III","Ascendancy"}
+            or {"Passives","Weapon I","Weapon II","Ascendancy"}
+        local tones = five and {gold,red,green,blue,blue} or {gold,red,green,blue}
         local hovered = pointMode(ctl,GetCursorPos())
         panel(x,y,width,height)
-        rect(x+halfW,y+5,1,height-10,.30,.27,.21)
+        rect(x+halfW,y+5,1,five and halfH-6 or height-10,.30,.27,.21)
         rect(x+6,y+halfH,width-12,1,.30,.27,.21)
-        local index = 0
-        for used,max in StripEscapes(ctl.str or ""):gmatch("(%d+)%s*/%s*(%d+)") do
-            index=index+1
-            local px,py = x+columns[index]*halfW,y+rows[index]*halfH
-            local active = index==build.spec.allocMode+1
-            if active or hovered==index-1 then
-                rect(px+2,py+2,halfW-4,halfH-4,.163,.142,.105)
+        if five then
+            local third = width/3
+            rect(x+third,y+halfH+4,1,halfH-9,.30,.27,.21)
+            rect(x+third*2,y+halfH+4,1,halfH-9,.30,.27,.21)
+        end
+        for index, pair in ipairs(pairsList) do
+            local used, max = pair[1], pair[2]
+            local px, py, cellW, modeIndex
+            if five then
+                if index == 1 then px, py, cellW, modeIndex = x, y, halfW, 0
+                elseif index == 5 then px, py, cellW, modeIndex = x+halfW, y, halfW, 4
+                else
+                    local third = width/3
+                    px, py, cellW, modeIndex = x+(index-2)*third, y+halfH, third, index-1
+                end
+            else
+                local columns, rows = {0,0,1,1}, {0,1,1,0}
+                px, py, cellW, modeIndex = x+columns[index]*halfW, y+rows[index]*halfH, halfW, index-1
+            end
+            local active = modeIndex == build.spec.allocMode and modeIndex < (five and 4 or 3)
+            if active or hovered == modeIndex then
+                rect(px+2,py+2,cellW-4,halfH-4,.163,.142,.105)
             end
             if active then rect(px+2,py+6,3,halfH-12,.94,.70,.36) end
             local value = used.." / "..max
-            local valueSize = 17
-            local labelSize = 16
-            local available = halfW-27-DrawStringWidth(valueSize,"VAR BOLD",value)
+            local valueSize = five and modeIndex >= 1 and modeIndex <= 3 and 15 or 17
+            local labelSize = five and modeIndex >= 1 and modeIndex <= 3 and 14 or 16
+            local available = cellW-(five and modeIndex >= 1 and modeIndex <= 3 and 22 or 27)-DrawStringWidth(valueSize,"VAR BOLD",value)
             local name = DrawStringWidth(labelSize,"VAR",labels[index])<=available and labels[index] or shortLabels[index]
             label(px+10,py+(halfH-labelSize)/2,labelSize,(active and tones[index] or ivory)..fitted(name,labelSize,available))
             local countColor = tonumber(used)>tonumber(max) and red or ivory
-            label(px+halfW-8,py+(halfH-valueSize)/2,valueSize,countColor..value,"RIGHT_X","VAR BOLD")
+            label(px+cellW-8,py+(halfH-valueSize)/2,valueSize,countColor..value,"RIGHT_X","VAR BOLD")
         end
         if ctl:IsMouseInBounds() then
             SetDrawLayer(nil,10)
             pointsTip:Clear()
             pointsTip:AddLine(17,ctl.req or "")
-            if hovered then pointsTip:AddLine(17,"Select "..labels[hovered+1].." allocation") end
+            if hovered and labels[hovered+1] then pointsTip:AddLine(17,"Select "..labels[hovered+1].." allocation") end
             pointsTip:Draw(x,y,width,height,main.viewPort)
             SetDrawLayer(nil,0)
         end
@@ -574,7 +638,7 @@ function skin.draw(build,v)
     panel(0,y,side,main.screenH-y)
     SetDrawColor(.78,.78,.78)
     DrawImage(overview,12,y+7,side-24,cover,0,.29,1,.77)
-    rect(12,y+7,side-24,65,.026,.032,.038,.70)
+    rect(12,y+7,side-24,cover,.026,.032,.038,.70)
     local name = fitted(build.buildName or "Unnamed build",23,side-38)
     label(21,y+(compact and 9 or 12),23,ivory..name)
     local desc = (build.spec.curClassName or "").."  /  Level "..tostring(build.characterLevel)

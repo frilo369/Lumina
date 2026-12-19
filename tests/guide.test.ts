@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   CAMPAIGN_GROUPS,
   formatRewardProgress,
+  guideMatches,
   guides,
   guidesForZone,
   isTrackedReward,
@@ -10,11 +11,22 @@ import {
   searchGuides,
 } from '../src/guide'
 import { buildStashRegex, mapRiskRules, summarizeMapRisks } from '../src/map-risk'
-import { atlasStashRegexPanel, atlasView } from '../src/atlas-view'
+import { atlasMilestone } from '../src/atlas'
+import { atlasPage, atlasStashRegexPanel, atlasView } from '../src/atlas-view'
 import { overlayFieldGuides, overlayFieldSummary } from '../src/overlay'
 import { fieldGuide } from '../src/guide-view'
+import { campaignRewardCompass } from '../src/guide-progress'
 import { activeCampaign, addCampaign, decodeState, state, view } from '../src/state'
 import { e } from '../src/ui'
+
+test('guide search includes tips and handles punctuation around a name', () => {
+  assert.equal(searchGuides('sapphire charm')[0]?.id, 'clearfell')
+  assert.equal(searchGuides('/Clearfell.')[0]?.id, 'clearfell')
+  const draft = { ...guides[0], tips: ['prototype phrase'] }
+  assert.ok(guideMatches(draft, 'prototype phrase'))
+  draft.tips = []
+  assert.deepEqual(searchGuides('prototype phrase', [draft]), [])
+})
 
 test('Waystone Checker prioritizes the input action and shares Atlas stash regex controls', () => {
   const previousView = { ...view }
@@ -53,12 +65,12 @@ test('Waystone Checker prioritizes the input action and shares Atlas stash regex
   }
 })
 
-test('reward classification excludes encounter drops and counts 27 tracked campaign rewards accurately', () => {
+test('reward classification excludes encounter drops and counts 20 tracked Act 1-4 rewards accurately', () => {
   const tracked = guides.filter(isTrackedReward)
-  assert.equal(tracked.length, 27)
+  assert.equal(tracked.length, 20)
   assert.deepEqual(
     CAMPAIGN_GROUPS.map(group => rewardProgress([], group).total),
-    [5, 4, 5, 6, 7],
+    [5, 4, 5, 6, 0, 0],
   )
   assert.equal(rewardProgress([], 'Endgame').total, 0)
 
@@ -76,11 +88,11 @@ test('reward classification excludes encounter drops and counts 27 tracked campa
   assert.equal(act4.claimed, 0)
   assert.equal(total.claimed, 2)
   assert.equal(formatRewardProgress(legacyChecked, 'Act 1'), '2 of 5 tracked rewards claimed in Act 1')
-  assert.equal(formatRewardProgress(legacyChecked), '2 of 27 tracked campaign rewards claimed')
+  assert.equal(formatRewardProgress(legacyChecked), '2 of 20 tracked campaign rewards claimed')
 
   // Every choice entry must state whether it is permanent or swappable and list options.
   const choices = guides.filter(g => g.rewardKind === 'choice')
-  assert.equal(choices.length, 6)
+  assert.equal(choices.length, 5)
   for (const entry of choices) {
     assert.ok(entry.choices && entry.choices.options.length >= 2, entry.id + ' missing choices')
     assert.ok(entry.choices.mode === 'permanent' || entry.choices.mode === 'swappable', entry.id + ' missing mode')
@@ -92,21 +104,21 @@ test('search ranking handles real player queries, punctuation differences, and m
   assert.equal(king[0]?.id, 'king')
 
   const spirit = searchGuides('Spirit')
-  assert.deepEqual(spirit.slice(0, 3).map(g => g.id), ['king', 'ignagduk', 'lythara'])
+  assert.deepEqual(spirit.slice(0, 2).map(g => g.id), ['king', 'ignagduk'])
 
-  const khari = searchGuides('Khari Crossing')
-  assert.deepEqual(new Set(khari.slice(0, 2).map(g => g.id)), new Set(['khari-life', 'khari-points']))
+  const oriath = searchGuides('Square of the Saviour')
+  assert.equal(oriath[0]?.id, 'lumerius')
 
   assert.equal(searchGuides('unas lute')[0]?.id, 'lost-lute')
   assert.equal(searchGuides('jiquanis')[0]?.id, 'blackjaw')
   assert.equal(searchGuides('shark fin')[0]?.id, 'tribal-medicine')
-  assert.equal(searchGuides('molten shrine')[0]?.id, 'khari-life')
-  assert.equal(searchGuides('seven pillars')[0]?.id, 'orbala-boon')
+  assert.equal(searchGuides('the beast')[0]?.id, 'the-beast')
+  assert.equal(searchGuides('conquerors')[0]?.id, 'conquerors-strongholds')
   assert.equal(searchGuides('cold res')[0]?.id, 'clearfell')
 
   // Multi-zone and multi-entry zone matching.
-  assert.deepEqual(new Set(guidesForZone('The Khari Crossing').map(g => g.id)), new Set(['khari-life', 'khari-points']))
-  assert.deepEqual(new Set(guidesForZone('Ogham Manor').map(g => g.id)), new Set(['candlemass', 'geonor']))
+  assert.deepEqual(guidesForZone('Ogham Manor').map(g => g.id).sort(), ['candlemass', 'geonor'])
+  assert.deepEqual(guidesForZone('Square of the Saviour').map(g => g.id), ['lumerius'])
   assert.deepEqual(guidesForZone('Whakapanu Island').map(g => g.id), ['tribal-medicine'])
   assert.deepEqual(guidesForZone('Ngakanu').map(g => g.id), ['tribal-medicine'])
   assert.deepEqual(guidesForZone('Kedge Bay').map(g => g.id), ['dark-mists'])
@@ -153,18 +165,18 @@ test('dashboard Field Guide and Waystone Checker render structured answers and s
     view.guideGroup = 'All'
     view.guideScope = 'all'
     view.guideQuery = ''
-    view.zone = 'The Khari Crossing'
+    view.zone = 'Ogham Manor'
     view.guide = guides.find(g => g.id === 'tribal-medicine')
 
     const html = fieldGuide()
-    assert.match(html, /1 of 27 tracked campaign rewards claimed/)
+    assert.match(html, /1 of 20 tracked campaign rewards claimed/)
     assert.match(html, /Last observed area/)
-    assert.match(html, /Skullmaw Stairway/)
-    assert.match(html, /Clearing the Way/)
+    assert.match(html, /Candlemass, the Living Rite/)
+    assert.match(html, /Count Geonor/)
     assert.match(html, /Kaom&#39;s Lesson|Kaom's Lesson/)
     assert.match(html, /Rakiata&#39;s Lesson|Rakiata's Lesson/)
-    assert.match(html, /Mark Choice of permanent Karui defensive lesson claimed for Aurelia/)
-    assert.match(html, /Checked 2026-12-06/)
+    assert.match(html, /aria-pressed="false" aria-label="Reward claimed: Choice of permanent Karui defensive lesson for Aurelia"/)
+    assert.match(html, /Checked 2026-12-12/)
     // Roving tabindex: only one guide row has tabindex="0".
     assert.equal(html.match(/class="guide-row[^"]*"[^>]*tabindex="0"/g)?.length, 1)
 
@@ -189,25 +201,25 @@ test('overlay Field Guide deduplicates cards, surfaces multi-reward zones, and r
   const saved = decodeState(JSON.stringify({
     campaigns: [{ id: 'c1', name: 'Ranger', checked: [] }],
     campaignId: 'c1',
-    pinned: ['khari-life', 'king'],
+    pinned: ['candlemass', 'king'],
   }))
 
-  // Current zone matches khari-life (also pinned!) and khari-points -> neither card may appear twice.
-  const defaultHtml = overlayFieldGuides('The Khari Crossing', saved, '', 'all', false)
-  assert.equal(defaultHtml.match(/<h2>Skullmaw Stairway<\/h2>/g)?.length, 1)
-  assert.equal(defaultHtml.match(/<h2>Clearing the Way<\/h2>/g)?.length, 1)
+  // Current zone matches candlemass (also pinned!) and geonor -> neither card may appear twice.
+  const defaultHtml = overlayFieldGuides('Ogham Manor', saved, '', 'all', false)
+  assert.equal(defaultHtml.match(/<h2>Candlemass, the Living Rite<\/h2>/g)?.length, 1)
+  assert.equal(defaultHtml.match(/<h2>Count Geonor<\/h2>/g)?.length, 1)
   assert.equal(defaultHtml.match(/<h2>The King in the Mists<\/h2>/g)?.length, 1)
 
-  const summaryHtml = overlayFieldSummary('The Khari Crossing', saved)
-  assert.match(summaryHtml, /0 \/ 27 claimed · 27 left/)
-  assert.match(summaryHtml, /Area: The Khari Crossing/)
+  const summaryHtml = overlayFieldSummary('Ogham Manor', saved)
+  assert.match(summaryHtml, /0 \/ 20 claimed · 20 left/)
+  assert.match(summaryHtml, /Area: Ogham Manor/)
 
   const truncated = overlayFieldGuides(null, saved, '', 'unclaimed', false)
   assert.equal(truncated.match(/<article/g)?.length, 9)
   assert.match(truncated, /data-action="overlay-field-more"/)
 
   const expanded = overlayFieldGuides(null, saved, '', 'unclaimed', true)
-  assert.equal(expanded.match(/<article/g)?.length, 27)
+  assert.equal(expanded.match(/<article/g)?.length, 20)
   assert.match(expanded, /data-action="overlay-field-less"/)
 })
 
@@ -236,4 +248,41 @@ test('Field Guide Unclaimed filter provides clear empty state with Show all entr
     state.pinned = restored.pinned
     Object.assign(view, prevView)
   }
+})
+
+test('release routes and side areas remain separate from permanent rewards', () => {
+  assert.equal(guidesForZone('Blighted Crypt')[0]?.id, 'oriath-side-areas')
+  assert.equal(searchGuides('Pruvius')[0]?.id, 'oriath-side-areas')
+  assert.equal(guidesForZone('Nexus of Nightmare')[0]?.id, 'the-beast')
+  assert.equal(atlasMilestone('conquerors-4'), true)
+  const previous = atlasView.route
+  try {
+    atlasView.route = 'conquerors'
+    const html = atlasPage()
+    assert.match(html, /data-action="directory-feature:conquerors"/)
+    assert.match(html, /aria-label="Atlas milestones completed"[^>]*aria-valuemax="34"/)
+    assert.match(html, /data-atlas-step="conquerors-4"/)
+  } finally {
+    atlasView.route = previous
+  }
+})
+
+
+test('campaign compass separates observed area, manual checks, and suggested fallback', () => {
+  const checked: string[] = []
+  const observed = campaignRewardCompass(checked, 'Clearfell', 'Act 2')
+  assert.equal(observed.suggested?.guide.id, 'clearfell')
+  assert.equal(observed.suggested?.context, 'observed-area')
+  assert.equal(observed.manual, 0)
+  assert.equal(observed.total, observed.missing)
+  assert.deepEqual(checked, [])
+  const manuallyChecked = campaignRewardCompass(['clearfell', 'unknown-id', 'clearfell'], 'Clearfell', 'Act 2')
+  assert.equal(manuallyChecked.manual, 1)
+  assert.equal(manuallyChecked.missing, observed.total - 1)
+  assert.equal(manuallyChecked.suggested?.context, 'selected-act')
+  assert.equal(manuallyChecked.suggested?.guide.group, 'Act 2')
+  assert.equal(campaignRewardCompass([], 'Some Unknown Area').suggested?.context, 'checklist')
+  const all = campaignRewardCompass(guides.filter(isTrackedReward).map(guide => guide.id), 'Clearfell')
+  assert.equal(all.missing, 0)
+  assert.equal(all.suggested, undefined)
 })

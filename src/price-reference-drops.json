@@ -1,0 +1,946 @@
+[
+  [
+    [
+      "ITEM::Primary Calamity Fragment",
+      "ITEM::Secondary Calamity Fragment",
+      "ITEM::Tertiary Calamity Fragment"
+    ],
+    [
+      "GEM::Arbiter's Ignition",
+      "ITEM::The Arbiter's Reliquary Key",
+      "UNIQUE::Prism of Belief // Diamond",
+      "UNIQUE::Sacred Flame // Shrine Sceptre",
+      "UNIQUE::Ab Aeterno // Grand Cuisses",
+      "UNIQUE::Sine Aequo // Grand Manchettes",
+      "UNIQUE::Solus Ipse // Grand Visage",
+      "UNIQUE::Morior Invictus // Grand Regalia"
+    ]
+  ],
+  [
+    [
+      "ITEM::Ancient Crisis Fragment",
+      "ITEM::Weathered Crisis Fragment",
+      "ITEM::Faded Crisis Fragment"
+    ],
+    [
+      "GEM::Arbiter's Ignition",
+      "ITEM::The Arbiter's Reliquary Key",
+      "UNIQUE::Prism of Belief // Diamond",
+      "UNIQUE::Sacred Flame // Shrine Sceptre",
+      "UNIQUE::Ab Aeterno // Grand Cuisses",
+      "UNIQUE::Sine Aequo // Grand Manchettes",
+      "UNIQUE::Solus Ipse // Grand Visage",
+      "UNIQUE::Morior Invictus // Grand Regalia"
+    ]
+  ],
+  [
+    [
+      "ITEM::Deadly Fate",
+      "ITEM::Victorious Fate",
+      "ITEM::Cowardly Fate"
+    ],
+    [
+      "GEM::Ixchel's Torment",
+      "ITEM::The Trialmaster's Reliquary Key",
+      "UNIQUE::The Adorned // Diamond",
+      "UNIQUE::Hateforge // Moulded Mitts",
+      "UNIQUE::Mahuxotl's Machination // Omen Crest Shield",
+      "UNIQUE::Zerphi's Genesis // Heavy Belt",
+      "UNIQUE::Glimpse of Chaos // Tribal Mask"
+    ]
+  ],
+  [
+    [
+      "ITEM::Kulemak's Invitation"
+    ],
+    [
+      "GEM::Tecrod's Revenge",
+      "UNIQUE::Undying Hate // Timeless Jewel",
+      "UNIQUE::Darkness Enthroned // Fine Belt",
+      "UNIQUE::The Unborn Lich // Ravenous Staff"
+    ]
+  ],
+  [
+    [
+      "ITEM::Runic Splinter"
+    ],
+    [
+      "GEM::Uhtred's Augury",
+      "GEM::Uhtred's Exodus",
+      "GEM::Uhtred's Omen",
+      "ITEM::Olroth's Reliquary Key",
+      "UNIQUE::Olrovasara // Torment Club",
+      "UNIQUE::Keeper of the Arc // Spiritbone Crown",
+      "UNIQUE::Svalinn // Crucible Tower Shield",
+      "UNIQUE::Heroic Tragedy // Timeless Jewel",
+      "UNIQUE::Olroth's Resolve // Ultimate Life Flask"
+    ]
+  ],
+  [
+    [
+      "ITEM::Breach Splinter"
+    ],
+    [
+      "GEM::Xoph's Pyre",
+      "GEM::Tul's Stillness",
+      "GEM::Esh's Radiance",
+      "GEM::Uul-Netol's Embrace",
+      "ITEM::Xesht's Reliquary Key",
+      "UNIQUE::Beyond Reach // Visceral Quiver",
+      "UNIQUE::Xoph's Blood // Amber Amulet",
+      "UNIQUE::The Pandemonius // Lapis Amulet",
+      "UNIQUE::Choir of the Storm // Jade Amulet",
+      "UNIQUE::Hand of Wisdom and Action // Spiral Wraps",
+      "UNIQUE::Skin of the Loyal // Garment",
+      "UNIQUE::Controlled Metamorphosis // Diamond"
+    ]
+  ],
+  [
+    [
+      "ITEM::Petition Splinter"
+    ],
+    [
+      "ITEM::Ritualistic Reliquary Key",
+      "UNIQUE::Pragmatism // Explorer Armour",
+      "UNIQUE::The Burden of Shadows // Chiming Staff",
+      "UNIQUE::Ingenuity // Utility Belt",
+      "UNIQUE::From Nothing // Diamond",
+      "UNIQUE::Beetlebite // Velour Shoes"
+    ]
+  ],
+  [
+    [
+      "ITEM::Simulacrum Splinter"
+    ],
+    [
+      "ITEM::Tangmazu's Reliquary Key",
+      "UNIQUE::Megalomaniac // Diamond",
+      "UNIQUE::Strugglescream // Stellar Amulet",
+      "UNIQUE::Melting Maelstrom // Ultimate Mana Flask",
+      "UNIQUE::Collapsing Horizon // Wyrm Quarterstaff",
+      "UNIQUE::Perfidy // Knight Armour",
+      "UNIQUE::Assailum // Closed Helm"
+    ]
+  ],
+  [
+    [
+      "ITEM::Idol of Estazunti"
+    ],
+    [
+      "GEM::Atziri's Allure",
+      "GEM::Atalui's Bloodletting",
+      "GEM::Paquate's Pact",
+      "GEM::Xibaqua's Rending"
+    ]
+  ],
+  [
+    [
+      "ITEM::Tangmazu's Reliquary Key"
+    ],
+    [
+      "UNIQUE::Megalomaniac // Diamond",
+      "UNIQUE::Strugglescream // Stellar Amulet",
+      "UNIQUE::Melting Maelstrom // Ultimate Mana Flask",
+      "UNIQUE::Collapsing Horizon // Wyrm Quarterstaff",
+      "UNIQUE::Perfidy // Knight Armour",
+      "UNIQUE::Assailum // Closed Helm"
+    ]
+  ],
+  [
+    [
+      "ITEM::The Arbiter's Reliquary Key"
+    ],
+    [
+      "UNIQUE::Prism of Belief // Diamond",
+      "UNIQUE::Sacred Flame // Shrine Sceptre",
+      "UNIQUE::Ab Aeterno // Grand Cuisses",
+      "UNIQUE::Sine Aequo // Grand Manchettes",
+      "UNIQUE::Solus Ipse // Grand Visage",
+      "UNIQUE::Morior Invictus // Grand Regalia"
+    ]
+  ],
+  [
+    [
+      "ITEM::The Trialmaster's Reliquary Key"
+    ],
+    [
+      "UNIQUE::The Adorned // Diamond",
+      "UNIQUE::Hateforge // Moulded Mitts",
+      "UNIQUE::Mahuxotl's Machination // Omen Crest Shield",
+      "UNIQUE::Zerphi's Genesis // Heavy Belt",
+      "UNIQUE::Glimpse of Chaos // Tribal Mask"
+    ]
+  ],
+  [
+    [
+      "ITEM::Olroth's Reliquary Key"
+    ],
+    [
+      "UNIQUE::Olrovasara // Torment Club",
+      "UNIQUE::Keeper of the Arc // Spiritbone Crown",
+      "UNIQUE::Svalinn // Crucible Tower Shield",
+      "UNIQUE::Heroic Tragedy // Timeless Jewel",
+      "UNIQUE::Olroth's Resolve // Ultimate Life Flask"
+    ]
+  ],
+  [
+    [
+      "ITEM::Xesht's Reliquary Key"
+    ],
+    [
+      "UNIQUE::Beyond Reach // Visceral Quiver",
+      "UNIQUE::Xoph's Blood // Amber Amulet",
+      "UNIQUE::The Pandemonius // Lapis Amulet",
+      "UNIQUE::Choir of the Storm // Jade Amulet",
+      "UNIQUE::Hand of Wisdom and Action // Spiral Wraps",
+      "UNIQUE::Skin of the Loyal // Garment",
+      "UNIQUE::Controlled Metamorphosis // Diamond"
+    ]
+  ],
+  [
+    [
+      "ITEM::Ritualistic Reliquary Key"
+    ],
+    [
+      "UNIQUE::Pragmatism // Explorer Armour",
+      "UNIQUE::The Burden of Shadows // Chiming Staff",
+      "UNIQUE::Ingenuity // Utility Belt",
+      "UNIQUE::From Nothing // Diamond",
+      "UNIQUE::Beetlebite // Velour Shoes"
+    ]
+  ],
+  [
+    [
+      "ITEM::Concentrated Liquid Isolation",
+      "ITEM::Concentrated Liquid Suffering",
+      "ITEM::Concentrated Liquid Fear",
+      "ITEM::Liquid Despair",
+      "ITEM::Liquid Disgust",
+      "ITEM::Liquid Envy",
+      "ITEM::Liquid Paranoia",
+      "ITEM::Diluted Liquid Greed",
+      "ITEM::Diluted Liquid Guilt",
+      "ITEM::Diluted Liquid Ire"
+    ],
+    [
+      "ITEM::Simulacrum Splinter"
+    ]
+  ],
+  [
+    [
+      "ITEM::Omen of Abyssal Echoes"
+    ],
+    [
+      "ITEM::Omen of Light",
+      "ITEM::Orb of Annulment"
+    ]
+  ],
+  [
+    [
+      "ITEM::Ancient Collarbone",
+      "ITEM::Ancient Jawbone",
+      "ITEM::Ancient Rib",
+      "ITEM::Preserved Cranium",
+      "ITEM::Preserved Vertebrae"
+    ],
+    [
+      "ITEM::Omen of Dextral Necromancy",
+      "ITEM::Omen of Sinistral Necromancy",
+      "ITEM::Omen of the Blackblooded",
+      "ITEM::Omen of the Liege",
+      "ITEM::Omen of the Sovereign"
+    ]
+  ],
+  [
+    [
+      "ITEM::Omen of Dextral Necromancy",
+      "ITEM::Omen of Sinistral Necromancy",
+      "ITEM::Omen of the Blackblooded",
+      "ITEM::Omen of the Liege",
+      "ITEM::Omen of the Sovereign"
+    ],
+    [
+      "ITEM::Ancient Collarbone",
+      "ITEM::Ancient Jawbone",
+      "ITEM::Ancient Rib",
+      "ITEM::Preserved Cranium",
+      "ITEM::Preserved Vertebrae"
+    ]
+  ],
+  [
+    [
+      "ITEM::Omen of Sanctification"
+    ],
+    [
+      "ITEM::Divine Orb",
+      "ITEM::Hinekora's Lock"
+    ]
+  ],
+  [
+    [
+      "ITEM::Orb of Chance",
+      "ITEM::Omen of Chance",
+      "ITEM::Omen of the Ancients"
+    ],
+    [
+      "UNIQUE::Headhunter // Heavy Belt",
+      "UNIQUE::Astramentis // Stellar Amulet"
+    ]
+  ],
+  [
+    [
+      "ITEM::Omen of Whittling",
+      "ITEM::Omen of Sinistral Erasure",
+      "ITEM::Omen of Dextral Erasure"
+    ],
+    [
+      "ITEM::Chaos Orb",
+      "ITEM::Greater Chaos Orb",
+      "ITEM::Perfect Chaos Orb"
+    ]
+  ],
+  [
+    [
+      "ITEM::Omen of Catalysing Exaltation",
+      "ITEM::Omen of Sinistral Exaltation",
+      "ITEM::Omen of Dextral Exaltation",
+      "ITEM::Omen of Greater Exaltation"
+    ],
+    [
+      "ITEM::Exalted Orb",
+      "ITEM::Greater Exalted Orb",
+      "ITEM::Perfect Exalted Orb"
+    ]
+  ],
+  [
+    [
+      "ITEM::Regal Shard"
+    ],
+    [
+      "ITEM::Regal Orb"
+    ]
+  ],
+  [
+    [
+      "ITEM::Artificer's Shard"
+    ],
+    [
+      "ITEM::Artificer's Orb"
+    ]
+  ],
+  [
+    [
+      "ITEM::Chance Shard"
+    ],
+    [
+      "ITEM::Orb of Chance"
+    ]
+  ],
+  [
+    [
+      "ITEM::Inscribed Ultimatum"
+    ],
+    [
+      "ITEM::Deadly Fate",
+      "ITEM::Victorious Fate",
+      "ITEM::Cowardly Fate"
+    ]
+  ],
+  [
+    [
+      "ITEM::Djinn Barya"
+    ],
+    [
+      "UNIQUE::The Last Flame // Incense Relic",
+      "UNIQUE::The Changing Seasons // Seal Relic",
+      "UNIQUE::The Desperate Alliance // Vase Relic",
+      "UNIQUE::The Peacemaker's Draught // Amphora Relic",
+      "UNIQUE::The Burden of Leadership // Tapestry Relic"
+    ]
+  ],
+  [
+    [
+      "UNIQUE::The Last Flame // Incense Relic"
+    ],
+    [
+      "UNIQUE::Temporalis // Silk Robe"
+    ]
+  ],
+  [
+    [
+      "UNIQUE::The Changing Seasons // Seal Relic"
+    ],
+    [
+      "UNIQUE::Sandstorm Visage // Chain Tiara"
+    ]
+  ],
+  [
+    [
+      "UNIQUE::The Desperate Alliance // Vase Relic"
+    ],
+    [
+      "UNIQUE::Against the Darkness // Time-Lost Diamond"
+    ]
+  ],
+  [
+    [
+      "UNIQUE::The Burden of Leadership // Tapestry Relic"
+    ],
+    [
+      "UNIQUE::Sekhema's Resolve // Ring"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Bramblejack",
+      "UNIQUE::Bramblejack // Rusted Cuirass"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Blackbraid",
+      "UNIQUE::Blackbraid // Fur Plate"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Edyrns Tusks",
+      "UNIQUE::Edyrns Tusks // Iron Cuirass"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Kingsguard",
+      "UNIQUE::Kingsguard // Full Plate"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Bristleboar",
+      "UNIQUE::Bristleboar // Leather Vest"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Foxshade",
+      "UNIQUE::Foxshade // Quilted Vest"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Ashrend",
+      "UNIQUE::Ashrend // Pathfinder Coat"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Briskwrap",
+      "UNIQUE::Briskwrap // Rhoahide Coat"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of The Unleashed",
+      "UNIQUE::The Unleashed // Revered Vestments"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Horns of Bynden",
+      "UNIQUE::Horns of Bynden // Rusted Greathelm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Wings of Caelyn",
+      "UNIQUE::Wings of Caelyn // Rusted Greathelm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Ezomyte Peak",
+      "UNIQUE::Ezomyte Peak // Soldier Greathelm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Deidbell",
+      "UNIQUE::Deidbell // Elite Greathelm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Elevore",
+      "UNIQUE::Elevore // Hunter Hood"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Starkonja's Head",
+      "UNIQUE::Starkonja's Head // Leatherbound Hood"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Crown of Thorns",
+      "UNIQUE::Crown of Thorns // Twig Circlet"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Greymake",
+      "UNIQUE::Greymake // Brimmed Helm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Erian's Cobble",
+      "UNIQUE::Erian's Cobble // Guarded Helm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of The Smiling Knight",
+      "UNIQUE::The Smiling Knight // Cowled Helm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of The Vile Knight",
+      "UNIQUE::The Vile Knight // Shielded Helm"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Northpaw",
+      "UNIQUE::Northpaw // Suede Bracers"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Candlemaker",
+      "UNIQUE::Candlemaker // Sombre Gloves"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Deathblow",
+      "UNIQUE::Deathblow // Doubled Gauntlets"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Legionstride",
+      "UNIQUE::Legionstride // Rough Greaves"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Trampletoe",
+      "UNIQUE::Trampletoe // Trimmed Greaves"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Briarpatch",
+      "UNIQUE::Briarpatch // Laced Boots"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Bushwhack",
+      "UNIQUE::Bushwhack // Lizardscale Boots"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Wanderlust",
+      "UNIQUE::Wanderlust // Wrapped Sandals"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of The Knight-errant",
+      "UNIQUE::The Knight-errant // Mail Sabatons"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Obern's Bastion",
+      "UNIQUE::Obern's Bastion // Stacked Sabatons"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Dionadair",
+      "UNIQUE::Dionadair // Splintered Tower Shield"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Wulfsbane",
+      "UNIQUE::Wulfsbane // Painted Tower Shield"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Chernobog's Pillar",
+      "UNIQUE::Chernobog's Pillar // Blacksteel Tower Shield"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Alkem Eira",
+      "UNIQUE::Alkem Eira // Blazon Crest Shield"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Oaksworn",
+      "UNIQUE::Oaksworn // Sigil Crest Shield"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Dunkelhalt",
+      "UNIQUE::Dunkelhalt // Leather Buckler"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Rondel de Ezo",
+      "UNIQUE::Rondel de Ezo // Plated Buckler"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Brynhand's Mark",
+      "UNIQUE::Brynhand's Mark // Wooden Club"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Trenchtimbre",
+      "UNIQUE::Trenchtimbre // Spiked Club"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Mjölner",
+      "UNIQUE::Mjölner // Torment Club"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Twisted Empyrean",
+      "UNIQUE::Twisted Empyrean // Aberrant Sledge"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Hoghunt",
+      "UNIQUE::Hoghunt // Felled Greatclub"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Hrimnor's Hymn",
+      "UNIQUE::Hrimnor's Hymn // Oak Greathammer"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Brain Rattler",
+      "UNIQUE::Brain Rattler // Studded Greatclub"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Lifesprig",
+      "UNIQUE::Lifesprig // Attuned Wand"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Duality"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Tyranny's Grip",
+      "UNIQUE::Tyranny's Grip // Ironhead Spear"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of The Sentry",
+      "UNIQUE::The Sentry // Gothic Quarterstaff"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Adonia's Ego",
+      "UNIQUE::Adonia's Ego // Siphoning Wand"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Cursecarver",
+      "UNIQUE::Cursecarver // Acrid Wand"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Dusk Vigil",
+      "UNIQUE::Dusk Vigil // Ashen Staff"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of The Blood Thorn",
+      "UNIQUE::The Blood Thorn // Wrapped Quarterstaff"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Quill Rain",
+      "UNIQUE::Quill Rain // Shortbow"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Ironbound",
+      "UNIQUE::Ironbound // Warden Bow"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Amor Mandragora",
+      "UNIQUE::Amor Mandragora // Changeling Talisman"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Spiteful Floret"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Svalinn",
+      "UNIQUE::Svalinn // Crucible Tower Shield"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Keeper of the Arc",
+      "UNIQUE::Keeper of the Arc // Spiritbone Crown"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Olrovasara",
+      "UNIQUE::Olrovasara // Torment Club"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of A Worthy Foe"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Serle's Grit"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ],
+  [
+    [
+      "ITEM::Legacy of Runeseeker's Call"
+    ],
+    [
+      "ITEM::Aldur's Legacy"
+    ]
+  ]
+]

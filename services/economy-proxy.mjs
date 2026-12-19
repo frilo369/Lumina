@@ -1,28 +1,12 @@
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 
-export const exchange = new Set(['Currency', 'Fragments', 'Abyss', 'UncutGems', 'LineageSupportGems', 'Essences', 'SoulCores', 'Idols', 'Runes', 'Ritual', 'Expedition', 'Delirium', 'Breach', 'Verisium'])
-export const stash = new Set(['UniqueWeapons', 'UniqueArmours', 'UniqueAccessories', 'UniqueFlasks', 'UniqueCharms', 'UniqueJewels', 'UniqueSanctumRelics', 'UniqueTablets', 'PrecursorTablets'])
+import { exchange, stash, cachePolicy, retryDelay } from './economy-proxy-policy.mjs'
+export { exchange, stash } from './economy-proxy-policy.mjs'
+
 const upstream = 'https://poe.ninja/poe2/api/economy'
 const maxBody = 8 * 1024 * 1024
 const maxCache = 24 * 1024 * 1024
-
-function cachePolicy(headers, fallback, previous) {
-  const raw = headers.get('cache-control')
-  const directives = new Map(raw?.split(',').map(part => {
-    const [key, value] = part.trim().split('=', 2)
-    return [key.toLowerCase(), value?.replace(/^"|"$/g, '')]
-  }))
-  const seconds = directives.get('s-maxage') ?? directives.get('max-age')
-  const maxAge = seconds && /^\d+$/.test(seconds) ? Math.min(3600, Number(seconds)) : fallback
-  const policy = raw === null && previous ? previous : {
-    maxAge: directives.has('no-cache') ? 0 : maxAge,
-    retain: !directives.has('no-store') && !directives.has('private'),
-    staleAllowed: !['no-cache', 'must-revalidate', 'proxy-revalidate', 's-maxage'].some(key => directives.has(key)),
-  }
-  const age = Math.max(0, Number(headers.get('age')) || 0)
-  return { policy, lifetime: Math.max(0, policy.maxAge - age), age }
-}
 
 async function boundedBody(response) {
   const chunks = []
@@ -33,12 +17,6 @@ async function boundedBody(response) {
     chunks.push(chunk)
   }
   return Buffer.concat(chunks, length)
-}
-
-function retryDelay(header, now) {
-  const text = header?.trim() || ''
-  const delay = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now
-  return Math.min(86400000, Math.max(60000, Number.isFinite(delay) ? delay : 300000))
 }
 
 export function economyProxy({ contact, fetcher = fetch, clock = Date.now }) {
@@ -90,7 +68,8 @@ export function economyProxy({ contact, fetcher = fetch, clock = Date.now }) {
         const { policy, lifetime, age } = cachePolicy(response.headers, fallback, response.status === 304 ? old?.policy : undefined)
         const observed = Math.max(1, now - age * 1000)
         if (response.status === 304 && old) {
-          const next = { ...old, observed, policy, expires: now + lifetime * 1000, etag: response.headers.get('etag') || old.etag }
+          // Conditional confirmation does not create a fresh economic observation.
+          const next = { ...old, checked: now, policy, expires: now + lifetime * 1000, etag: response.headers.get('etag') || old.etag }
           retain(url, next)
           return next
         }
@@ -104,7 +83,7 @@ export function economyProxy({ contact, fetcher = fetch, clock = Date.now }) {
         if (isLeagueList ? !Array.isArray(parsed) : !parsed?.core || !Array.isArray(parsed.lines)) {
           throw new Error('Economy provider returned an unsupported response')
         }
-        const next = { body, leagues: isLeagueList ? parsed : undefined, observed, policy, expires: now + lifetime * 1000, etag: response.headers.get('etag') }
+        const next = { body, leagues: isLeagueList ? parsed : undefined, observed, checked: now, policy, expires: now + lifetime * 1000, etag: response.headers.get('etag') }
         retain(url, next)
         return next
       } catch (error) {
@@ -146,6 +125,7 @@ export function economyProxy({ contact, fetcher = fetch, clock = Date.now }) {
         'Cache-Control': !result.policy.retain ? 'no-store' : result.stale || !result.policy.staleAllowed ?
           'private, max-age=' + remaining + ', must-revalidate' : 'private, max-age=' + remaining,
         'X-Lumina-Observed': String(result.observed),
+        'X-Lumina-Checked': String(result.checked),
         'X-Lumina-Stale': result.stale ? '1' : '0',
         'X-Content-Type-Options': 'nosniff',
       }

@@ -1,28 +1,54 @@
+import { clearPobSwapRows, formatPobSwapSummary, getPobSwapRows, importPobSwapRows } from './pob-swap-results'
+import { canHandOffPobItem, copyItemToPob, readPobPriceItem } from './pob-price-handoff'
+import { legacyWorkspaces, retiredJournalAction } from './workspace-policy'
+import { appendTradeListings, emptyTradeBatchMessage, retainedTradeDetailsMessage, retainsTradeDetails, searchMarket, swapComparison, type CheckedPage } from './market-search'
+import { priceCheckReferenceUrl } from './price-check-references'
+import { noteGuideReward } from './guide-progress'
+import { applyLootHighlight, invalidateLootHighlight, lootHighlightRule } from './loot-highlight'
+import './loot-highlight.css'
 import './pob.css'
 import './player-tools.css'
-import { isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_CURRENT, SAMPLE_ITEM, suggestedPobSlot, tradeCriteria, type Item } from './items'
+import { focusPobSwapSlot, togglePobSwapUnchanged } from './pob-swap-view'
+import './pob-swap-view.css'
+import './workspace.css'
+import './economy-market-board.css'
+import './economy-observed-history.css'
+import { chooseObservedRange } from './economy-observed-history'
+import './farming.css'
+import { journalCsv, mapStart, mapStop } from './map-runs'
+import { waystoneName } from './item-card'
+import { batchSettings, readMapCopies } from './waystones'
+import { runControls } from './run-view'
+import { openDropCompare, sampleComparison } from './drop-compare'
+import { POB_BASE_COMPARISON, isComparableGear, isFullItemPaste, itemClassKey, parseItem, SAMPLE_ITEM, suggestedPobSlot, tradeCriteria, type Item } from './items'
 import { parseBuild } from './builds'
-import { formatRewardProgress, guideSources, guides, guidesForZone, isTrackedReward, searchGuides } from './guide'
-import { desktop, chooseFile, listenNative, native, type GameBatch, type LogStatusUpdate, type TradeLeague, type TradePriceCheckResult, type WorkbenchSelection } from './native'
+import { formatRewardProgress, guideSources, guides, guidesForZone, isTrackedReward } from './guide'
+import { desktop, chooseFile, listenNative, native, type GameBatch, type LogStatusUpdate, type TradeLeague, type WorkbenchSelection } from './native'
 import { baselineKey, baselineLabel, baselineSlots, isBaselineSlot, matchingBaseline, sameItemText, saveBaseline, type BaselineSlot } from './gear'
-import { activeCampaign, addCampaign, addFirstBaseline, appendSessionEntries, archiveSession, decodeState, editedBaseline, journalSession, preferredBaseline, readState, removeCampaign, renameCampaign, replaceState, setSidebarCollapsed, state, saveState, saveStateSnapshot, view, type JournalEntry } from './state'
+import { activeCampaign, addCampaign, addFirstBaseline, appendSessionEntries, beginSession, editedBaseline, journalSession, preferredBaseline, readState, removeCampaign, renameCampaign, replaceState, setSidebarCollapsed, state, saveState, saveStateSnapshot, view, type JournalEntry } from './state'
 import { amount, action, e, icon, safeItem } from './ui'
-import { exchangeContextLabel, frame, home, homeSessionBar, journal, journalEntries, journalRetentionNotice, journalSummary, journalSummaryText, journalValuation, pages, settings, type Page } from './dashboard'
+import { exchangeContextLabel, frame, home, homeSessionBar, homeSessionMetrics, sessionChip, journal, journalEntries, journalRetentionNotice, journalSummary, journalSummaryText, journalValuation, pages, visiblePages, settings, type Page } from './dashboard'
 import { applyBackupToStorage, decodeBackup, encodeBackup, MAX_BACKUP_BYTES } from './backup'
-import { recentItemRow } from './item-price-check'
+import { savedShortcuts } from './saved-search'
+import { openQuickSearch } from './quick-search'
 import { pobDiagnostics } from './pob-diagnostics'
 import { getBuildCompass, pruneBuildCompassStore, setActiveBuildCompass, updateBuildCompassNotes } from './build-compass'
 import { recentItems, rememberItem, saveRecentItems } from './inspection-history'
-import { copyOverlayCriteria, defaultSelectedStatIds, overlayBody, overlayCategoryChips, overlayConversionCopyText, overlayConversionReadout, overlayCurrencyCard, overlayCurrencyDefaultPills, overlayCurrencyGroups, overlayCurrencyPopular, overlayCurrencyRatesHtml, overlayCurrencyResults, overlayFieldFilterChips, overlayFieldGuides, overlayFieldSummary, overlayItemCopyText, overlayItemLogPayload, overlayMarketTools, overlayQuickBagInner, overlayQuickBagLogPayload, overlayRecentCurrencies, overlaySessionBar, overlayValuationForLog, overlayValueCopyText, resolveOverlaySelection, sanitizeOverlayQty, switchOverlayBaseline, type OverlayBuildFilter, type OverlayFieldFilter, type OverlayMarketData, type OverlayQuickBagState, type OverlayTab, type OverlayTradeTuneState } from './overlay'
-import { hideOverlayConverterMenu, overlayConverterPair, type OverlayCurrencyState } from './overlay'
-import { fieldGuide, filteredGuides, guideAreaStrip, guideCountText, guideDetailHtml, guideHeaderBar, guideList, guideRow, builds, riskResult, toggleGuideUnclaimed } from './reference-views'
-import { activeEconomyLeague, activeEconomySnapshots, addBulkBagItem, bulkBag, bulkBagSummaryText, choosePair, clearBulkBag, conversionResult, economyLookup, economyLookupCard, economyLookupIsBrowsing, economyLookupMatches, economyLookupQuote, economyLookupResults, economySpotlights, exchange, exchangeWatch, officialSpendOptions, removeBulkBagItem, replaceExchangeWatch, updateExchangeWatch } from './exchange-view'
-import { marketIdByName, type MarketHistory } from './market'
+import { copyOverlayCriteria, defaultSelectedStatIds, handleOverlayHelp, overlayBody, overlayCategoryChips, overlayConversionCopyText, overlayConversionReadout, overlayCurrencyCard, overlayCurrencyDefaultPills, overlayCurrencyGroups, overlayCurrencyPopular, overlayCurrencyRatesHtml, overlayCurrencyResults, overlayFieldFilterChips, overlayFieldGuides, overlayFieldSummary, overlayItemCopyText, overlayItemLogPayload, overlayMarketTools, overlayQuickBagInner, overlayQuickBagLogPayload, overlayRecentCurrencies, overlaySessionBar, overlayValuationForLog, overlayValueCopyText, resolveOverlaySelection, sanitizeOverlayQty, switchOverlayBaseline, type OverlayBuildFilter, type OverlayFieldFilter, type OverlayMarketData, type OverlayQuickBagState, type OverlayTab, type OverlayTradeTuneState } from './overlay'
+import { matchingUpgradeGoals, hideOverlayConverterMenu, overlayConverterPair, type OverlayCurrencyState } from './overlay'
+import { fieldGuide, filteredGuides, guideAreaStrip, guideCountText, guideDetailHtml, guideHeaderBar, guideList, builds, riskResult, toggleGuideUnclaimed } from './reference-views'
+import { activeEconomyLeague, activeEconomySnapshots, addBulkBagItem, bulkBag, bulkBagSummaryText, choosePair, clearBulkBag, conversionResult, economyBoardContext, economyLookup, economyLookupCard, economyLookupQuote, economyLookupResults, exchange, exchangeWatch, officialSpendOptions, removeBulkBagItem, replaceExchangeWatch, updateExchangeWatch } from './exchange-view'
+import { chooseEconomyBoardRow, economyBoard, economyBoardCopy, expandEconomyBoard, renderEconomyBoardHealth,
+  renderEconomyCategories, renderEquipmentControls, defaultEconomyBoardSource, resetEquipmentFilters, resetEconomyBoardPage, setEconomyBoardSort, setEconomyBoardSource, setEquipmentFilter } from './economy-market-board'
+import { marketIdByName, orderedMarketLeagues, type MarketHistory } from './market'
+import './exchange-graphics.css'
+import { economyWebPage, mountEconomyWeb, parkEconomyWeb, queueNinjaCurrency } from './economy-web'
+import { mountPobWorkspace, pobWorkspace } from './pob-workspace'
 import { clearGraphicsHover, createExchangeGraphics, exchangeGraphics, graphicsCategories, graphicsCompareLimit, graphicsHours, graphicsOptions, graphicsPickerPageSize, graphicsPickerRows, graphicsScales, graphicsSources, graphicsTopMovers, keyGraphicsHover, moveGraphicsHover, selectGraphicsSeries } from './exchange-graphics'
-import { evaluateBulkBag, formatTriRate, isTradeCurrency, type PriceHistoryWindow } from './market-valuation'
+import { evaluateBulkBag, formatTriRate, isTradeCurrency, lookupCurrencyValuation, type PriceHistoryWindow } from './market-valuation'
 import { snapshotTime } from './item-insight-lines'
 import { currencyKey } from './currency-catalog'
-import { decodePreferences, effectiveEconomySource, intel, isCategory, isStale, itemQuantity, preferences, priceLookup, readPreferences, replacePreferences, savePreferences, togglePinnedCurrency, type CatalogEntry } from './intelligence'
+import { decodePreferences, effectiveEconomySource, intel, isCategory, isStale, itemQuantity, preferences, priceLookup, readPreferences, replacePreferences, savePreferences, togglePinnedCurrency } from './intelligence'
 import { applyOps, applyScenario, applyWorkbenchCandidateToDraft, compareCharacter, compareSavedBuild, compareSelfSnapshot, createCharacter, currentPlannerReport, deleteBuild, deleteBuildVersion, discardBuild, duplicateBuild, enrichItem, ensureLibrary, importFromPobFile, importOrUpdateText, invalidateItem, loadEconomy, priceBuild, quarantineCorruptDraft, readCharacter, recoverDamagedMeta, refreshItemPrice, renameBuild, resolveDraftApplyTarget, restoreBuildVersion, resyncCurrentBuild, runPob, saveBuild, saveBuildVersion, saveVariant, scanLocalPobBuilds, simulateCharacter, stepHistory, syncFromAccount, syncGoalCandidatesPreview, syncWorkbenchBuildPreview } from './intelligence-actions'
 import { baseScopeKey, buildDraftApplyConfirm, rememberWorkbenchSlot, removeShortlist, resolveWorkbenchSlot, setShortlistPrice, summarizeBuildGearImpact, upsertShortlist, workbenchBuild } from './workbench-build'
 import { mergedDecisionCandidates, resolveWorkbenchDecisionContext } from './workbench-decision'
@@ -30,7 +56,7 @@ import { findOrphanedGoals, findSavedCandidate, findUpgradeGoal, formatBuildTarg
 import { plannerApi } from './planner/api'
 import { detectImportFormat, importFormatLabel, isPlannerReport, planner } from './planner/store'
 import { plannerSettings, savePlannerSettings, type PlannerSettings } from './planner/settings'
-import { catalogEntryDetails, economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
+import { economyConversion, economyQuoteOptions, itemIntelligence } from './intelligence-view'
 import { guardrailStats, type Guardrails } from './upgrade'
 import { notify } from './toast'
 import { account, accountAction, readAccountStatus, saveAccountConfig } from './account'
@@ -45,8 +71,12 @@ import {
   type PriceCheckDraft,
   type TradeTolerance,
 } from './trade-search'
-import { analyzePriceCheck } from './price-check'
-import { renderPriceCheckPanel, type PriceCheckViewModel } from './price-check-view'
+import { buildBulkTradeLink } from './bulk-trade'
+import { analyzeDesk, draftProblem, newDesk, pinDeskEstimate, reusePinnedDeskSettings, type DeskState } from './price-desk'
+import { sellerTradeUrl } from './price-check'
+import { formatFilterCountLabel, matchingMode, renderListingModsDrawer, renderPriceCheckPanel, syncFilterScopeButtons, type PriceCheckViewModel } from './price-check-view'
+import { applyPriceCraftPreviewControl, runPriceCraftPreviewSearch, syncCraftPreviewRequest } from './price-craft-preview-view'
+import { adjustPriceBound, canOpenItemPriceCheck, clearPriceBound, readBulkStockEdit } from './price-check-options'
 import { accountPage, accountPanel } from './account-view'
 import { currencyLabel } from './currency-view'
 import { directory, directoryName, directoryPair, loadDirectoryFacts, selectCurrencyGroup, stackValue, updateDirectory } from './currency-directory'
@@ -60,29 +90,51 @@ import {
 import { activeOptions, activePickerRows, jumpResultsHtml, newGroupHeadHtml, rankSupports, skillsResultsHtml, supportRows } from './planner/skills'
 import { anointRows, craftAffixRowsHtml, craftPreviewHtml, craftRollValueHtml, craftSpecFor, craftSwapHtml, dollCaption, itemsSide, pasteCompareBody, stashList, uniqueRows } from './planner/items'
 import { configRowsHtml } from './planner/config'
-import { commandRows, matchCommands, plannerCommands, shortcutSheetHtml } from './planner/commands'
+import { plannerCommands, shortcutSheetHtml } from './planner/commands'
 import { compareState, comparedNodeIds, resolveComparisonOrientation } from './planner/compare-model'
 import { notesDirty, notesPreviewHtml, notesState, notesStatusHtml } from './planner/notes'
 import { breakdownHtml, calcsGridHtml } from './planner/calcs'
 import { clearHoverTooltipCache, equippedItemTooltipText, installHoverTooltips, plannerItemTooltipText } from './planner/hover-tooltip'
 import { calcsCache, calcsState, groupKey, keepBaseline, setBaseline, viewKey } from './planner/calcs-model'
 import { configState, parseSetting, settingChanged, settingText } from './planner/config-model'
-import { anointMatches, bestTier, craftState, defaultCraftTypeForSlot, defaultSelectedItemId, findTier, firstFittingSlot, formatCraftRoll, itemsCache, itemsState, seriesChoices, withItemClass, type CraftModTag, type StashFilter, type StashSort, type UniqueCategoryFilter } from './planner/items-model'
-import { poe2dbItemReference } from './references'
+import { anointMatches, bestTier, craftState, defaultCraftTypeForSlot, defaultSelectedItemId, findTier, firstFittingSlot, formatCraftRoll, itemsCache, itemsState, seriesChoices, stripWeaponSetSlotSuffix, withItemClass, type CraftModTag, type StashFilter, type StashSort, type UniqueCategoryFilter } from './planner/items-model'
+import { ninjaCurrencyUrl, poe2dbItemReference, resolveCopiedNinjaCurrencyUrl } from './references'
 import { fitTree, focusTreeNode, measureNodePower, mountPlannerTree, redrawTree, setPowerMetric, syncPlannerTree, zoomTree } from './planner/tree-canvas'
 import { power, TREE_QUICK_FILTERS, treeState, type PowerFilter, type PowerSort } from './planner/tree-model'
 import { panPobTree, passiveResults, resetPobTreeCamera, treeMap, treeView, zoomPobTree } from './pob-tree'
 import { affixPoolRows, browseDatabase, catalogVisual, database, databaseDetails, databasePage, loadAffixPool, selectDatabaseEntry } from './database-view'
 import { activeMapRiskIds, atlasPage, atlasRisk, atlasView } from './atlas-view'
+import { applyAtlasStashBuilder, atlasStashBuilderResult } from './atlas-stash-builder'
 import { atlasMilestone, atlasRoutes } from './atlas'
 import { buildStashRegex, isMapItem, mapRiskRules } from './map-risk'
-import { activeCraft, addCraftBudget, addCraftMaterial, applyCraftTemplate, clearCraftMaterials, craftLibrary, craftMaterialMatches, craftPage, craftSummaryText, craftTotals, craftView, deleteCraftBudget, openLinkedCraftBudget, openQuickCraftBudget, quickAddCraftMaterial, removeCraftMaterial, replaceCraftLibrary, saveCraftSettings, selectCraftBudget, setCraftMaterial } from './craft-view'
-import { isBudgetCurrency } from './craft-budget'
+import { activeCraft, addCraftBudget, addCraftMaterial, applyCraftTemplate, clearCraftMaterials, craftLibrary, craftMaterialMatches, craftPage, craftSummaryText, createMaterialsOnlyBudget, craftTotals, craftView, deleteCraftBudget, openLinkedCraftBudget, openQuickCraftBudget, quickAddCraftMaterial, removeCraftMaterial, replaceCraftLibrary, runCraftDecisionForm, saveCraftSettings, selectCraftBudget, setCraftMaterial } from './craft-view'
+import { craftBudgetSimulatorSeed, isBudgetCurrency } from './craft-budget'
+import { craftStudio, craftStudioTabs, renderCraftStudio, selectCraftStudioTab } from './craft-studio'
+import { addCraftInventory, CRAFT_INVENTORY_IMPORT_MAX, craftInventoryEntry, craftOfExileInventoryLink, exportCraftInventory, importCraftInventory, removeCraftInventory, renderCraftInventory, renderCraftInventoryList, selectCraftInventory, updateCraftInventoryNote } from './craft-inventory'
+import { collectCraftOddsHandoff, rememberCraftOddsDraft, renderCraftOddsCalculator, resetCraftOddsCalculator, runCraftOddsCalculator } from './craft-weighted-odds-view'
+import { captureCraftSimulatorDraft, renderCraftSimulator, seedCraftSimulatorStrategyA, setCraftSimulatorProbability, submitCraftSimulator } from './craft-simulator-view'
+import './craft-simulator.css'
+import './desktop.css'
+import { CRAFT_PLAN_FILE_LIMIT, exportSavedCraftPlans, importSavedCraftPlans, removeSavedCraftPlan, renderSavedCraftPlans, saveCraftEmulatorPlan, savedCraftPlan, savedCraftPlanMaterials, savedCraftPlanText, showSavedCraftPlan } from './craft-preview-plans'
+import { renderCraftBlessedPreview, submitCraftBlessedPreview } from './craft-blessed-preview'
+import { renderCraftSocketPreview, submitCraftSocketPreview } from './craft-item-augmentation'
+import { renderCraftChancePreview, submitCraftChancePreview } from './craft-chance-preview'
+import { currentCraftEmulatorPreview, dispatchCraftEmulator, loadCraftEmulatorItem, renderCraftEmulator, submitCraftEmulator } from './craft-emulator-view'
+import { renderCraftCatalog, loadCraftCatalogInfo, handleCraftCatalogSubmit, handleCraftCatalogAction } from './craft-catalog-view'
+import { clearCraftRollPreview, copyCraftRollPreview, craftRerollRanges, craftRollValueNotes, renderCraftRollPreview, submitCraftRollPreview } from './craft-roll-preview'
+
+import { bindCraftBranchGraphHandlers } from './craft-branching-view'
+import { rememberCraftRerollWorksheet, renderCraftRerollWorksheet, runCraftRerollWorksheet, seedCraftRerollRanges } from './craft-reroll-view'
+import { rememberCraftMeasuredWorksheet, renderCraftMeasuredWorksheet, runCraftMeasuredWorksheet } from './craft-measured-view'
+import { renderCraftSourceEvidence } from './craft-source-evidence'
 
 const root = document.querySelector<HTMLDivElement>('#app')!
+bindCraftBranchGraphHandlers(root)
 const requestedPage = new URLSearchParams(location.search).get('page')
-let page: Page = pages.find(link => link.id === requestedPage)?.id ?? 'home'
+let page: Page = requestedPage === 'exchange' ? 'exchange' : visiblePages.find(link => link.id === requestedPage)?.id ?? 'home'
 let overlayText: string | null = null
+let overlaySample = false
+let previewDirty = false
 let overlayTab: OverlayTab = 'item'
 let overlayComparisonSlot: BaselineSlot | undefined
 let overlayCurrencyQuery = ''
@@ -98,15 +150,12 @@ let overlayTradeTune: OverlayTradeTuneState = { open: false, options: {} }
 let overlayFieldFilter: OverlayFieldFilter = 'all'
 let overlayFieldShowAll = false
 let overlayBuildFilter: OverlayBuildFilter = 'All'
-let lookupTimer: number | undefined
-let lookupRevision = 0
-let catalogRows: CatalogEntry[] = []
 let cacheChecked = false
 let currentSaveShortcut = false
-let currentSaveEconomyShortcut = false
+let restoringBackup = false
 let watchId: number | null = null
 let pendingLog: GameBatch[] | undefined
-let pendingLogStatus: LogStatusUpdate | undefined
+const pendingLogStatuses = new Map<number, LogStatusUpdate>()
 let suppressTreeClick = false
 let uniquePickSerial = 0
 let exportingPob = false
@@ -118,12 +167,14 @@ let wbPcLeaguePinned = false
 let overlayBundleSerial = 0
 let calcsBreakdownSerial = 0
 let wbPcDraft: PriceCheckDraft | undefined
-let wbPcResult: (TradePriceCheckResult & { draft: PriceCheckDraft }) | null | undefined
+let wbPcResult: CheckedPage | null | undefined
+let wbPcDesk: DeskState = newDesk()
 let wbPcLoading = false
 let wbPcLoadingMore = false
 let wbPcError = ''
 let wbPcDirty = false
 let wbPcFiltersOpen = true
+let wbPcOnlyActive = false
 let wbPcExpandedId = ''
 let wbTradeLeagues: TradeLeague[] = []
 let wbTradeLeaguesPromise: Promise<void> | undefined
@@ -176,25 +227,29 @@ function invalidateWbPriceCheck() {
   wbPcLeaguePinned = false
   wbPcDraft = undefined
   wbPcResult = undefined
+  wbPcDesk = newDesk()
   wbPcDirty = false
+  wbPcOnlyActive = false
   wbPcExpandedId = ''
 }
 function ensureWbPriceCheckDraft(item: Item | undefined): PriceCheckDraft | undefined {
-  if (!item || item.flags.includes('Unidentified') || item.rarity === 'Quest') {
+  if (!item || !canOpenItemPriceCheck(item)) {
+    if (wbPcDraft || wbPcLoading || wbPcLoadingMore) stopWbPriceCheck()
     wbPcDraft = undefined
     wbPcResult = undefined
+    wbPcDesk = newDesk()
     wbPcLeaguePinned = false
     return undefined
   }
   if (wbPcDraft?.itemKey !== item.raw) {
+    stopWbPriceCheck()
     wbPcLeaguePinned = false
     wbPcDraft = buildPriceCheckDraft(item, resolveWbTradeLeague())
     wbPcResult = undefined
-    wbPcError = ''
+    wbPcDesk = newDesk()
     wbPcDirty = false
+    wbPcOnlyActive = false
     wbPcExpandedId = ''
-    wbPcLoading = false
-    wbPcLoadingMore = false
   }
   return wbPcDraft
 }
@@ -207,6 +262,7 @@ function buildWbPriceCheckVm(item: Item | undefined): PriceCheckViewModel | unde
     mode: 'full',
     draft,
     result: wbPcResult,
+    desk: wbPcDesk,
     resultDraft: wbPcResult?.draft,
     leagues: wbTradeLeagues,
     loading: wbPcLoading,
@@ -214,6 +270,7 @@ function buildWbPriceCheckVm(item: Item | undefined): PriceCheckViewModel | unde
     error: wbPcError,
     dirty: wbPcDirty,
     filtersOpen: wbPcFiltersOpen,
+    onlyActive: wbPcOnlyActive,
     expandedListingId: wbPcExpandedId || undefined,
     cooldownRemainingSecs: wbCooldownRemainingSecs(),
     desktop,
@@ -236,6 +293,34 @@ function refreshWbPriceCheckDom() {
   const vm = buildWbPriceCheckVm(safeItem(state.inspected))
   host.innerHTML = vm ? renderPriceCheckPanel(vm) : ''
   restoreUiState(host, snap, false)
+}
+
+function syncWbDraftChanged() {
+  if (!wbPcDraft) return
+  const host = document.getElementById('wb-price-check-host')
+  if (!host) return
+  const validation = host.querySelector<HTMLElement>('.desk-validation')
+  if (validation) validation.textContent = draftProblem(wbPcDraft)
+  const undo = host.querySelector<HTMLButtonElement>('[data-action="wb-pc-revert"]')
+  if (undo) undo.disabled = !wbPcResult || wbPcLoading || wbPcLoadingMore
+  const compiled = compilePriceCheckQuery(wbPcDraft)
+  const modeEl = host.querySelector<HTMLElement>('.match-mode')
+  if (modeEl) modeEl.textContent = matchingMode(wbPcDraft)
+  const filterBtn = host.querySelector<HTMLButtonElement>('[data-action="wb-pc-filters"]')
+  if (filterBtn) filterBtn.innerHTML = icon('settings', 13) + 'Filters (' + compiled.activeFilterCount + ')'
+  const countEl = host.querySelector<HTMLElement>('[data-pc-active-count]')
+  if (countEl) {
+    countEl.textContent = formatFilterCountLabel(compiled, true)
+  }
+  syncFilterScopeButtons(host, wbPcDraft, compiled)
+  syncCraftPreviewRequest(host, wbPcDraft, 'wb-pc', previewOverlayBundle(), preferences.defaultCurrency,
+    desktop && !wbPcLoading && !wbPcLoadingMore && wbCooldownRemainingSecs() === 0)
+  const searchBtn = host.querySelector<HTMLButtonElement>('[data-action="wb-pc-refresh"], [data-action="wb-pc-run"]')
+  if (searchBtn) {
+    searchBtn.classList.add('is-accent-glow')
+    if (wbPcResult && !wbPcLoading && searchBtn.lastChild?.nodeType === Node.TEXT_NODE) searchBtn.lastChild.textContent = 'Search Updated'
+  }
+  host.querySelector('.pc-relax-row')?.remove()
 }
 
 function resetBuildCaches(keepTab = false) {
@@ -261,10 +346,26 @@ function resetBuildCaches(keepTab = false) {
   craftState.pending = false
   craftState.result = undefined
   craftState.error = ''
+  craftState.sourceName = ''
+  craftState.unmatched = []
+  craftState.type = ''
+  craftState.spec = {
+    base: '',
+    rarity: 'RARE',
+    ilvl: 84,
+    quality: 20,
+    catalyst: 0,
+    catalyst_quality: 20,
+    corrupted: false,
+    name: 'New Item',
+    prefixes: [{ id: '', range: 0.5 }, { id: '', range: 0.5 }, { id: '', range: 0.5 }],
+    suffixes: [{ id: '', range: 0.5 }, { id: '', range: 0.5 }, { id: '', range: 0.5 }],
+  }
   craftState.modQuery = ''
   craftState.modTag = 'all'
   skillsState.rankSerial++
   notesState.report = undefined
+  notesState.loading = false
   notesState.build = ''
   notesState.text = ''
   notesState.saved = ''
@@ -286,6 +387,11 @@ function resetBuildCaches(keepTab = false) {
   itemsCache.unique = undefined
   treeState.selectedNode = undefined
   treeState.compare = undefined
+  treeState.allocMode = 0
+  treeState.query = ''
+  treeState.quickFilter = ''
+  treeState.matchCursor = -1
+  treeState.restoreInspectorFocus = false
   power.report = undefined
   power.rows = []
   compareState.code = ''
@@ -300,7 +406,7 @@ function ensureWbTradeLeagues(): Promise<void> {
     .then(list => {
       if (Array.isArray(list) && list.length) {
         wbTradeLeagues = list
-        if (wbPcDraft && !wbPcLeaguePinned && !wbPcDirty && wbPcResult === undefined) {
+        if (wbPcDraft && !wbPcLoading && !wbPcLeaguePinned && !wbPcDirty && wbPcResult === undefined) {
           wbPcDraft = { ...wbPcDraft, league: resolveWbTradeLeague() }
         }
         refreshWbPriceCheckDom()
@@ -320,34 +426,60 @@ async function runWbPriceCheck(force = false) {
     refreshWbPriceCheckDom()
     return
   }
+  const problem = draftProblem(draft)
+  if (problem) return notify(problem)
   const serial = ++wbPcSerial
   const itemRaw = item!.raw
   wbPcLoading = true
   wbPcLoadingMore = false
   wbPcError = ''
   refreshWbPriceCheckDom()
-  if (!wbTradeLeagues.length && !preferences.league.trim() && draft.league === 'Standard') {
+  if (!wbTradeLeagues.length && !wbPcLeaguePinned && !preferences.league.trim() && draft.league === 'Standard') {
     await Promise.race([ensureWbTradeLeagues(), new Promise<void>(resolve => window.setTimeout(resolve, 1000))])
     if (serial !== wbPcSerial || state.inspected !== itemRaw || !wbPcDraft) return
+    if (wbTradeLeagues.length && !wbPcLeaguePinned && !wbPcDirty && !wbPcResult) {
+      wbPcDraft = { ...wbPcDraft, league: resolveWbTradeLeague() }
+    }
     draft = wbPcDraft
+    const recheck = draftProblem(draft)
+    if (recheck) {
+      wbPcLoading = false
+      refreshWbPriceCheckDom()
+      notify(recheck)
+      return
+    }
   }
-  const compiled = compilePriceCheckQuery(draft)
   try {
-    const res = await native.tradePriceCheck(draft.league, compiled.payload, 10, force)
+    const { result: res, submitted, warning } = await searchMarket(draft, native.tradePriceCheck, force || wbPcDirty,
+      () => serial === wbPcSerial && state.inspected === itemRaw &&
+        wbPcDraft === draft && !wbPcDirty && !wbPcResult,
+      { rates: previewOverlayBundle(), currency: preferences.defaultCurrency })
     if (serial !== wbPcSerial || state.inspected !== itemRaw) return
     wbPcLoading = false
     if (res.rate_limited_secs && res.rate_limited_secs > 0) {
+      if (wbPcResult?.listings.length) wbPcResult = { ...wbPcResult, retainedAfterRefresh: 'rate-limited' }
       scheduleWbCooldownTick(res.rate_limited_secs)
     } else {
-      wbPcResult = { ...res, draft }
+      if (wbPcResult && retainsTradeDetails(wbPcResult, res, submitted)) {
+        wbPcResult = { ...wbPcResult, retainedAfterRefresh: 'missing-details' }
+        if (res.rate_limit.cooldown_secs > 0) scheduleWbCooldownTick(res.rate_limit.cooldown_secs)
+        throw new Error(retainedTradeDetailsMessage)
+      }
+      wbPcError = warning
+      if (wbPcDraft === draft) wbPcDraft = submitted
+      wbPcResult = { ...res, draft: submitted }
+      wbPcDesk = { ...wbPcDesk, excluded: [] }
       wbPcExpandedId = ''
-      wbPcDirty = wbPcDraft !== draft
+      wbPcDirty = wbPcDraft !== submitted
     }
     if (res.rate_limit.cooldown_secs > 0) scheduleWbCooldownTick(res.rate_limit.cooldown_secs)
   } catch (error) {
     if (serial !== wbPcSerial || state.inspected !== itemRaw) return
     wbPcLoading = false
     wbPcError = error instanceof Error ? error.message : String(error)
+    if (wbPcResult?.listings.length && wbPcError !== retainedTradeDetailsMessage) {
+      wbPcResult = { ...wbPcResult, retainedAfterRefresh: 'request-failed' }
+    }
   }
   refreshWbPriceCheckDom()
 }
@@ -361,7 +493,6 @@ async function loadMoreWbListings() {
   const serial = wbPcSerial
   const itemRaw = wbPcDraft?.itemKey
   const batch = wbPcResult.more_ids.slice(0, 10)
-  const remaining = wbPcResult.more_ids.slice(10)
   wbPcLoadingMore = true
   refreshWbPriceCheckDom()
   try {
@@ -371,12 +502,8 @@ async function loadMoreWbListings() {
     if (more.rate_limited_secs && more.rate_limited_secs > 0) {
       scheduleWbCooldownTick(more.rate_limited_secs)
     } else if (wbPcResult) {
-      wbPcResult = {
-        ...wbPcResult,
-        listings: [...wbPcResult.listings, ...more.listings],
-        more_ids: remaining,
-        rate_limit: more.rate_limit,
-      }
+      wbPcResult = appendTradeListings(wbPcResult, batch, more)
+      if (wbPcResult.emptyBatchRetry) notify(emptyTradeBatchMessage)
       if (more.rate_limit.cooldown_secs > 0) scheduleWbCooldownTick(more.rate_limit.cooldown_secs)
     }
   } catch (error) {
@@ -403,13 +530,22 @@ function announceGuideStatus(message: string) {
 
 function refreshGuidesInPlace(preferTopMatch = false) {
   const entries = filteredGuides()
+  const prevId = view.guide?.id
   if (preferTopMatch || !view.guide || !entries.some(entry => entry.id === view.guide?.id)) {
     view.guide = entries[0]
   }
   setHtml('guide-list', guideList(entries))
+  if (preferTopMatch) {
+    const list = document.getElementById('guide-list')
+    if (list) list.scrollTop = 0
+  }
   const count = document.getElementById('guide-result-count')
   if (count) count.textContent = guideCountText(entries)
   setHtml('guide-detail-host', guideDetailHtml(entries))
+  if (view.guide?.id !== prevId) {
+    const detailHost = document.getElementById('guide-detail-host')
+    if (detailHost) detailHost.scrollTop = 0
+  }
   const clearBtn = document.querySelector<HTMLButtonElement>('[data-action="guide-clear-search"]')
   const hasQuery = Boolean(view.guideQuery.trim())
   if (hasQuery && !clearBtn) {
@@ -478,7 +614,8 @@ function patchFieldGuideInPlace(opts?: { ensureSelectedVisible?: boolean; focusT
   if (opts?.ensureSelectedVisible && view.guide) scrollGuideRowIntoView(view.guide.id)
 
   if (opts?.focusTarget === 'detail-check' && view.guide) {
-    document.querySelector<HTMLElement>('[data-action="guide-check:' + CSS.escape(view.guide.id) + '"], #guide-detail-heading')?.focus({ preventScroll: true })
+    const toggle = document.querySelector<HTMLElement>('[data-action="guide-check:' + CSS.escape(view.guide.id) + '"]')
+    ;(toggle ?? document.getElementById('guide-detail-heading'))?.focus({ preventScroll: true })
   } else if (opts?.focusTarget === 'selected-row' && view.guide) {
     nextList?.querySelector<HTMLElement>('[data-guide="' + CSS.escape(view.guide.id) + '"]')?.focus({ preventScroll: true })
   } else if (opts?.focusTarget === 'empty-action') {
@@ -636,19 +773,6 @@ function refreshPreviewMarketTools(dialog: HTMLDialogElement) {
   if (host && parsed) host.innerHTML = overlayMarketTools(parsed, undefined, overlayTradeTune)
 }
 
-function syncLookupComboboxAria() {
-  const input = document.getElementById('economy-lookup-query')
-  if (!input) return
-  const opts = document.querySelectorAll<HTMLElement>('#economy-lookup-listbox [role="option"]')
-  const expanded = Boolean(economyLookup.query.trim() && opts.length)
-  input.setAttribute('aria-expanded', String(expanded))
-  if (expanded && economyLookup.activeIndex >= 0 && economyLookup.activeIndex < opts.length) {
-    input.setAttribute('aria-activedescendant', 'economy-lookup-opt-' + economyLookup.activeIndex)
-  } else {
-    input.removeAttribute('aria-activedescendant')
-  }
-}
-
 function announceEconomyLookup(prefix = '') {
   const live = document.getElementById('economy-lookup-live')
   if (!live) return
@@ -658,21 +782,22 @@ function announceEconomyLookup(prefix = '') {
   if (msg) requestAnimationFrame(() => { const el = document.getElementById('economy-lookup-live'); if (el) el.textContent = msg })
 }
 
-function refreshLookupInPlace(refreshSpotlights = false) {
+function refreshLookupInPlace(refreshContext = false) {
   const panel = document.getElementById('economy-unified-panel')
   if (!panel) return
   const snap = captureUiState(panel)
   const results = panel.querySelector('#economy-lookup-results')
   if (results) results.innerHTML = economyLookupResults()
-  syncLookupComboboxAria()
-
   const card = panel.querySelector('#economy-lookup-card')
   if (card) card.innerHTML = economyLookupCard()
-  const spotlights = panel.querySelector('.exchange-spotlights')
-  const host = panel.querySelector(economyLookupIsBrowsing() ? '.exchange-detail-col' : '.exchange-browse-content')
-  if (spotlights) {
-    if (refreshSpotlights) spotlights.innerHTML = economySpotlights()
-    if (host && spotlights.parentElement !== host) host.append(spotlights)
+  if (refreshContext) {
+    const context = economyBoardContext()
+    const categories = panel.querySelector('#economy-board-categories')
+    if (categories) categories.innerHTML = renderEconomyCategories(context)
+    const equipment = panel.querySelector('#economy-equipment-controls')
+    if (equipment) equipment.innerHTML = renderEquipmentControls(context)
+    const health = panel.querySelector('#economy-board-health')
+    if (health) health.innerHTML = renderEconomyBoardHealth(context)
   }
   restoreUiState(panel, snap)
 }
@@ -681,10 +806,41 @@ function applyDefaultLeagueFromBundle(league?: string) {
   if (!league || preferences.league) return
   try {
     const fresh = readPreferences()
-    if (fresh.league || fresh.proxy || fresh.characters.length || fresh.watch.length) return
+    if (fresh.league) return
     fresh.league = league
     replacePreferences(fresh)
+    if (!view.league) view.league = league
+    updateExchangeContext()
   } catch { /* ignore */ }
+}
+
+function applySelectedExchangeLeague(nextLeague: string, refreshView = true) {
+  const clean = nextLeague.trim()
+  if (!persistPreferences({ league: clean })) return
+  view.league = clean
+  intel.economy = undefined
+  intel.economyError = ''
+  intel.priceQuery = ''
+  invalidateItem()
+  invalidateWbPriceCheck()
+  if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
+  else choosePair()
+  updateExchangeContext()
+  if (refreshView) {
+    if (page === 'exchange') updateExchange()
+    else render()
+  }
+  void hydrateOverlayBundle(true)
+  if (desktop && clean && !preferences.proxy && !activeEconomySnapshots().some(s => s.league === clean)) {
+    const source = effectiveEconomySource(preferences.proxy)
+    void native.refreshOverlayEconomy(source, clean, false).then(bundle => {
+      if (effectiveEconomySource(preferences.proxy) !== source || preferences.league !== clean) return
+      intel.overlaySnapshots = bundle.snapshots
+      if (bundle.market && !view.market) installMarket(bundle.market)
+      if (page === 'exchange' && canRefreshExchange()) updateExchange()
+      else if (page === 'home' && canRefresh()) render()
+    }).catch(() => undefined)
+  }
 }
 
 async function hydrateOverlayBundle(refresh = false) {
@@ -692,8 +848,10 @@ async function hydrateOverlayBundle(refresh = false) {
   const serial = ++overlayBundleSerial
   const source = effectiveEconomySource(preferences.proxy)
   try {
-    const bundle = await native.overlayMarketBundle(source, activeEconomyLeague() || undefined)
-    if (serial !== overlayBundleSerial || effectiveEconomySource(preferences.proxy) !== source) return
+    const requestedLeague = activeEconomyLeague()
+    const bundle = await native.overlayMarketBundle(source, requestedLeague || undefined)
+    if (serial !== overlayBundleSerial || effectiveEconomySource(preferences.proxy) !== source ||
+        requestedLeague !== activeEconomyLeague()) return
     intel.overlaySnapshots = bundle.snapshots
     applyDefaultLeagueFromBundle(bundle.league)
     if (bundle.market && !view.market) installMarket(bundle.market)
@@ -723,9 +881,10 @@ function persist() {
   }
 }
 
-function persistPreferences() {
+function persistPreferences(changes?: Partial<typeof preferences>) {
   try {
-    savePreferences()
+    if (changes) replacePreferences({ ...preferences, ...changes })
+    else savePreferences()
     return true
   } catch (error) {
     notify(error instanceof Error ? error.message : 'Windows could not save Lumina’s settings.')
@@ -868,20 +1027,33 @@ function restoreUiState(container: HTMLElement, snap: UiStateSnap, resetScroll =
 }
 
 function render(resetScroll = false) {
+  if (page === 'exchange' && !legacyWorkspaces.exchange) { view.exchangeTab = 'price-check'; directory.open = false }
   if (!resetScroll && root.querySelector('#confirm-dialog[open]')) return
   if (resetScroll) root.querySelector<HTMLDialogElement>('#confirm-dialog[open]')?.close()
   // The tree overlay belongs to the comparison it was made from; a new build or comparison drops it.
   if (treeState.compare && (intel.compareBuild?.id !== preferences.character || intel.compareBuild.data !== treeState.compare.source)) treeState.compare = undefined
   const snap = captureUiState(root)
   syncHoverTooltipReport(currentPlannerReport())
-  const output = { home, database: databasePage, craft: craftPage, guides: fieldGuide, atlas: atlasPage, builds,
-    exchange: () => exchange(buildWbPriceCheckVm(safeItem(state.inspected))), journal, account: accountPage, settings }[page]()
+  const output = { home, database: databasePage, craft: () => renderCraftStudio({
+    budget: () => craftPage(true),
+    calculator: () => renderCraftOddsCalculator() + renderCraftRerollWorksheet() + renderCraftMeasuredWorksheet(),
+    emulator: () => renderCraftEmulator() + renderCraftRollPreview(currentCraftEmulatorPreview()) + renderCraftChancePreview(currentCraftEmulatorPreview()) + renderCraftSocketPreview(currentCraftEmulatorPreview()) + renderCraftBlessedPreview(currentCraftEmulatorPreview()),
+    simulator: renderCraftSimulator,
+    catalog: () => renderCraftCatalog() + renderCraftSourceEvidence(),
+    inventory: () => renderCraftInventory() + renderSavedCraftPlans(),
+  }[craftStudio.tab]), guides: fieldGuide, atlas: atlasPage, builds: legacyWorkspaces.planner ? builds : () => {
+      const item = safeItem(state.inspected)
+      return pobWorkspace(Boolean(item && canHandOffPobItem(item)))
+    },
+    exchange: () => exchange(buildWbPriceCheckVm(safeItem(state.inspected)), legacyWorkspaces.exchange), economy: economyWebPage, journal, account: accountPage, settings }[page]()
   lastPobReport = undefined
   lastPobPreview = undefined
   root.innerHTML = frame(page, output)
+  mountEconomyWeb(root)
+  mountPobWorkspace(root)
   syncBusyProgress(intel.characterBusy)
   if (page === 'exchange' && directory.open) void loadDirectoryFacts()
-  if (page === 'builds' && !pobView.home) {
+  if (legacyWorkspaces.planner && page === 'builds' && !pobView.home) {
     if (pobView.tab === 'tree') mountTree()
     if (pobView.tab === 'skills') setTimeout(rankOpenPicker)
     if (pobView.tab === 'gear') setTimeout(loadItemsData)
@@ -891,10 +1063,92 @@ function render(resetScroll = false) {
   restoreUiState(root, snap, resetScroll)
 }
 
-function nav(next: Page) {
+let pendingEconomyExit: (() => void) | undefined
+let navigationRevision = 0
+let pobPreviewRevision = 0
+let currencyCopyRevision = 0
+function nav(next: Page, onOpen?: () => void) {
+  if ((next === 'atlas' && !legacyWorkspaces.atlas) || (next === 'journal' && !legacyWorkspaces.journal)) return
+  const open = () => {
+    finishNav(next)
+    onOpen?.()
+  }
+  // A native park can outlast several clicks. Keep the latest destination,
+  // including a return to PoE Ninja, and issue only one park request.
+  if (pendingEconomyExit) {
+    pendingEconomyExit = open
+    return
+  }
+  if (desktop && page === 'economy' && next !== 'economy') {
+    pendingEconomyExit = open
+    currencyCopyRevision++
+    void parkEconomyWeb().then(() => {
+      const destination = pendingEconomyExit
+      pendingEconomyExit = undefined
+      destination?.()
+    }, () => {
+      pendingEconomyExit = undefined
+      notify('Could not put PoE Ninja aside. Try switching again.')
+    })
+    return
+  }
+  open()
+}
+let cancelPobAutoReturn: (() => void) | undefined
+
+function waitForPobAutoReturn(item: string, ticket: string) {
+  cancelPobAutoReturn?.()
+  if (!ticket) return
+  const validUntil = Date.now() + 120_000
+  let active = true
+  let timer: ReturnType<typeof setTimeout>
+  let pending: string | null = null
+  const cancel = () => { active = false; clearTimeout(timer); cancelPobAutoReturn = undefined }
+  cancelPobAutoReturn = cancel
+  const valid = () => active && page === 'builds' && item === state.inspected
+  const expire = () => {
+    cancel()
+    notify('The preview return expired. Choose Retry item preview to send it again, or Import swap results if you already sent them.')
+  }
+  const check = async () => {
+    if (!valid()) return cancel()
+    if (Date.now() >= validUntil) return expire()
+    if (document.hidden || root.querySelector('dialog[open]')) {
+      timer = setTimeout(check, 750)
+      return
+    }
+    try {
+      pending ??= await native.takePobSwapResult(ticket)
+      if (!valid()) return
+      if (Date.now() >= validUntil) return expire()
+      if (pending && !document.hidden && !root.querySelector('dialog[open]')) {
+        importPobSwapRows(pending, item)
+        cancel()
+        view.exchangeTab = 'price-check'
+        nav('exchange')
+        return
+      }
+    } catch {
+      if (active) {
+        cancel()
+        notify('Could not bring the swap back automatically. Choose Retry item preview or send the results again and choose Import swap results.')
+      }
+      return
+    }
+    timer = setTimeout(check, 750)
+  }
+  timer = setTimeout(check, 750)
+}
+
+function finishNav(next: Page) {
+  if (next !== 'builds') cancelPobAutoReturn?.()
+  if (next === 'builds' && !legacyWorkspaces.planner) pobView.home = true
   const changed = next !== page
+  if (changed) navigationRevision++
   const leavingDialog = Boolean(root.querySelector('dialog[open]'))
+  if (legacyWorkspaces.planner && changed && page === 'builds' && notesDirty()) void applyNotes()
   page = next
+  if (next === 'craft') craftStudio.tab = 'budget'
   if (page === 'guides' && !view.guide && view.zone) view.guide = guidesForZone(view.zone)[0]
   render(changed || leavingDialog)
   if (next === 'database') browseDatabase()
@@ -903,8 +1157,8 @@ function nav(next: Page) {
     void enrichItem(state.inspected, updateItemIntelligence)
     void hydrateOverlayBundle(true)
   }
-  if (desktop && next === 'builds' && (!planner.listed || (preferences.character && !currentPobReport())) && !intel.characterBusy) void runPob(readCharacter, refreshPob)
-  if (desktop && next === 'builds' && (pobView.library || !preferences.characters.length)) loadSyncSources()
+  if (legacyWorkspaces.planner && desktop && next === 'builds' && (!planner.listed || (preferences.character && !currentPobReport())) && !intel.characterBusy) void runPob(readCharacter, refreshPob)
+  if (legacyWorkspaces.planner && desktop && next === 'builds' && (pobView.library || !preferences.characters.length)) loadSyncSources()
   if (desktop && next === 'account') {
     void ensureLibrary().then(updateAccount).catch(() => undefined)
     void readAccountStatus().then(updateAccount).catch(error => {
@@ -1005,19 +1259,23 @@ function switchPobTab(key: string, focusTab: boolean, after?: () => void) {
     after?.()
     return
   }
-  if (pobView.tab === 'notes' && notesDirty()) void applyNotes()
-  const update = () => {
-    choosePobTab(key)
-    const studio = root.querySelector<HTMLElement>('.pob-studio.is-workstation')
-    if (studio && currentPlannerReport()) refreshPob()
-    else render()
-    if (focusTab || document.activeElement === document.body) document.getElementById('pob-tab-' + pobView.tab)?.focus({ preventScroll: true })
+  const notesPending = pobView.tab === 'notes' && notesDirty() ? applyNotes() : undefined
+  const runAfter = () => {
     if (after) after()
     else if (page === 'builds' && pobView.tab === 'compare' && compareState.source === 'last-save' &&
       preferences.character && planner.meta?.id === preferences.character && planner.meta.dirty &&
       !intel.compare && intel.compareBuild?.id !== preferences.character && !intel.characterBusy) {
       void runPob(() => compareSelfSnapshot('saved', undefined, 'Last save'), refreshPob)
     }
+  }
+  const update = () => {
+    choosePobTab(key)
+    const studio = root.querySelector<HTMLElement>('.pob-studio.is-workstation')
+    if (studio && currentPlannerReport()) refreshPob()
+    else render()
+    if (focusTab || document.activeElement === document.body) document.getElementById('pob-tab-' + pobView.tab)?.focus({ preventScroll: true })
+    if (notesPending) void notesPending.then(runAfter)
+    else runAfter()
   }
   const start = (document as Document & {
     startViewTransition?: (callback: () => void) => { ready?: Promise<unknown>; finished?: Promise<unknown> } | undefined
@@ -1117,12 +1375,6 @@ function refreshPobImpl(forcePanel: boolean) {
   if (pobView.tab === 'tree' && prevTab === 'tree' && !forcePanel) {
     panel.classList.toggle('is-busy', intel.characterBusy)
     if (syncPlannerTree(report, preferences.character, intel.characterBusy)) {
-      lastPobReport = report
-      lastPobPreview = previewNow
-      return
-    }
-    // Geometry still async-loading inside an existing #planner-tree host: keep the canvas host alive.
-    if (document.getElementById('planner-tree')) {
       lastPobReport = report
       lastPobPreview = previewNow
       return
@@ -1811,7 +2063,7 @@ function plannerHistory(redo: boolean, steps = 1) {
 }
 
 async function plannerSave() {
-  if (notesDirty() && pobView.tab === 'notes') await applyNotes()
+  if (notesDirty()) await applyNotes()
   if (intel.characterBusy || !currentPlannerReport() || !planner.meta?.dirty) return
   return runPob(async () => {
     await saveBuild()
@@ -1837,7 +2089,7 @@ function updateAccount() {
 }
 
 function updateWorkbenchView() {
-  if (page === 'builds' && pobView.tab === 'gear') {
+  if (legacyWorkspaces.planner && page === 'builds' && pobView.tab === 'gear') {
     const host = document.getElementById('planner-paste-compare-host')
     if (host && itemsState.panel === 'paste' && !itemsState.editing) {
       host.innerHTML = pasteCompareBody()
@@ -1848,7 +2100,7 @@ function updateWorkbenchView() {
   }
   if (page !== 'exchange' || view.exchangeTab !== 'price-check') return
   const active = document.activeElement
-  if (active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.type !== 'checkbox')) {
+  if (root.querySelector('dialog[open]') || active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.type !== 'checkbox')) {
     updateItemIntelligence()
     return
   }
@@ -1866,63 +2118,24 @@ function updateItemIntelligence() {
   if (panel) restoreUiState(panel, snap, false)
 }
 
-function searchResults(query: string) {
-  const q = query.trim().toLowerCase()
-  const tokens = q.split(/\s+/).filter(Boolean)
-  const matches = (text: string) => tokens.every(token => text.toLowerCase().includes(token))
-  const destinations = pages.filter(link => matches(link.label)).map(link => '<button class="result-row" data-nav="' + link.id + '">' +
-    icon(link.icon) + '<span>' + e(link.label) + '</span>' + icon('arrow')).join('')
-  const recent = recentItems().map((item, index) => ({ item, index })).filter(({ item }) => matches([item.name, item.base, item.itemClass].join(' ')))
-    .slice(0, q ? 5 : 3).map(({ item, index }) => recentItemRow(item, index)).join('')
-  const references = q ? searchGuides(q).slice(0, 8).map(guideRow).join('') : ''
-  const commands = page === 'builds' && !pobView.home && currentPlannerReport() ? commandRows(matchCommands(plannerCommands(plannerTabs, Boolean(planner.meta?.dirty), Boolean(planner.meta?.source)), query)) : ''
-  return (commands ? '<p class="eyebrow padded">Build Planner</p>' + commands : '') +
-    (destinations ? '<p class="eyebrow padded">Go to</p>' + destinations : '') +
-    (recent ? '<p class="eyebrow padded">Recent inspections</p>' + recent : '') +
-    (references ? '<p class="eyebrow padded">Field Guide</p>' + references : '')
-}
-
-function searchCatalog(input: HTMLInputElement) {
-  const results = document.querySelector('#search-results')
-  if (!results) return
-  window.clearTimeout(lookupTimer)
-  const revision = ++lookupRevision
-  catalogRows = []
-  const query = input.value
-  const local = searchResults(query)
-  const canSearch = desktop && query.trim().length >= 2
-  results.innerHTML = local + '<p class="muted padded" data-search-status role="status"' + (local && !canSearch ? ' hidden' : '') + '>' +
-    (canSearch ? 'Searching local catalog…' : local ? '' : 'No matching results.') + '</p>'
-  if (!canSearch) return
-  const current = () => lookupRevision === revision && input.isConnected && input.closest('dialog')?.open && input.value === query
-  lookupTimer = window.setTimeout(() => {
-    void native.catalogSearch(query.slice(0, 140)).then(rows => {
-      if (!current()) return
-      catalogRows = rows
-      const status = results.querySelector<HTMLElement>('[data-search-status]')!
-      if (rows.length) {
-        status.remove()
-        results.insertAdjacentHTML('beforeend', '<p class="eyebrow padded">Local game catalog</p>' + rows.map((row, index) =>
-          '<button class="result-row" data-action="catalog:' + index + '">' + (catalogVisual(row, 'sm') || icon('journal', 17)) +
-          '<span>' + currencyLabel(row.name, row.kind === 'currency') + '<small>' + e(row.category) + '</small></span>' + icon('chevron', 15) + '</button>').join(''))
-      } else if (!local) status.textContent = 'No matching results.'
-      else status.hidden = true
-    }).catch(() => {
-      if (current()) results.querySelector<HTMLElement>('[data-search-status]')!.textContent = 'The local catalog is unavailable.'
-    })
-  }, 125)
-}
-
 function openSearch() {
-  const dialog = document.querySelector<HTMLDialogElement>('#search-dialog')!
-  if (dialog.open) return
-  ++lookupRevision
-  dialog.innerHTML = '<div class="dialog-head"><div class="search-field">' + icon('search') +
-    '<input id="global-search" type="search" maxlength="140" placeholder="Search items, guides, or pages" aria-label="Search Lumina" aria-describedby="search-keys"></div>' +
-    '<button class="icon-button" aria-label="Close search" data-action="close-search">' + icon('close') + '</button></div><div class="dialog-results" id="search-results">' + searchResults('') +
-    '</div><p class="dialog-keys" id="search-keys"><kbd>↑ ↓</kbd> Select <kbd>Enter</kbd> Open <kbd>Esc</kbd> Close</p>'
-  dialog.showModal()
-  dialog.querySelector('input')?.focus()
+  openQuickSearch(document.querySelector<HTMLDialogElement>('#search-dialog')!, {
+    saved: savedShortcuts(state, desktop && legacyWorkspaces.planner ? preferences.characters : [], craftLibrary).filter(row => legacyWorkspaces.journal || row.type !== 'Session'),
+    pages: visiblePages, includeRetiredTools: false, recent: recentItems(), zone: view.zone, pinned: state.pinned,
+    commands: legacyWorkspaces.planner && page === 'builds' && !pobView.home && currentPlannerReport()
+      ? plannerCommands(plannerTabs, Boolean(planner.meta?.dirty), Boolean(planner.meta?.source)) : [],
+    lookup: desktop ? query => native.catalogSearch(query) : undefined,
+    art: catalogVisual,
+    valuation(name) {
+      const {market, snapshots, league} = previewOverlayBundle()
+      return lookupCurrencyValuation(name, market, snapshots, league)
+    },
+    openRecord(entry) {
+      Object.assign(database, { query: entry.name.slice(0, 110), kind: entry.kind, offset: 0 })
+      selectDatabaseEntry(entry)
+      nav('database')
+    },
+  })
 }
 
 function confirmAction(title: string, detail: string, label: string) {
@@ -1981,25 +2194,56 @@ async function changeClass(select: HTMLSelectElement) {
 }
 
 function recordEvents(entries: JournalEntry[]) {
+  if (!legacyWorkspaces.journal) return false
   const session = state.session
   if (!session || session.finishedAt) return false
+  const before = { ...session }
   const beforeDropped = session.dropped ?? 0
   const result = appendSessionEntries(session, entries)
   if (!result.added) return false
   const saved = persist()
+  if (!saved) {
+    state.session = before
+    return false
+  }
+  refreshSessionViews(result.dropped > 0 || entries.some(row => row.kind === 'map' || row.kind === 'map-end'))
+  if (result.dropped > 0 && (beforeDropped === 0 || result.affectedTotals)) {
+    notify('Older events were dropped at the 1,000-event session limit. Displayed totals cover retained events only.')
+  }
+  return saved
+}
+
+// Pace changes during quiet stretches too. Leave text fields and the timeline in place.
+function refreshPace() {
+  const session = state.session
+  if (document.hidden || !session || session.finishedAt) return
   if (page === 'journal' && journalSession() === session) {
+    setHtml('journal-summary', journalSummary(session))
+    setHtml('journal-valuation', journalValuation(session))
+  }
+  if (page === 'home') setHtml('home-session-metrics', homeSessionMetrics(session))
+}
+if (legacyWorkspaces.journal) {
+  window.setInterval(refreshPace, 30_000)
+  document.addEventListener('visibilitychange', refreshPace)
+}
+
+function refreshSessionViews(markersChanged: boolean) {
+  const session = state.session
+  if (!session || session.finishedAt) return
+  if (markersChanged) {
+    updateSessionChip()
+    if (page === 'atlas') setHtml('atlas-run-controls', runControls(session))
+  }
+  if (page === 'journal' && journalSession() === session) {
+    if (markersChanged) setHtml('journal-run-controls', runControls(session))
     const summaryEl = document.getElementById('journal-summary')
     if (summaryEl) summaryEl.innerHTML = journalSummary(session)
     const notice = document.getElementById('journal-retention')
     if (notice) notice.innerHTML = journalRetentionNotice(session)
     const valEl = document.getElementById('journal-valuation')
     if (valEl) valEl.innerHTML = journalValuation(session)
-    const entriesEl = document.getElementById('journal-entries')
-    if (entriesEl) {
-      const snap = captureUiState(entriesEl)
-      entriesEl.innerHTML = journalEntries(session)
-      restoreUiState(entriesEl, snap, false)
-    }
+    updateJournalList()
     const undoBtn = document.getElementById('journal-undo-btn')
     if (undoBtn) undoBtn.hidden = !session.entries.length
   }
@@ -2012,10 +2256,44 @@ function recordEvents(entries: JournalEntry[]) {
       if (focusedAction) document.querySelector<HTMLElement>('#home-live-session [data-action="' + CSS.escape(focusedAction) + '"]')?.focus({ preventScroll: true })
     }
   }
-  if (saved && result.dropped > 0 && (beforeDropped === 0 || result.affectedTotals)) {
-    notify('Older events were dropped at the 1,000-event session limit. Displayed totals cover retained events only.')
+}
+
+function updateSessionChip() {
+  const chip = root.querySelector<HTMLElement>('.topbar-chip.is-live')
+  if (chip) chip.outerHTML = sessionChip()
+  else root.querySelector('.topbar-right')?.insertAdjacentHTML('afterbegin', sessionChip())
+}
+
+function updateJournalList(reset = false) {
+  const host = document.getElementById('journal-entries')
+  const session = journalSession()
+  if (!host || !session) return
+  const open = new Set(Array.from(host.querySelectorAll<HTMLDetailsElement>('details[open]'), row => row.dataset.run))
+  const scroll = reset ? 0 : host.scrollTop
+  const focus = document.activeElement?.closest<HTMLElement>('[data-run]')?.dataset.run
+  host.innerHTML = journalEntries(session)
+  for (const row of host.querySelectorAll<HTMLDetailsElement>('details[data-run]')) {
+    row.open = open.has(row.dataset.run)
+    if (focus === row.dataset.run) row.querySelector('summary')?.focus({ preventScroll: true })
   }
-  return saved
+  host.scrollTop = scroll
+}
+
+function startJournal(name: string, first?: JournalEntry) {
+  if (!legacyWorkspaces.journal) return false
+  const previous = { session: state.session, journalArchive: state.journalArchive }
+  const result = beginSession(state, name, first)
+  if (!result) return false
+  if (!persist()) {
+    Object.assign(state, previous)
+    return false
+  }
+  view.archiveIndex = -1
+  view.journalFilter = 'all'
+  view.journalQuery = ''
+  view.journalLimit = 75
+  if (result.dropped) notify('Oldest sessions removed at the archive limit · ' + result.dropped)
+  return true
 }
 
 function addEvent(kind: JournalEntry['kind'], text: string) {
@@ -2025,7 +2303,7 @@ function addEvent(kind: JournalEntry['kind'], text: string) {
 function canRefresh() {
   return !root.querySelector('dialog[open]') &&
     !document.activeElement?.matches('input, textarea, select') &&
-    !root.querySelector('details.planner-menu[open], details.guide-char-menu[open], details#pob-checkpoints-drawer[open], details#atlas-regex-panel[open]')
+    !root.querySelector('details.planner-menu[open], details.guide-char-menu[open], details#pob-checkpoints-drawer[open], details#atlas-regex-panel[open], details#atlas-stash-builder-panel[open], details.loot-preview[open]')
 }
 
 function canRefreshExchange() {
@@ -2046,35 +2324,40 @@ function selectItem(
   item: Item,
   slot?: BaselineSlot,
   forcePriceCheck = false,
-  opts?: { league?: string; dest?: 'price-check' | 'gear' | 'baselines' },
+  opts?: { league?: string; dest?: 'price-check' | 'gear' | 'baselines' | 'pob-preview'; previewTicket?: string },
 ) {
+  if (state.inspected !== item.raw) {
+    invalidateWbPriceCheck()
+    clearPobSwapRows()
+  }
   state.inspected = view.itemDraft = item.raw
   view.workbenchPasteOpen = false
   if (slot !== undefined && matchingBaseline(state.gear, item, slot)) state.comparisonSlots[itemClassKey(item)] = slot
   view.itemError = ''
-  if (isComparableGear(item) && !item.flags.includes('Unidentified')) {
+  if (isComparableGear(item) && !item.flags.includes('Unidentified') && !item.flags.includes(POB_BASE_COMPARISON)) {
     workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, item)
   }
   const saved = persist()
-  if (state.keepRecentItems) {
+  if (state.keepRecentItems && !item.flags.includes(POB_BASE_COMPARISON)) {
     try { saveRecentItems(rememberItem(recentItems(), item)) } catch { notify('Lumina could not save the recent inspection list.') }
   }
-  const forceExchange = forcePriceCheck || opts?.dest === 'price-check' || opts?.dest === 'baselines'
+  const forceExchange = forcePriceCheck || opts?.dest === 'price-check' || opts?.dest === 'baselines' || opts?.dest === 'pob-preview'
   const explicitGear = opts?.dest === 'gear'
   if (explicitGear || (!forceExchange && !(page === 'exchange' && view.exchangeTab === 'price-check'))) {
-    if (isMapItem(item)) {
+    if (legacyWorkspaces.atlas && isMapItem(item)) {
       atlasView.copy = item.raw
       atlasView.checkedCopy = true
       nav('atlas')
       return saved
     }
-    if ((explicitGear || (desktop && preferences.character)) && isComparableGear(item) && !item.flags.includes('Unidentified')) {
+    if (legacyWorkspaces.planner && (explicitGear || (desktop && preferences.character)) && isComparableGear(item) && !item.flags.includes('Unidentified')) {
       const compassId = explicitGear ? getBuildCompass()?.id : undefined
       const knownCompass = compassId && (
         planner.metas.some(meta => meta.id === compassId) ||
         preferences.characters.some(row => row.id === compassId)
       )
       if (knownCompass && compassId !== preferences.character) {
+        if (!canChangeBuild()) return saved
         preferences.character = compassId
         resetBuildCaches()
         persistPreferences()
@@ -2083,6 +2366,7 @@ function selectItem(
       itemsState.pasteSlot = ''
       itemsState.paste = item.raw
       itemsState.panel = 'paste'
+      pobView.home = pobView.library = pobView.newBuild = false
       choosePobTab('gear')
       nav('builds')
       if (desktop) syncWorkbenchBuildPreview(item.raw, updateWorkbenchView, { force: true })
@@ -2097,14 +2381,17 @@ function selectItem(
   if (opts?.league) {
     wbPcLeaguePinned = true
     if (wbPcDraft && wbPcDraft.league !== opts.league) {
-      wbPcDraft = { ...wbPcDraft, league: opts.league }
+      stopWbPriceCheck()
+      wbPcDraft = { ...wbPcDraft, league: opts.league, broadened: undefined }
       wbPcResult = undefined
     }
   }
-  nav('exchange')
-  if (opts?.dest === 'baselines') {
-    document.querySelector('.wb-baseline-drawer')?.scrollIntoView({ block: 'start' })
-  }
+  nav(opts?.dest === 'pob-preview' ? 'builds' : 'exchange', () => {
+    if (opts?.previewTicket) waitForPobAutoReturn(item.raw, opts.previewTicket)
+    if (opts?.dest === 'baselines') {
+      document.querySelector('.wb-baseline-drawer')?.scrollIntoView({ block: 'start' })
+    }
+  })
   if (desktop) void enrichItem(item.raw, updateItemIntelligence)
   return saved
 }
@@ -2147,19 +2434,8 @@ async function inspect(asBaseline = false) {
 function exportJournal() {
   const session = journalSession()
   if (!session) return
-  const literal = (value: string) => '"' + (/^\s*[=+@-]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"'
-  const rows = session.entries.map(entry => [
-    new Date(entry.at).toISOString(),
-    entry.kind,
-    entry.text,
-    entry.value?.league ?? '',
-    entry.value?.currency ?? '',
-    String(entry.value?.amount ?? ''),
-    entry.value?.source ?? '',
-    entry.value ? new Date(entry.value.observedAt).toISOString() : '',
-  ].map(literal).join(','))
   downloadText('lumina-session-' + new Date(session.startedAt).toISOString().slice(0, 10) + '.csv',
-    ['Time (UTC),Type,Event,League,Currency,Amount,Basis,Valuation timestamp (UTC)', ...rows].join('\r\n'), 'text/csv;charset=utf-8')
+    journalCsv(session), 'text/csv;charset=utf-8')
 }
 
 function downloadText(name: string, content: string, type = 'text/plain;charset=utf-8') {
@@ -2180,9 +2456,9 @@ function selectMarketItem(name: string) {
 
 function installMarket(data: MarketHistory) {
   view.market = data
-  const names = [...new Set(data.markets.map(row => row.league))]
+  const names = orderedMarketLeagues(data.markets)
   if (preferences.league && names.includes(preferences.league)) view.league = preferences.league
-  else if (!names.includes(view.league)) view.league = names.includes('Standard') ? 'Standard' : names[0] ?? ''
+  else if (!view.league || !names.includes(view.league)) view.league = names[0] ?? ''
   if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
   else choosePair()
 }
@@ -2204,7 +2480,7 @@ function updateExchange() {
   const main = root.querySelector<HTMLElement>('main')
   if (page !== 'exchange' || !main) return
   const snap = captureUiState(main)
-  main.innerHTML = exchange(buildWbPriceCheckVm(safeItem(state.inspected)))
+  main.innerHTML = exchange(buildWbPriceCheckVm(safeItem(state.inspected)), legacyWorkspaces.exchange)
   updateExchangeContext()
   if (directory.open) void loadDirectoryFacts()
   restoreUiState(main, snap, false)
@@ -2216,9 +2492,11 @@ function updateExchangeContext() {
 }
 
 function loadGraphicsCache() {
+  const leavingPriceCheck = view.exchangeTab === 'price-check'
   view.exchangeTab = 'graphics'
   directory.open = false
-  updateExchange()
+  if (leavingPriceCheck) render()
+  else updateExchange()
   if (!desktop) return
   readCachedMarket()
   if (!activeEconomySnapshots().some(snapshot => snapshot.league === activeEconomyLeague()) && !intel.economyBusy && !view.graphicsBusy) {
@@ -2234,7 +2512,7 @@ function updateGraphicsPicker(resetScroll = false) {
   if (resetScroll) list.scrollTop = 0
 }
 
-async function refreshGraphics() {
+async function refreshGraphics(forceBoth = false) {
   if (view.graphicsBusy || view.marketBusy) return
   if (!desktop) {
     view.graphicsNotice = 'Live market connections are available in the Windows app.'
@@ -2242,11 +2520,12 @@ async function refreshGraphics() {
   }
   view.graphicsBusy = true
   view.graphicsNotice = ''
+  if (forceBoth) intel.economyError = ''
   updateExchange()
   const provider = effectiveEconomySource(preferences.proxy)
   const league = activeEconomyLeague()
   const selectedLeague = preferences.league
-  const refreshSource = exchangeGraphics.source
+  const refreshSource = forceBoth ? 'auto' : exchangeGraphics.source
   try {
     const ninjaRefresh = refreshSource !== 'ggg' ? native.refreshOverlayEconomy(provider, league || undefined, true) : undefined
     const [ninjaResult, gggResult] = await Promise.allSettled([ninjaRefresh, refreshSource !== 'ninja' ? refreshMarket(false) : undefined])
@@ -2264,6 +2543,7 @@ async function refreshGraphics() {
     }
     if (gggResult.status === 'rejected') notices.push(String(gggResult.reason))
     view.graphicsNotice = notices.join(' · ')
+    if (forceBoth && notices.length && !intel.economyError) intel.economyError = notices[0]
   } finally {
     view.graphicsBusy = false
     if (canRefreshExchange()) updateExchange()
@@ -2271,10 +2551,10 @@ async function refreshGraphics() {
 }
 
 function updateCraftRates() {
-  if (page !== 'craft' || !canRefresh()) return
-  const pending = [...root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, [data-craft-material]')].map(form => new FormData(form))
+  if (page !== 'craft' || craftStudio.tab !== 'budget' || !canRefresh()) return
+  const pending = [...root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, #craft-decision-form, [data-craft-material]')].map(form => new FormData(form))
   render()
-  root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, [data-craft-material]').forEach((form, index) => {
+  root.querySelectorAll<HTMLFormElement>('#craft-plan-form, #craft-material-form, #craft-decision-form, [data-craft-material]').forEach((form, index) => {
     pending[index]?.forEach((value, key) => {
       const field = form.elements.namedItem(key)
       if (typeof value === 'string' && (field instanceof HTMLInputElement ||
@@ -2315,13 +2595,53 @@ function selectDiagnosticGearSlot(slot: string, report: PlannerReport) {
   itemsState.panel = equipped ? 'inspect' : 'paste'
 }
 
+function canChangeBuild() {
+  if (intel.characterBusy) {
+    notify('Wait for the current build calculation to finish.')
+    return false
+  }
+  if (notesDirty()) {
+    notify('Apply or revert the open build notes before switching builds.')
+    return false
+  }
+  return true
+}
+
 async function dispatch(id: string, compassFocus = '') {
   const colonIdx = id.indexOf(':')
   const [name, target, ...rest] = id.split(':')
+  if (retiredJournalAction(name)) return
   const extra = rest.join(':')
+  if (!legacyWorkspaces.journal && /^(journal-|saved-session|search-runs|map-(?:start|stop))/.test(name)) return
   const rawTarget = colonIdx >= 0 ? id.slice(colonIdx + 1) : ''
+  if (!legacyWorkspaces.exchange && name === 'search-currency') {
+    const url = preferences.proxy ? undefined : ninjaCurrencyUrl(decodeURIComponent(rawTarget), preferences.league, activeEconomySnapshots())
+    nav('economy')
+    queueNinjaCurrency(url)
+    return
+  }
+  if (!legacyWorkspaces.exchange && ['exchange-tab', 'directory-feature', 'directory-copy', 'exchange-find', 'home-open-market-rates'].includes(name)) return nav('economy')
+  if (name.startsWith('craft-emulator-')) return dispatchCraftEmulator(id, () => {
+    if (page === 'craft' && craftStudio.tab === 'emulator') render()
+  })
   if (name.startsWith('wb-pc-')) {
     const sub = name.slice('wb-pc-'.length)
+    if (sub === 'bulk-pay' && wbPcDraft) {
+      const previous = wbPcDraft
+      const updated = applyPriceCheckDraftControl(previous, undefined, 'trade-option', 'bulkHave:' + rawTarget)
+      if (updated) {
+        wbPcDraft = { ...previous, tradeOptions: updated.draft.tradeOptions }
+        refreshWbPriceCheckDom()
+      }
+      return
+    }
+    if (sub === 'preview-search' && desktop && wbPcDraft && !wbPcLoading && !wbPcLoadingMore && wbCooldownRemainingSecs() === 0) {
+      return runPriceCraftPreviewSearch(wbPcDraft, 'wb-pc', native.tradePriceCheck, refreshWbPriceCheckDom, scheduleWbCooldownTick)
+    }
+    if (sub.startsWith('preview-') && wbPcDraft && applyPriceCraftPreviewControl(wbPcDraft, 'wb-pc', sub, rawTarget)) {
+      refreshWbPriceCheckDom()
+      return
+    }
     switch (name) {
       case 'wb-pc-cancel':
         stopWbPriceCheck()
@@ -2331,8 +2651,10 @@ async function dispatch(id: string, compassFocus = '') {
       case 'wb-pc-clear':
         stopWbPriceCheck()
         wbPcResult = undefined
+        wbPcDesk = { ...newDesk(), pin: wbPcDesk.pin }
         wbPcExpandedId = ''
         wbPcDirty = false
+        wbPcOnlyActive = false
         wbPcFiltersOpen = true
         refreshWbPriceCheckDom()
         document.querySelector<HTMLButtonElement>('#wb-price-check-host [data-action="wb-pc-filters"]')?.focus({ preventScroll: true })
@@ -2347,10 +2669,35 @@ async function dispatch(id: string, compassFocus = '') {
       refreshWbPriceCheckDom()
       return
     }
+    if (sub === 'active') {
+      wbPcOnlyActive = !wbPcOnlyActive
+      refreshWbPriceCheckDom()
+      return
+    }
+    if (sub === 'visit') {
+      const url = sellerTradeUrl(wbPcResult, decodeURIComponent(rawTarget))
+      return url ? native.reference(url) : notify('Buyout unavailable. Refresh the listings.')
+    }
     if (sub === 'expand') {
       const listingId = decodeURIComponent(rawTarget)
+      const host = document.getElementById('wb-price-check-host')
+      const listing = wbPcResult?.listings.find(l => l.id === listingId)
+      const button = host?.querySelector<HTMLButtonElement>('[data-action="wb-pc-expand:' + CSS.escape(encodeURIComponent(listingId)) + '"]')
+      if (!host || !listing || !button) {
+        wbPcExpandedId = wbPcExpandedId === listingId ? '' : listingId
+        refreshWbPriceCheckDom()
+        return
+      }
+      const previous = host.querySelector('.pc-listing-item.is-expanded')
+      previous?.classList.remove('is-expanded')
+      previous?.querySelector('.pc-listing-row')?.setAttribute('aria-expanded', 'false')
+      previous?.querySelector('.pc-listing-detail')?.remove()
       wbPcExpandedId = wbPcExpandedId === listingId ? '' : listingId
-      refreshWbPriceCheckDom()
+      if (!wbPcExpandedId) return
+      button.setAttribute('aria-expanded', 'true')
+      button.closest('.pc-listing-item')?.classList.add('is-expanded')
+      button.insertAdjacentHTML('afterend', renderListingModsDrawer(listing, 'wb-pc', wbPcResult?.draft))
+      button.nextElementSibling?.scrollIntoView({ block: 'nearest' })
       return
     }
     if (sub === 'whisper') {
@@ -2360,14 +2707,67 @@ async function dispatch(id: string, compassFocus = '') {
       await navigator.clipboard.writeText(listing.whisper)
       return notify('Whisper copied.', true)
     }
+    if (sub === 'link' && wbPcResult?.trade_url) {
+      await navigator.clipboard.writeText(wbPcResult.trade_url)
+      return notify('Submitted Trade link copied.', true)
+    }
+    if (sub === 'swap' && wbPcResult?.alternate) {
+      if (wbPcLoading || wbPcLoadingMore) return
+      if (wbPcDirty) return notify('Undo edits or search your changes before switching samples.')
+      wbPcResult = swapComparison(wbPcResult, wbPcDesk.excluded)
+      wbPcDraft = wbPcResult.draft
+      wbPcExpandedId = ''
+      wbPcDesk = { ...wbPcDesk, excluded: wbPcResult.excluded ?? [] }
+      return refreshWbPriceCheckDom()
+    }
+    if (wbPcResult && draft) {
+      let deskHandled = true
+      if (sub === 'sample' && (rawTarget === 'all' || rawTarget === 'day' || rawTarget === 'instant' || rawTarget === 'present')) {
+        wbPcDesk = { ...wbPcDesk, sample: rawTarget }
+      } else if (sub === 'sort' && (rawTarget === 'trade' || rawTarget === 'price' || rawTarget === 'newest')) {
+        wbPcDesk = { ...wbPcDesk, order: rawTarget }
+      } else if (sub === 'unit') {
+        wbPcDesk = { ...wbPcDesk, unit: rawTarget === 'ex' ? 'Exalted Orb' : rawTarget === 'div' ? 'Divine Orb' : rawTarget === 'chaos' ? 'Chaos Orb' : undefined }
+      } else if (sub === 'sellers') {
+        wbPcDesk = { ...wbPcDesk, onePerSeller: !(wbPcDesk.onePerSeller ?? wbPcResult.draft.collapseByAccount) }
+      } else if (sub === 'low') {
+        wbPcDesk = { ...wbPcDesk, includeLow: !wbPcDesk.includeLow }
+      } else if (sub === 'exclude') {
+        const listingId = decodeURIComponent(rawTarget)
+        if (wbPcResult.listings.some(row => row.id === listingId) && !wbPcDesk.excluded.includes(listingId)) {
+          wbPcDesk = { ...wbPcDesk, excluded: [...wbPcDesk.excluded, listingId] }
+        }
+        wbPcExpandedId = ''
+      } else if (sub === 'undo-hide') {
+        wbPcDesk = { ...wbPcDesk, excluded: [] }
+      } else if (sub === 'pin') {
+        const analysis = analyzeDesk(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency, wbPcDesk)
+        wbPcDesk = pinDeskEstimate(wbPcResult, wbPcResult.draft, wbPcDesk, analysis)
+      } else if (sub === 'unpin') {
+        wbPcDesk = { ...wbPcDesk, pin: undefined }
+      } else if (sub === 'revert' || (sub === 'restore' && wbPcDesk.pin)) {
+        if (sub === 'restore') wbPcDesk = reusePinnedDeskSettings(wbPcResult, wbPcDesk)
+        wbPcDraft = sub === 'restore' ? wbPcDesk.pin!.draft : wbPcResult.draft
+        wbPcDirty = wbPcDraft !== wbPcResult.draft
+        wbPcFiltersOpen = true
+        wbPcLeaguePinned = true
+        wbPcOnlyActive = false
+      } else {
+        deskHandled = false
+      }
+      if (deskHandled) {
+        refreshWbPriceCheckDom()
+        return
+      }
+    }
     if (sub === 'copy' && draft && wbPcResult) {
-      const analysis = analyzePriceCheck(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency)
+      const analysis = analyzeDesk(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency, wbPcDesk)
       if (!analysis.copyText) return notify('No price summary to copy.')
       await navigator.clipboard.writeText(analysis.copyText)
       return notify('Price estimate copied.', true)
     }
     if (sub === 'log' && draft && wbPcResult) {
-      const analysis = analyzePriceCheck(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency)
+      const analysis = analyzeDesk(wbPcResult, wbPcResult.draft, previewOverlayBundle(), preferences.defaultCurrency, wbPcDesk)
       const payload = analysis.logPayload
       if (!payload) return notify('No convertible market estimate to log.')
       if (!state.session || state.session.finishedAt) {
@@ -2390,13 +2790,32 @@ async function dispatch(id: string, compassFocus = '') {
       }
       return
     }
+    if (sub === 'craft-snapshot' && draft && inspected?.raw === draft.itemKey &&
+        !draft.unidentified && ['equipment', 'jewel', 'flask', 'unique'].includes(draft.mode)) {
+      try {
+        const added = addCraftInventory(inspected.raw, '')
+        return notify(added ? 'Copied item saved to Lumina Craft Inventory.' : 'That exact copy is already in Craft Inventory.', true)
+      } catch (error) { return notify(String(error instanceof Error ? error.message : error)) }
+    }
+    if (sub === 'item-reference' && draft && inspected?.raw === draft.itemKey) {
+      const url = priceCheckReferenceUrl(draft, rawTarget)
+      if (url) return native.reference(url)
+      return
+    }
+    if (sub === 'open-bulk' && draft && inspected?.raw === draft.itemKey) {
+      const link = buildBulkTradeLink(draft)
+      return link ? native.reference(link.url) : notify('No verified bulk-Trade item tag for this capture.')
+    }
     if (sub === 'open-trade' && draft) {
+      const problem = draftProblem(draft)
+      if (problem) return notify(problem)
       const tradeUrl = (!wbPcDirty && wbPcResult?.trade_url) || compilePriceCheckQuery(draft).fallbackUrl
       return native.reference(tradeUrl)
     }
-    if (draft && (sub === 'tol' || sub === 'boundMode' || sub === 'bulk' || sub === 'row-snap' || sub === 'origin' || sub === 'status' || sub === 'currency' || sub === 'corrupted' || sub === 'opt' || sub === 'relax' || sub === 'reset')) {
+    if (draft && (sub === 'tol' || sub === 'boundMode' || sub === 'bulk' || sub === 'row-snap' || sub === 'origin' || sub === 'status' || sub === 'currency' || sub === 'corrupted' || sub === 'opt' || sub === 'trade-option' || sub === 'relax' || sub === 'reset')) {
       const updated = applyPriceCheckDraftControl(draft, inspected, sub, rawTarget)
       if (!updated) return
+      if (sub === 'reset' || sub === 'bulk') wbPcOnlyActive = false
       wbPcDraft = updated.draft
       wbPcDirty = true
       refreshWbPriceCheckDom()
@@ -2412,6 +2831,7 @@ async function dispatch(id: string, compassFocus = '') {
       return nav('database')
     case 'database-reset':
       Object.assign(database, { query: '', kind: '', offset: 0 })
+      selectDatabaseEntry(undefined)
       render()
       browseDatabase()
       return document.getElementById('database-query')?.focus({ preventScroll: true })
@@ -2427,6 +2847,7 @@ async function dispatch(id: string, compassFocus = '') {
       return notify('Copied ' + entry.name + '.', true)
     }
     case 'database-page':
+      if (database.busy) return
       database.offset = Math.max(0, Math.min(database.total - 1, database.offset + (target === 'next' ? 24 : -24)))
       browseDatabase(0, () => {
         const control = document.querySelector<HTMLElement>('[data-action="' + CSS.escape(id) + '"]') ?? document.getElementById('database-query')
@@ -2481,7 +2902,7 @@ async function dispatch(id: string, compassFocus = '') {
       return
     case 'home-resume-build': {
       if (target && target !== preferences.character) {
-        if (intel.characterBusy) return
+        if (!canChangeBuild()) return
         preferences.character = target
         resetBuildCaches()
         persistPreferences()
@@ -2499,6 +2920,7 @@ async function dispatch(id: string, compassFocus = '') {
       const tab = extra
       if (!buildId || !pobTabKeys.some(key => key === tab) || intel.characterBusy) return
       if (buildId !== preferences.character) {
+        if (!canChangeBuild()) return
         preferences.character = buildId
         resetBuildCaches()
         persistPreferences()
@@ -2536,6 +2958,7 @@ async function dispatch(id: string, compassFocus = '') {
       return nav('guides')
     }
     case 'home-compare-draft': {
+      if (!canChangeBuild()) return
       if (target && target !== preferences.character) {
         preferences.character = target
         resetBuildCaches()
@@ -2586,30 +3009,78 @@ async function dispatch(id: string, compassFocus = '') {
       }
       return nav('guides')
     }
-    case 'wb-compare-in-gear': {
-      const item = safeItem(state.inspected)
-      if (!item) return
-      if (!preferences.character) {
-        const firstId = preferences.characters[0]?.id
-        if (!firstId) return
-        preferences.character = firstId
-        resetBuildCaches()
-        persistPreferences()
-      }
-      itemsState.editing = 0
-      itemsState.pasteSlot = ''
-      itemsState.paste = item.raw
-      itemsState.panel = 'paste'
-      if (isComparableGear(item) && !item.flags.includes('Unidentified')) {
-        workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, item)
-      }
-      choosePobTab('gear')
-      nav('builds')
-      if (desktop && !currentPobReport() && !intel.characterBusy) {
-        void runPob(readCharacter, refreshPob)
-      }
-      if (desktop) syncWorkbenchBuildPreview(item.raw, updateWorkbenchView, { force: true })
+    case 'pob-import-swap':
+    case 'pob-import-swap-clipboard': {
+      if (!desktop || page !== 'builds') return
+      const raw = state.inspected
+      const navAtStart = navigationRevision
+      cancelPobAutoReturn?.()
+      const text = name === 'pob-import-swap' ? await native.takePobSwapResult() : await navigator.clipboard.readText()
+      if (!text) throw new Error('Choose Send swap results to Price Check in PoB2 Items first.')
+      if (page !== 'builds' || navAtStart !== navigationRevision || raw !== state.inspected) return
+      importPobSwapRows(text, raw)
+      view.exchangeTab = 'price-check'
+      nav('exchange')
       return
+    }
+    case 'pob-price-equipped': {
+      if (!desktop || page !== 'builds') return
+      const navAtStart = navigationRevision
+      const text = await native.takePobEquippedBase()
+      if (!text) throw new Error('Choose Send equipped base in PoB2 Items first.')
+      const item = await readPobPriceItem(async () => text, base => native.catalogSearch(base))
+      if (page !== 'builds' || navAtStart !== navigationRevision) return
+      return selectItem(item, undefined, true, { dest: 'price-check' })
+    }
+    case 'pob-price-copied': {
+      if (!desktop || page !== 'builds') return
+      const navAtStart = navigationRevision
+      const item = await readPobPriceItem(() => navigator.clipboard.readText(), base => native.catalogSearch(base))
+      if (page !== 'builds' || navAtStart !== navigationRevision) return
+      return selectItem(item, undefined, true, { dest: 'price-check' })
+    }
+    case 'wb-toggle-pob-unchanged': {
+      const item = safeItem(state.inspected)
+      const snapshot = item && getPobSwapRows(item.raw)
+      const panel = document.querySelector<HTMLElement>('.pob-swap-panel')
+      if (snapshot && panel) togglePobSwapUnchanged(snapshot, panel)
+      return
+    }
+    case 'wb-copy-pob-swap': {
+      const item = safeItem(state.inspected)
+      const snapshot = item && getPobSwapRows(item.raw)
+      if (!snapshot || !item || page !== 'exchange' || view.exchangeTab !== 'price-check') return
+      const label = item.base && item.base !== item.name ? item.name + ' (' + item.base + ')' : item.name
+      await navigator.clipboard.writeText(formatPobSwapSummary(label, snapshot))
+      return notify('PoB2 comparison copied.', true)
+    }
+    case 'wb-clear-pob-swap': {
+      clearPobSwapRows()
+      render()
+      document.querySelector<HTMLElement>('[data-action="wb-preview-in-pob"]')?.focus()
+      return
+    }
+    case 'pob-retry-price-preview':
+    case 'wb-preview-in-pob': {
+      const item = safeItem(state.inspected)
+      if (!desktop || !item || (name === 'pob-retry-price-preview' && page !== 'builds')) return
+      if (!canHandOffPobItem(item)) throw new Error('Choose an identified game item first.')
+      const navAtStart = navigationRevision
+      const request = ++pobPreviewRevision
+      const ticket = await native.queuePobPricePreview(item.raw)
+      if (request !== pobPreviewRevision || navAtStart !== navigationRevision || state.inspected !== item.raw) return
+      if (page !== 'builds') nav('builds')
+      waitForPobAutoReturn(item.raw, ticket)
+      notify('Preview sent to PoB2 Items. If another preview is open, close it to load this one.', true)
+      return
+    }
+    case 'wb-copy-to-pob': {
+      const item = safeItem(state.inspected)
+      if (!desktop || !item) return
+      return copyItemToPob(item, text => navigator.clipboard.writeText(text), () => {
+        nav('builds')
+        notify('Item copied. Paste it in PoB2 Items and check the stat comparison before choosing Add to build.', true)
+      })
     }
     case 'wb-price-check': {
       const item = safeItem(state.inspected)
@@ -2657,7 +3128,7 @@ async function dispatch(id: string, compassFocus = '') {
           buildId: ctx.buildId,
           buildName: ctx.buildName,
           loadout: ctx.loadout,
-          slot: ctx.slot || 'Boots',
+          slot: ctx.goalSlot || 'Boots',
           league: ctx.league,
           budgetAmount: Number.isFinite(budgetAmount) && budgetAmount >= 0 ? budgetAmount : 0,
           budgetCurrency: isBudgetCurrency(budgetCurrency) ? budgetCurrency : 'Exalted Orb',
@@ -2720,12 +3191,14 @@ async function dispatch(id: string, compassFocus = '') {
       const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), page === 'builds' ? itemsState.slot || undefined : undefined)
       const candidate = mergedDecisionCandidates(ctx.goal).find(row => row.id === target)
       if (!candidate) return
+      if (candidate.raw !== state.inspected) invalidateWbPriceCheck()
       state.inspected = view.itemDraft = candidate.raw
       itemsState.editing = 0
       itemsState.paste = candidate.raw
       itemsState.panel = 'paste'
       view.itemError = ''
       persist()
+      pobView.home = pobView.library = pobView.newBuild = false
       if (page !== 'builds') {
         choosePobTab('gear')
         nav('builds')
@@ -2748,8 +3221,8 @@ async function dispatch(id: string, compassFocus = '') {
         ...(ctx.goal?.buildTargets?.length ? formatBuildTargets(ctx.goal.buildTargets) : []),
       ]
       const finalMods = targetMods.length ? targetMods : (item?.modifiers.slice(0, 4) ?? [])
-      const baseLabel = item?.base || item?.name || ctx.slot || 'Craft'
-      const budgetName = ctx.slot && item?.base ? ctx.slot + ' · ' + item.base : baseLabel
+      const baseLabel = item?.base || item?.name || ctx.goalSlot || 'Craft'
+      const budgetName = ctx.goalSlot && item?.base ? ctx.goalSlot + ' · ' + item.base : baseLabel
       try {
         const linked = openLinkedCraftBudget({
           name: budgetName,
@@ -2759,7 +3232,7 @@ async function dispatch(id: string, compassFocus = '') {
             ...(ctx.goal ? { goalId: ctx.goal.id } : {}),
             ...(ctx.buildId ? { buildId: ctx.buildId, buildName: ctx.buildName } : {}),
             ...(ctx.loadout ? { loadout: ctx.loadout } : {}),
-            ...(ctx.slot ? { slot: ctx.slot } : {}),
+            ...(ctx.goalSlot ? { slot: ctx.goalSlot } : {}),
             ...(item?.base ? { itemBase: item.base } : {}),
             ...(item?.itemLevel ? { itemLevel: Math.round(item.itemLevel) } : {}),
             ...(finalMods.length ? { targetMods: finalMods } : {}),
@@ -2783,6 +3256,7 @@ async function dispatch(id: string, compassFocus = '') {
     case 'craft-return-workbench': {
       const link = activeCraft().link
       if (link?.buildId && preferences.characters.some(c => c.id === link.buildId) && preferences.character !== link.buildId) {
+        if (!canChangeBuild()) return
         preferences.character = link.buildId
         resetBuildCaches()
         persistPreferences()
@@ -2793,6 +3267,7 @@ async function dispatch(id: string, compassFocus = '') {
       }
       itemsState.panel = 'inspect'
       upgradeGoalsStore.editorOpen = true
+      pobView.home = pobView.library = pobView.newBuild = false
       choosePobTab('gear')
       nav('builds')
       if (desktop && preferences.character && !currentPobReport() && !intel.characterBusy) {
@@ -2812,6 +3287,7 @@ async function dispatch(id: string, compassFocus = '') {
       const ctx = resolveWorkbenchDecisionContext(safeItem(state.inspected), slotHint)
       const cand = mergedDecisionCandidates(ctx.goal).find(row => row.id === target)
       if (!cand) return
+      if (cand.raw !== state.inspected) invalidateWbPriceCheck()
       state.inspected = view.itemDraft = cand.raw
       if (ctx.slot) intel.comparisonSlot = ctx.slot
       view.itemError = ''
@@ -2821,6 +3297,7 @@ async function dispatch(id: string, compassFocus = '') {
     case 'wb-shortlist-pick': {
       const candidate = workbenchBuild.shortlist.find(row => row.id === target)
       if (!candidate) return
+      if (candidate.raw !== state.inspected) invalidateWbPriceCheck()
       state.inspected = view.itemDraft = candidate.raw
       itemsState.paste = candidate.raw
       view.itemError = ''
@@ -2883,6 +3360,7 @@ async function dispatch(id: string, compassFocus = '') {
     }
     case 'wb-open-planner': {
       if (preferences.character) {
+        pobView.home = pobView.library = pobView.newBuild = false
         choosePobTab('gear')
       }
       nav('builds')
@@ -2929,6 +3407,7 @@ async function dispatch(id: string, compassFocus = '') {
         const { addedId } = await applyWorkbenchCandidateToDraft(item.raw, build.id, slot)
         itemsState.panel = 'inspect'
         if (addedId) itemsState.selected = addedId
+        pobView.home = pobView.library = pobView.newBuild = false
         choosePobTab('gear')
         nav('builds')
         notify('Equipped ' + item.name + ' in ' + slot + ' in ' + build.name + ' draft. Press Ctrl+Z to undo — Save stays separate.', true)
@@ -3054,9 +3533,22 @@ async function dispatch(id: string, compassFocus = '') {
       root.querySelectorAll<HTMLElement>('.gfx-picker-row .chip')[exchangeGraphics.pickerLimit - graphicsPickerPageSize]?.focus({ preventScroll: false })
       return
     case 'gfx-refresh': return refreshGraphics()
+    case 'exchange-refresh-all': return refreshGraphics(true)
+    case 'exchange-switch-league': {
+      const nextLeague = decodeURIComponent(target).trim()
+      if (!nextLeague) return
+      applySelectedExchangeLeague(nextLeague)
+      if (page === 'exchange' && view.exchangeTab === 'live') {
+        void loadEconomy(false, () => { updateExchange(); void hydrateOverlayBundle(false) })
+      }
+      return
+    }
     case 'directory-feature':
       selectCurrencyGroup(target)
-      render()
+      directory.open = true
+      view.exchangeTab = 'directory'
+      if (page === 'exchange') render()
+      else nav('exchange')
       return document.getElementById('directory-item')?.focus({ preventScroll: true })
     case 'directory-craft':
       craftView.material = directory.selected
@@ -3080,9 +3572,10 @@ async function dispatch(id: string, compassFocus = '') {
       view.exchangeTab = 'directory'
       return nav('exchange')
     }
+    case 'search-currency':
     case 'exchange-find': {
       const name = decodeURIComponent(target)
-      const entry = page !== 'exchange' ? directoryName(name) : undefined
+      const entry = page !== 'exchange' || id.startsWith('search-currency:') ? directoryName(name) : undefined
       if (entry) {
         Object.assign(directory, { open: true, selected: entry, group: '', query: '', quantity: '1' })
         view.exchangeTab = 'directory'
@@ -3126,8 +3619,140 @@ async function dispatch(id: string, compassFocus = '') {
       })
       return
     }
+    case 'craft-studio-tab':
+      if (craftStudio.tab === 'simulator') root.querySelectorAll<HTMLFormElement>(
+        '#craft-simulator-form, #craft-staged-simulator-form, #craft-branching-simulator-form').forEach(captureCraftSimulatorDraft)
+      if (!selectCraftStudioTab(target)) return
+      render()
+      document.getElementById('craft-studio-tab-' + target)?.focus({ preventScroll: true })
+      if (target === 'catalog') void loadCraftCatalogInfo(() => { if (page === 'craft' && craftStudio.tab === 'catalog' && canRefresh()) render() })
+      return
+    case 'craft-catalog':
+      return handleCraftCatalogAction(target, () => { if (page === 'craft' && craftStudio.tab === 'catalog') render() }, extra)
+    case 'craft-reroll-prefill': {
+      const preview = currentCraftEmulatorPreview()
+      const ranges = preview && craftRerollRanges(preview, target)
+      if (!ranges?.length) return
+      if (!await confirmAction('Use these ranges in Calculator?', 'This replaces the reroll worksheet draft with these catalog bounds. It does not choose targets, assume a distribution or calculate odds.', 'Use these ranges')) return
+      if (!seedCraftRerollRanges(ranges)) return notify('These bounds are not supported by the reroll worksheet.')
+      craftStudio.tab = 'calculator'
+      render()
+      const details = root.querySelector<HTMLDetailsElement>('[data-details-key="craft-reroll-worksheet"]')
+      if (details) { details.open = true; details.querySelector<HTMLElement>('summary')?.focus() }
+      return
+    }
+    case 'craft-value-clear':
+      clearCraftRollPreview()
+      return render()
+    case 'craft-value-copy': {
+      const preview = currentCraftEmulatorPreview()
+      if (preview) {
+        const copy = copyCraftRollPreview(preview)
+        if (copy) { await navigator.clipboard.writeText(copy); return notify('Hypothetical values copied.', true) }
+      }
+      return
+    }
+    case 'craft-preview-save-plan': {
+      const preview = currentCraftEmulatorPreview()
+      if (!preview?.steps.length) return
+      try {
+        const inserted = saveCraftEmulatorPlan(preview, craftRollValueNotes(preview))
+        craftStudio.tab = 'inventory'
+        render()
+        const details = root.querySelector<HTMLDetailsElement>('[data-details-key="craft-preview-plans"]')
+        if (details) { details.open = true; details.querySelector<HTMLElement>('summary')?.focus() }
+        return notify(inserted ? 'Hypothetical plan saved, separate from your copied items.' : 'That exact plan is already saved.', true)
+      } catch (error) { return notify(String(error instanceof Error ? error.message : error)) }
+    }
+    case 'craft-preview-pick-plan':
+      showSavedCraftPlan(target)
+      return render()
+    case 'craft-preview-copy-plan': {
+      const plan = savedCraftPlan(target)
+      if (plan) { await navigator.clipboard.writeText(savedCraftPlanText(plan)); return notify('Hypothetical plan copied.', true) }
+      return
+    }
+    case 'craft-preview-budget-plan': {
+      const plan = savedCraftPlan(target)
+      if (!plan) return
+      try {
+        createMaterialsOnlyBudget(plan.base + ' preview materials', savedCraftPlanMaterials(plan), preferences.league)
+        craftStudio.tab = 'budget'
+        render()
+        return notify('Created a materials-only budget for one preview path.', true)
+      } catch (error) { return notify(String(error instanceof Error ? error.message : error)) }
+    }
+    case 'craft-preview-remove-plan':
+      if (savedCraftPlan(target) && await confirmAction('Remove this hypothetical plan?', 'Other plans, item snapshots, and budgets stay unchanged.', 'Remove plan')) {
+        try { if (removeSavedCraftPlan(target)) render() }
+        catch (error) { notify(String(error instanceof Error ? error.message : error)) }
+      }
+      return
+    case 'craft-preview-export-plans':
+      return downloadText('lumina-craft-plans.json', exportSavedCraftPlans(), 'application/json;charset=utf-8')
+    case 'craft-inventory-select':
+      if (selectCraftInventory(target)) render()
+      return
+    case 'craft-inventory-copy': {
+      const entry = craftInventoryEntry(target)
+      if (!entry) return
+      await navigator.clipboard.writeText(entry.raw)
+      return notify('Item snapshot copied.', true)
+    }
+    case 'craft-inventory-reference': {
+      const entry = craftInventoryEntry(target)
+      if (!entry) return
+      try {
+        const url = craftOfExileInventoryLink(entry.raw)
+        if (!url) return notify('This item copy is too long for the site link. Copy its text and paste it into Craft of Exile manually.')
+        if (!await confirmAction('Send item text to Craft of Exile?', 'This opens their website with this saved item text in the URL. The local note and other items will not be sent.', 'Send item text')) return
+        return native.reference(url)
+      } catch (error) { return notify(String(error instanceof Error ? error.message : error)) }
+    }
+    case 'craft-inventory-emulate': {
+      const entry = craftInventoryEntry(target)
+      if (!entry) return
+      craftStudio.tab = 'emulator'
+      render()
+      return loadCraftEmulatorItem(entry.raw, () => {
+        if (page === 'craft' && craftStudio.tab === 'emulator') render()
+      })
+    }
+    case 'craft-inventory-remove':
+      if (!craftInventoryEntry(target) ||
+          !await confirmAction('Remove this craft snapshot?', 'Only this saved copy will be removed. Your game item and any exported copies stay unchanged.', 'Remove snapshot')) return
+      if (removeCraftInventory(target)) render()
+      return
+    case 'craft-inventory-export':
+      return downloadText('lumina-craft-inventory.json', exportCraftInventory(), 'application/json;charset=utf-8')
+    case 'craft-budget-sim': {
+      const seed = craftBudgetSimulatorSeed(activeCraft(), craftTotals())
+      if (!seed) return notify('Price all materials and set a supported attempt limit first.')
+      if (!await confirmAction('Prefill Simulator Strategy A?', 'This replaces the draft inputs for Strategy A with the saved materials cost, currency, attempt limit and any entered hit chance. It excludes the starting base and will not run a simulation.', 'Prefill Strategy A')) return
+      if (!seedCraftSimulatorStrategyA(seed)) return notify('The simulator could not use this budget.')
+      craftStudio.tab = 'simulator'
+      render()
+      document.getElementById('craft-studio-tab-simulator')?.focus()
+      return
+    }
+    case 'craft-weighted-reset':
+      resetCraftOddsCalculator()
+      render()
+      document.querySelector<HTMLElement>('[data-details-key="craft-weighted-odds"] summary')?.focus()
+      return
+    case 'craft-weighted-sim': {
+      if (target !== 'a' && target !== 'b') return
+      const form = root.querySelector<HTMLFormElement>('#craft-weighted-odds-form')
+      const handoff = form && collectCraftOddsHandoff(form)
+      if (!handoff) return notify('Calculate the odds for the current inputs before using them.')
+      if (!setCraftSimulatorProbability(target, Number(handoff.percent), handoff.description)) return notify('The simulator could not use this probability.')
+      craftStudio.tab = 'simulator'
+      render()
+      document.getElementById('craft-studio-tab-simulator')?.focus()
+      return
+    }
     case 'craft-for': {
-      openQuickCraftBudget(decodeURIComponent(target).slice(0, 100))
+      openQuickCraftBudget(decodeURIComponent(target).slice(0, 100), undefined, activeEconomyLeague())
       return nav('craft')
     }
     case 'craft-template': {
@@ -3201,11 +3826,56 @@ async function dispatch(id: string, compassFocus = '') {
         render()
       }
       return
+    case 'batch-append': {
+      const atlas = page === 'atlas'
+      const current = (atlas ? atlasView.copy : view.riskDraft).trim()
+      if (current && !/^Item Class:/i.test(current)) return notify('Start a batch with a full Waystone or Tablet copy.')
+      const clip = (await navigator.clipboard.readText()).trim()
+      if (!/^Item Class:/i.test(clip)) return notify('Copy a full Waystone or Tablet in English first.')
+      const text = current ? current + '\n' + clip : clip
+      const { error, rows } = readMapCopies(text, state.ignoredMapRisks)
+      if (error || !rows) return notify(error || 'Check the copied items.')
+      if (atlas) Object.assign(atlasView, { copy: text, checkedCopy: true })
+      else Object.assign(view, { riskDraft: text, riskChecked: true })
+      render()
+      notify('Batch now contains ' + rows.length + (rows.length === 1 ? ' copy.' : ' copies.'), true)
+      return
+    }
+    case 'batch-recent': {
+      const current = page === 'atlas' ? atlasView.copy : view.riskDraft
+      const recent = recentItems().filter(isMapItem)
+      if (!recent.length) return notify('No recent Waystones or Tablets. Inspect one or paste copies here.')
+      const text = recent.map(row => row.text).join('\n')
+      if (text.length > 65_536) return notify('Recent map text exceeds the batch limit. Paste a smaller selection.')
+      if (current.trim() && current.trim() !== text &&
+          !await confirmAction('Load recent maps?', 'This replaces the current checker text with ' + recent.length + ' recent copies.', 'Load maps')) return
+      if (page === 'atlas') Object.assign(atlasView, { copy: text, checkedCopy: true })
+      else Object.assign(view, { riskDraft: text, riskChecked: true })
+      return render()
+    }
+    case 'track-stone':
+    case 'copy-stone': {
+      const text = page === 'atlas' ? atlasView.copy : view.riskDraft
+      const row = readMapCopies(text, state.ignoredMapRisks, 'original').rows?.[Number(target)]
+      if (!row?.item || row.reason) return notify('Check the item again before continuing.')
+      if (name === 'copy-stone') {
+        await navigator.clipboard.writeText(row.item.raw)
+        return notify('Copied ' + row.item.name + '.', true)
+      }
+      const label = waystoneName(row.item)
+      if (!label) return
+      const entry = mapStart(label)
+      if (state.session && !state.session.finishedAt ? recordEvents([entry]) : startJournal('Mapping session', entry)) {
+        render()
+        notify('Timing ' + label + ' in Session Journal.', true)
+      }
+      return
+    }
     case 'atlas-quick-run': {
       const label = decodeURIComponent(target ?? '').trim().slice(0, 160)
       if (!label) return
       if (!state.session || state.session.finishedAt) throw new Error('Start a Session Journal session first.')
-      if (recordEvents([{ at: Date.now(), kind: 'map', text: 'Map attempt · ' + label }])) {
+      if (recordEvents([mapStart(label)])) {
         notify('Logged ' + label + ' to the active session.', true)
       }
       return
@@ -3249,9 +3919,27 @@ async function dispatch(id: string, compassFocus = '') {
         render()
       }
       return
+    case 'copy-loot-highlight': {
+      const rule = lootHighlightRule()
+      if (!rule) return
+      await navigator.clipboard.writeText(rule)
+      return notify('Highlight block copied. No game settings changed.', true)
+    }
+    case 'atlas-copy-builder': {
+      const form = root.querySelector<HTMLFormElement>('#atlas-stash-builder-form')
+      if (!form) return
+      const reviewed = atlasStashBuilderResult().regex
+      applyAtlasStashBuilder(new FormData(form))
+      const built = atlasStashBuilderResult()
+      render()
+      if (built.regex !== reviewed) return notify('Search updated. Review it before copying.')
+      if (!built.regex || built.overLimit || built.error) return
+      await navigator.clipboard.writeText(built.regex)
+      return notify('Stash search copied (' + built.length + ' chars).', true)
+    }
     case 'atlas-copy-regex': {
       const built = buildStashRegex(activeMapRiskIds(), atlasView.regexMode)
-      if (!built.regex) return
+      if (!built.regex || built.overLimit) return
       await navigator.clipboard.writeText(built.regex)
       return notify('PoE2 stash regex copied (' + built.length + ' chars).', true)
     }
@@ -3290,8 +3978,7 @@ async function dispatch(id: string, compassFocus = '') {
       if (!command || command.startsWith('planner-command')) return
       if (command.startsWith('pob-tab:')) return switchPobTab(command.slice('pob-tab:'.length), true)
       if (command.startsWith('planner-tree-') && pobView.tab !== 'tree') {
-        choosePobTab('tree')
-        render()
+        return switchPobTab('tree', false, () => { void dispatch(command) })
       }
       return dispatch(command)
     }
@@ -3303,20 +3990,51 @@ async function dispatch(id: string, compassFocus = '') {
       return
     }
     case 'planner-shortcuts-close': return document.querySelector<HTMLDialogElement>('#shortcut-dialog')?.close()
-    case 'catalog': {
-      const entry = catalogRows[Number(target)]
-      const pane = document.getElementById('search-results')
-      if (entry && pane) {
-        pane.innerHTML = catalogEntryDetails(entry)
-        pane.querySelector('button')?.focus()
-      }
+    case 'saved-build': {
+      const id = decodeURIComponent(target)
+      if (!preferences.characters.some(row => row.id === id)) return notify('That build is no longer in the library.')
+      if (intel.characterBusy) return notify('Wait for the active calculation to finish.')
+      await selectPobBuild(id)
+      if (preferences.character !== id) return notify(intel.characterError || 'Could not open the selected build.')
+      return nav('builds')
+    }
+    case 'saved-craft': {
+      const id = decodeURIComponent(target)
+      if (!craftLibrary.budgets.some(row => row.id === id)) return notify('That budget is no longer saved.')
+      selectCraftBudget(id)
+      return nav('craft')
+    }
+    case 'saved-gear': {
+      const key = decodeURIComponent(target)
+      if (!state.gear.some(row => baselineKey(row) === key)) return notify('That baseline is no longer saved.')
+      if (view.baselineDraft !== undefined && !await confirmAction('Open saved baseline?', 'This replaces the unsaved baseline text in the editor.', 'Open baseline')) return
+      Object.assign(view, { gearEditor: key, baselineError: '', baselineDraft: undefined, baselineSlot: undefined, exchangeTab: 'price-check' })
+      directory.open = false
+      nav('exchange')
+      const drawer = root.querySelector<HTMLDetailsElement>('.wb-baseline-drawer')
+      if (drawer) drawer.open = true
+      document.getElementById('gear-editor')?.focus()
       return
     }
-    case 'catalog-back': {
-      const input = document.querySelector<HTMLInputElement>('#global-search')
-      if (input) { searchCatalog(input); input.focus() }
-      return
+    case 'saved-session': {
+      const start = Number(target)
+      const index = state.journalArchive.findIndex(row => row.startedAt === start)
+      if (state.session?.startedAt !== start && index < 0) return notify('That session is no longer saved.')
+      view.archiveIndex = state.session?.startedAt === start ? -1 : index
+      view.journalQuery = ''
+      view.journalLimit = 75
+      view.journalFilter = 'all'
+      nav('journal')
+      return document.getElementById('journal-entries')?.scrollTo(0, 0)
     }
+    case 'search-runs':
+      view.journalQuery = ''
+      view.journalLimit = 75
+      view.journalFilter = 'runs'
+      return nav('journal')
+    case 'search-risk':
+      view.guideTab = 'risk'
+      return nav('guides')
     case 'catalog-live': {
       if (intel.catalogStatus === 'Checking…') return
       const update = (status: string) => {
@@ -3335,6 +4053,8 @@ async function dispatch(id: string, compassFocus = '') {
     case 'reference': return native.reference(decodeURIComponent(target))
     case 'inspect': return inspect()
     case 'clear-item':
+      clearPobSwapRows()
+      invalidateWbPriceCheck()
       view.itemDraft = ''
       state.inspected = ''
       view.itemError = ''
@@ -3373,37 +4093,36 @@ async function dispatch(id: string, compassFocus = '') {
       }
     case 'quickstart-sample':
     case 'sample':
-      view.itemDraft = SAMPLE_ITEM
-      view.baselineDraft = SAMPLE_CURRENT
-      view.gearEditor = undefined
-      view.baselineSlot = undefined
-      view.itemError = view.baselineError = ''
-      if (!state.inspected && !state.gear.length) {
-        state.inspected = SAMPLE_ITEM
-        state.gear = saveBaseline(state.gear, parseItem(SAMPLE_CURRENT))
-        view.baselineDraft = undefined
-        persist()
-      } else if (!state.inspected) {
-        state.inspected = SAMPLE_ITEM
-        persist()
+      return sampleComparison(root, state)
+    case 'compare-drops':
+    case 'overlay-compare-drops': {
+      const preview = name === 'overlay-compare-drops'
+      const active = safeItem(preview ? overlayText ?? '' : state.inspected)
+      if (!active || !isComparableGear(active) || active.flags.includes('Unidentified')) {
+        await dispatch('open-item-price-check')
+        notify('Inspect an identified piece of gear to compare drops.')
+        return
       }
-      {
-        const sampleParsed = safeItem(SAMPLE_ITEM)
-        if (sampleParsed) workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, sampleParsed)
-      }
-      if (name === 'quickstart-sample') {
-        directory.open = false
-        view.exchangeTab = 'price-check'
-        ensureWbTradeLeagues()
-        ensureWbPriceCheckDraft(safeItem(state.inspected))
-        return nav('exchange')
-      }
-      render()
-      if (desktop) {
-        void enrichItem(state.inspected, updateItemIntelligence)
-        if (preferences.character) syncWorkbenchBuildPreview(state.inspected, updateWorkbenchView)
-      }
-      return
+      if (preview && overlaySample) return sampleComparison(root, state)
+      const targetGoal = resolveWorkbenchDecisionContext(active).goal
+      const goal = targetGoal && matchingUpgradeGoals(active, [targetGoal])[0]
+      const candidates = mergedDecisionCandidates(goal)
+      return openDropCompare(root, {
+        active, saved: state, goal, slot: preview ? overlayComparisonSlot : undefined, allowPaste: !preview,
+        sources: [
+          ...candidates.map(c => ({raw: c.raw, source: c.savedToGoal ? 'Saved goal' : 'Shortlist', askingPrice: c.askingPrice})),
+          ...recentItems().map(c => ({raw: c.text, source: 'Recent'})),
+        ],
+        inspect(item) {
+          if (!preview) { selectItem(item, undefined, true); return }
+          overlayText = item.raw
+          overlayComparisonSlot = undefined
+          overlayTradeTune = { open: false, options: {} }
+          const dialog = root.querySelector<HTMLDialogElement>('#preview-dialog[open]')
+          if (dialog) dialog.innerHTML = renderPreviewDialog()
+        },
+      })
+    }
     case 'baseline-item': {
       const item = safeItem(state.inspected)
       if (!item || !isComparableGear(item)) return
@@ -3438,7 +4157,14 @@ async function dispatch(id: string, compassFocus = '') {
     case 'criteria': {
       const item = safeItem(state.inspected)
       if (item) {
-        await navigator.clipboard.writeText(tradeCriteria(item))
+        const draft = ensureWbPriceCheckDraft(item)
+        if (draft) {
+          const problem = draftProblem(draft)
+          if (problem) return notify(problem)
+          await navigator.clipboard.writeText(compilePriceCheckQuery(draft).summary)
+        } else {
+          await navigator.clipboard.writeText(tradeCriteria(item))
+        }
         notify('Trade criteria copied.', true)
       }
       return
@@ -3446,6 +4172,16 @@ async function dispatch(id: string, compassFocus = '') {
     case 'trade': {
       const inspected = safeItem(state.inspected)
       if (inspected) {
+        const draft = ensureWbPriceCheckDraft(inspected)
+        if (draft) {
+          const problem = draftProblem(draft)
+          if (problem) return notify(problem)
+          const compiled = compilePriceCheckQuery(draft)
+          const url = (!wbPcDirty && wbPcResult?.trade_url) || compiled.fallbackUrl
+          void navigator.clipboard.writeText(compiled.summary).catch(() => undefined)
+          notify('Trade filters copied — opening PoE2 Trade.', true)
+          return native.reference(url)
+        }
         const smart = buildSmartTradeSearch(inspected, activeEconomyLeague())
         void navigator.clipboard.writeText(smart.summary).catch(() => undefined)
         notify('Smart trade filters copied — opening PoE2 Trade.', true)
@@ -3529,33 +4265,48 @@ async function dispatch(id: string, compassFocus = '') {
     case 'preview': {
       const text = safeItem(state.inspected)?.raw ?? null
       if (desktop) return native.preview(text)
+      overlaySample = false
       overlayText = text
       overlayTab = 'item'
       overlayComparisonSlot = undefined
       overlayTradeTune = { open: false, options: {} }
       overlayFieldFilter = 'all'
+      previewDirty = false
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
       dialog.innerHTML = renderPreviewDialog()
+      const sessionAtOpen = state.session?.startedAt
+      dialog.addEventListener('close', () => {
+        const needsRender = previewDirty || sessionAtOpen !== state.session?.startedAt
+        previewDirty = false
+        if (needsRender && dialog.isConnected) render()
+      }, { once: true })
       return dialog.showModal()
     }
     case 'preview-economy': {
       if (desktop) return native.openOverlayTab('currency')
       previewConverterMenu = ''
+      overlaySample = false
       overlayText = safeItem(state.inspected)?.raw ?? null
       overlayTab = 'currency'
       overlayComparisonSlot = undefined
       overlayTradeTune = { open: false, options: {} }
+      previewDirty = false
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')!
       dialog.innerHTML = renderPreviewDialog()
+      const sessionAtOpen = state.session?.startedAt
+      dialog.addEventListener('close', () => {
+        const needsRender = previewDirty || sessionAtOpen !== state.session?.startedAt
+        previewDirty = false
+        if (needsRender && dialog.isConnected) render()
+      }, { once: true })
       dialog.showModal()
       dialog.querySelector<HTMLInputElement>('#overlay-currency-query')?.focus()
       return
     }
     case 'default-currency': {
       if (!isTradeCurrency(target)) return
-      preferences.defaultCurrency = target
+      if (!persistPreferences({ defaultCurrency: target })) return
       exchangeGraphics.quoteCurrency = target
-      const saved = persistPreferences()
       if (page === 'exchange') {
         if (view.exchangeTab === 'price-check') {
           updateExchangeContext()
@@ -3563,7 +4314,77 @@ async function dispatch(id: string, compassFocus = '') {
         } else updateExchange()
       }
       else render()
-      if (saved) notify('Default currency set to ' + target + '.', true)
+      notify('Default currency set to ' + target + '.', true)
+      return
+    }
+    case 'economy-proxy-settings':
+      nav('settings')
+      document.getElementById('ninja-proxy')?.focus()
+      return
+    case 'economy-board-category': {
+      economyBoard.category = decodeURIComponent(target || 'All')
+      resetEquipmentFilters()
+      economyLookup.query = ''
+      resetEconomyBoardPage()
+      const search = document.querySelector<HTMLInputElement>('#economy-lookup-query')
+      if (search) search.value = ''
+      refreshLookupInPlace(true)
+      document.querySelector('.eco-board-results')?.scrollTo(0, 0)
+      return
+    }
+    case 'economy-board-quote':
+      if (target === 'auto' || isTradeCurrency(target)) {
+        economyBoard.quote = target
+        resetEconomyBoardPage()
+        updateExchange()
+      }
+      return
+    case 'economy-board-source':
+      if (setEconomyBoardSource(target)) {
+        if (!['All', 'Pinned'].includes(economyBoard.category)) economyBoard.category = 'All'
+        updateExchange()
+      }
+      return
+    case 'economy-board-equipment-min-level':
+    case 'economy-board-equipment-level':
+    case 'economy-board-equipment-base': {
+      const kind = name === 'economy-board-equipment-level' ? 'level' : name === 'economy-board-equipment-min-level' ? 'min-level' : 'base'
+      if (setEquipmentFilter(kind, decodeURIComponent(target || ''))) refreshLookupInPlace(true)
+      return
+    }
+    case 'economy-board-equipment-reset':
+      resetEquipmentFilters()
+      resetEconomyBoardPage()
+      refreshLookupInPlace(true)
+      document.getElementById('economy-board-equipment-base')?.focus({ preventScroll: true })
+      return
+    case 'economy-board-sort':
+      if (setEconomyBoardSort(target)) {
+        refreshLookupInPlace()
+        document.querySelector('.eco-board-results')?.scrollTo(0, 0)
+      }
+      return
+    case 'economy-board-more':
+      expandEconomyBoard()
+      return refreshLookupInPlace()
+    case 'economy-board-pick': {
+      const row = chooseEconomyBoardRow(economyBoardContext(), decodeURIComponent(target || ''))
+      if (!row) return
+      economyBoard.selected = row.id
+      economyLookup.selected = row.name
+      economyLookup.convertFrom = ''
+      economyLookup.convertTo = ''
+      refreshLookupInPlace()
+      announceEconomyLookup('Selected ' + row.name + '.')
+      if (window.innerWidth < 1060) document.getElementById('economy-market-detail')?.focus()
+      return
+    }
+    case 'economy-board-copy': {
+      const copy = economyBoardCopy(economyBoardContext(), decodeURIComponent(target || ''))
+      if (copy) {
+        await navigator.clipboard.writeText(copy)
+        notify('Observed market rate copied.', true)
+      }
       return
     }
     case 'economy-lookup-category': {
@@ -3688,8 +4509,7 @@ async function dispatch(id: string, compassFocus = '') {
       const itemName = decodeURIComponent(target ?? '').trim()
       if (!itemName) return
       const toggled = togglePinnedCurrency(preferences.pinnedCurrencies, itemName)
-      preferences.pinnedCurrencies = toggled.next
-      const saved = persistPreferences()
+      if (!persistPreferences({ pinnedCurrencies: toggled.next })) return
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
       if (dialog?.open) {
         const bundle = previewOverlayBundle()
@@ -3699,14 +4519,13 @@ async function dispatch(id: string, compassFocus = '') {
         refreshPreviewCurrencyCard(dialog)
       }
       if (page === 'exchange') updateExchange()
-      if (saved) notify(toggled.pinned ? 'Pinned ' + itemName + ' to overlay.' : 'Unpinned ' + itemName + '.', true)
+      notify(toggled.pinned ? 'Pinned ' + itemName + ' to overlay.' : 'Unpinned ' + itemName + '.', true)
       return
     }
     case 'overlay-default-currency': {
       if (!isTradeCurrency(target)) return
-      preferences.defaultCurrency = target
+      if (!persistPreferences({ defaultCurrency: target })) return
       exchangeGraphics.quoteCurrency = target
-      persistPreferences()
       updateExchangeContext()
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog')
       if (dialog?.open) {
@@ -3914,9 +4733,11 @@ async function dispatch(id: string, compassFocus = '') {
     }
     case 'overlay-refresh-economy': {
       if (!desktop) return notify('Live poe.ninja refresh is available in the Windows app.')
+      const serial = ++overlayBundleSerial
       const source = effectiveEconomySource(preferences.proxy)
+      const requestedLeague = preferences.league
       const bundle = await native.refreshOverlayEconomy(source, activeEconomyLeague() || undefined, true)
-      if (effectiveEconomySource(preferences.proxy) !== source) return
+      if (serial !== overlayBundleSerial || effectiveEconomySource(preferences.proxy) !== source || preferences.league !== requestedLeague) return
       intel.overlaySnapshots = bundle.snapshots
       if (bundle.league && !preferences.league) {
         preferences.league = bundle.league
@@ -3983,13 +4804,31 @@ async function dispatch(id: string, compassFocus = '') {
       }
       return
     }
+    case 'overlay-start-session':
+      if (startJournal('Mapping session')) {
+        updateSessionChip()
+        setHtml('preview-dialog', renderPreviewDialog())
+        notify('Mapping session started.', true)
+      }
+      return
+    case 'overlay-track-stone': {
+      const label = waystoneName(safeItem(overlayText ?? ''))
+      if (!label) return
+      const entry = mapStart(label)
+      if (state.session && !state.session.finishedAt ? recordEvents([entry]) : startJournal('Mapping session', entry)) {
+        updateSessionChip()
+        setHtml('preview-dialog', renderPreviewDialog())
+        notify('Timing ' + label + ' in Session Journal.', true)
+      }
+      return
+    }
+    case 'overlay-stop-map':
     case 'overlay-log-map': {
-      if (!state.session || state.session.finishedAt) return
-      if (recordEvents([{ at: Date.now(), kind: 'map', text: view.zone ? 'Map attempt · ' + view.zone : 'Map attempt' }])) {
-        const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
-        const slot = dialog?.querySelector('#overlay-session-slot')
+      const entry = name === 'overlay-stop-map' ? mapStop(state.session) : mapStart(view.zone || '')
+      if (entry && recordEvents([entry])) {
+        const slot = root.querySelector('#preview-dialog[open] #overlay-session-slot')
         if (slot) slot.innerHTML = overlaySessionBar(state, preferences.defaultCurrency)
-        notify('Map attempt logged.', true)
+        notify(entry.kind === 'map' ? 'Map timer started.' : 'Map time recorded.', true)
       }
       return
     }
@@ -4085,6 +4924,7 @@ async function dispatch(id: string, compassFocus = '') {
     case 'overlay-try-sample': {
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
       if (!dialog) return
+      overlaySample = true
       overlayText = SAMPLE_ITEM
       overlayTab = 'item'
       overlayComparisonSlot = undefined
@@ -4120,7 +4960,10 @@ async function dispatch(id: string, compassFocus = '') {
       if (!persist()) return
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
       if (dialog) dialog.innerHTML = renderPreviewDialog()
-      if (page === 'atlas' || page === 'guides') render()
+      if (page === 'atlas' || page === 'guides') {
+        if (dialog) previewDirty = true
+        else render()
+      }
       notify((ignoreNow ? 'Ignored risk: ' : 'Restored risk: ') + (rule?.shortLabel ?? id), true)
       return
     }
@@ -4151,7 +4994,10 @@ async function dispatch(id: string, compassFocus = '') {
       replaceUpgradeGoals(updated, false)
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
       if (dialog) dialog.innerHTML = renderPreviewDialog()
-      if (page === 'builds' || page === 'exchange' || page === 'home') render()
+      if (page === 'builds' || page === 'exchange' || page === 'home') {
+        if (dialog) previewDirty = true
+        else render()
+      }
       notify(existing ? 'Removed item from ' + goal.slot + ' goal.' : 'Saved item to ' + goal.slot + ' goal.', true)
       return
     }
@@ -4189,9 +5035,15 @@ async function dispatch(id: string, compassFocus = '') {
     }
     case 'overlay-compare-planner': {
       const item = overlayText ? safeItem(overlayText) : undefined
-      if (!item) return
+      if (!desktop || !item) return
+      if (!canHandOffPobItem(item)) return
+      const navAtStart = navigationRevision
+      const request = ++pobPreviewRevision
+      const ticket = await native.queuePobPricePreview(item.raw)
+      if (request !== pobPreviewRevision || navAtStart !== navigationRevision || overlayText !== item.raw) return
       document.querySelector<HTMLDialogElement>('#preview-dialog')?.close()
-      return selectItem(item, overlayComparisonSlot, false, { dest: 'gear' })
+      selectItem(item, undefined, true, { dest: 'pob-preview', previewTicket: ticket })
+      return
     }
     case 'overlay-criteria': {
       const dialog = document.querySelector<HTMLDialogElement>('#preview-dialog[open]')
@@ -4476,6 +5328,9 @@ async function dispatch(id: string, compassFocus = '') {
       if (exportingPob || intel.characterBusy) return
       const build = preferences.characters.find(row => row.id === (target || preferences.character))
       if (!build) return
+      if (build.id === preferences.character && notesDirty()) {
+        await runPob(applyPendingNotes, refreshPob)
+      }
       exportingPob = true
       try {
         const share = name === 'pob-share'
@@ -4498,7 +5353,7 @@ async function dispatch(id: string, compassFocus = '') {
       refreshPob()
       try {
         await native.openPobEditor(build?.id, build?.name)
-        updatePobEditorStatus(build ? 'Opened an editable copy. Save it in PoB2, then click Refresh list in Sync to bring back changes.' : 'Opened the full PoB2 editor.')
+        nav('builds')
       } catch (error) {
         updatePobEditorStatus(String(error))
       } finally {
@@ -4572,9 +5427,9 @@ async function dispatch(id: string, compassFocus = '') {
       if (!version || intel.characterBusy) return
       compareState.source = 'version'
       compareState.versionId = version.id
-      choosePobTab('compare')
-      render()
-      return runPob(() => compareSelfSnapshot('version', version.id, version.label), refreshPob)
+      return switchPobTab('compare', false, () => {
+        void runPob(() => compareSelfSnapshot('version', version.id, version.label), refreshPob)
+      })
     }
     case 'pob-version-restore': {
       const version = planner.meta?.versions.find(row => row.id === target)
@@ -4724,7 +5579,7 @@ async function dispatch(id: string, compassFocus = '') {
       return
     }
     case 'planner-skills-filter': {
-      if (target === 'all' || target === 'enabled' || target === 'dps' || target === 'set1' || target === 'set2') {
+      if (target === 'all' || target === 'enabled' || target === 'dps' || target === 'set1' || target === 'set2' || target === 'set3') {
         skillsState.groupFilter = target
         refreshPob()
       }
@@ -4762,8 +5617,8 @@ async function dispatch(id: string, compassFocus = '') {
     case 'planner-skills-buffs-toggle': {
       const report = currentPlannerReport()
       if (!report || intel.characterBusy) return
-      const { keys, active, total } = collectEquippedBuffKeys(report)
-      const nextOn = total ? active !== total : !skillsState.assumeBuffs
+      const { keys } = collectEquippedBuffKeys(report)
+      const nextOn = !skillsState.assumeBuffs
       skillsState.buffManual = true
       skillsState.lastSyncedBuffReport = report
       skillsState.assumeBuffs = nextOn
@@ -4924,7 +5779,10 @@ async function dispatch(id: string, compassFocus = '') {
     case 'planner-weapon-set': {
       const set = Number(target)
       const report = currentPlannerReport()
-      if ((set === 1 || set === 2) && report && report.weapon_set !== set && !intel.characterBusy) applyPlanner({ kind: 'weapon_set', set })
+      const maxSet = (report?.weapon_set_count ?? 2) >= 3 ? 3 : 2
+      if ((set === 1 || set === 2 || (set === 3 && maxSet >= 3)) && report && report.weapon_set !== set && !intel.characterBusy) {
+        applyPlanner({ kind: 'weapon_set', set })
+      }
       return
     }
     case 'planner-gear-focus': {
@@ -4972,6 +5830,7 @@ async function dispatch(id: string, compassFocus = '') {
     case 'planner-paste-compare': {
       const cand = safeItem(itemsState.paste)
       if (!cand) return notify('Paste a valid Path of Exile 2 item first.')
+      if (cand.raw !== state.inspected) invalidateWbPriceCheck()
       state.inspected = view.itemDraft = cand.raw
       if (isComparableGear(cand) && !cand.flags.includes('Unidentified')) {
         workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, cand)
@@ -4997,6 +5856,7 @@ async function dispatch(id: string, compassFocus = '') {
     case 'planner-item-select': {
       const id = Number(target) || 0
       itemsState.selected = id
+      itemsState.pasteSlot = ''
       itemsState.panel = 'inspect'
       itemsState.anointQuery = ''
       const chosen = selectedPlannerItem()
@@ -5023,6 +5883,16 @@ async function dispatch(id: string, compassFocus = '') {
         const report = currentPlannerReport()
         if (caption && report) {
           caption.outerHTML = dollCaption(report, preferences.character)
+        }
+        if (itemsState.stash === 'fits' && report) {
+          const fitBtn = mainPane.querySelector<HTMLButtonElement>('[data-action="planner-stash-filter:fits"]')
+          if (slot) {
+            if (fitBtn) fitBtn.textContent = 'Fits ' + stripWeaponSetSlotSuffix(slot)
+            else return refreshPob()
+          } else if (fitBtn) {
+            return refreshPob()
+          }
+          setHtml('planner-stash-rows', stashList(report))
         }
         redrawItemsSide()
         loadItemsData()
@@ -5185,7 +6055,7 @@ async function dispatch(id: string, compassFocus = '') {
       const buildId = preferences.character
       const build = preferences.characters.find(row => row.id === buildId)
       if (!item || !report || !buildId || !build) return
-      const slot = (itemsState.slot || item.slots[0] || 'Gear').replace(/ Swap$/, '')
+      const slot = (itemsState.slot || item.slots[0] || 'Gear').replace(/ (?:Swap|Set 3)$/, '')
       const goal = findUpgradeGoal(upgradeGoalsStore.list, buildId, report.character?.loadout, slot)
       const info = itemsCache.info?.id === item.id ? itemsCache.info.info : undefined
       const budgetName = slot + ' · ' + (item.base || item.name)
@@ -5368,9 +6238,13 @@ async function dispatch(id: string, compassFocus = '') {
       const item = selectedPlannerItem()
       const sockets = Number(target)
       if (!item || intel.characterBusy || !Number.isInteger(sockets) || sockets < 0) return
-      const currentRunes = [...root.querySelectorAll<HTMLSelectElement>('.planner-rune-select')]
+      const domRunes = [...root.querySelectorAll<HTMLSelectElement>('.planner-rune-select')]
         .sort((a, b) => Number(a.dataset.runeSlot) - Number(b.dataset.runeSlot))
         .map(sel => sel.value)
+      const cachedRunes = (itemsCache.runes?.id === item.id ? itemsCache.runes.data?.runes : undefined)
+        ?? (itemsCache.info?.id === item.id ? itemsCache.info.info?.runes : undefined)
+        ?? []
+      const currentRunes = domRunes.length ? domRunes : cachedRunes
       const runes = Array.from({ length: sockets }, (_, i) => currentRunes[i] ?? '')
       return applyPlanner({ kind: 'socket_runes', id: item.id, sockets, runes }, 'Set ' + item.name + ' to ' + sockets + ' sockets')
     }
@@ -5582,7 +6456,7 @@ async function dispatch(id: string, compassFocus = '') {
       const row = gemRank.rows.find(entry => entry.id === gemId)
       if (!row || !report.skill_groups.some(entry => entry.id === group && entry.editable)) return
       skillsState.rankSerial++
-      return applyRankedSupport({ kind: 'add_gem', id: row.id, group, level: 1, quality: 0 }, row.buff_keys, 'Add ' + row.name)
+      return applyRankedSupport({ kind: 'add_gem', id: row.id, group, level: 1, quality: 0 }, row.buff_applied && !row.buff_blocked ? row.buff_keys : undefined, 'Add ' + row.name)
     }
     case 'planner-support-pick-replace': {
       const parts = (extra ?? '').split(':')
@@ -5603,7 +6477,7 @@ async function dispatch(id: string, compassFocus = '') {
       skillsState.rankSerial++
       void applyRankedSupport(
         { kind: 'replace_gem', group, index: gemIndex, id: row.id, role: 'support', level: 1, quality: 0, enabled: true },
-        row.buff_keys, 'Replace ' + oldGem.name + ' → ' + row.name,
+        row.buff_applied && !row.buff_blocked ? row.buff_keys : undefined, 'Replace ' + oldGem.name + ' → ' + row.name,
       ).then(() => restoreSkillsPickerFocus(returnKey))
       return
     }
@@ -5674,17 +6548,21 @@ async function dispatch(id: string, compassFocus = '') {
     }
     case 'planner-jump-source-slot': {
       const slot = decodeURIComponent(target ?? '')
-      choosePobTab('gear')
       if (slot) {
         itemsState.panel = 'inspect'
         itemsState.slot = slot
-        itemsState.pasteSlot = slot
         const report = currentPlannerReport()
         const slotItem = report?.item_slots.find(s => s.name === slot)?.item
-        if (slotItem) itemsState.selected = slotItem
+          ?? report?.items.find(i => i.slots.includes(slot))?.id
+        if (slotItem) {
+          itemsState.selected = slotItem
+          itemsState.pasteSlot = ''
+        } else {
+          itemsState.selected = 0
+          itemsState.pasteSlot = slot
+        }
       }
-      refreshPob()
-      return
+      return switchPobTab('gear', false)
     }
     case 'planner-tree-fit':
       return fitTree()
@@ -5762,7 +6640,7 @@ async function dispatch(id: string, compassFocus = '') {
       return refreshTreeControls()
     case 'planner-tree-mode': {
       const mode = Number(target)
-      if (mode !== 0 && mode !== 1 && mode !== 2) return
+      if (mode !== 0 && mode !== 1 && mode !== 2 && mode !== 3) return
       treeState.allocMode = mode
       return refreshTreeControls()
     }
@@ -5803,11 +6681,16 @@ async function dispatch(id: string, compassFocus = '') {
     case 'planner-stat': {
       if (!target) return
       calcsState.open = { target: { stat: target } }
+      const report = currentPlannerReport()
+      const calcsReady = Boolean(report && calcsCache.report === report && calcsCache.key === viewKey(calcsState.view) && calcsCache.data)
       if (pobView.tab !== 'calculations') {
-        choosePobTab('calculations')
-        refreshPob()
+        return switchPobTab('calculations', false, () => {
+          if (calcsReady) loadBreakdown()
+          document.getElementById('planner-breakdown')?.focus({ preventScroll: true })
+        })
       }
-      loadBreakdown()
+      if (calcsReady) loadBreakdown()
+      else loadCalcs()
       return document.getElementById('planner-breakdown')?.focus({ preventScroll: true })
     }
     case 'planner-calc-group': {
@@ -5849,6 +6732,10 @@ async function dispatch(id: string, compassFocus = '') {
       notesState.text = area.value
       return syncNotes()
     }
+    case 'planner-notes-retry':
+      if (notesState.loading || !notesState.failed) return
+      notesState.report = undefined
+      return refreshPob()
     case 'planner-notes-preview':
       notesState.preview = !notesState.preview
       return refreshPob()
@@ -6072,12 +6959,16 @@ async function dispatch(id: string, compassFocus = '') {
       if (pricingBuild) return
       const note = document.querySelector('#pob-cost-result')
       if (!note) return
+      const buildId = preferences.character
       pricingBuild = true
       note.textContent = 'Checking saved market estimates…'
       try {
         const result = await priceBuild()
-        if (typeof result === 'string') note.textContent = result
-        else note.innerHTML = [...result.totals].map(([currency, value]) => '≈ ' + e(amount(value)) + ' ' + currencyLabel(currency, true)).join(' · ') + e(result.detail)
+        if (preferences.character !== buildId) return
+        const liveNote = document.querySelector('#pob-cost-result')
+        if (!liveNote) return
+        if (typeof result === 'string') liveNote.textContent = result
+        else liveNote.innerHTML = [...result.totals].map(([currency, value]) => '≈ ' + e(amount(value)) + ' ' + currencyLabel(currency, true)).join(' · ') + e(result.detail)
       } finally {
         pricingBuild = false
       }
@@ -6163,10 +7054,10 @@ async function dispatch(id: string, compassFocus = '') {
       ;[view.spend, view.receive] = [view.receive, view.spend]
       return render()
     case 'end-session':
-      if (state.session) {
+      if (state.session && !state.session.finishedAt && journalSession() === state.session) {
         state.session.finishedAt = Date.now()
-        persist()
-        render()
+        if (!persist()) delete state.session.finishedAt
+        else render()
       }
       return
     case 'settings-open-overlay':
@@ -6174,51 +7065,69 @@ async function dispatch(id: string, compassFocus = '') {
       view.settingsTab = name === 'settings-open-overlay' ? 'overlay' : 'log'
       nav('settings')
       return
-    case 'journal-quick-start': {
-      const name = decodeURIComponent(target).trim() || 'Mapping session'
-      if (state.session && !state.session.finishedAt) return
-      let archivedDropped = 0
-      if (state.session) {
-        const archived = archiveSession(state.journalArchive, state.session)
-        state.journalArchive = archived.archive
-        archivedDropped = archived.dropped
-      }
+    case 'journal-active':
+    case 'journal-latest': {
+      const entries = document.getElementById('journal-entries')
+      if (entries) entries.scrollTop = 0
       view.archiveIndex = -1
-      state.session = { name, startedAt: Date.now(), entries: [] }
-      const saved = persist()
-      render()
-      if (saved && archivedDropped > 0) {
-        notify(archivedDropped + ' oldest archived ' + (archivedDropped === 1 ? 'session was' : 'sessions were') + ' removed to stay within Lumina’s local history limit.')
-      }
+      view.journalQuery = ''
+      view.journalLimit = 75
+      return nav('journal')
+    }
+    case 'journal-quick-start':
+      if (startJournal(decodeURIComponent(target))) render()
+      return
+    case 'map-event':
+      if (recordEvents([mapStart(view.zone || '')])) notify('Map timer started.', true)
+      return
+    case 'map-stop': {
+      const end = mapStop(state.session)
+      if (end && recordEvents([end])) notify('Map time recorded.', true)
       return
     }
-    case 'map-event': return addEvent('map', view.zone ? 'Map attempt · ' + view.zone : 'Map attempt')
     case 'death-event': return addEvent('death', 'Death recorded manually')
+    case 'journal-more': {
+      view.journalLimit += 75
+      updateJournalList()
+      document.getElementById('journal-entries')?.focus({ preventScroll: true })
+      return
+    }
     case 'journal-filter':
-      if (target === 'all' || target === 'maps' || target === 'deaths' || target === 'valued' || target === 'log' || target === 'notes') {
+      if (target === 'all' || target === 'runs' || target === 'maps' || target === 'deaths' || target === 'valued' || target === 'log' || target === 'notes') {
         const entries = document.getElementById('journal-entries')
         if (entries && view.journalFilter !== target) entries.scrollTop = 0
         view.journalFilter = target
-        render()
+        view.journalLimit = 75
+        for (const button of root.querySelectorAll<HTMLButtonElement>('[data-action^="journal-filter:"]')) {
+          const active = button.dataset.action === 'journal-filter:' + target
+          button.classList.toggle('active', active)
+          button.setAttribute('aria-pressed', String(active))
+        }
+        updateJournalList(true)
       }
       return
     case 'journal-undo-last': {
       const session = state.session
       if (!session || session.finishedAt || !session.entries.length) return
-      session.entries.pop()
-      const saved = persist()
-      render()
-      if (saved) notify('Removed the last session entry.', true)
+      const removed = session.entries.pop()!
+      if (!persist()) { session.entries.push(removed); return }
+      refreshSessionViews(true)
+      notify('Removed the last session entry.', true)
       return
     }
     case 'journal-delete-entry': {
       const session = state.session
       const idx = Number(target)
       if (!session || session.finishedAt || !Number.isInteger(idx) || !session.entries[idx]) return
+      const entry = session.entries[idx]
+      if ((entry.timed || entry.kind === 'map-end') && idx < session.entries.length - 1) {
+        if (!await confirmAction('Remove map boundary?', 'This changes which map later events belong to. Lumina will recalculate the run history.', 'Remove boundary')) return
+        if (session !== state.session || session.entries[idx] !== entry) return notify('The timeline changed. Select the entry again.')
+      }
       session.entries.splice(idx, 1)
-      const saved = persist()
-      render()
-      if (saved) notify('Removed session entry.', true)
+      if (!persist()) { session.entries.splice(idx, 0, entry); return }
+      refreshSessionViews(true)
+      notify('Removed session entry.', true)
       return
     }
     case 'copy-journal': {
@@ -6230,9 +7139,15 @@ async function dispatch(id: string, compassFocus = '') {
     case 'delete-archive': {
       const archived = state.journalArchive[view.archiveIndex]
       if (!archived || !await confirmAction('Delete archived session?', archived.name + ' will be removed from Lumina’s local history.', 'Delete session')) return
+      if (state.journalArchive[view.archiveIndex] !== archived) return notify('The session archive changed. Choose the session again.')
       state.journalArchive.splice(view.archiveIndex, 1)
-      view.archiveIndex = -1
       const saved = persist()
+      if (!saved) { state.journalArchive.splice(view.archiveIndex, 0, archived); return }
+      const entries = document.getElementById('journal-entries')
+      if (entries) entries.scrollTop = 0
+      view.archiveIndex = -1
+      view.journalQuery = ''
+      view.journalLimit = 75
       render()
       if (saved) notify('Removed archived session.', true)
       return
@@ -6258,7 +7173,7 @@ async function dispatch(id: string, compassFocus = '') {
     case 'export-journal': return exportJournal()
     case 'detect-log': {
       if (!desktop) throw new Error('Log watching is available in the Windows app.')
-      if (changingLog) return
+      if (changingLog || restoringBackup) return
       changingLog = true
       try {
         const found = await native.detectLog()
@@ -6278,7 +7193,7 @@ async function dispatch(id: string, compassFocus = '') {
     }
     case 'select-log': {
       if (!desktop) throw new Error('Log watching is available in the Windows app.')
-      if (changingLog) return
+      if (changingLog || restoringBackup) return
       changingLog = true
       try {
         const path = await chooseFile('log')
@@ -6293,7 +7208,7 @@ async function dispatch(id: string, compassFocus = '') {
     }
     case 'reconnect-log': {
       if (!desktop) throw new Error('Log watching is available in the Windows app.')
-      if (!state.logPath || changingLog) return
+      if (!state.logPath || changingLog || restoringBackup) return
       changingLog = true
       try {
         await switchLog(state.logPath)
@@ -6306,7 +7221,7 @@ async function dispatch(id: string, compassFocus = '') {
       return
     }
     case 'disconnect-log':
-      if (changingLog) return
+      if (changingLog || restoringBackup) return
       changingLog = true
       try {
         if (desktop) await switchLog(null)
@@ -6341,7 +7256,7 @@ root.addEventListener('click', event => {
     return
   }
   const target = event.target as Element
-  const button = target.closest<HTMLElement>('[data-nav], [data-action], [data-guide]') ??
+  const button = target.closest<HTMLElement>('[data-nav], [data-action], [data-guide], [data-observed-days]') ??
     target.closest('[data-active-row]')?.querySelector<HTMLButtonElement>('.planner-active-opt')
   if (!button) return
   if (button.classList.contains('planner-active-opt')) {
@@ -6350,9 +7265,16 @@ root.addEventListener('click', event => {
     if (!button.contains(target)) button.focus({ preventScroll: true })
   }
   event.preventDefault()
+  if (button.dataset.nav === 'exchange' && (page !== 'exchange' || view.exchangeTab === 'price-check')) {
+        directory.open = false
+        view.exchangeTab = 'live'
+        setEconomyBoardSource(defaultEconomyBoardSource)
+        economyBoard.category = 'Currency'
+      }
   if (button.dataset.nav) return nav(button.dataset.nav as Page)
   if (button.dataset.guide) {
     if (button.closest('#search-dialog') || page !== 'guides') {
+      view.guideTab = 'guides'
       view.guideQuery = ''
       view.guideGroup = 'All'
       view.guideScope = 'all'
@@ -6366,7 +7288,18 @@ root.addEventListener('click', event => {
   }
   // A menu command closes its menu; the character panel stays open for its next edit.
   const menu = button.closest<HTMLDetailsElement>('details.planner-menu')
-  if (menu && menu.id !== 'planner-character' && button.closest('.planner-menu-list')) menu.open = false
+  if (menu && menu.id !== 'planner-character' && button.closest('.planner-menu-list')) {
+    // Keep focus on a visible control before an action (including a confirm
+    // dialog) closes the menu's keyboard scope.
+    if (menu.classList.contains('planner-build-options')) {
+      menu.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true })
+    }
+    menu.open = false
+  }
+  if (button.dataset.observedDays) {
+    void chooseObservedRange(button, () => effectiveEconomySource(preferences.proxy))
+    return
+  }
   if (button.dataset.action) {
     lastDispatchedFocusKey = button.dataset.focusKey || ''
     void dispatch(button.dataset.action, button.dataset.compassFocus).catch(error => notify(error instanceof Error ? error.message : String(error)))
@@ -6512,18 +7445,21 @@ root.addEventListener('dblclick', event => {
 root.addEventListener('wheel', event => {
   const input = event.target
   if (!(input instanceof HTMLInputElement)) return
-  if (document.activeElement !== input || input.dataset.pcPrefix !== 'wb-pc' || !input.dataset.pcBound || !wbPcDraft) return
-  event.preventDefault()
-  const step = input.dataset.pcStep === 'decimal' ? 0.1 : 1
-  const current = Number(input.value.trim() === '' ? '0' : input.value)
-  if (!Number.isFinite(current)) return
-  const next = current + (event.deltaY < 0 ? step : -step)
-  const rounded = step < 1 ? Math.round(next * 100) / 100 : Math.round(next)
-  input.value = String(rounded)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
+  if (document.activeElement !== input || input.dataset.pcPrefix !== 'wb-pc' || !wbPcDraft) return
+  adjustPriceBound(input, event)
 }, { passive: false })
 
+root.addEventListener('contextmenu', event => clearPriceBound(event, 'wb-pc'))
+
 root.addEventListener('input', event => {
+  const stockEdit = event.target instanceof Element ? readBulkStockEdit(event.target, 'wb-pc') : undefined
+  if (stockEdit) {
+    if (stockEdit.valid && wbPcDraft) {
+      const updated = applyPriceCheckDraftControl(wbPcDraft, undefined, 'trade-option', 'minimumStock:' + stockEdit.value)
+      if (updated) wbPcDraft = updated.draft
+    }
+    return
+  }
   const input = event.target as HTMLInputElement
   if (input.id === 'gfx-search') {
     exchangeGraphics.query = input.value
@@ -6544,13 +7480,20 @@ root.addEventListener('input', event => {
     }, 120)
     return
   }
-  if (input.dataset.pcPrefix === 'wb-pc' && input.dataset.pcBound && wbPcDraft) {
+  if (input.dataset.pcPrefix === 'wb-pc' && (input.dataset.pcBound || input.dataset.price) && wbPcDraft) {
     const kind = input.dataset.pcKind === 'prop' ? 'prop' : 'stat'
     const key = input.dataset.pcKey || ''
     const bound = input.dataset.pcBound === 'max' ? 'max' : 'min'
-    wbPcDraft = updatePriceCheckBound(wbPcDraft, kind, key, bound, input.value)
+    const priceKey = input.dataset.price
+    if (priceKey === 'priceMin' || priceKey === 'priceMax') {
+      const trimmedPrice = input.value.trim()
+      const parsedPrice = trimmedPrice === '' ? undefined : Number(trimmedPrice)
+      wbPcDraft = { ...wbPcDraft, [priceKey]: parsedPrice !== undefined && Number.isFinite(parsedPrice) ? parsedPrice : undefined }
+    } else {
+      wbPcDraft = updatePriceCheckBound(wbPcDraft, kind, key, bound, input.value)
+    }
     wbPcDirty = true
-    if (input.value.trim()) {
+    if (input.dataset.pcBound && input.value.trim()) {
       const rowEl = input.closest('.pc-filter-row')
       const chk = rowEl?.querySelector<HTMLInputElement>('input[type="checkbox"]')
       if (chk && !chk.checked) {
@@ -6558,15 +7501,15 @@ root.addEventListener('input', event => {
         rowEl?.classList.add('is-checked')
       }
     }
-    const countEl = root.querySelector<HTMLElement>('[data-pc-active-count]')
-    if (countEl) {
-      const activeCount = compilePriceCheckQuery(wbPcDraft).activeFilterCount
-      countEl.textContent = `${activeCount} ${activeCount === 1 ? 'filter' : 'filters'} active · Changed`
-    }
-    root.querySelector<HTMLButtonElement>('[data-action="wb-pc-refresh"], [data-action="wb-pc-run"]')?.classList.add('is-accent-glow')
+    syncWbDraftChanged()
     return
   }
   switch (input.id) {
+    case 'journal-search':
+      view.journalQuery = input.value
+      view.journalLimit = 75
+      updateJournalList(true)
+      break
     case 'directory-query':
       directory.query = input.value
       updateDirectory(true)
@@ -6615,8 +7558,9 @@ root.addEventListener('input', event => {
     case 'pob-new-name': pobView.creation.name = input.value; break
     case 'economy-lookup-query': {
       economyLookup.query = input.value
-      economyLookup.activeIndex = -1
+      resetEconomyBoardPage()
       refreshLookupInPlace()
+      document.querySelector('.eco-board-results')?.scrollTo(0, 0)
       break
     }
     case 'economy-lookup-qty': {
@@ -6771,6 +7715,7 @@ root.addEventListener('input', event => {
       if (!itemsState.editing && isFullItemPaste(input.value, 0, input.value.length)) {
         const parsed = safeItem(input.value)
         if (parsed && isComparableGear(parsed) && !parsed.flags.includes('Unidentified')) {
+          if (parsed.raw !== state.inspected) invalidateWbPriceCheck()
           state.inspected = view.itemDraft = parsed.raw
           workbenchBuild.shortlist = upsertShortlist(workbenchBuild.shortlist, parsed)
           setHtml('planner-paste-compare-host', pasteCompareBody())
@@ -6845,9 +7790,6 @@ root.addEventListener('input', event => {
       view.guideQuery = input.value
       refreshGuidesInPlace(true)
       break
-    case 'global-search':
-      searchCatalog(input)
-      break
     case 'ninja-filter': {
       intel.priceQuery = input.value
       const quotes = document.querySelector('#ninja-quote')
@@ -6877,11 +7819,38 @@ root.addEventListener('input', event => {
 })
 
 root.addEventListener('change', event => {
+  const boardControl = event.target
+  if (boardControl instanceof HTMLSelectElement && boardControl.id === 'pob-swap-focus-slot') {
+    const item = safeItem(state.inspected)
+    const snapshot = item && getPobSwapRows(item.raw)
+    if (snapshot) focusPobSwapSlot(snapshot, boardControl)
+    return
+  }
+  if (boardControl instanceof HTMLSelectElement && (boardControl.id === 'economy-board-category' || boardControl.id === 'economy-board-source')) {
+    void dispatch(boardControl.id + ':' + encodeURIComponent(boardControl.value))
+    return
+  }
+  if ((boardControl instanceof HTMLInputElement || boardControl instanceof HTMLSelectElement) &&
+      (boardControl.id === 'economy-board-equipment-level' || boardControl.id === 'economy-board-equipment-min-level' || boardControl.id === 'economy-board-equipment-base')) {
+    if (boardControl instanceof HTMLInputElement && !boardControl.reportValidity()) return
+    void dispatch(boardControl.id + ':' + encodeURIComponent(boardControl.value))
+    return
+  }
   if (event.target instanceof HTMLInputElement && event.target.matches('.planner-craft-range')) {
     if (updateCraftRange(event.target)) runCraft('commit')
     return
   }
   const input = event.target as HTMLSelectElement
+  if (input.id === 'batch-order') {
+    const order = input.value
+    if (order === 'original' || order === 'tier' || order === 'rarity' || order === 'risk') {
+      batchSettings.order = order
+      if (page === 'atlas') setHtml('atlas-risk-result', atlasRisk())
+      else setHtml('risk-result', riskResult())
+      document.getElementById('batch-order')?.focus({ preventScroll: true })
+    }
+    return
+  }
   if (input.id === 'economy-conv-from' || input.id === 'economy-conv-to') {
     if (input.id === 'economy-conv-from') economyLookup.convertFrom = input.value
     else economyLookup.convertTo = input.value
@@ -7138,7 +8107,10 @@ root.addEventListener('change', event => {
     return
   }
   if (input.id === 'craft-budget-select') {
-    try { selectCraftBudget(input.value); render() } catch { notify('Windows could not save the craft budget.') }
+    try { selectCraftBudget(input.value); render() } catch (error) {
+      input.value = craftLibrary.activeId
+      notify(error instanceof Error ? error.message : 'Windows could not save the craft budget.')
+    }
   }
   if (input.id === 'database-kind') {
     void dispatch('database-kind:' + input.value)
@@ -7168,12 +8140,24 @@ root.addEventListener('change', event => {
     if (input.id === 'backup-import' && event.target.files?.[0]) {
       const file = event.target.files[0]
       const fileInput = event.target
+      if (restoringBackup) {
+        fileInput.value = ''
+        return notify('A backup restore is already in progress.')
+      }
+      restoringBackup = true
       void (async () => {
         try {
           if (file.size === 0 || file.size > MAX_BACKUP_BYTES) throw new Error('Choose a Lumina backup JSON file up to 3 MB.')
           const decoded = decodeBackup(await file.text())
-          if (!await confirmAction('Restore Lumina backup?', 'Your saved gear baselines, upgrade goals, saved candidates, recent inspections, checklists, craft budgets, watchlists, journal history, and preferences will be replaced by this backup. PoB2 builds stored in Build Planner are separate and stay intact.', 'Restore backup')) return
+          if (!await confirmAction('Restore Lumina backup?', 'Your saved gear baselines, upgrade goals, saved candidates, recent inspections, checklists, craft budgets, watchlists, journal history, and preferences will be replaced by this backup. Game-copy settings on this PC and PoB2 builds stay unchanged.', 'Restore backup')) return
+          if (intel.characterBusy) throw new Error('Wait for Build Planner to finish before restoring a backup.')
+          if (currentSaveShortcut || changingLog || pendingLog) throw new Error('Wait for shortcut or log changes to finish before restoring a backup.')
+          if (notesDirty()) {
+            await applyNotes()
+            if (notesDirty()) throw new Error('Could not apply your build notes. Review them in Build Planner before restoring.')
+          }
           applyBackupToStorage(decoded)
+          ++overlayBundleSerial
           replaceState(decoded.state, false)
           replacePreferences(decoded.intelligence, false)
           exchangeGraphics.quoteCurrency = preferences.defaultCurrency
@@ -7206,9 +8190,8 @@ root.addEventListener('change', event => {
           let missingGoalBuilds = 0
           const warnings: string[] = []
           if (desktop) {
-            planner.listed = false
             try {
-              await ensureLibrary()
+              await ensureLibrary(true)
               const knownBuildIds = new Set(planner.metas.map(m => m.id))
               missingGoalBuilds = findOrphanedGoals(upgradeGoalsStore.list, knownBuildIds).length
             } catch {
@@ -7255,32 +8238,60 @@ root.addEventListener('change', event => {
         } catch (error) {
           notify(error instanceof Error ? error.message : String(error))
         } finally {
+          restoringBackup = false
           fileInput.value = ''
         }
       })()
     }
     if (input.id === 'account-include-filters') account.includeFilters = event.target.checked
-    if (input.id === 'auto-price-check') { preferences.autoPriceCheck = event.target.checked; persistPreferences() }
-    if (input.id === 'inspect-on-paste') { state.inspectOnPaste = event.target.checked; persist() }
-    if (input.id === 'keep-recent-items') { state.keepRecentItems = event.target.checked; persist() }
+    if (input.id === 'auto-price-check') {
+      if (!persistPreferences({ autoPriceCheck: event.target.checked })) event.target.checked = preferences.autoPriceCheck
+    }
+    if (input.id === 'ninja-on-currency-copy' || input.id === 'price-check-on-game-copy') {
+      const box = event.target
+      const key = input.id === 'ninja-on-currency-copy' ? 'ninjaOnCurrencyCopy' : 'priceCheckOnGameCopy'
+      const previous = state[key]
+      state[key] = box.checked
+      if (!persist()) {
+        state[key] = previous
+        box.checked = previous
+        return
+      }
+      void native.setCurrencyCopyWatch(state.ninjaOnCurrencyCopy, state.priceCheckOnGameCopy).catch(() =>
+        notify('Could not change the in-game item copy setting.'))
+      return
+    }
+    if (input.id === 'inspect-on-paste' || input.id === 'keep-recent-items') {
+      const key = input.id === 'inspect-on-paste' ? 'inspectOnPaste' : 'keepRecentItems'
+      const previous = state[key]
+      state[key] = event.target.checked
+      if (!persist()) event.target.checked = state[key] = previous
+    }
     if (input.dataset.pcPrefix === 'wb-pc' && wbPcDraft) {
       const kind = input.dataset.pcKind === 'prop' ? 'prop' : 'stat'
       const key = input.dataset.pcKey || ''
       wbPcDraft = updatePriceCheckCheckbox(wbPcDraft, kind, key, event.target.checked)
       wbPcDirty = true
-      refreshWbPriceCheckDom()
+      input.closest('.pc-filter-row')?.classList.toggle('is-checked', event.target.checked)
+      syncWbDraftChanged()
       return
     }
   }
   if (input.id === 'wb-pc-league' && wbPcDraft) {
     wbPcLeaguePinned = true
-    wbPcDraft = { ...wbPcDraft, league: input.value }
+    wbPcDraft = { ...wbPcDraft, league: input.value, broadened: undefined }
     wbPcDirty = true
     refreshWbPriceCheckDom()
     return
   }
   if (input.id === 'wb-pc-currency' && wbPcDraft) {
-    wbPcDraft = { ...wbPcDraft, currency: input.value as PriceCheckDraft['currency'] }
+    const nextCurrency = input.value as PriceCheckDraft['currency']
+    wbPcDraft = {
+      ...wbPcDraft,
+      currency: nextCurrency,
+      broadened: undefined,
+      ...(nextCurrency !== wbPcDraft.currency ? { priceMin: undefined, priceMax: undefined } : {}),
+    }
     wbPcDirty = true
     refreshWbPriceCheckDom()
     return
@@ -7314,34 +8325,23 @@ root.addEventListener('change', event => {
     persist()
     render()
   }
-  if (input.id === 'league') {
-    view.league = input.value
-    preferences.league = input.value
-    persistPreferences()
-    invalidateWbPriceCheck()
-    if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
-    else choosePair()
+  if (input.id === 'league' || input.id === 'exchange-league-select') {
+    applySelectedExchangeLeague(input.value, false)
     render()
-    void hydrateOverlayBundle(true)
   }
   if (input.id === 'directory-group') { directory.group = input.value; updateDirectory(true) }
   if (input.id === 'directory-item') { directory.selected = input.value; updateDirectory(false) }
   if (input.id === 'directory-league') {
-    view.league = input.value
-    preferences.league = input.value
-    persistPreferences()
-    invalidateWbPriceCheck()
-    if (view.exchangeTarget) selectMarketItem(view.exchangeTarget)
-    else choosePair()
+    applySelectedExchangeLeague(input.value, false)
     setHtml('directory-value', stackValue())
-    updateExchangeContext()
-    void hydrateOverlayBundle(true)
   }
   if (input.id === 'spend') { view.exchangeTarget = ''; view.spend = input.value; choosePair(); render() }
   if (input.id === 'receive') { view.receive = input.value; render() }
   if (input.id === 'session-timeline') {
     const entries = document.getElementById('journal-entries')
     if (entries) entries.scrollTop = 0
+    view.journalQuery = ''
+    view.journalLimit = 75
     view.archiveIndex = Number(input.value)
     render()
   }
@@ -7367,7 +8367,7 @@ root.addEventListener('change', event => {
     if (!intel.characterBusy && groupId > 0) void applyPlanner({ kind: 'skill', group: groupId })
   }
   if (input.id === 'wb-build-select') {
-    if (page === 'builds' && intel.characterBusy) return
+    if (!canChangeBuild()) { input.value = preferences.character; return }
     preferences.character = input.value
     intel.comparisonSlot = ''
     intel.compare = undefined
@@ -7375,7 +8375,7 @@ root.addEventListener('change', event => {
     intel.scenario = undefined
     intel.scenarioDrafts = {}
     intel.characterError = ''
-    if (page === 'builds') resetBuildCaches()
+    resetBuildCaches()
     setActiveBuildCompass(preferences.character)
     persistPreferences()
     if (page === 'builds') {
@@ -7436,6 +8436,57 @@ root.addEventListener('change', event => {
   if (input.id === 'ninja-to') { intel.conversionTo = input.value; updateExchange() }
 })
 
+root.addEventListener('input', event => {
+  if (!(event.target instanceof HTMLElement)) return
+  const rollForm = event.target.closest<HTMLFormElement>('#craft-value-form')
+  if (rollForm) {
+    const copy = rollForm.querySelector<HTMLButtonElement>('[data-action="craft-value-copy"]')
+    if (copy) copy.disabled = true
+    return
+  }
+  const measuredForm = event.target.closest<HTMLFormElement>('#craft-measured-form')
+  if (measuredForm) return rememberCraftMeasuredWorksheet(measuredForm)
+  const rerollForm = event.target.closest<HTMLFormElement>('#craft-reroll-form')
+  if (rerollForm) return rememberCraftRerollWorksheet(rerollForm)
+  const oddsForm = event.target.closest<HTMLFormElement>('#craft-weighted-odds-form')
+  if (oddsForm) return rememberCraftOddsDraft(oddsForm)
+  if (event.target instanceof HTMLInputElement && event.target.id === 'craft-inventory-search') {
+    setHtml('craft-inventory-results', renderCraftInventoryList(event.target.value))
+    return
+  }
+  const form = event.target.closest<HTMLFormElement>('#loot-highlight-form')
+  if (!form) return
+  invalidateLootHighlight(new FormData(form))
+  setHtml('loot-highlight-result', '<p class="fine">Preview again to use these edits.</p>')
+})
+
+root.addEventListener('keydown', event => {
+  if (!(event.target instanceof HTMLElement) || !event.target.closest('.studio-tablist')) return
+  const key = event.key
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return
+  event.preventDefault()
+  const index = craftStudioTabs.findIndex(row => row[0] === craftStudio.tab)
+  const which = key === 'Home' ? 0 : key === 'End' ? craftStudioTabs.length - 1 :
+    (craftStudioTabs.length + index + (key === 'ArrowLeft' ? -1 : 1)) % craftStudioTabs.length
+  document.getElementById('craft-studio-tab-' + craftStudioTabs[which][0])?.click()
+})
+root.addEventListener('change', async event => {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement) || !['craft-inventory-import', 'craft-plan-import'].includes(input.id)) return
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const forPlans = input.id === 'craft-plan-import'
+    if (file.size > (forPlans ? CRAFT_PLAN_FILE_LIMIT : CRAFT_INVENTORY_IMPORT_MAX) * 4) throw new Error('The import file is too large.')
+    const content = await file.text()
+    const count = forPlans ? importSavedCraftPlans(content) : importCraftInventory(content)
+    if (page === 'craft' && craftStudio.tab === 'inventory') render()
+    notify(count ? 'Imported ' + count + (forPlans ? ' hypothetical plans.' : ' item snapshots.') : 'No new entries to import.', true)
+  } catch (error) {
+    input.value = ''
+    notify(String(error instanceof Error ? error.message : error))
+  }
+})
 root.addEventListener('submit', event => {
   const form = event.target as HTMLFormElement
   if (form.method === 'dialog') return
@@ -7447,6 +8498,7 @@ root.addEventListener('submit', event => {
     const loadout = String(data.get('loadout') ?? '').trim()
     const match = (planner.listed ? planner.metas : preferences.characters).find(b => b.id === buildId)
     if (!goalId || !match) return notify('Choose a Planner build to reconnect this goal.')
+    if (match.id !== preferences.character && !canChangeBuild()) return
     const res = reconnectUpgradeGoal(upgradeGoalsStore.list, craftLibrary.budgets, goalId, {
       buildId: match.id,
       buildName: match.name,
@@ -7470,6 +8522,7 @@ root.addEventListener('submit', event => {
     itemsState.slot = res.reconnected.slot
     itemsState.panel = 'inspect'
     upgradeGoalsStore.editorOpen = true
+    pobView.home = pobView.library = pobView.newBuild = false
     choosePobTab('gear')
     if (page !== 'builds') nav('builds')
     else refreshPob()
@@ -7488,7 +8541,7 @@ root.addEventListener('submit', event => {
   if (form.id === 'wb-goal-form') {
     const item = safeItem(state.inspected)
     const ctx = resolveWorkbenchDecisionContext(item, page === 'builds' ? itemsState.slot || undefined : undefined)
-    if (!ctx.buildId || !ctx.slot) return notify('Choose a build and target slot first.')
+    if (!ctx.buildId || !ctx.goalSlot) return notify('Choose a build and target slot first.')
     const budgetAmount = Number(String(data.get('budgetAmount') ?? '').trim())
     const budgetCurrency = String(data.get('budgetCurrency') ?? 'Exalted Orb')
     if (!Number.isFinite(budgetAmount) || budgetAmount < 0 || budgetAmount > 1e9 || !isBudgetCurrency(budgetCurrency)) {
@@ -7515,7 +8568,7 @@ root.addEventListener('submit', event => {
       buildId: ctx.buildId,
       buildName: ctx.buildName,
       loadout: ctx.loadout,
-      slot: ctx.slot,
+      slot: ctx.goalSlot,
       league: ctx.league,
       budgetAmount,
       budgetCurrency,
@@ -7529,7 +8582,7 @@ root.addEventListener('submit', event => {
     upgradeGoalsStore.editorOpen = false
     const saved = saveUpgradeGoals(upgradeGoalsStore.list)
     render()
-    return notify(saved ? 'Upgrade goal saved for ' + ctx.slot + '.' : 'Windows could not save the upgrade goal.', saved)
+    return notify(saved ? 'Upgrade goal saved for ' + ctx.goalSlot + '.' : 'Windows could not save the upgrade goal.', saved)
   }
   if (form.id === 'wb-price-form') {
     const cid = form.dataset.candidateId ?? ''
@@ -7564,6 +8617,61 @@ root.addEventListener('submit', event => {
     render()
     return notify(savedGoal ? (syncedGoal ? 'Recorded asking price updated on saved goal candidate.' : 'Recorded asking price for this session.') : 'Windows could not save the upgrade goal.', savedGoal)
   }
+  if (form.id === 'craft-value-form') {
+    const preview = currentCraftEmulatorPreview()
+    if (!preview) return
+    try { submitCraftRollPreview(data, preview); render() }
+    catch (error) { notify(String(error instanceof Error ? error.message : error)) }
+    return
+  }
+  if (form.id === 'craft-emulator-base-form' || form.id === 'craft-emulator-affix-form' || form.id === 'craft-emulator-sequence-form') return submitCraftEmulator(form, () => {
+    if (page === 'craft' && craftStudio.tab === 'emulator') render()
+  }, event.submitter instanceof HTMLButtonElement && event.submitter.value === 'modeled-trials')
+  if (form.id === 'craft-blessed-preview-form') {
+    submitCraftBlessedPreview(currentCraftEmulatorPreview(),new FormData(form))
+    render()
+    return
+  }
+  if (form.id === 'craft-socket-preview-form') {
+    submitCraftSocketPreview(currentCraftEmulatorPreview(),new FormData(form))
+    render()
+    return
+  }
+  if (form.id === 'craft-chance-preview-form') {
+    submitCraftChancePreview(currentCraftEmulatorPreview(),new FormData(form))
+    render()
+    return
+  }
+  if (form.id === 'craft-measured-form') return runCraftMeasuredWorksheet(form)
+  if (form.id === 'craft-reroll-form') return runCraftRerollWorksheet(form)
+  if (form.id === 'craft-weighted-odds-form') return runCraftOddsCalculator(form)
+  if (form.id === 'craft-simulator-form' || form.id === 'craft-staged-simulator-form' || form.id === 'craft-branching-simulator-form') {
+    const staged = form.id === 'craft-staged-simulator-form'
+    const branching = form.id === 'craft-branching-simulator-form'
+    submitCraftSimulator(form)
+    render()
+    root.querySelector<HTMLElement>(branching ? '#craft-branch-sim-results-title, #craft-branch-sim-error' : staged ? '#craft-staged-sim-results-title, #craft-staged-sim-error' :
+      '#craft-sim-results-title, #craft-sim-error')?.focus({ preventScroll: false })
+    return
+  }
+  if (form.id.startsWith('craft-catalog-')) return handleCraftCatalogSubmit(form.id, data, () => {
+    if (page === 'craft' && craftStudio.tab === 'catalog') render()
+  })
+  if (form.id === 'craft-inventory-note-form') {
+    try {
+      const changed = updateCraftInventoryNote(String(data.get('snapshotId') ?? ''), data.get('note') ?? '')
+      if (changed) { render(); notify('Snapshot note saved.', true) }
+    } catch (error) { notify(String(error instanceof Error ? error.message : error)) }
+    return
+  }
+  if (form.id === 'craft-inventory-form') {
+    try {
+      const inserted = addCraftInventory(data.get('item'), data.get('note') ?? '')
+      render()
+      return notify(inserted ? 'Item snapshot saved.' : 'That exact copy was already saved.', true)
+    } catch (error) { return notify(String(error instanceof Error ? error.message : error)) }
+  }
+  if (form.id === 'craft-decision-form') return runCraftDecisionForm(form)
   if (form.id === 'craft-plan-form' || form.id === 'craft-material-form' || form.dataset.craftMaterial !== undefined) {
     try {
       const price = String(data.get('price') ?? '')
@@ -7584,7 +8692,12 @@ root.addEventListener('submit', event => {
     } catch (error) { notify(error instanceof Error ? error.message : String(error)) }
     return
   }
+  if (form.id === 'loot-highlight-form') return setHtml('loot-highlight-result', applyLootHighlight(data))
   if (form.id === 'database-pool-form') return void loadAffixPool(Number(data.get('level')), String(data.get('side')))
+  if (form.id === 'atlas-stash-builder-form') {
+    applyAtlasStashBuilder(data)
+    return render()
+  }
   if (form.id === 'atlas-risk-form') {
     atlasView.copy = String(data.get('map'))
     atlasView.checkedCopy = true
@@ -7594,7 +8707,7 @@ root.addEventListener('submit', event => {
   }
   if (form.id === 'atlas-run-form') {
     const name = String(data.get('map')).trim()
-    if (name && recordEvents([{ at: Date.now(), kind: 'map', text: 'Map attempt · ' + name.slice(0, 160) }])) {
+    if (name && recordEvents([mapStart(name)])) {
       form.reset()
       notify('Map attempt saved to the active session.', true)
     }
@@ -7721,6 +8834,7 @@ root.addEventListener('submit', event => {
   if (form.id === 'pob-version-form') {
     const label = String(data.get('label') ?? '').trim().slice(0, 80)
     void runPob(async () => {
+      await applyPendingNotes()
       await saveBuildVersion(label)
       notify('Saved version ' + (label || 'Version') + '.', true)
     }, refreshPob)
@@ -7765,11 +8879,12 @@ root.addEventListener('submit', event => {
         if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) ||
           url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw new Error()
         next = ['poe.ninja', 'www.poe.ninja'].includes(url.hostname) ? '' : url.origin
-      } catch { return notify('Enter https://poe.ninja (or leave blank), an HTTPS proxy origin, or a local loopback URL.') }
+      } catch { return notify('Enter an HTTPS proxy origin or a local loopback URL, or leave blank to use saved data.') }
     }
     if (next !== preferences.proxy.replace(/\/$/, '')) {
-      preferences.proxy = next
-      preferences.league = ''
+      if (!persistPreferences({ proxy: next, league: '' })) return
+      ++overlayBundleSerial
+      view.league = ''
       intel.leagues = []
       intel.economy = undefined
       intel.overlaySnapshots = []
@@ -7778,9 +8893,8 @@ root.addEventListener('submit', event => {
       invalidateItem()
       invalidateWbPriceCheck()
     }
-    const saved = persistPreferences()
     render()
-    if (saved) notify(next ? 'Economy proxy saved.' : 'Using poe.ninja (default).', true)
+    notify(next ? 'Economy proxy saved.' : 'Economy proxy removed. Completed GGG rates and saved estimates remain available.', true)
   }
   if (form.id === 'campaign-form' || form.id === 'campaign-rename') {
     try {
@@ -7824,21 +8938,8 @@ root.addEventListener('submit', event => {
     render()
   }
   if (form.id === 'session-form') {
-    const name = String(data.get('name') ?? '').trim() || 'Mapping session'
-    if (state.session && !state.session.finishedAt) return
-    let archivedDropped = 0
-    if (state.session) {
-      const archived = archiveSession(state.journalArchive, state.session)
-      state.journalArchive = archived.archive
-      archivedDropped = archived.dropped
-    }
-    view.archiveIndex = -1
-    state.session = { name, startedAt: Date.now(), entries: [] }
-    const saved = persist()
-    render()
-    if (saved && archivedDropped > 0) {
-      notify(archivedDropped + ' oldest archived ' + (archivedDropped === 1 ? 'session was' : 'sessions were') + ' removed to stay within Lumina’s local history limit.')
-    }
+    if (startJournal(String(data.get('name') ?? ''))) render()
+    return
   }
   if (form.id === 'journal-form') {
     const text = String(data.get('note') ?? '').trim()
@@ -7867,34 +8968,37 @@ root.addEventListener('submit', event => {
   }
 })
 
-function saveShortcutChoice(kind: 'capture' | 'economy', next: string) {
+async function saveShortcutChoice(kind: 'capture' | 'economy', next: string) {
   if (!desktop) return notify('Configure global shortcuts in the Windows app.')
-  if (kind === 'capture') {
-    if (currentSaveShortcut) return
-    currentSaveShortcut = true
-    return native.setCaptureShortcut(next).then(() => {
-      state.shortcut = next
-      view.bindingError = ''
-      const saved = persist()
-      if (page === 'settings') render()
-      if (saved) notify(next ? 'Inspector shortcut set to ' + next + '.' : 'Inspector shortcut disabled.', true)
-    }).catch(error => {
-      view.bindingError = String(error)
-      if (page === 'settings') render()
-    }).finally(() => { currentSaveShortcut = false })
+  if (currentSaveShortcut || restoringBackup) return notify('Wait for the current settings change to finish.')
+  const capture = kind === 'capture'
+  const key = capture ? 'shortcut' : 'economyShortcut'
+  const errorKey = capture ? 'bindingError' : 'economyBindingError'
+  const register = capture ? native.setCaptureShortcut : native.setEconomyShortcut
+  const label = capture ? 'Inspector' : 'Economy overlay'
+  const previous = state[key]
+  currentSaveShortcut = true
+  try {
+    await register(next)
+    view[errorKey] = ''
+    state[key] = next
+    if (persist()) {
+      notify(next ? label + ' shortcut set to ' + next + '.' : label + ' shortcut disabled.', true)
+    } else {
+      state[key] = previous
+      try {
+        await register(previous)
+      } catch {
+        state[key] = next
+        view[errorKey] = 'Windows could not restore the previous shortcut. The current shortcut is temporary.'
+      }
+    }
+  } catch (error) {
+    view[errorKey] = String(error)
+  } finally {
+    currentSaveShortcut = false
+    if (page === 'settings') render()
   }
-  if (currentSaveEconomyShortcut) return
-  currentSaveEconomyShortcut = true
-  return native.setEconomyShortcut(next).then(() => {
-    state.economyShortcut = next
-    view.economyBindingError = ''
-    const saved = persist()
-    if (page === 'settings') render()
-    if (saved) notify(next ? 'Economy overlay shortcut set to ' + next + '.' : 'Economy overlay shortcut disabled.', true)
-  }).catch(error => {
-    view.economyBindingError = String(error)
-    if (page === 'settings') render()
-  }).finally(() => { currentSaveEconomyShortcut = false })
 }
 
 function formatRecordedShortcut(event: KeyboardEvent): string | null {
@@ -7942,7 +9046,12 @@ window.addEventListener('pointerdown', () => {
 }, { capture: true })
 
 window.addEventListener('keydown', event => {
-  if (event.isComposing) return
+  if (desktop && event.key === 'F11' && !(event.target instanceof HTMLInputElement &&
+      event.target.classList.contains('shortcut-recorder') && (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey))) {
+    event.preventDefault()
+    return
+  }
+  if (event.isComposing || root.querySelector('#drop-compare[open]')) return
   if (event.key === 'Tab' || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End' ||
     event.key === 'Enter' || event.key === ' ' || event.key === 'Escape' ||
     event.ctrlKey || event.altKey || event.metaKey) {
@@ -8022,7 +9131,7 @@ window.addEventListener('keydown', event => {
       }
     }
   }
-  if (page === 'builds' && !pobView.home && (event.ctrlKey || event.metaKey) && !event.altKey && !root.querySelector('dialog[open]')) {
+  if (legacyWorkspaces.planner && page === 'builds' && !pobView.home && (event.ctrlKey || event.metaKey) && !event.altKey && !root.querySelector('dialog[open]')) {
     const key = event.key.toLowerCase()
     const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]')
     if (key === 's' && !event.shiftKey) {
@@ -8176,7 +9285,7 @@ window.addEventListener('keydown', event => {
     event.target.dispatchEvent(new Event('change', { bubbles: true }))
     return
   }
-  if (page === 'builds' && !pobView.home && currentPlannerReport() && !root.querySelector('dialog[open]')) {
+  if (legacyWorkspaces.planner && page === 'builds' && !pobView.home && currentPlannerReport() && !root.querySelector('dialog[open]')) {
     const tab = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'tab' ? event.target : undefined
     // Alt+1–9 open the workspace tabs from anywhere on the page.
     if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-9]$/.test(event.key)) {
@@ -8251,48 +9360,23 @@ window.addEventListener('keydown', event => {
   }
   if (page === 'exchange' && !event.ctrlKey && !event.metaKey && !event.altKey && !root.querySelector('dialog[open]') &&
     event.target instanceof HTMLInputElement && event.target.id === 'economy-lookup-query') {
-    const opts = [...root.querySelectorAll<HTMLButtonElement>('#economy-lookup-listbox [role="option"]')]
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (!opts.length) return
+    const first = root.querySelector<HTMLButtonElement>('[data-board-row]')
+    if (event.key === 'ArrowDown' && first) {
       event.preventDefault()
-      const delta = event.key === 'ArrowDown' ? 1 : -1
-      const next = economyLookup.activeIndex < 0
-        ? (delta > 0 ? 0 : opts.length - 1)
-        : (economyLookup.activeIndex + delta + opts.length) % opts.length
-      economyLookup.activeIndex = next
-      opts.forEach((opt, i) => opt.classList.toggle('is-active-opt', i === next))
-      syncLookupComboboxAria()
-      opts[next]?.scrollIntoView({ block: 'nearest' })
+      first.focus()
       return
     }
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && first?.dataset.action) {
       event.preventDefault()
-      if (!opts.length) return
-      const matches = economyLookupMatches()
-      const idx = economyLookup.activeIndex >= 0 && economyLookup.activeIndex < matches.length ? economyLookup.activeIndex : 0
-      const picked = matches[idx]
-      if (picked) {
-        economyLookup.selected = picked.name
-        economyLookup.activeIndex = idx
-        economyLookup.convertFrom = ''
-        economyLookup.convertTo = ''
-        refreshLookupInPlace(true)
-        announceEconomyLookup('Selected ' + picked.name + '.')
-      }
+      void dispatch(first.dataset.action)
       return
     }
-    if (event.key === 'Escape') {
-      if (economyLookup.activeIndex >= 0) {
-        event.preventDefault()
-        economyLookup.activeIndex = -1
-        opts.forEach(opt => opt.classList.remove('is-active-opt'))
-        syncLookupComboboxAria()
-      } else if (economyLookup.query) {
-        event.preventDefault()
-        economyLookup.query = ''
-        event.target.value = ''
-        refreshLookupInPlace()
-      }
+    if (event.key === 'Escape' && economyLookup.query) {
+      event.preventDefault()
+      economyLookup.query = ''
+      event.target.value = ''
+      resetEconomyBoardPage()
+      refreshLookupInPlace()
       return
     }
   }
@@ -8310,6 +9394,7 @@ window.addEventListener('keydown', event => {
     return
   }
   if (preview && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (handleOverlayHelp(event, preview)) return
     if (previewConverterMenu && event.key === 'Escape') {
       event.preventDefault()
       closePreviewConverterMenu()
@@ -8405,22 +9490,6 @@ window.addEventListener('keydown', event => {
       return
     }
   }
-  if (search && event.target instanceof HTMLElement && search.contains(event.target)) {
-    const input = search.querySelector<HTMLInputElement>('#global-search')!
-    const rows = [...search.querySelectorAll<HTMLButtonElement>('#search-results .result-row')]
-    const index = rows.findIndex(row => row === event.target)
-    if (event.target === input && event.key === 'Enter' && rows.length) {
-      event.preventDefault()
-      rows[0].click()
-      return
-    }
-    if ((event.target === input || index >= 0) && rows.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault()
-      const next = event.key === 'ArrowDown' ? rows[Math.min(index + 1, rows.length - 1)] : rows[index - 1] ?? input
-      next.focus()
-      return
-    }
-  }
   if (page === 'guides' && view.guideTab === 'guides' && !search && !confirmation && !preview && !event.ctrlKey && !event.metaKey && !event.altKey) {
     const target = event.target instanceof HTMLElement ? event.target : undefined
     const typing = Boolean(target?.closest('input, textarea, select, [contenteditable]'))
@@ -8503,7 +9572,9 @@ window.addEventListener('keydown', event => {
 
 window.addEventListener('storage', event => {
   if (event.key === 'lumina.v1' && event.newValue) {
-    const latest = decodeState(event.newValue)
+    const latest = readState()
+    const sameLiveSession = state.session && !state.session.finishedAt && !latest.session?.finishedAt &&
+      latest.session?.startedAt === state.session.startedAt
     const gearChanged = JSON.stringify(state.gear) !== JSON.stringify(latest.gear) ||
       JSON.stringify(state.comparisonSlots) !== JSON.stringify(latest.comparisonSlots)
     state.gear = latest.gear
@@ -8515,7 +9586,10 @@ window.addEventListener('storage', event => {
     state.build = latest.build
     state.session = latest.session
     state.journalArchive = latest.journalArchive
-    if (canRefresh()) {
+    const patchJournal = sameLiveSession && page === 'journal'
+    if (patchJournal) refreshSessionViews(true)
+    else updateSessionChip()
+    if (!patchJournal && canRefresh()) {
       const visible = filteredGuides()
       if (!visible.some(entry => entry.id === view.guide?.id)) view.guide = visible[0]
       if (view.guideUndo && view.guideUndo.campaignId !== state.campaignId) view.guideUndo = undefined
@@ -8569,19 +9643,45 @@ installHoverTooltips({
 nav(page)
 if (desktop) {
   void Promise.all([
-    listenNative<'guides' | 'builds' | 'exchange' | 'settings'>('overlay-panel', panel => {
-      if (panel === 'exchange') {
-        directory.open = false
-        if (view.exchangeTab === 'directory') view.exchangeTab = 'live'
-      }
-      nav(panel)
-    }),
+    listenNative<'guides' | 'builds' | 'economy' | 'settings'>('overlay-panel', panel => nav(panel)),
     listenNative<WorkbenchSelection>('workbench-item', ({ text, slot, league, dest }) => {
       const item = safeItem(text)
+      if (item && dest === 'pob-preview') {
+        if (!canHandOffPobItem(item)) return
+        const inspectedBefore = state.inspected
+        const navAtStart = navigationRevision
+        const request = ++pobPreviewRevision
+        void native.queuePobPricePreview(item.raw).then(ticket => {
+          if (state.inspected !== inspectedBefore || navAtStart !== navigationRevision || request !== pobPreviewRevision) return
+          selectItem(item, undefined, true, { league: league ?? undefined, dest, previewTicket: ticket })
+        }).catch(error => notify(String(error)))
+        return
+      }
       if (item) selectItem(item, isBaselineSlot(slot) ? slot : undefined, dest === 'price-check' || dest === 'baselines', { league: league ?? undefined, dest: dest ?? undefined })
+    }),
+    listenNative<{ raw: string; sequence: number }>('game-currency-copied', ({ raw, sequence }) => {
+      const revision = ++currencyCopyRevision
+      if (!state.ninjaOnCurrencyCopy || preferences.proxy || root.querySelector('dialog[open]')) return
+      const league = preferences.league || view.league || activeEconomyLeague() || 'Standard'
+      const url = resolveCopiedNinjaCurrencyUrl(raw, league, activeEconomySnapshots())
+      if (!url) return
+      void native.openCopiedCurrencyOverlay(sequence, url).then(opened => {
+        if (!opened || revision !== currencyCopyRevision) return
+      }).catch(() => notify('Could not open the exact currency page in the overlay.'))
+    }),
+    listenNative<{ raw: string; sequence: number }>('game-price-item-copied', ({ raw, sequence }) => {
+      ++currencyCopyRevision
+      const item = safeItem(raw)
+      if (!state.priceCheckOnGameCopy || !item || !canOpenItemPriceCheck(item)) return
+      void native.openCopiedPriceCheck(sequence).catch(() => notify('Could not open Price Check for the copied item.'))
     }),
     listenNative<string>('inspection-error', message => notify(message)),
     listenNative<string>('pob-editor-progress', updatePobEditorStatus),
+    listenNative('pob-quit-pending', () => {
+      nav('builds')
+      notify('Finish saving or closing Path of Building 2. Lumina will quit when it closes.')
+    }),
+    listenNative('pob-quit-paused', () => notify('Lumina stayed open because the Build Planner is still running. You can quit again when ready.')),
     listenNative<GameBatch>('game-events', batch => {
       if (pendingLog) {
         pendingLog.push(batch)
@@ -8589,10 +9689,14 @@ if (desktop) {
       } else acceptLog(batch)
     }),
     listenNative<LogStatusUpdate>('log-status', status => {
-      if (pendingLog) pendingLogStatus = status
+      if (pendingLog) pendingLogStatuses.set(status.id, status)
       else applyLogStatus(status)
     }),
   ]).then(async () => {
+    if (state.ninjaOnCurrencyCopy || state.priceCheckOnGameCopy) {
+      void native.setCurrencyCopyWatch(state.ninjaOnCurrencyCopy, state.priceCheckOnGameCopy).catch(() =>
+        notify('Lumina could not listen for in-game item copies.'))
+    }
     void native.setCaptureShortcut(state.shortcut).catch(error => {
       view.bindingError = String(error)
       if (page === 'settings' && canRefresh()) render()
@@ -8625,9 +9729,11 @@ if (desktop) {
     }
     // Warm the default poe.ninja cache in the background so the Currency HUD has live prices immediately.
     if (!preferences.proxy) {
+      const serial = ++overlayBundleSerial
       const source = effectiveEconomySource(preferences.proxy)
-      void native.refreshOverlayEconomy(source, preferences.league || undefined, false).then(bundle => {
-        if (effectiveEconomySource(preferences.proxy) !== source) return
+      const requestedLeague = preferences.league
+      void native.refreshOverlayEconomy(source, requestedLeague || undefined, false).then(bundle => {
+        if (serial !== overlayBundleSerial || effectiveEconomySource(preferences.proxy) !== source || preferences.league !== requestedLeague) return
         intel.overlaySnapshots = bundle.snapshots
         applyDefaultLeagueFromBundle(bundle.league)
         if (page === 'exchange' && canRefreshExchange()) updateExchange()
@@ -8640,30 +9746,33 @@ if (desktop) {
 async function switchLog(path: string | null) {
   if (pendingLog) throw new Error('Wait for the current log change to finish.')
   pendingLog = []
-  pendingLogStatus = undefined
+  pendingLogStatuses.clear()
   try {
     watchId = await native.watchLog(path)
     view.logWatching = watchId !== null
     view.logStatus = watchId !== null ? 'watching' : 'idle'
     view.logStatusNote = ''
     view.zone = ''
+    noteGuideReward()
   } finally {
     const batches = pendingLog
-    const status = pendingLogStatus
+    const status = pendingLogStatuses.get(watchId ?? 0)
     pendingLog = undefined
-    pendingLogStatus = undefined
+    pendingLogStatuses.clear()
     if (status) applyLogStatus(status, false)
     for (const batch of batches) acceptLog(batch)
   }
 }
 
 function applyLogStatus(status: LogStatusUpdate, refresh = true) {
+  // The native watcher reserves ID 0 for disconnect. Late events from a
+  // previous watcher must not replace a new connection or revive a stopped one.
+  if (status.id !== (watchId ?? 0)) return
   if (status.status === 'stopped') {
     view.logWatching = false
     view.logStatus = 'idle'
     view.logStatusNote = ''
   } else {
-    if (watchId !== null && status.id !== watchId) return
     view.logWatching = status.status === 'watching'
     view.logStatus = status.status
     view.logStatusNote = status.message
@@ -8693,20 +9802,28 @@ function applyLogStatus(status: LogStatusUpdate, refresh = true) {
 
 function acceptLog(batch: GameBatch) {
   if (batch.id !== watchId) return
-  if (batch.reset) view.zone = ''
-  const entries: JournalEntry[] = batch.events.map(event => {
+  if (batch.reset) { view.zone = ''; noteGuideReward() }
+  let rewardObserved = false
+  const entries: JournalEntry[] = batch.events.flatMap<JournalEntry>(event => {
+    if (event.kind === 'rewardSignal') {
+      noteGuideReward(event)
+      rewardObserved = true
+      return []
+    }
     if (event.kind === 'zone') {
       view.zone = event.name
-      return { kind: 'zone', text: 'Entered ' + event.name, at: event.at }
+      return [{ kind: 'zone', text: 'Entered ' + event.name, at: event.at }]
     }
-    if (event.kind === 'level') return { kind: 'level', text: 'Level ' + event.level, at: event.at }
-    return { kind: 'death', text: 'Death observed in Client.txt', at: event.at }
+    if (event.kind === 'level') return [{ kind: 'level', text: 'Level ' + event.level, at: event.at }]
+    return [{ kind: 'death', text: 'Death observed in Client.txt', at: event.at }]
   })
   recordEvents(entries)
-  if (page === 'guides' && (batch.reset || entries.some(entry => entry.kind === 'zone'))) {
+  if (page === 'guides' && (batch.reset || rewardObserved || entries.some(entry => entry.kind === 'zone'))) {
     const areaChip = document.getElementById('guide-area-chip')
     if (areaChip) {
+      const preserved = captureUiState(areaChip)
       areaChip.innerHTML = guideAreaStrip()
+      restoreUiState(areaChip, preserved)
       if (view.guideScope === 'zone' && canRefresh()) patchFieldGuideInPlace()
     } else if (canRefresh()) {
       render()

@@ -1,4 +1,4 @@
-import type { Item } from './items'
+import { isCorruptedItem, type Item } from './items'
 import type { ModGroup } from './modifiers'
 import marketNames from './currency-markets.json'
 import { currencyKey } from './currency-catalog'
@@ -18,13 +18,33 @@ export interface CatalogResult {
   crafting?: { open_prefixes: number; open_suffixes: number; examples: string[] }
 }
 export interface EconomyLeague { id: string; name: string }
+/** Literal provider tooltip groups from a priced PoE 2 stash variant. */
+export interface EquipmentDetails {
+  properties?: readonly string[]
+  requirements?: readonly string[]
+  implicits?: readonly string[]
+  explicits?: readonly string[]
+  grants?: readonly string[]
+  utility?: readonly string[]
+  flavour?: readonly string[]
+  limitedTo?: string
+  radius?: string
+}
 export interface Quote {
   id: string; name: string; base?: string | null; corrupted?: boolean | null; variant?: string | null;
   details_id?: string | null; price: number; volume?: number | null; listings?: number | null; trend: (number | null)[]; trend_pair?: string | null
+  /** Provider metadata; missing fields in legacy snapshots stay unknown. */
+  item_id?: string | null; provider_category?: string | null; level_required?: number | null
+  high_volume_pair_id?: string | null; high_volume_rate?: number | null
+  price_basis?: 'overview-line' | 'core-rate'
+  equipment?: EquipmentDetails
+
 }
 export interface EconomySnapshot {
   league: string; category: string; primary: string; primary_name: string;
   observed_at: number; valid_until: number; quotes: Quote[]; warning?: string; needs_refresh?: boolean
+  /** Same overview: reference currency IDs and units per primary currency as reported by the provider. */
+  secondary?: string | null; rates?: Record<string, number>; rate_names?: Record<string, string>
 }
 export interface ItemEstimate { quote: Quote; snapshot: EconomySnapshot }
 export type ItemMarket = {
@@ -48,7 +68,7 @@ export interface PobGem {
   buff_keys?: string[]; buff_label?: string; buff_active?: boolean; buff_blocked?: string
 }
 export interface PobNode {
-  alloc_mode?: 0 | 1 | 2
+  alloc_mode?: 0 | 1 | 2 | 3
   granted?: boolean
   ascendancy?: string
   id: string; name: string; x?: number; y?: number; edges?: string[]; kind?: string
@@ -58,8 +78,8 @@ export interface PobSkillGroup {
   id: number; name: string; enabled: boolean; active: boolean; full_dps: boolean; editable: boolean
   /** Planner session only: own label, item slot (weapon set), whether that slot is active, granting source, granted skills. */
   label?: string; slot?: string; slot_enabled?: boolean; source?: string; source_slot?: string; disable_reason?: string; dps?: number; skills?: string[]
-  weapon_set?: 0 | 1 | 2; weapon_set_locked?: boolean
-  weapon_set_1_valid?: boolean; weapon_set_2_valid?: boolean
+  weapon_set?: 0 | 1 | 2 | 3; weapon_set_locked?: boolean
+  weapon_set_1_valid?: boolean; weapon_set_2_valid?: boolean; weapon_set_3_valid?: boolean
 }
 export interface PobGemChoice {
   id: string; name: string; support: boolean; tier?: number
@@ -96,7 +116,7 @@ export interface PobReport {
 export interface PobImport { id: string; report: PobReport }
 export type PobScenario =
   | { kind: 'gem'; group: number; index: number; level: number; quality: number; enabled?: boolean; count?: number; skill_part?: number }
-  | { kind: 'passive'; node: number; allocate: boolean; attribute?: 1 | 2 | 3; alloc_mode?: 0 | 1 | 2 }
+  | { kind: 'passive'; node: number; allocate: boolean; attribute?: 1 | 2 | 3; alloc_mode?: 0 | 1 | 2 | 3 }
   | { kind: 'config'; enemy: string; power: boolean; frenzy: boolean; endurance: boolean }
   | { kind: 'settings'; changes: { key: string; value?: PobValue }[] }
   | { kind: 'set'; section: PobSet; id: number }
@@ -111,7 +131,7 @@ export const categories = {
   Currency: 'Currency', Fragments: 'Fragments', Abyss: 'Abyssal bones', UncutGems: 'Uncut gems',
   LineageSupportGems: 'Lineage gems', Essences: 'Essences', SoulCores: 'Soul cores', Idols: 'Idols',
   Runes: 'Runes', Ritual: 'Omens', Expedition: 'Expedition', Delirium: 'Liquid emotions',
-  Breach: 'Catalysts', Verisium: 'Verisium', UniqueWeapons: 'Unique weapons', UniqueArmours: 'Unique armour',
+  Breach: 'Catalysts', Verisium: 'Verisium', Forgemarks: 'Forgemarks & bloodmarks', UniqueWeapons: 'Unique weapons', UniqueArmours: 'Unique armour',
   UniqueAccessories: 'Unique accessories', UniqueFlasks: 'Unique flasks', UniqueCharms: 'Unique charms',
   UniqueJewels: 'Unique jewels', UniqueSanctumRelics: 'Unique relics', UniqueTablets: 'Unique tablets', PrecursorTablets: 'Precursor tablets',
 } as const
@@ -177,25 +197,24 @@ export function readPreferences() {
 
 export const preferences = typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'overlay'
   ? decodePreferences(null) : readPreferences()
-export function savePreferences() {
+export function savePreferences(next: Preferences = preferences) {
   try {
-    localStorage.setItem(key, JSON.stringify(preferences))
+    localStorage.setItem(key, JSON.stringify(next))
   } catch {
     throw new Error('Windows could not save Lumina’s settings.')
   }
 }
 
 export function replacePreferences(next: Preferences, persistStorage = true) {
-  preferences.proxy = next.proxy
-  preferences.league = next.league
-  preferences.category = next.category
-  preferences.defaultCurrency = isTradeCurrency(next.defaultCurrency) ? next.defaultCurrency : 'Exalted Orb'
-  preferences.autoPriceCheck = next.autoPriceCheck
-  preferences.pinnedCurrencies = [...next.pinnedCurrencies]
-  preferences.characters = [...next.characters]
-  preferences.character = next.character
-  preferences.watch = [...next.watch]
-  if (persistStorage) savePreferences()
+  const updated: Preferences = {
+    ...next,
+    defaultCurrency: isTradeCurrency(next.defaultCurrency) ? next.defaultCurrency : 'Exalted Orb',
+    pinnedCurrencies: [...next.pinnedCurrencies],
+    characters: [...next.characters],
+    watch: [...next.watch],
+  }
+  if (persistStorage) savePreferences(updated)
+  Object.assign(preferences, updated)
 }
 
 export const intel = {
@@ -260,7 +279,7 @@ const currencyClasses = new Map<string, Category>([
 
 // Match the provider's spelling and bucket before falling back to class hints for new drops.
 const namedMarkets = new Map<string, { category: Category; name: string } | null>()
-for (const [category, names] of Object.entries(marketNames.groups)) {
+for (const [category, names] of [...Object.entries(marketNames.groups), ...Object.entries(marketNames.offline)]) {
   if (!isCategory(category)) continue
   for (const name of names) {
     const key = currencyKey(name)
@@ -310,7 +329,7 @@ export function quoteFor(item: Pick<Item, 'name' | 'base' | 'rarity' | 'flags'>,
   const key = (value: string | undefined | null) => value?.trim().toLowerCase()
   const exact = snapshot.quotes.filter(quote => key(quote.name) === key(item.name) &&
     (item.rarity !== 'Unique' || (Boolean(quote.base) && key(quote.base) === key(item.base) &&
-      typeof quote.corrupted === 'boolean' && quote.corrupted === item.flags.includes('Corrupted'))))
+      typeof quote.corrupted === 'boolean' && quote.corrupted === isCorruptedItem(item))))
   if (exact.length === 1 && !exact[0].variant && Number.isFinite(exact[0].price) && exact[0].price > 0) {
     return { quote: exact[0], snapshot }
   }
@@ -330,6 +349,7 @@ export function isStale(snapshot: EconomySnapshot, now = Date.now()) {
 }
 
 export function itemQuantity(item: Pick<Item, 'properties'>) {
-  const count = Number(/^(\d+)\s*\//.exec(item.properties['Stack Size'] ?? '')?.[1] ?? 1)
+  const raw = /^(\d[\d,]*)\s*\//.exec((item.properties['Stack Size'] ?? '').trim())?.[1]
+  const count = raw ? Number(raw.replaceAll(',', '')) : 1
   return Number.isSafeInteger(count) && count > 0 ? count : 1
 }

@@ -24,16 +24,20 @@ export function checkUpgrade(candidate: Item, equipped: Item, guardrails: Guardr
     const guardrail = guardrails[key]
     if (!guardrail) return []
     const unit = key.endsWith('Resistance') ? '%' : ''
-    if (candidate.uncertainStats.has(key) || equipped.uncertainStats.has(key)) {
+    if (equipped.uncertainStats.has(key)) {
       return [{ key, unit, from: guardrail.current, target: guardrail.minimum, after: undefined, gap: undefined, equipGap: undefined }]
     }
     const beforeEquip = guardrail.current - (equipped.stats[key] ?? 0)
-    const after = beforeEquip + (candidate.stats[key] ?? 0)
     const required = candidate.requirements[key]
+    const equipGap = required === undefined ? 0 : Math.max(required - beforeEquip, 0)
+    if (candidate.uncertainStats.has(key)) {
+      return [{ key, unit, from: guardrail.current, target: guardrail.minimum, after: undefined, gap: undefined, equipGap }]
+    }
+    const after = beforeEquip + (candidate.stats[key] ?? 0)
     return [{
       key, unit, from: guardrail.current, after, target: guardrail.minimum,
       gap: Math.max(guardrail.minimum - after, 0),
-      equipGap: required === undefined ? 0 : Math.max(required - beforeEquip, 0),
+      equipGap,
     }]
   })
 }

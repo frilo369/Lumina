@@ -1,0 +1,150 @@
+import type { TradeCurrency } from './market-valuation'
+import type { TradeListing } from './native'
+import { validatedListingTime, analyzePriceCheck, sellerKey, type MarketRateSource, type PriceCheckAnalysis, type TradeEstimateResult } from './price-check'
+import { compilePriceCheckQuery, type PriceCheckDraft } from './trade-search'
+
+export type DeskSample = 'all' | 'day' | 'instant' | 'present'
+export interface DeskState {
+  sample: DeskSample
+  order: 'trade' | 'price' | 'newest'
+  unit?: TradeCurrency
+  includeLow: boolean
+  onePerSeller?: boolean
+  excluded: string[]
+  pin?: {
+    draft: PriceCheckDraft
+    median: number
+    currency: string
+    unit: string
+    count: number
+    at: number
+    context?: string
+    retainedNote?: string
+    settings?: Pick<DeskState, 'sample' | 'unit' | 'includeLow' | 'onePerSeller' | 'excluded'>
+    resultKey?: string
+  }
+}
+
+export function newDesk(): DeskState {
+  return { sample: 'all', order: 'trade', excluded: [], includeLow: false }
+}
+
+function comparisonContext(draft: PriceCheckDraft, desk: DeskState, a: PriceCheckAnalysis) {
+  return JSON.stringify([draft.itemKey, draft.league, compilePriceCheckQuery(draft).payload,
+    desk.sample, desk.includeLow, desk.onePerSeller ?? draft.collapseByAccount, [...desk.excluded].sort(), a.conversionStale])
+}
+
+export function pinDeskEstimate(
+  result: TradeEstimateResult, draft: PriceCheckDraft, desk: DeskState, a: PriceCheckAnalysis,
+): DeskState {
+  if (a.median === undefined || a.median <= 0) return desk
+  return { ...desk, pin: { draft, median: a.median, currency: a.displayCurrency, unit: a.displayUnit,
+    count: a.sampleCount, at: result.fetched_at, context: comparisonContext(draft, desk, a),
+    retainedNote: a.retainedSample, resultKey: deskResultKey(result),
+    settings: { sample: desk.sample, unit: desk.unit, includeLow: desk.includeLow, onePerSeller: desk.onePerSeller,
+      excluded: [...desk.excluded] } } }
+}
+
+function deskResultKey(result: TradeEstimateResult) {
+  return JSON.stringify([result.league, result.query_id, result.fetched_at])
+}
+
+export function reusePinnedDeskSettings(result: TradeEstimateResult, desk: DeskState): DeskState {
+  const pin = desk.pin
+  if (!pin?.settings) return desk
+  const excluded = pin.resultKey === deskResultKey(result) ? [...pin.settings.excluded] : desk.excluded
+  return { ...desk, ...pin.settings, excluded }
+}
+
+export function pinnedEstimateDelta(draft: PriceCheckDraft, desk: DeskState, a: PriceCheckAnalysis) {
+  const pin = desk.pin
+  if (!pin?.context || pin.currency !== a.displayCurrency || a.median === undefined ||
+    pin.context !== comparisonContext(draft, desk, a)) return undefined
+  const diff = (a.median / pin.median - 1) * 100
+  return Number.isFinite(diff) ? Math.round(diff) : undefined
+}
+
+export function draftProblem(draft: PriceCheckDraft) {
+  const { priceMin: min, priceMax: max } = draft
+  if (draft.currency && [min, max].some(n => n !== undefined && (!Number.isFinite(n) || n <= 0))) {
+    return 'Use positive prices or leave the box empty.'
+  }
+  if (draft.currency && min !== undefined && max !== undefined && min > max) return 'Minimum price exceeds the maximum.'
+  const invalid = [...draft.properties, ...draft.stats].find(r => r.enabled && r.min !== undefined && r.max !== undefined && r.min > r.max)
+  return invalid ? invalid.label + ' minimum exceeds the maximum.' : ''
+}
+
+export const sampleLabels: Record<DeskSample, string> = {
+  all: 'All asks', day: 'Last 24h', instant: 'Buyout', present: 'Online',
+}
+
+function matchesSample(row: TradeListing, sample: DeskSample, at: number) {
+  if (sample === 'instant') return row.instant_buyout
+  if (sample === 'present') return row.online && !row.afk
+  if (sample === 'day') {
+    const indexed = validatedListingTime(row.indexed, at)
+    return indexed !== undefined && indexed > at - 86400000
+  }
+  return true
+}
+
+export function analyzeDesk(
+  result: TradeEstimateResult, submitted: PriceCheckDraft, bundle: MarketRateSource | null | undefined,
+  currency: TradeCurrency, desk: DeskState, now = Date.now(),
+) {
+  const excluded = new Set(desk.excluded)
+  // Freeze the 24h window at fetch time so Copy and Log always agree with the displayed sample.
+  const listings = result.listings.filter(row => !excluded.has(row.id) && matchesSample(row, desk.sample, result.fetched_at))
+  const analysis = analyzePriceCheck({ ...result, listings }, submitted, bundle, currency, now, desk)
+  const last = Number.POSITIVE_INFINITY
+  if (desk.order === 'price') analysis.listings.sort((a,b) => (a.displayValue ?? last) - (b.displayValue ?? last))
+  if (desk.order === 'newest') analysis.listings.sort((a,b) =>
+    (a.ageLabel === '—' ? last : a.ageMs) - (b.ageLabel === '—' ? last : b.ageMs))
+  const scope = [
+    desk.sample !== 'all' ? sampleLabels[desk.sample] : '',
+    desk.includeLow ? 'low asks included' : '',
+    excluded.size ? excluded.size + ' hidden' : '',
+  ].filter(Boolean)
+  if (scope.length) {
+    const note = scope.join(' · ') + ' · ' + listings.length + ' of ' + result.listings.length + ' fetched'
+    if (analysis.copyText) analysis.copyText = analysis.copyText.replace(' lowest fetched', ' selected') + ' · ' + note
+    if (analysis.logPayload) analysis.logPayload.text += ' · ' + note
+  }
+  return analysis
+}
+
+type SampleRange = Pick<ReturnType<typeof analyzePriceCheck>, 'low' | 'high' | 'displayCurrency' | 'sampleCount' | 'conversionStale'>
+
+// A difference in the middle half of asking prices describes these samples only.
+// It cannot attribute a price premium to the omitted modifier.
+export function separatedRanges(a: SampleRange, b: SampleRange) {
+  return a.displayCurrency === b.displayCurrency && !a.conversionStale && !b.conversionStale &&
+    a.sampleCount >= 2 && b.sampleCount >= 2 &&
+    a.low !== undefined && a.high !== undefined && b.low !== undefined && b.high !== undefined &&
+    (a.high < b.low || b.high < a.low)
+}
+
+export function sellerCount(analysis: ReturnType<typeof analyzeDesk>) {
+  const names = analysis.listings
+    .filter(row => row.displayValue !== undefined && !row.isOutlier && !row.repeatSeller && !row.staleConversionExcluded)
+    .map(row => sellerKey(row.raw)).filter(Boolean)
+  return new Set(names).size
+}
+
+// Use only like-for-like properties that are present on both items.
+export function propertyDeltas(draft: PriceCheckDraft, row: TradeListing) {
+  const values: Record<string, number | null | undefined> = {
+    ar: row.armour, ev: row.evasion, es: row.energy_shield, ward: row.runic_ward, block: row.block, spirit: row.spirit,
+    dps: row.dps, pdps: row.pdps, edps: row.edps, ilvl: row.ilvl, quality: row.quality,
+    rune_sockets: row.sockets,
+    gem_sockets: row.sockets > 0 ? row.sockets : null,
+    aps: row.aps, crit: row.crit, gem_level: row.gem_level, map_tier: row.map_tier,
+    map_iir: row.map_iir, map_revives: row.map_revives,
+  }
+  return draft.properties.flatMap(prop => {
+    const value = values[prop.key]
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isFinite(prop.rolled)) return []
+    const cleanVal = Number(value.toFixed(2))
+    return [{ label: prop.label, value: cleanVal, unit: prop.unit, delta: Number((value - (prop.copiedRoll ?? prop.rolled)).toFixed(2)) }]
+  })
+}

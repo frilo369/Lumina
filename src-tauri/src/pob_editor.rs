@@ -1,4 +1,5 @@
 use crate::pob::load_build;
+use crate::pob_host::{already_running, wait_for_window, HiddenProcess, HostBounds, Hosted};
 use quick_xml::{escape::escape, events::Event, Reader};
 use sha2::{Digest, Sha256};
 use std::{
@@ -6,27 +7,33 @@ use std::{
     io::{Read, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
 };
 use tauri::{
     async_runtime::{spawn_blocking, Mutex},
     Emitter, Manager, WebviewWindow,
 };
 
-const SHA256: &str = "21cc9027d50ecdbca77bf6ff317aa9fc00f4f31ad49de81c39fb970ad207857a";
+const SHA256: &str = include_str!("../../scripts/pob-portable.sha256");
 const EXE: &str = "Path of Building-PoE2.exe";
 const LEGACY: &str = "pob2-full-editor-0.23.1";
 const PREVIOUS: &[&str] = &[
+    "pob2-lumina-0.25.0-r1",
+    "pob2-lumina-0.24.0-r1",
     "pob2-lumina-0.23.1-r3",
     "pob2-lumina-0.23.1-r2",
     "pob2-lumina-0.23.1-r1",
     LEGACY,
 ];
-const STORE: &str = "pob2-lumina-0.24.0-r1";
+const STORE: &str = "pob2-lumina-0.25.0-r2";
+const PRICE_PREVIEW_FILE: &str = ".lumina-price-preview";
 const MAX_SETTINGS: u64 = 32 * 1024 * 1024;
 
 #[derive(Default)]
-pub struct Editor(Mutex<Option<Child>>);
+pub struct Editor(
+    std::sync::Mutex<Option<Hosted>>,
+    Mutex<Option<HiddenProcess>>,
+);
 
 fn editor_folder(window: &WebviewWindow) -> Result<PathBuf, String> {
     if window.label() != "main" {
@@ -39,6 +46,149 @@ fn editor_folder(window: &WebviewWindow) -> Result<PathBuf, String> {
 
 pub(crate) fn builds_dir(window: &WebviewWindow) -> Result<PathBuf, String> {
     editor_folder(window).map(|folder| folder.join("Builds"))
+}
+
+fn stage_price_preview(
+    directory: &Path,
+    raw: &str,
+    stamp: u64,
+    ticket: &str,
+) -> Result<(), String> {
+    let mut lines = raw.lines();
+    if raw.len() > 16384
+        || raw.as_bytes().contains(&0)
+        || !lines
+            .next()
+            .is_some_and(|line| line.starts_with("Item Class: "))
+        || !lines
+            .next()
+            .is_some_and(|line| line.starts_with("Rarity: "))
+    {
+        return Err("Choose a complete copied game item to preview.".into());
+    }
+    fs::create_dir_all(directory).map_err(|_| "Could not open Lumina's preview folder.")?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| "Could not prepare the local item preview.")?;
+    write!(staged, "{stamp} {ticket}\n{raw}")
+        .map_err(|_| "Could not write the local item preview.")?;
+    staged
+        .persist(directory.join(PRICE_PREVIEW_FILE))
+        .map_err(|_| "Could not deliver the local item preview.")?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn queue_pob_price_preview(window: WebviewWindow, raw: String) -> Result<String, String> {
+    let folder = editor_folder(&window)?;
+    let directory = folder
+        .parent()
+        .ok_or("The local preview folder is unavailable.")?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "The system time is unavailable.")?;
+    let ticket = format!("{}-{}", std::process::id(), stamp.as_nanos());
+    stage_price_preview(directory, raw.trim(), stamp.as_secs(), &ticket)?;
+    Ok(ticket)
+}
+
+enum PobHandoff {
+    Swap,
+    EquippedBase,
+}
+
+fn consume_pob_handoff(
+    directory: &Path,
+    now: u64,
+    ticket: Option<&str>,
+    kind: PobHandoff,
+) -> Result<Option<String>, String> {
+    let (file, prefix, max_bytes) = match kind {
+        PobHandoff::Swap => (".lumina-swap-result", "Lumina PoB2 swap v3\n", 40000),
+        PobHandoff::EquippedBase => (".lumina-equipped-base", "Lumina PoB2 base: ", 128),
+    };
+    let source = directory.join(file);
+    if !source.is_file() {
+        return Ok(None);
+    }
+    if let Some(expected) = ticket {
+        let mut header = [0u8; 96];
+        let count = match File::open(&source).and_then(|mut file| file.read(&mut header)) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("Could not read the local handoff header.".into()),
+        };
+        let header = header[..count]
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap_or_default();
+        let actual = header.splitn(2, |byte| *byte == b' ').nth(1);
+        if actual != Some(expected.as_bytes()) {
+            return Ok(None);
+        }
+    }
+    let scratch =
+        tempfile::tempdir_in(directory).map_err(|_| "Could not prepare the local handoff.")?;
+    let claimed = scratch.path().join("snapshot");
+    match fs::rename(&source, &claimed) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Could not retrieve the local handoff.".into()),
+    }
+    let mut envelope = String::new();
+    File::open(&claimed)
+        .and_then(|file| {
+            file.take((max_bytes + 100) as u64)
+                .read_to_string(&mut envelope)
+        })
+        .map_err(|_| "The local handoff could not be read.")?;
+    let (stamp, payload) = envelope
+        .split_once('\n')
+        .ok_or("The local handoff is incomplete.")?;
+    let (stamp, returned) = stamp.split_once(' ').unwrap_or((stamp, ""));
+    if ticket.is_some_and(|expected| expected != returned) {
+        return Ok(None);
+    }
+    let stamp = stamp
+        .parse::<u64>()
+        .map_err(|_| "The local handoff is invalid.")?;
+    if now.checked_sub(stamp).is_none_or(|age| age > 120) {
+        return Err("That handoff expired. Send it again from PoB2 Items.".into());
+    }
+    let valid_prefix = payload.starts_with(prefix)
+        || (matches!(kind, PobHandoff::Swap) && payload.starts_with("Lumina PoB2 swap v4\n"));
+    if payload.len() > max_bytes || !valid_prefix {
+        return Err("The local handoff is invalid.".into());
+    }
+    Ok(Some(payload.to_owned()))
+}
+
+#[tauri::command]
+pub fn take_pob_swap_result(
+    window: WebviewWindow,
+    ticket: Option<String>,
+) -> Result<Option<String>, String> {
+    let folder = editor_folder(&window)?;
+    let directory = folder
+        .parent()
+        .ok_or("The local preview folder is unavailable.")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "The system time is unavailable.")?
+        .as_secs();
+    consume_pob_handoff(directory, now, ticket.as_deref(), PobHandoff::Swap)
+}
+
+#[tauri::command]
+pub fn take_pob_equipped_base(window: WebviewWindow) -> Result<Option<String>, String> {
+    let folder = editor_folder(&window)?;
+    let directory = folder
+        .parent()
+        .ok_or("The local preview folder is unavailable.")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "The system time is unavailable.")?
+        .as_secs();
+    consume_pob_handoff(directory, now, None, PobHandoff::EquippedBase)
 }
 
 fn installed(folder: &Path) -> bool {
@@ -74,7 +224,7 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
     let mut file = File::open(&archive).map_err(|_| "Bundled PoB2 archive is missing.")?;
     let mut digest = Sha256::new();
     std::io::copy(&mut file, &mut digest).map_err(|_| "Could not verify bundled PoB2.")?;
-    if format!("{:x}", digest.finalize()) != SHA256 {
+    if format!("{:x}", digest.finalize()) != SHA256.trim() {
         return Err("The bundled PoB2 archive failed verification.".into());
     }
     let system_root =
@@ -115,6 +265,7 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
         ("CalcSectionControl.lua", "Classes/CalcSectionControl.lua"),
         ("CompareTab.lua", "Classes/CompareTab.lua"),
         ("SkillsTab.lua", "Classes/SkillsTab.lua"),
+        ("GemSelectControl.lua", "Classes/GemSelectControl.lua"),
         ("ItemsTab.lua", "Classes/ItemsTab.lua"),
         ("PassiveTreeView.lua", "Classes/PassiveTreeView.lua"),
         ("TreeTab.lua", "Classes/TreeTab.lua"),
@@ -134,13 +285,39 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
     if legacy.join("Builds").is_dir() {
         copy_player_files(&legacy.join("Builds"), &contents.join("Builds"))?;
     }
-    if legacy.join("Settings.xml").is_file() {
-        let settings = read_settings(&legacy.join("Settings.xml"))?;
-        // A previous session can reference an absolute path inside the old editor.
-        let settings = with_startup_mode(&settings, "<Mode mode=\"LIST\"/>")?;
-        fs::write(contents.join("Settings.xml"), settings).map_err(|e| e.to_string())?;
+    let legacy_settings = legacy.join("Settings.xml");
+    if legacy_settings.is_file() {
+        // A previous session can reference an absolute path inside the old editor; skip corrupt XML.
+        if let Some(settings) = read_settings(&legacy_settings)
+            .ok()
+            .and_then(|raw| with_startup_mode(&raw, "<Mode mode=\"LIST\"/>").ok())
+        {
+            fs::write(contents.join("Settings.xml"), settings).map_err(|e| e.to_string())?;
+        }
     }
     fs::rename(&contents, target).map_err(|_| "Could not install the full PoB2 editor.".into())
+}
+
+/// Only prepare files on an empty profile. Existing stores and legacy build
+/// migrations stay on the explicit open path. Never start PoB from setup.
+pub fn prepare_bundle(window: WebviewWindow) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(folder) = editor_folder(&window) else {
+            return;
+        };
+        let Some(parent) = folder.parent() else {
+            return;
+        };
+        if folder.exists() || PREVIOUS.iter().any(|name| parent.join(name).exists()) {
+            return;
+        }
+        let state = window.state::<Editor>();
+        let _guard = state.1.lock().await;
+        if !folder.exists() {
+            // The explicit open retries any extraction failure with visible errors.
+            let _ = install(&window, &folder).await;
+        }
+    });
 }
 
 async fn install(window: &WebviewWindow, folder: &Path) -> Result<(), String> {
@@ -264,12 +441,14 @@ fn copy_build(window: &WebviewWindow, editor: &Path, id: &str, name: &str) -> Re
             .map_err(|_| "Could not save the full editor copy.")?;
     }
     let settings_path = editor.join("Settings.xml");
-    let settings = read_settings(&settings_path)?;
-    let settings = with_startup_build(
-        &settings,
-        &path.to_string_lossy().replace('\\', "/"),
-        &title,
-    )?;
+    let path_str = path.to_string_lossy().replace('\\', "/");
+    let settings = read_settings(&settings_path)
+        .ok()
+        .and_then(|raw| with_startup_build(&raw, &path_str, &title).ok());
+    let settings = match settings {
+        Some(updated) => updated,
+        None => with_startup_build("<PathOfBuilding2></PathOfBuilding2>", &path_str, &title)?,
+    };
     let mut target = tempfile::NamedTempFile::new_in(editor)
         .map_err(|_| "Could not prepare the full editor settings.")?;
     target
@@ -289,45 +468,352 @@ pub async fn open_pob_editor(
 ) -> Result<(), String> {
     let folder = editor_folder(&window)?;
     let state = window.state::<Editor>();
-    let mut editor = state
-        .0
-        .try_lock()
-        .map_err(|_| "The full editor is already starting.")?;
-    if let Some(child) = editor.as_mut() {
-        if child
-            .try_wait()
-            .map_err(|_| "Could not check the running PoB2 editor.")?
-            .is_none()
-        {
-            return Err(
-                "The full PoB2 editor is already open. Close it before opening another copy."
-                    .into(),
-            );
+    let process = state.1.lock().await;
+    if let Some(child) = process.as_ref() {
+        if !child.exited()? {
+            return Ok(());
         }
+    }
+    if installed(&folder) && already_running(&folder.join(EXE))? {
+        return Err("The bundled editor is already running.".into());
     }
     if !installed(&folder) {
         install(&window, &folder).await?;
     }
     let render_window = window.clone();
-    *editor = Some(
+    if let Some(id) = id {
         spawn_blocking(move || {
-            if let Some(id) = id {
-                copy_build(
-                    &render_window,
-                    &folder,
-                    &id,
-                    name.as_deref().unwrap_or_default(),
-                )?;
-            }
-            Command::new(folder.join(EXE))
-                .current_dir(&folder)
-                .spawn()
-                .map_err(|_| "Windows could not open the full PoB2 editor.".to_owned())
+            copy_build(
+                &render_window,
+                &folder,
+                &id,
+                name.as_deref().unwrap_or_default(),
+            )
         })
         .await
-        .map_err(|_| "Opening the full editor was interrupted.")??,
-    );
+        .map_err(|_| "Preparing the editor copy was interrupted.")??;
+    }
     Ok(())
+}
+
+/// SimpleGraphic may restore maximized or fullscreen geometry after its
+/// initial SW_HIDE. These two engine settings are not PoB build preferences.
+fn windowed_engine_settings(text: &str) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut output = text
+        .lines()
+        .filter(|line| {
+            let mut words = line.split_whitespace();
+            !(words
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case("set"))
+                && words.next().is_some_and(|word| {
+                    word.eq_ignore_ascii_case("vid_fullscreen")
+                        || word.eq_ignore_ascii_case("vid_last")
+                }))
+        })
+        .collect::<Vec<_>>()
+        .join(newline);
+    if !output.is_empty() {
+        output.push_str(newline);
+    }
+    output.push_str("set vid_fullscreen \"0\"");
+    output.push_str(newline);
+    output.push_str("set vid_last \"1024,700,32,32,0\"");
+    output.push_str(newline);
+    output
+}
+
+fn prepare_windowed_engine(folder: &Path) -> Result<(), String> {
+    let cfg = folder.join("SimpleGraphic").join("SimpleGraphic.cfg");
+    let text = match fs::read_to_string(&cfg) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Err("Could not read the bundled editor window settings.".into()),
+    };
+    let safe = windowed_engine_settings(&text);
+    if safe == text {
+        return Ok(());
+    }
+    let directory = cfg
+        .parent()
+        .ok_or("Could not locate the editor window settings.")?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| "Could not prepare the editor window settings.")?;
+    staged
+        .write_all(safe.as_bytes())
+        .map_err(|_| "Could not write the editor window settings.")?;
+    staged
+        .persist(cfg)
+        .map_err(|_| "Could not save the editor window settings.")?;
+    Ok(())
+}
+
+// Existing r2 profiles keep their own copy of the launch script. Only extend
+// the pinned application file. Never replace a player-modified script.
+// Refresh only Lumina's shipped module, never builds, settings, or an
+// independently installed PoB2. Skip identical content on ordinary opens.
+fn refresh_bundle_file(target: PathBuf, bundled: &Path) -> Result<(), String> {
+    let expected =
+        fs::read(bundled).map_err(|_| "Could not read Lumina's bundled editor module.")?;
+    if fs::read(&target).as_deref().ok() == Some(expected.as_slice()) {
+        return Ok(());
+    }
+    let directory = target
+        .parent()
+        .ok_or("Could not locate the editor's modules.")?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    staged.write_all(&expected).map_err(|e| e.to_string())?;
+    staged.persist(target).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn prepare_frame_signal(folder: &Path, bundled: &Path) -> Result<(), String> {
+    let path = folder.join("Launch.lua");
+    let original =
+        fs::read_to_string(bundled).map_err(|_| "Could not read the bundled launcher.")?;
+    let init = "errMsg = PCall(self.main.Init, self.main)";
+    if !original.contains(init) {
+        return Err("The editor launcher is incompatible with this version of Lumina.".into());
+    }
+    let mut hosted = original.replacen(
+        init,
+        &format!("{}\n{init}", include_str!("pob-textures.lua")),
+        1,
+    );
+    hosted.push_str(include_str!("pob-ready.lua"));
+    let current = fs::read_to_string(&path).map_err(|_| "Could not read the editor launcher.")?;
+    if current != hosted {
+        if current != original {
+            return Err(
+                "The editor launcher has changed. Could not safely add the display check.".into(),
+            );
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+        staged
+            .write_all(hosted.as_bytes())
+            .map_err(|e| e.to_string())?;
+        staged.persist(path).map_err(|e| e.to_string())?;
+    }
+    match fs::remove_file(folder.join(".lumina-frame")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Could not reset the editor's display check.".into()),
+    }
+}
+
+fn wait_for_frame(folder: &Path, child: &HiddenProcess, expected: &[u8]) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let marker = folder.join(".lumina-frame");
+    loop {
+        if child.exited()? {
+            return Err("Path of Building closed before drawing the editor.".into());
+        }
+        match fs::read(&marker).as_deref() {
+            Ok(value) if value == expected => return Ok(()),
+            Ok(b"error") => return Err("Path of Building could not draw the editor.".into()),
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                "Path of Building has not drawn the editor yet. Retry to reconnect.".into(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
+/// Starts or resumes Lumina's own PoB2 process. The process and its open build
+/// remain intact when the editor surface is hidden or detached.
+#[tauri::command]
+pub async fn open_pob_editor_host(
+    window: WebviewWindow,
+    bounds: Option<HostBounds>,
+) -> Result<(), String> {
+    let folder = editor_folder(&window)?;
+    let size = bounds.ok_or("Open Build Planner to display the editor.")?;
+    let parent = window
+        .hwnd()
+        .map_err(|_| "Could not locate Lumina's window.")?
+        .0 as isize;
+    let state = window.state::<Editor>();
+    let mut editor = state.1.lock().await;
+    {
+        let mut host = state
+            .0
+            .lock()
+            .map_err(|_| "Could not access the editor host.")?;
+        if let Some(current) = host.as_ref().filter(|host| host.alive()) {
+            let current = *current;
+            drop(host);
+            if fs::read(folder.join(".lumina-frame")).as_deref().ok() != Some(b"ready") {
+                let child = editor.as_ref().ok_or("Editor process unavailable.")?;
+                current.stage(size)?;
+                wait_for_frame(&folder, child, b"ready")?;
+            }
+            return Ok(());
+        }
+        if let Some(stale) = host.take() {
+            let _ = stale.place(None);
+        }
+    }
+    if !installed(&folder) {
+        install(&window, &folder).await?;
+    }
+    // A standalone process is never eligible for reparenting. We track only
+    // the process started by this host and can reuse it after a delayed startup.
+    let bundled = window
+        .path()
+        .resolve(
+            "resources/pob-editor/Launch.lua",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .map_err(|_| "Could not locate the bundled launcher.")?;
+    let previous = editor.take();
+    let worker_window = window.clone();
+    let (child, result) = spawn_blocking(move || {
+        let mut child = match previous {
+            Some(child) if !child.exited()? => child,
+            _ => {
+                if crate::quit_pending() {
+                    return Err("Lumina is closing.".into());
+                }
+                let executable = folder.join(EXE);
+                if already_running(&executable)? {
+                    return Err("An earlier copy of the bundled PoB2 editor is already open. Save and close that copy, then retry here.".into());
+                }
+                prepare_windowed_engine(&folder)?;
+                prepare_frame_signal(&folder, &bundled)?;
+                for (file, directory) in [
+                    ("Lumina.lua", "Modules"),
+                    ("LuminaControls.lua", "Modules"),
+                    ("PassiveTreeView.lua", "Classes"),
+                    ("GemSelectControl.lua", "Classes"),
+                    ("SkillsTab.lua", "Classes"),
+                    ("ItemsTab.lua", "Classes"),
+                    ("Build.lua", "Modules"),
+                ] {
+                    refresh_bundle_file(folder.join(directory).join(file), &bundled.with_file_name(file))?;
+                }
+                HiddenProcess::spawn(&executable, &folder)?
+            }
+        };
+        let result = wait_for_window(child.id(), || child.exited())
+            .and_then(|hwnd| {
+                wait_for_frame(&folder, &child, b"loaded")?;
+                Hosted::attach(hwnd, parent, child.id(), None)
+            })
+            .and_then(|host| {
+                let state = worker_window.state::<Editor>();
+                let mut active = state
+                    .0
+                    .lock()
+                    .map_err(|_| "Could not access the editor host.")?;
+                *active = Some(host);
+                drop(active);
+                child.complete_startup();
+                host.stage(size)?;
+                fs::write(folder.join(".lumina-frame"), b"docked").map_err(|e| e.to_string())?;
+                wait_for_frame(&folder, &child, b"ready")
+            });
+        Ok::<_, String>((child, result))
+    })
+    .await
+    .map_err(|_| "Opening the bundled PoB2 editor was interrupted.")??;
+    *editor = Some(child);
+    result
+}
+
+#[tauri::command]
+pub async fn update_pob_editor_host(
+    window: WebviewWindow,
+    bounds: Option<HostBounds>,
+) -> Result<(), String> {
+    editor_folder(&window)?;
+    let state = window.state::<Editor>();
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "Could not access the editor host.")?;
+    if let Some(host) = slot.as_ref() {
+        if host.alive() {
+            let host = *host;
+            drop(slot);
+            host.place(bounds)?;
+            return if bounds.is_some() {
+                host.verify_display()
+            } else {
+                Ok(())
+            };
+        }
+        let _ = host.place(None);
+        *slot = None;
+        return Err("The bundled PoB2 editor closed. Retry to start it again.".into());
+    }
+    if bounds.is_some() {
+        return Err("The editor is disconnected. Retry to reconnect.".into());
+    }
+    Ok(())
+}
+
+fn release_pob_editor_host(app: &tauri::AppHandle) -> Result<bool, String> {
+    let state = app.state::<Editor>();
+    let slot = state
+        .0
+        .lock()
+        .map_err(|_| "Could not access the editor host.")?;
+    if let Some(host) = slot.as_ref().filter(|host| host.alive()) {
+        host.request_close()?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn close_pob_editor_host(window: WebviewWindow) -> Result<bool, String> {
+    editor_folder(&window)?;
+    close_owned_editor(window.app_handle().clone()).await
+}
+
+pub async fn close_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = app.state::<Editor>();
+    // Wait for any in-flight start to finish so quitting doesn't leave a
+    // newly launched editor behind, and don't hold a UI-thread mutex while it starts.
+    let process = state.1.lock().await;
+    let Some(child) = process.as_ref() else {
+        return Ok(true);
+    };
+    if child.exited()? {
+        return Ok(true);
+    }
+    let worker = app.clone();
+    let pid = child.id();
+    let exit = child.exit_handle()?;
+    spawn_blocking(move || {
+        if !release_pob_editor_host(&worker)? {
+            // A failed first frame can leave only the guarded window.
+            crate::pob_host::close_startup_window(pid);
+        }
+        // A destroyed HWND can precede process exit. A pending save prompt
+        // keeps the app alive, and immediate relaunch waits for a clean exit.
+        crate::pob_host::wait_for_exit(exit, 5000)
+    })
+    .await
+    .map_err(|_| "Closing the bundled editor was interrupted.")?
+}
+
+pub async fn wait_for_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = app.state::<Editor>();
+    let process = state.1.lock().await;
+    let Some(child) = process.as_ref() else {
+        return Ok(true);
+    };
+    let exit = child.exit_handle()?;
+    drop(process);
+    spawn_blocking(move || crate::pob_host::wait_for_exit(exit, 60000))
+        .await
+        .map_err(|_| "Waiting for the bundled editor was interrupted.")?
 }
 
 #[cfg(test)]
@@ -335,10 +821,173 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hosted_launcher_is_idempotent_and_resets_readiness() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path();
+        let source = folder.join("bundle.lua");
+        let launcher = folder.join("Launch.lua");
+        let signal = folder.join(".lumina-frame");
+        let settings = folder.join("Settings.xml");
+        fs::write(&source, "errMsg = PCall(self.main.Init, self.main)").unwrap();
+        fs::copy(&source, &launcher).unwrap();
+        fs::write(&settings, "keep me").unwrap();
+        prepare_frame_signal(folder, &source).unwrap();
+        let first = fs::read(&launcher).unwrap();
+        assert!(first.ends_with(include_bytes!("pob-ready.lua")));
+        fs::write(&signal, "ready").unwrap();
+        prepare_frame_signal(folder, &source).unwrap();
+        assert!(!signal.exists());
+        assert_eq!(fs::read(&launcher).unwrap(), first);
+        assert_eq!(fs::read_to_string(settings).unwrap(), "keep me");
+        fs::write(&launcher, "custom launcher").unwrap();
+        assert!(prepare_frame_signal(folder, &source).is_err());
+        assert_eq!(fs::read_to_string(launcher).unwrap(), "custom launcher");
+    }
+
+    // The interactive native smoke test uses its own editor profile and a
+    // disposable Win32 parent. We never discover or operate on external editors.
+    fn exercise_native_host(folder: &Path) {
+        use std::{mem::zeroed, ptr::null_mut, sync::mpsc::sync_channel, thread, time::Duration};
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let (window_sender, window_receiver) = sync_channel(1);
+        let message_thread = thread::spawn(move || unsafe {
+            let class = "STATIC\0".encode_utf16().collect::<Vec<_>>();
+            let window = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                class.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                -12000,
+                -12000,
+                900,
+                700,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            window_sender.send(window as isize).unwrap();
+            assert!(!window.is_null());
+            let mut message = zeroed();
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                if message.message == WM_APP {
+                    DestroyWindow(window);
+                    break;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        });
+        let parent = window_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let config = folder.join("SimpleGraphic/SimpleGraphic.cfg");
+        fs::write(&config, "set vid_mode \"8\"\nset vid_fullscreen \"1\"\nset vid_last \"2560,1346,0,29,1\"\nset con_fontSize \"14\"\n").unwrap();
+        let existing_settings = fs::read(folder.join("Settings.xml")).unwrap();
+        prepare_windowed_engine(folder).unwrap();
+        assert_eq!(
+            fs::read(folder.join("Settings.xml")).unwrap(),
+            existing_settings
+        );
+        assert!(fs::read_to_string(&config)
+            .unwrap()
+            .contains("set con_fontSize \"14\""));
+        let executable = folder.join(EXE);
+        assert!(!already_running(&executable).unwrap());
+        // Match the production handshake: attach hidden, stage at the final
+        // size, wait for stable drawn frames, then verify visible and responsive.
+        let source = folder.join("Launch.lua");
+        let canonical = folder.join(".lumina-smoke-launch.lua");
+        fs::copy(&source, &canonical).unwrap();
+        prepare_frame_signal(folder, &canonical).unwrap();
+        let started = std::time::Instant::now();
+        let mut child = HiddenProcess::spawn(&executable, folder).unwrap();
+        assert!(already_running(&executable).unwrap());
+        // Poll for the real HWND and validate that a native window started with
+        // SW_HIDE is not visible before reparenting it into our own test host.
+        let hwnd = wait_for_window(child.id(), || child.exited()).unwrap();
+        assert!(crate::pob_host::is_render_window(hwnd));
+        unsafe {
+            assert_eq!(
+                GetWindowLongPtrW(hwnd as _, GWL_STYLE) & WS_VISIBLE as isize,
+                0
+            );
+        }
+        wait_for_frame(folder, &child, b"loaded").unwrap();
+        let hosted = Hosted::attach(hwnd, parent, child.id(), None).unwrap();
+        unsafe {
+            assert_eq!(GetParent(hwnd as _), parent as _);
+        }
+        child.complete_startup();
+        let bounds = HostBounds {
+            x: 12,
+            y: 15,
+            width: 800,
+            height: 620,
+        };
+        hosted.stage(bounds).unwrap();
+        fs::write(folder.join(".lumina-frame"), b"docked").unwrap();
+        wait_for_frame(folder, &child, b"ready").unwrap();
+        let staged_at = started.elapsed();
+        hosted.place(Some(bounds)).unwrap();
+        hosted.verify_display().unwrap();
+        eprintln!(
+            "Disposable PoB2 host: rendered at {staged_at:?}, responsive at {:?}",
+            started.elapsed()
+        );
+        hosted.place(None).unwrap();
+        hosted
+            .place(Some(HostBounds {
+                x: 20,
+                y: 30,
+                width: 750,
+                height: 550,
+            }))
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut rectangle = unsafe { zeroed() };
+            unsafe {
+                GetClientRect(hwnd as _, &mut rectangle);
+            }
+            if rectangle.right == 750 && rectangle.bottom == 550 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "native editor did not resize: {}x{}",
+                rectangle.right,
+                rectangle.bottom
+            );
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(!child.exited().unwrap(), "parking quit PoB2");
+        hosted.request_close().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while hosted.alive() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(30));
+        }
+        // This synthetic STATIC parent has no real app focus or close UI.
+        // Production checks orderly shutdown in a full Lumina application
+        // fixture. Here we confirm no standalone fallback was shown, then
+        // dispose of the temporary profile's own process if still alive.
+        if hosted.alive() {
+            unsafe {
+                assert_eq!(GetParent(hwnd as _), parent as _);
+            }
+        }
+        child.dispose_test_process();
+        unsafe {
+            assert_ne!(PostMessageW(parent as _, WM_APP, 0, 0), 0);
+        }
+        message_thread.join().unwrap();
+    }
+
+    #[test]
     #[ignore = "opens the real portable editor in a disposable profile"]
     fn bundled_editor_smoke() {
         let temp = tempfile::tempdir().unwrap();
-        let legacy = temp.path().join(PREVIOUS[0]);
+        let legacy = temp.path().join("pob2-lumina-0.24.0-r1");
         let builds = legacy.join("Builds");
         fs::create_dir_all(&builds).unwrap();
         let target = temp.path().join(STORE);
@@ -397,9 +1046,58 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(
+            fs::read(target.join("Builds").join(fixture)).unwrap(),
+            include_bytes!("../../tests/fixtures/pob-ranger.xml"),
+            "read-only editor preview rewrote the fixture build"
+        );
+        assert_eq!(
             fs::read_to_string(result).unwrap_or_else(|_| "Editor did not render a frame".into()),
             "PASS"
         );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(
+            consume_pob_handoff(temp.path(), now, Some("old-preview"), PobHandoff::Swap)
+                .unwrap()
+                .is_none()
+        );
+        let sent = consume_pob_handoff(temp.path(), now, Some("123-456"), PobHandoff::Swap)
+            .unwrap()
+            .unwrap();
+        assert!(sent.contains("\nRing 2\t"));
+        let base = consume_pob_handoff(temp.path(), now, None, PobHandoff::EquippedBase).unwrap();
+        assert_eq!(base.as_deref(), Some("Lumina PoB2 base: Sapphire Ring"));
+        assert!(
+            consume_pob_handoff(temp.path(), now, None, PobHandoff::EquippedBase)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            consume_pob_handoff(temp.path(), now, None, PobHandoff::Swap)
+                .unwrap()
+                .is_none()
+        );
+        if std::env::var_os("LUMINA_EDITOR_HOST_SMOKE").is_some() {
+            // The renderer exercise above deliberately enters several panels
+            // and edit modes. Verify normal exit on an unmodified Lua session.
+            fs::copy(resources.join("Launch.lua"), target.join("Launch.lua")).unwrap();
+            fs::write(
+                target.join("Settings.xml"),
+                "<PathOfBuilding2></PathOfBuilding2>",
+            )
+            .unwrap();
+            exercise_native_host(&target);
+        }
+    }
+
+    #[test]
+    fn engine_window_settings_preserve_other_lines() {
+        let old = "set vid_mode \"8\"\r\nset VID_FULLSCREEN \"1\"\r\nset vid_last \"2560,1346,0,29,1\"\r\nset con_fontSize \"14\"\r\n";
+        let new = windowed_engine_settings(old);
+        assert_eq!(new, "set vid_mode \"8\"\r\nset con_fontSize \"14\"\r\nset vid_fullscreen \"0\"\r\nset vid_last \"1024,700,32,32,0\"\r\n");
+        assert_eq!(windowed_engine_settings(&new), new);
     }
 
     #[test]

@@ -69,8 +69,8 @@ def prepare_theme(bundle, target):
         build = replace(read("Modules/Build.lua"), 'local buildMode = new("ControlHost")',
                         'local skin = LoadModule("Modules/Lumina")\nlocal buildMode = new("ControlHost")')
         build = replace(build, '\tself:ProcessControlsInput(inputEvents, main.viewPort)',
-                        '\tskin.layout(self)\n\tself:ProcessControlsInput(inputEvents, main.viewPort)')
-        build = replace(build, "self.spec.allocMode = (self.spec.allocMode + 1) % 3", "skin.selectPointMode(self)")
+                        '\tself.itemsTab:ConsumeLuminaPricePreview()\n\tskin.layout(self)\n\tself:ProcessControlsInput(inputEvents, main.viewPort)')
+        build = replace(build, "self.spec.allocMode = (self.spec.allocMode + 1) % (self.itemsTab:GetWeaponSetCount() + 1)", "skin.selectPointMode(self)")
         begin = build.index('\tlocal sideBarWidth = 312')
         end = build.index('\tif self.viewMode == "IMPORT"', begin)
         build = build[:begin] + '\tlocal tabViewPort = skin.viewport(self)\n' + build[end:]
@@ -146,8 +146,23 @@ def prepare_theme(bundle, target):
                 raise ValueError("Unexpected upstream tree layout: " + old)
             frame = frame.replace(old, new)
         tree = tree[:start] + frame + tree[end:]
+        # Panning moves the viewport, not the selection. Skip the full node
+        # hit-test and dependent hover paths until the mouse button is released.
+        viewer = replace(viewer, "\tif mOver then\n\t\t-- Cursor is over the tree, check if it is over a node",
+                         "\tif mOver and not self.dragging then\n\t\t-- Cursor is over the tree, check if it is over a node")
+        gem_select = read("Classes/GemSelectControl.lua")
+        gem_select = replace(gem_select, "\tself.skillsTab = skillsTab",
+                             '\tself:SetPlaceholder("Search active or support gems")\n\tself.skillsTab = skillsTab')
+        # Upstream ranks candidate gems in a coroutine but can consume 50ms
+        # before yielding. Preserve results and ordering while letting input
+        # and drawing run sooner, and pause the work when the picker is closed.
+        gem_select = replace(gem_select, "if now - start > 50 then",
+                             "if now - start >= 6 then")
+        gem_select = replace(gem_select, "if enabled and self.dpsBuilder then",
+                             "if enabled and self.dropped and self.dpsBuilder then")
         for name, data in [("Build.lua", build), ("Launch.lua", launch), ("Main.lua", main),
-                           ("PassiveTreeView.lua", viewer), ("TreeTab.lua", tree), *styled_controls(read)]:
+                           ("PassiveTreeView.lua", viewer), ("TreeTab.lua", tree),
+                           ("GemSelectControl.lua", gem_select), *styled_controls(read)]:
             (target / name).write_text(data, encoding="utf-8", newline="\n")
     for name in ["Lumina.lua", "LuminaControls.lua", "Citadel.jpg", "Stone.jpg", "Planner.jpg"]:
         shutil.copyfile(ROOT / "editor" / name, target / name)

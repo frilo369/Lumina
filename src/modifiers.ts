@@ -48,7 +48,7 @@ export function groupModifiers(lines: string[]): ModGroup[] {
       line = line.slice(0, match.index)
     }
     if (active && active.lines.length === 0 && active.kind === 'explicit' &&
-      (kind === 'crafted' || kind === 'fractured' || kind === 'desecrated')) active.kind = kind
+      (kind === 'crafted' || kind === 'fractured' || kind === 'desecrated' || kind === 'sanctified')) active.kind = kind
     if (active && (!kind || kind === active.kind || (kind === 'explicit' && active.affix))) active.lines.push(line)
     else {
       groups.push({ kind: kind ?? 'unknown', lines: [line] })

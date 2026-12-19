@@ -1,30 +1,46 @@
+import { legacyWorkspaces } from './workspace-policy'
+import type { PairedResult } from './market-search'
+import { currencyMark, priceHtml } from './currency-view'
+import { additiveModifierStats } from './items'
+import { analyzeDesk, draftProblem, newDesk, type DeskState } from './price-desk'
+import { deskIntro, deskLayout, deskSummary, retainedSampleLabel, tradeFeedback, deskToolbar, listingComparison, priceInputs } from './price-desk-view'
 import { snapshotTime } from './item-insight-lines'
 import { itemArtwork } from './item-card'
 import type { TradeCurrency } from './market-valuation'
-import type { TradeLeague, TradePriceCheckResult } from './native'
+import type { TradeLeague, TradeListing, TradePriceCheckResult } from './native'
 import {
-  analyzePriceCheck,
+  canVisitSeller,
   formatCompactPrice,
   type AnalyzedListing,
   type MarketRateSource,
   type PriceCheckAnalysis,
 } from './price-check'
 import {
+  TRADE_COMPLEXITY_LIMIT,
   compilePriceCheckQuery,
+  isKeyUniqueStat,
+  type CompiledPriceCheckQuery,
   type PriceBoundMode,
   type PriceCheckDraft,
+  type PriceStatFilter,
   type PriceTolerance,
   type TradePriceCurrencyOption,
   type TradeStatusOption,
 } from './trade-search'
-import { tradeStatScope, type TradeStatPool } from './trade-stats'
+import { renderRuneCraftPreview } from './price-craft-preview-view'
+import { renderAdvancedTradeOptions, renderBulkTrade, renderSavedItemTrend, renderTradeRateStatus } from './price-check-options'
+import { normalizeModSkeleton, tradeStatScope, type TradeStatPool } from './trade-stats'
 import { e, icon } from './ui'
+import { renderObservedAnointment } from './price-anointment-view'
+import { renderPriceCheckReferences } from './price-check-references'
 
 export interface PriceCheckViewModel {
   prefix: 'ov-pc' | 'wb-pc'
   mode: 'compact' | 'full'
   draft: PriceCheckDraft
-  result?: TradePriceCheckResult | null
+  result?: PairedResult | null
+  onlyActive?: boolean
+  desk?: DeskState
   resultDraft?: PriceCheckDraft
   leagues: readonly TradeLeague[]
   loading: boolean
@@ -46,7 +62,7 @@ const TOLERANCE_OPTIONS: readonly [Exclude<PriceTolerance, 'tier'>, string][] = 
   ['tight', '±8%'],
   ['fair', '±12%'],
   ['wide', '±22%'],
-  ['exact', 'Exact'],
+  ['exact', 'Exact roll'],
 ]
 
 const BOUND_MODE_OPTIONS: readonly [PriceBoundMode, string, string][] = [
@@ -55,8 +71,8 @@ const BOUND_MODE_OPTIONS: readonly [PriceBoundMode, string, string][] = [
 ]
 
 const STATUS_OPTIONS: readonly [TradeStatusOption, string, string][] = [
-  ['available', 'Buyout + Online', 'Instant buyout and online in-person sellers'],
   ['securable', 'Instant Buyout', 'Only async merchant instant buyout listings'],
+  ['available', 'Buyout + Online', 'Instant buyout and online in-person sellers'],
   ['online', 'Online', 'Online in-person sellers'],
   ['any', 'All', 'Include offline sellers'],
 ]
@@ -77,6 +93,8 @@ const POOL_BADGE: Partial<Record<TradeStatPool, [string, string]>> = {
   enchant: ['Enchant', 'is-enchant'],
   crafted: ['Crafted', 'is-crafted'],
   rune: ['Rune', 'is-rune'],
+  sanctum: ['Sanctum', 'is-sanctum'],
+  skill: ['Skill', 'is-skill'],
 }
 
 function compactFilterLabel(filter: { label: string; unit: string; min?: number; max?: number }): string {
@@ -85,7 +103,7 @@ function compactFilterLabel(filter: { label: string; unit: string; min?: number;
     .replace('Movement Speed', 'Move Speed')
     .replace(/^Total Elemental Res(?:istance)?$/, 'Ele Res')
     .replace('Lightning Resistance', 'Light Res')
-    .replace(/\bResistance\b/g, 'Res')
+    .replace(/\bResistances?\b/g, 'Res')
     .replace(/^(?:Max|Maximum) Life$/, 'Life')
   const { unit } = filter
   const min = Number.isFinite(filter.min) ? filter.min : undefined
@@ -93,14 +111,42 @@ function compactFilterLabel(filter: { label: string; unit: string; min?: number;
   if (min === undefined) return max === undefined ? short : `${short} ≤${max}${unit}`
   if (max === undefined) return `${short} ${min}${unit}+`
   if (min === max) return `${short} ${min}${unit}`
-  return `${short} ${Math.min(min, max)}–${Math.max(min, max)}${unit}`
+  const lo = Math.min(min, max)
+  const hi = Math.max(min, max)
+  return lo < 0 || hi < 0 ? `${short} ${lo}${unit} to ${hi}${unit}` : `${short} ${lo}–${hi}${unit}`
+}
+
+export function formatFilterCountLabel(
+  compiled: Pick<CompiledPriceCheckQuery, 'activeFilterCount' | 'compactedStatKeys' | 'estimatedComplexity'>,
+  dirty: boolean,
+): string {
+  const { activeFilterCount: n, compactedStatKeys, estimatedComplexity } = compiled
+  const parts = [`${n} ${n === 1 ? 'filter' : 'filters'} active`]
+  if (estimatedComplexity > TRADE_COMPLEXITY_LIMIT) {
+    parts.push('May exceed guest Trade limit')
+  } else if (compactedStatKeys.length > 0) {
+    parts.push(`${compactedStatKeys.length} exact for Trade limit`)
+  }
+  if (dirty) parts.push('Changed')
+  return parts.join(' · ')
 }
 
 function renderActiveSummary(vm: PriceCheckViewModel): string {
-  const { draft, prefix } = vm
+  // This disclosure lives with the displayed results, not inside the draft editor.
+  const draft = vm.resultDraft ?? vm.draft
+  const compacted = new Set(compilePriceCheckQuery(draft).compactedStatKeys)
   const active = draft.stats.filter(stat => stat.enabled && stat.ids.length)
-  const statFilters = [...active.filter(stat => stat.matchMode === 'exact'), ...active.filter(stat => stat.matchMode === 'effect')]
-    .map(stat => compactFilterLabel(stat) + ' · ' + (stat.pool !== 'pseudo' && stat.matchMode === 'effect' ? 'Effect' : tradeStatScope(stat)))
+  const effectiveMode = (stat: PriceStatFilter) => compacted.has(stat.key) ? 'exact' as const : stat.matchMode
+  const statFilters = [
+    ...active.filter(stat => effectiveMode(stat) === 'exact'),
+    ...active.filter(stat => effectiveMode(stat) === 'effect'),
+  ].map(stat => {
+    const mode = effectiveMode(stat)
+    const effectiveStat = mode === 'exact' && stat.matchMode !== 'exact'
+      ? { ...stat, matchMode: 'exact' as const, ids: stat.exactIds }
+      : stat
+    return compactFilterLabel(stat) + ' · ' + (stat.pool !== 'pseudo' && mode === 'effect' ? 'Effect' : tradeStatScope(effectiveStat))
+  })
   const propertyFilters = draft.properties.filter(prop => prop.enabled && (Number.isFinite(prop.min) || Number.isFinite(prop.max)))
     .map(compactFilterLabel)
   const filters = [...statFilters, ...propertyFilters]
@@ -112,102 +158,300 @@ function renderActiveSummary(vm: PriceCheckViewModel): string {
   const tolerance = draft.tolerance === 'tier' ? 'Tier' : TOLERANCE_OPTIONS.find(([id]) => id === draft.tolerance)?.[1]
   const priceCurrency = draft.currency ? CURRENCY_FILTER_OPTIONS.find(([id]) => id === draft.currency)?.[1] : ''
   const badge = [status, tolerance, priceCurrency].filter(Boolean).join(' · ')
-  return '<div class="pc-active-summary" role="group" aria-label="' + (vm.dirty ? 'Updated draft filters' : 'Active filters') + '">' +
-    '<div class="pc-active-summary-head"><strong>' + (vm.dirty ? 'Updated Filters' : 'Active Search') + '</strong><span class="pc-active-status">' + e(badge) + '</span>' +
-    '<button type="button" class="button pc-mini-btn" data-action="' + prefix + '-filters" aria-expanded="false">Edit filters (F)</button></div>' +
-    '<div class="pc-active-summary-pills">' +
+  const validPriceMin = draft.priceMin !== undefined && Number.isFinite(draft.priceMin) && draft.priceMin > 0 ? draft.priceMin : undefined
+  const validPriceMax = draft.priceMax !== undefined && Number.isFinite(draft.priceMax) && draft.priceMax > 0 ? draft.priceMax : undefined
+  const shortPriceUnit = ({ exalted: 'Ex', chaos: 'Ch', divine: 'Div' } as Record<string, string>)[draft.currency] ?? draft.currency
+  let buyoutPill = ''
+  if (draft.currency && (validPriceMin !== undefined || validPriceMax !== undefined)) {
+    if (validPriceMin !== undefined && validPriceMax !== undefined) {
+      const lo = Math.min(validPriceMin, validPriceMax)
+      const hi = Math.max(validPriceMin, validPriceMax)
+      buyoutPill = lo === hi ? `${lo} ${shortPriceUnit}` : `${lo}–${hi} ${shortPriceUnit}`
+    } else if (validPriceMin !== undefined) {
+      buyoutPill = `${validPriceMin}+ ${shortPriceUnit}`
+    } else {
+      buyoutPill = `≤${validPriceMax} ${shortPriceUnit}`
+    }
+  }
+  const label = vm.result ? 'Submitted search criteria' : 'Search criteria'
+  const filterCount = filters.length
+  return '<details class="pc-disclosure pc-active-summary" data-details-key="' + vm.prefix + '-search-criteria">' +
+    '<summary><span>' + label + '</span><small>' + filterCount + (filterCount === 1 ? ' filter' : ' filters') + '</small></summary>' +
+    '<div class="pc-active-summary-pills pc-disclosure-body" role="group" aria-label="' + label + '">' +
+    (badge ? '<span class="pill is-compact is-muted">' + e(badge) + '</span>' : '') +
+    (buyoutPill ? '<span class="pill is-compact is-muted">' + priceHtml(buyoutPill) + '</span>' : '') +
     filters.map(label => '<span class="pill is-compact is-muted">' + e(label) + '</span>').join('') +
     (draft.unmatchedModifiers.length ? '<span class="pc-unmatched-count">' + draft.unmatchedModifiers.length + ' unmatched on Trade</span>' : '') +
-    '</div></div>'
+    '</div></details>'
+
 }
 
 function listingSummaryLine(row: AnalyzedListing): string {
   const it = row.raw
   const parts: string[] = []
+  if (it.stack_size && it.stack_size > 1) parts.push(`×${it.stack_size}`)
+  if (it.gem_level && it.gem_level > 0) parts.push(`Lv ${it.gem_level}`)
+  if (it.map_tier && it.map_tier > 0) parts.push(`T${it.map_tier}`)
+  if (it.map_tier && it.map_iir && it.map_iir > 0) parts.push(`+${it.map_iir}% IIR`)
+  if (it.map_tier && it.map_revives && it.map_revives > 0) parts.push(`${it.map_revives} rev`)
   if (it.ilvl && it.ilvl > 0) parts.push(`iLvl ${it.ilvl}`)
-  if (it.dps && it.dps >= 20) parts.push(`${Math.round(it.dps)} DPS`)
-  else {
+  if (it.dps && it.dps >= 20) {
+    parts.push(it.pdps && it.edps && it.pdps >= 20 && it.edps >= 20
+      ? `${Math.round(it.dps)} DPS (${Math.round(it.pdps)}p/${Math.round(it.edps)}e)`
+      : `${Math.round(it.dps)} DPS`)
+  } else {
     if (it.armour && it.armour >= 20) parts.push(`${Math.round(it.armour)} AR`)
     if (it.evasion && it.evasion >= 20) parts.push(`${Math.round(it.evasion)} EV`)
+    if (it.runic_ward && it.runic_ward > 0) parts.push(Math.round(it.runic_ward) + ' Runic Ward')
     if (it.energy_shield && it.energy_shield >= 15) parts.push(`${Math.round(it.energy_shield)} ES`)
+    if (it.block && it.block > 0) parts.push(`${Math.round(it.block)}% Blk`)
   }
   if (it.spirit && it.spirit > 0) parts.push(`${Math.round(it.spirit)} Spirit`)
   if (it.quality && it.quality > 0) parts.push(`Q${it.quality}%`)
+  if (typeof it.gem_sockets === 'number') parts.push(it.gem_sockets + ' support sockets')
   if (it.sockets > 0) parts.push(`${it.sockets}S`)
+  if (it.fractured_mods.length) parts.push('Fractured')
+  if (it.desecrated_mods.length) parts.push('Desecrated')
+  const anoint = it.enchant_mods.map(line => /^Allocates\s+(.+)$/i.exec(line)?.[1]?.trim()).find(Boolean)
+  if (anoint) parts.push(`Allocates ${anoint}`)
   if (it.corrupted) parts.push('Corrupted')
+  if (it.unidentified) parts.push('Unidentified')
+  if (it.mirrored) parts.push('Mirrored')
+  if (it.split) parts.push('Split')
   if (!parts.length || (parts.length <= 2 && it.explicit_mods.length)) {
-    const snippet = it.explicit_mods[0] ?? it.implicit_mods[0] ?? it.enchant_mods[0]
+    const snippet = it.explicit_mods[0] ?? it.implicit_mods[0] ?? it.enchant_mods[0] ??
+      it.sanctum_mods?.[0] ?? it.mutated_mods?.[0] ?? it.granted_skills?.[0]
     if (snippet) parts.push(snippet.slice(0, 44) + (snippet.length > 44 ? '…' : ''))
   }
   return parts.join(' · ') || it.item_base
 }
 
-function normalizeModSkeleton(line: string): string {
-  return line
-    .replace(/(\d+(?:\.\d+)?)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
-    .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
-    .replace(/[ \t]+/g, ' ')
-    .trim()
-    .toLowerCase()
+const PSEUDO_STAT_MATCHERS: Record<string, (stat: string) => boolean> = {
+  'pseudo:ele-res': s => s === 'Fire Resistance' || s === 'Cold Resistance' || s === 'Lightning Resistance',
+  'pseudo:total-res': s => s === 'Fire Resistance' || s === 'Cold Resistance' || s === 'Lightning Resistance' || s === 'Chaos Resistance',
+  'pseudo:fire-res': s => s === 'Fire Resistance',
+  'pseudo:cold-res': s => s === 'Cold Resistance',
+  'pseudo:lightning-res': s => s === 'Lightning Resistance',
+  'pseudo:chaos-res': s => s === 'Chaos Resistance',
+  'pseudo:attributes': s => s === 'Strength' || s === 'Dexterity' || s === 'Intelligence',
+  'pseudo:strength': s => s === 'Strength',
+  'pseudo:dexterity': s => s === 'Dexterity',
+  'pseudo:intelligence': s => s === 'Intelligence',
+  'pseudo:movement-speed': s => s === 'Movement Speed',
 }
 
-function renderListingModsDrawer(row: AnalyzedListing, p: string, draft?: PriceCheckDraft): string {
-  const it = row.raw
-  const modSection = (title: string, lines: string[], pool: TradeStatPool, kindCls = '') => {
-    const activeSkeletons = new Set((draft?.stats ?? [])
-      .filter(s => s.enabled && !s.isPseudo && (s.ids.some(id => id.startsWith(pool + '.')) ||
-        (s.matchMode === 'effect' && s.ids.some(id => id.startsWith('pseudo.')))))
-      .flatMap(s => s.rawText.split(/\s+\+\s+/).map(normalizeModSkeleton)))
-    return lines.length
-      ? '<div class="pc-mod-sec"><small>' + e(title) + '</small><ul>' +
-        lines.map(line => {
-          const isMatched = activeSkeletons.has(normalizeModSkeleton(line))
-          const cls = [kindCls, isMatched ? 'is-matched' : ''].filter(Boolean).join(' ')
-          return '<li' + (cls ? ' class="' + e(cls) + '"' : '') + '>' + e(line) + '</li>'
-        }).join('') +
-        '</ul></div>'
-      : ''
+function flipPolaritySkeleton(skel: string): string {
+  return skel
+    .replace(/\breduced\b/g, 'increased')
+    .replace(/\bless\b/g, 'more')
+}
+
+function listingModDeltaBadge(line: string, stat: PriceStatFilter): string {
+  if (stat.isPseudo || stat.rolled === undefined || stat.rawText.includes(' + ')) return ''
+  const nums = line.match(/[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)
+    ?.map(raw => Number(raw.replaceAll(',', '')))
+    .filter(Number.isFinite) ?? []
+  const isRange = /# to #/i.test(normalizeModSkeleton(stat.rawText)) ||
+    /\b(?:Adds|Deals)\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\b/i.test(line)
+  if (nums.length !== (isRange ? 2 : 1)) return ''
+  let listingRoll = isRange ? Math.round(((nums[0] + nums[1]) / 2) * 10) / 10 : nums[0]
+  const statHasNegWord = /\b(?:reduced|less)\b/i.test(stat.rawText)
+  const lineHasNegWord = /\b(?:reduced|less)\b/i.test(line)
+  const templateIsNeg = stat.negated ? !statHasNegWord : statHasNegWord
+  if (lineHasNegWord !== templateIsNeg) listingRoll = -listingRoll
+  const delta = Number((listingRoll - stat.rolled).toFixed(1))
+  if (!Number.isFinite(delta) || delta === 0) return ''
+  const cls = delta > 0 ? 'is-up' : 'is-down'
+  const text = delta > 0 ? `+${delta}${stat.unit}` : `−${Math.abs(delta)}${stat.unit}`
+  return ' <b class="pc-mod-delta ' + cls + '" title="Compared with your roll (' + e(stat.rolled + stat.unit) + ')">' + e(text) + '</b>'
+}
+
+function listingDetailsId(prefix: string, id: string) {
+  return prefix + '-listing-details-' + encodeURIComponent(id)
+}
+
+export function renderListingModsDrawer(it: TradeListing, p: string, draft?: PriceCheckDraft): string {
+  const enabledStats = (draft?.stats ?? []).filter(s => s.enabled)
+  const compacted = draft ? new Set(compilePriceCheckQuery(draft).compactedStatKeys) : undefined
+  const enabledPseudos = enabledStats.filter(s => s.isPseudo).map(s => s.key)
+  const matchesEnabledPseudo = (line: string): boolean => {
+    if (!enabledPseudos.length) return false
+    const stats = additiveModifierStats(line)
+    if (stats.some(st => enabledPseudos.some(key => PSEUDO_STAT_MATCHERS[key]?.(st)))) return true
+    if (enabledPseudos.includes('pseudo:total-life') && (/^[+-]?\d+\s+to\s+maximum\s+Life$/i.test(line) || stats.includes('Strength'))) {
+      return true
+    }
+    if (enabledPseudos.includes('pseudo:total-mana') && (/^[+-]?\d+\s+to\s+maximum\s+Mana$/i.test(line) || stats.includes('Intelligence'))) {
+      return true
+    }
+    return false
+  }
+
+  const modSection = (title: string, lines: string[], pool: TradeStatPool, kindCls = '', tiers?: (string | null)[]) => {
+    if (!lines.length) return ''
+    const poolEnabled = enabledStats
+      .filter(s => {
+        if (s.isPseudo) return false
+        const isCompacted = compacted?.has(s.key) ?? false
+        const effectiveIds = isCompacted ? s.exactIds : s.ids
+        return effectiveIds.some(id => id.startsWith(pool + '.')) ||
+          (!isCompacted && s.matchMode === 'effect' && effectiveIds.some(id => id.startsWith('pseudo.')))
+      })
+    const activeSkeletons = new Set<string>()
+    const skeletonToStat = new Map<string, PriceStatFilter | null>()
+    for (const stat of poolEnabled) {
+      for (const raw of stat.rawText.split(/\s+\+\s+/)) {
+        const flipped = flipPolaritySkeleton(normalizeModSkeleton(raw))
+        activeSkeletons.add(flipped)
+        skeletonToStat.set(flipped, skeletonToStat.has(flipped) ? null : stat)
+      }
+    }
+    return '<div class="pc-mod-sec"><small>' + e(title) + '</small><ul>' +
+      lines.map((line, i) => {
+        const skel = normalizeModSkeleton(line)
+        const flippedSkel = flipPolaritySkeleton(skel)
+        const isMatched = activeSkeletons.has(skel) || activeSkeletons.has(flippedSkel) || matchesEnabledPseudo(line)
+        const uniqueStat = isMatched ? (skeletonToStat.get(flippedSkel) ?? undefined) : undefined
+        const deltaBadge = uniqueStat ? listingModDeltaBadge(line, uniqueStat) : ''
+        const cls = [kindCls, isMatched ? 'is-matched' : ''].filter(Boolean).join(' ')
+        const observedTier = tiers?.[i]
+        const tier = observedTier ? ' <span class="pc-tier-tag" title="Tier from the Trade listing">' + e(observedTier) + '</span>' : ''
+        return '<li' + (cls ? ' class="' + e(cls) + '"' : '') + '>' + e(line) + deltaBadge + tier + '</li>'
+      }).join('') +
+      '</ul></div>'
   }
 
   const hasAnyMod =
+    (it.granted_skills?.length ?? 0) ||
     it.enchant_mods.length ||
     it.implicit_mods.length ||
     it.fractured_mods.length ||
     it.desecrated_mods.length ||
+    (it.mutated_mods?.length ?? 0) ||
     it.crafted_mods.length ||
     it.explicit_mods.length ||
-    it.rune_mods.length
+    it.rune_mods.length ||
+    (it.sanctum_mods?.length ?? 0)
 
   const sellerMeta = [
-    it.character ? `${it.character} (${it.account})` : it.account,
-    row.raw.fee ? `Fee ${row.raw.fee.toLocaleString()} gold` : '',
+    it.character && it.account ? `${it.character} (${it.account})` : it.character || it.account || 'Unknown seller',
+    it.stack_size && it.stack_size > 1 ? `×${it.stack_size} stack` : '',
+    it.double_corrupted ? 'Double corrupted' : it.corrupted ? 'Corrupted' : '',
+    it.sanctified ? 'Sanctified' : '',
+    typeof it.unidentified_tier === 'number' && it.unidentified_tier > 0 ? 'Unidentified tier ' + it.unidentified_tier : '',
+    it.unidentified ? 'Unidentified' : '',
+    it.mirrored ? 'Mirrored' : '',
+    it.split ? 'Split' : '',
+    !it.instant_buyout && it.price_type === '~price' ? 'Fixed price' : '',
+    it.gone === true ? 'Trade reported this listing unavailable' : '',
+    it.in_demand === true && it.gone !== true ? 'High demand reported by Trade' : '',
+    it.fee ? `Fee ${it.fee.toLocaleString()} gold` : '',
   ].filter(Boolean).join(' · ')
 
-  return '<div class="pc-listing-detail">' +
+  const listingFacts = [
+    ['Item level', it.ilvl], ['Gem level', it.gem_level], ['Map tier', it.map_tier],
+    ['Quality', typeof it.quality === 'number' ? it.quality + '%' : undefined],
+    ['Sockets', it.sockets], ['Physical DPS', it.pdps], ['Elemental DPS', it.edps],
+    ['Block chance', typeof it.block === 'number' ? it.block + '%' : undefined],
+  ].filter(([, value]) => value != null && value !== 0)
+  if (typeof it.gem_sockets === 'number') listingFacts.push(['Support sockets', it.gem_sockets])
+  return '<div class="pc-listing-detail" id="' + e(listingDetailsId(p, it.id)) + '">' +
     '<div class="pc-detail-title">' + itemArtwork({ name: it.item_name, base: it.item_base, rarity: it.rarity, itemClass: draft?.itemClass ?? '' }, 'sm', it.corrupted) +
     '<strong>' + e(it.item_name) + '</strong>' +
     (it.item_base && it.item_base !== it.item_name ? '<span>' + e(it.item_base) + '</span>' : '') + '</div>' +
+    (listingFacts.length ? '<dl class="pc-listing-facts">' + listingFacts.map(([label, value]) =>
+      '<div><dt>' + e(label) + '</dt><dd>' + e(value) + '</dd></div>').join('') + '</dl>' : '') +
+    (draft ? listingComparison(draft, it, true, p === 'ov-pc' ? 'ov-pc' : 'wb-pc') : '') +
     (hasAnyMod
       ? '<div class="pc-mod-groups">' +
-          modSection('Enchant', it.enchant_mods, 'enchant', 'is-enchant') +
-          modSection('Implicit', it.implicit_mods, 'implicit', 'is-implicit') +
-          modSection('Fractured', it.fractured_mods, 'fractured', 'is-fractured') +
-          modSection('Desecrated', it.desecrated_mods, 'desecrated', 'is-desecrated') +
-          modSection('Crafted', it.crafted_mods, 'crafted', 'is-crafted') +
-          modSection('Explicit', it.explicit_mods, 'explicit') +
-          modSection('Runes', it.rune_mods, 'rune', 'is-rune') +
+          modSection('Granted Skill', it.granted_skills ?? [], 'skill', 'is-skill') +
+          modSection('Enchant', it.enchant_mods, 'enchant', 'is-enchant', it.mod_tiers?.enchant_mods) +
+          modSection('Implicit', it.implicit_mods, 'implicit', 'is-implicit', it.mod_tiers?.implicit_mods) +
+          modSection('Fractured', it.fractured_mods, 'fractured', 'is-fractured', it.mod_tiers?.fractured_mods) +
+          modSection('Desecrated', it.desecrated_mods, 'desecrated', 'is-desecrated', it.mod_tiers?.desecrated_mods) +
+          modSection('Mutated', it.mutated_mods ?? [], 'explicit', 'is-mutated', it.mod_tiers?.mutated_mods) +
+          modSection('Crafted', it.crafted_mods, 'crafted', 'is-crafted', it.mod_tiers?.crafted_mods) +
+          modSection('Explicit', it.explicit_mods, 'explicit', '', it.mod_tiers?.explicit_mods) +
+          modSection('Sanctum', it.sanctum_mods ?? [], 'sanctum', 'is-sanctum', it.mod_tiers?.sanctum_mods) +
+          modSection('Runes', it.rune_mods, 'rune', 'is-rune', it.mod_tiers?.rune_mods) +
         '</div>'
       : '') +
     '<div class="pc-detail-foot"><span class="fine">' + e(sellerMeta) + '</span>' +
-    (it.whisper
-      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-whisper:' + e(encodeURIComponent(it.id)) + '">' +
-        icon('copy', 12) + 'Whisper</button>'
+    (canVisitSeller(it) || (it.whisper && it.gone !== true)
+      ? '<div class="pc-detail-actions">' +
+        (canVisitSeller(it)
+          ? '<button type="button" class="button primary pc-mini-btn pc-detail-visit" data-action="' + p + '-visit:' + e(encodeURIComponent(it.id)) + '" title="Open ' + e(it.account) + ' on Trade · Check the item, then choose Secure Item to travel">' +
+            icon('external', 12) + 'Secure on Trade</button>'
+          : '') +
+        (it.whisper && it.gone !== true
+          ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-whisper:' + e(encodeURIComponent(it.id)) + '" title="Copy seller whisper to clipboard">' +
+            icon('copy', 12) + 'Whisper</button>'
+          : '') +
+        '</div>'
       : '') +
     '</div></div>'
 }
 
-function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): string {
+export function matchingMode(draft: PriceCheckDraft) {
+  const mixed = draft.stats.some(s => s.enabled && s.comparableSupported && (s.matchMode === 'exact') !== Boolean(draft.exactModifiers))
+  return mixed ? 'Mixed' : draft.exactModifiers ? 'Exact' : 'Smart'
+}
+
+function scopeButtonMeta(stat: PriceStatFilter, autoCompacted: boolean): {
+  label: string
+  title: string
+  exact: boolean
+  autoExact: boolean
+} {
+  if (stat.matchMode === 'exact') {
+    return {
+      label: tradeStatScope(stat),
+      title: 'Requires the ' + stat.pool + ' Trade origin. Click to compare the stat effect across origins.',
+      exact: true,
+      autoExact: false,
+    }
+  }
+  if (autoCompacted) {
+    return {
+      label: 'Exact (limit)',
+      title: 'Automatically narrowed to ' + stat.pool + ' origin to fit PoE2 Trade’s unauthenticated filter limit. Uncheck or lock another modifier to restore Any origin, or click to lock Exact origin.',
+      exact: false,
+      autoExact: true,
+    }
+  }
+  return {
+    label: tradeStatScope(stat),
+    title: stat.ids.some(id => id.startsWith('pseudo.'))
+      ? 'Matches the total effect on the listed item. Click to require the inspected origin.'
+      : 'Matches the same effect in any supported origin. Click to require the inspected origin.',
+    exact: false,
+    autoExact: false,
+  }
+}
+
+export function syncFilterScopeButtons(
+  container: ParentNode,
+  draft: PriceCheckDraft,
+  compiled: Pick<CompiledPriceCheckQuery, 'compactedStatKeys'>,
+): void {
+  const compactedSet = new Set(compiled.compactedStatKeys)
+  const byKey = new Map(draft.stats.map(s => [s.key, s]))
+  container.querySelectorAll<HTMLButtonElement>('button[data-pc-scope-key]').forEach(btn => {
+    const key = btn.dataset.pcScopeKey
+    const stat = key ? byKey.get(key) : undefined
+    if (!stat || !stat.comparableSupported) return
+    const meta = scopeButtonMeta(stat, stat.enabled && compactedSet.has(stat.key))
+    btn.textContent = meta.label
+    btn.title = meta.title
+    btn.classList.toggle('is-exact', meta.exact)
+    btn.classList.toggle('is-limit-exact', meta.autoExact)
+    btn.setAttribute('aria-pressed', String(meta.exact))
+  })
+}
+
+export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<CompiledPriceCheckQuery, 'activeFilterCount' | 'compactedStatKeys' | 'estimatedComplexity'>): string {
   const { draft, prefix: p, mode } = vm
+  const compactedSet = new Set(compiled.compactedStatKeys)
   const showBaseToggle = draft.mode === 'equipment' || draft.mode === 'jewel' || draft.mode === 'waystone' || draft.mode === 'flask'
   const showCorruptToggle = draft.mode !== 'currency'
 
@@ -250,7 +494,7 @@ function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): stri
       CURRENCY_FILTER_OPTIONS.map(([id, fullLabel, shortLabel]) => {
         const active = draft.currency === id
         return '<button type="button" class="' + (active ? 'active' : '') + '" data-action="' + p + '-currency:' + e(id) +
-          '" aria-pressed="' + active + '" title="Buyout currency: ' + e(fullLabel) + '">' + e(shortLabel) + '</button>'
+          '" aria-pressed="' + active + '" title="Buyout currency: ' + e(fullLabel) + '">' + (id ? currencyMark(fullLabel) : e(shortLabel)) + '</button>'
       }).join('') + '</div>'
     : '<select id="' + p + '-currency" class="pc-select" aria-label="Buyout currency filter">' +
       CURRENCY_FILTER_OPTIONS.map(([id, label]) =>
@@ -265,13 +509,13 @@ function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): stri
     '<button type="button" class="pc-opt-pill' + (draft.collapseByAccount ? ' active' : '') + '" data-action="' + p + '-opt:collapse" aria-pressed="' + draft.collapseByAccount +
       '" title="Collapse multiple listings from the same account">' + (draft.collapseByAccount ? '✓ ' : '') + '1 per Seller</button>'
 
+  const wheelTip = 'Scroll to adjust (Shift ×5) · Click to edit · Right-click to clear'
   const propRows = draft.properties.map(prop => {
     const minVal = prop.min !== undefined ? String(prop.min) : ''
     const maxVal = prop.max !== undefined ? String(prop.max) : ''
     const isDec = Boolean(prop.step && prop.step < 1)
     const stepAttr = isDec ? '0.1' : 'any'
     const stepKind = isDec ? 'decimal' : 'int'
-    const wheelTip = 'Scroll to adjust (Shift ×5) · Click to type'
     const rollSnap = '<button type="button" class="pc-roll-snap" data-action="' + p + '-row-snap:prop:' +
       e(encodeURIComponent(prop.key)) + '" title="Click to cycle Min–Max / Min+ / Exact">' + e(prop.rolled + prop.unit) + '</button>'
     return '<div class="pc-filter-row is-prop' + (prop.enabled ? ' is-checked' : '') + '">' +
@@ -281,9 +525,8 @@ function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): stri
           '<span class="pc-filter-text pc-property-text"><b>' + e(prop.label) + '</b>' +
           (prop.conditionNote ? '<small class="pc-condition-note">' + e(prop.conditionNote) + '</small>' : '') + '</span>' +
         '</label>' +
-        (mode === 'full' ? rollSnap : '') +
       '</div>' +
-      (mode === 'compact' ? rollSnap : '') +
+      rollSnap +
       '<div class="pc-range-inputs">' +
         '<input type="number" step="' + stepAttr + '" inputmode="decimal" placeholder="min" aria-label="' + e(prop.label) + ' minimum" title="' + wheelTip + '" value="' + e(minVal) +
         '" data-focus-key="' + e(p + '-min-prop-' + prop.key) + '" data-pc-prefix="' + p + '" data-pc-kind="prop" data-pc-key="' + e(prop.key) + '" data-pc-bound="min" data-pc-step="' + stepKind + '" data-pc-rolled="' + e(String(prop.rolled)) + '">' +
@@ -306,32 +549,36 @@ function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): stri
       ? '<span class="pc-pool-tag ' + badge[1] + '"' +
         (inferred ? ' title="Trade index inferred from the copied modifier">Trade: ' : '>') + badge[0] + '</span>'
       : ''
-    const exact = stat.matchMode === 'exact'
-    const scopeLabel = tradeStatScope(stat)
-    const toggleTitle = exact
-      ? 'Requires the ' + stat.pool + ' Trade origin. Click to compare the stat effect across origins.'
-      : stat.ids.some(id => id.startsWith('pseudo.'))
-        ? 'Matches the total effect on the listed item. Click to require the inspected origin.'
-        : 'Matches the same effect in any supported origin. Click to require the inspected origin.'
+    const scopeMeta = scopeButtonMeta(stat, stat.enabled && compactedSet.has(stat.key))
     const scopeControl = stat.comparableSupported
-      ? '<button type="button" class="pc-scope-control' + (exact ? ' is-exact' : '') +
-        '" data-action="' + p + '-origin:' + e(encodeURIComponent(stat.key)) + '" aria-pressed="' + exact +
-        '" title="' + e(toggleTitle) + '">' + e(scopeLabel) + '</button>'
+      ? '<button type="button" class="pc-scope-control' + (scopeMeta.exact ? ' is-exact' : '') + (scopeMeta.autoExact ? ' is-limit-exact' : '') +
+        '" data-action="' + p + '-origin:' + e(encodeURIComponent(stat.key)) + '" data-pc-scope-key="' + e(stat.key) +
+        '" aria-pressed="' + scopeMeta.exact + '" title="' + e(scopeMeta.title) + '">' + e(scopeMeta.label) + '</button>'
       : stat.limitationNote
-        ? '<span class="pc-scope-control pc-scope-limited" tabindex="0" aria-label="' + e(stat.limitationNote) + '" title="' + e(stat.limitationNote) + '">Exact only</span>'
+        ? '<span class="pc-scope-control pc-scope-limited" role="note" tabindex="0" aria-label="' + e(stat.limitationNote) + '" title="' + e(stat.limitationNote) + '">Exact only</span>'
         : ''
     const stepKind = stat.statCategory === 'decimal' || (stat.rolled !== undefined && !Number.isInteger(stat.rolled)) ? 'decimal' : 'int'
-    const wheelTip = 'Scroll to adjust (Shift ×5) · Click to type'
+    const rollPct = stat.rolled !== undefined && stat.tierRange && stat.tierRange[1] > stat.tierRange[0]
+      ? Math.max(0, Math.min(100, Math.round(((stat.rolled - stat.tierRange[0]) / (stat.tierRange[1] - stat.tierRange[0])) * 100)))
+      : undefined
+    const rollQualityCls = rollPct === 100 ? ' is-roll-max' : rollPct !== undefined && rollPct >= 85 ? ' is-roll-high' : ''
+    const position = draft.mode === 'unique' && stat.tierRange && rollPct !== undefined
+      ? '<div class="pc-tier-meter" title="' + e('Copied roll: ' + stat.rolled + stat.unit + ' in the known tier range') +
+        '"><meter min="0" max="100" value="' + rollPct + '" aria-label="' + e(stat.label + ' position in known tier range') +
+        '"></meter><small>' + rollPct + '% of tier</small></div>' : ''
     const rollChip = stat.rolled !== undefined
-      ? '<button type="button" class="pc-roll-snap" data-action="' + p + '-row-snap:stat:' + e(encodeURIComponent(stat.key)) + '" title="Rolled ' + e(stat.rolled + stat.unit) +
-        (stat.tierRange ? ' (tier ' + stat.tierRange[0] + '–' + stat.tierRange[1] + ')' : '') + ' · Click to cycle Min–Max / Min+ / Exact">' +
+      ? '<button type="button" class="pc-roll-snap' + rollQualityCls + '" data-action="' + p + '-row-snap:stat:' + e(encodeURIComponent(stat.key)) + '" title="Rolled ' + e(stat.rolled + stat.unit) +
+        (stat.tierRange ? ' (tier ' + stat.tierRange[0] + '–' + stat.tierRange[1] + (rollPct !== undefined ? ' · ' + rollPct + '% roll' : '') + ')' : '') + ' · Click to cycle Min–Max / Min+ / Exact">' +
         e(stat.rolled + stat.unit) + (stat.tierRange ? ' [' + e(stat.tierRange[0] + '–' + stat.tierRange[1]) + ']' : '') + '</button>'
       : '<span class="pc-roll-spacer" aria-hidden="true"></span>'
+    const rowTooltip = stat.negated
+      ? `${stat.rawText} · Trade indexes as increased; negative = reduced`
+      : stat.rawText
     return '<div class="pc-filter-row' + (stat.enabled ? ' is-checked' : '') + '">' +
-      '<div class="pc-stat-criterion"><label class="pc-check-label" title="' + e(stat.rawText) + '">' +
+      '<div class="pc-stat-criterion"><label class="pc-check-label" title="' + e(rowTooltip) + '">' +
         '<input type="checkbox" data-focus-key="' + e(p + '-chk-stat-' + stat.key) + '" data-pc-prefix="' + p + '" data-pc-kind="stat" data-pc-key="' + e(stat.key) + '"' + (stat.enabled ? ' checked' : '') + '>' +
         '<span class="pc-filter-text">' + affixTag + tierTag + '<span class="pc-mod-name">' + e(stat.label) + '</span>' + poolTag + localTag + '</span>' +
-      '</label>' + scopeControl + '</div>' +
+      '</label>' + scopeControl + position + '</div>' +
       rollChip +
       (stat.rolled !== undefined
         ? '<div class="pc-range-inputs">' +
@@ -347,13 +594,12 @@ function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): stri
   const unmatchedTitle = draft.unmatchedModifiers.length + ' unmatched modifier' +
     (draft.unmatchedModifiers.length === 1 ? '' : 's') + ' · not filtered on Trade'
   const unmatchedLines = '<ul>' + draft.unmatchedModifiers.map(line => '<li>' + e(line) + '</li>').join('') + '</ul>'
-  const unmatchedHtml = !draft.unmatchedModifiers.length ? '' : mode === 'compact'
-    ? '<div class="pc-unmatched"><strong>' + unmatchedTitle + '</strong>' + unmatchedLines + '</div>'
-    : '<details class="pc-unmatched" data-details-key="' + p + '-unmatched"><summary>' + unmatchedTitle + '</summary>' + unmatchedLines + '</details>'
+  const unmatchedHtml = !draft.unmatchedModifiers.length ? '' : '<details class="pc-unmatched" data-details-key="' + p + '-unmatched"><summary>' + unmatchedTitle + '</summary>' + unmatchedLines + '</details>'
 
-  const rowsHtml = (propRows ? '<div class="pc-prop-grid">' + propRows + '</div>' : '') +
-    (statRows ? '<div class="pc-stat-list">' + statRows + '</div>' : '') +
-    unmatchedHtml
+  const props = propRows ? '<div class="pc-prop-grid">' + propRows + '</div>' : ''
+  const stats = statRows ? '<div class="pc-stat-list">' + statRows + '</div>' : ''
+  const rowsHtml = (props ? '<div class="pc-filter-section-label">Item properties</div>' + props : '') +
+    (stats ? '<div class="pc-filter-section-label">Modifiers</div>' + stats : '') + unmatchedHtml
 
   const affixSummary = draft.prefixCount !== undefined || draft.suffixCount !== undefined
     ? (() => {
@@ -371,28 +617,45 @@ function renderFilterBuilder(vm: PriceCheckViewModel, activeCount: number): stri
   const toolbarHtml = rowsHtml
     ? '<div class="pc-filter-toolbar">' +
         '<div class="pc-bulk-chips">' +
+          (draft.stats.some(s => s.comparableSupported) ?
+            '<button type="button" class="pc-mini-pill match-toggle" data-action="' + p + '-bulk:exact-modifiers" aria-pressed="' +
+            Boolean(draft.exactModifiers) + '" title="Require original Trade origins. Shared totals expand where available. Roll bounds are separate.">Exact Modifiers</button>' : '') +
           affixSummary +
+          (draft.itemBase && draft.mode !== 'currency'
+            ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:base" title="Same base without stat requirements. Retains gem level or map tier.">Base only</button>' : '') +
+          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:at-least" title="Use your rolls as minimums for selected filters">At least mine</button>' +
+          '<button type="button" class="pc-mini-pill" data-action="' + p + '-active" aria-pressed="' + Boolean(vm.onlyActive) + '">Active only</button>' +
+          (draft.mode === 'unique' && draft.stats.some(isKeyUniqueStat)
+            ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:key-rolls" title="Enable the top variable Unique rolls">Key rolls</button>' : '') +
+          ((!draft.unidentified && (draft.mode === 'equipment' || draft.mode === 'jewel') && /^(Rare|Magic)$/.test(draft.rarity))
+            ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:reference-comparison" title="Use the reference resistance, life and movement defaults when supported">Reference comparison</button>' : '') +
           '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:smart" title="Auto-select the highest-impact modifiers">Smart</button>' +
-          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:all" title="Enable all mapped modifiers">All</button>' +
+          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:all" title="Select non-local modifiers except runes and totals">All</button>' +
           '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:none" title="Uncheck all modifiers and properties">None</button>' +
         '</div>' +
-        (mode === 'full' ? columnHeaders : '') +
       '</div>'
     : ''
 
-  return '<div class="pc-filters-drawer">' +
-    '<div class="pc-controls-bar" data-no-poe-terms>' + statusChips + tolChips + boundChips + '</div>' +
-    '<div class="pc-controls-sub" data-no-poe-terms>' + corruptChips + currencyControl + '<div class="pc-opt-row">' + optionToggles + '</div></div>' +
+  return '<div class="pc-filters-drawer' + (vm.onlyActive ? ' only-active' : '') + '">' +
+    '<details class="pc-disclosure pc-search-options" data-details-key="' + p + '-search-options" data-no-poe-terms>' +
+      '<summary><span>Search options</span><small>Seller, rolls, currency &amp; buyout</small></summary><div class="pc-disclosure-body">' +
+      '<div class="pc-controls-bar" data-no-poe-terms>' + statusChips + currencyControl + '</div>' +
+      '<div class="pc-controls-sub" data-no-poe-terms>' + tolChips + boundChips + '</div>' +
+      '<div class="pc-controls-sub" data-no-poe-terms>' + corruptChips + '<div class="pc-opt-row">' + optionToggles + '</div></div>' +
+        priceInputs(draft, p) + renderAdvancedTradeOptions(draft, p) + '</div></details>' +
     toolbarHtml +
     (rowsHtml
-      ? '<div class="pc-filter-list" data-scroll-key="' + p + '-filters">' + (mode === 'compact' ? columnHeaders : '') + rowsHtml + '</div>'
+      ? '<div class="pc-filter-list" data-scroll-key="' + p + '-filters">' + columnHeaders +
+        rowsHtml + '</div>'
       : '<p class="fine pc-empty-note">Base/item name search — no modifier filters needed.</p>') +
     '<div class="pc-filters-foot">' +
-      '<span class="fine" data-pc-active-count>' + activeCount + (activeCount === 1 ? ' filter' : ' filters') + ' active' + (vm.dirty ? ' · Changed' : '') + '</span>' +
+      '<span class="fine" data-pc-active-count>' + e(formatFilterCountLabel(compiled, vm.dirty)) + '</span>' +
       '<div class="pc-filters-actions">' +
+        '<button type="button" class="button pc-mini-btn" data-action="' + p + '-revert" title="Restore the filters used for the displayed results"' +
+          (vm.result && vm.dirty && !vm.loading && !vm.loadingMore ? '' : ' disabled') + '>Undo edits</button>' +
         '<button type="button" class="button pc-mini-btn" data-action="' + p + '-reset">Reset</button>' +
         '<button type="button" class="button pc-mini-btn' + (mode === 'compact' || vm.dirty ? ' primary' : '') + '" data-action="' + p + '-refresh"' + (vm.loading || vm.loadingMore ? ' disabled' : '') + '>' +
-          icon('search', 12) + (vm.loading ? 'Searching…' : 'Search Now') + '</button>' +
+          icon('search', 12) + (vm.loading ? 'Searching…' : mode === 'compact' && vm.result ? (vm.dirty ? 'Search changes' : 'Refresh') : 'Search Now') + '</button>' +
       '</div>' +
     '</div></div>'
 }
@@ -407,13 +670,23 @@ function renderHistogram(analysis: PriceCheckAnalysis): string {
       return '<div class="pc-hist-col' + cls + '" title="' + e(`${b.count} listings · ${b.label}`) + '">' +
         '<span class="pc-hist-count">' + b.count + '</span>' +
         '<div class="pc-hist-bar-wrap"><div class="pc-hist-bar" style="height:' + h + '%"></div></div>' +
-        '<small class="pc-hist-label">' + e(b.label) + '</small></div>'
+        '<small class="pc-hist-label">' + priceHtml(b.label, analysis.displayCurrency, analysis.displayUnit) + '</small></div>'
     }).join('') + '</div>'
+}
+
+function listingDistribution(analysis: PriceCheckAnalysis, prefix: string): string {
+  const histogram = renderHistogram(analysis)
+  return histogram ? '<details class="pc-disclosure pc-distribution" data-details-key="' + prefix +
+    '-distribution"><summary><span>Price distribution</span></summary><div class="pc-disclosure-body">' +
+    histogram + '</div></details>' : ''
 }
 
 function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalysis, result: TradePriceCheckResult): string {
   const { prefix: p, expandedListingId } = vm
   if (!analysis.listings.length) {
+    if (result.listings.length) return '<p class="pc-empty-note">No asks in this selection. Try All asks or restore excluded listings.</p>'
+    if (result.total > 0) return '<p class="pc-empty-note">Trade found matches but returned no listing details. ' +
+      (result.more_ids.length ? 'Load more or refresh.' : 'Refresh this search or open it in Trade.') + '</p>'
     return '<div class="pc-empty-matches">' +
       '<p><strong>No matching live listings found</strong> on PoE2 Trade (' + e(result.league) + ').</p>' +
       (!vm.dirty && analysis.relaxations.length
@@ -426,34 +699,52 @@ function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalys
       '</div>'
   }
 
+  const tradeOrder = vm.mode === 'compact'
+    ? new Map(result.listings.map((row, idx) => [row.id, idx]))
+    : undefined
   const rowsHtml = analysis.listings.map(row => {
     const it = row.raw
     const expanded = expandedListingId === it.id
-    const statusCls = it.instant_buyout ? 'is-buyout' : it.online ? (it.afk ? 'is-afk' : 'is-online') : 'is-offline'
-    const statusText = it.instant_buyout ? 'Buyout' : it.online ? (it.afk ? 'AFK' : 'Online') : 'Offline'
-    const statusTitle = it.instant_buyout
+    const statusCls = it.gone === true ? 'is-offline' : it.instant_buyout ? 'is-buyout' : it.online ? (it.afk ? 'is-afk' : 'is-online') : 'is-offline'
+    const statusText = it.gone === true ? 'Unavailable' : it.instant_buyout ? 'Buyout' : it.online ? (it.afk ? 'AFK' : 'Online') : 'Offline'
+    const statusTitle = it.gone === true ? 'Trade reported this listing unavailable' : it.instant_buyout
       ? `Instant merchant buyout${it.fee ? ` · ${it.fee.toLocaleString()} gold fee` : ''}`
       : it.online ? (it.afk ? 'Seller is AFK' : 'Seller is online') : 'Seller is offline'
 
-    return '<div class="pc-listing-item' + (row.isOutlier ? ' is-outlier' : '') + (expanded ? ' is-expanded' : '') + '">' +
-      '<button type="button" class="pc-listing-row" data-action="' + p + '-expand:' + e(encodeURIComponent(it.id)) + '" aria-expanded="' + expanded + '">' +
+    const specs = listingSummaryLine(row)
+    const seller = it.character || it.account || 'Unknown seller'
+    const visit = canVisitSeller(it) ? '<button type="button" class="pc-visit" data-action="' + p +
+      '-visit:' + e(encodeURIComponent(it.id)) + '" aria-label="Open Trade to visit ' + e(seller) +
+      '’s hideout" title="Open ' + e(it.account) + ' on Trade · Check the item, then choose Secure Item to travel">' +
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M2 11 12 3l10 8M5 10v11h14V10M9 21v-6a3 3 0 0 1 6 0v6"/></svg></button>' : ''
+    const orderKeys = vm.mode === 'compact'
+      ? ' data-price="' + (row.displayValue ?? Infinity) + '" data-age="' + (row.ageLabel === '—' ? Infinity : row.ageMs) +
+        '" data-trade="' + (tradeOrder?.get(it.id) ?? 0) + '"' : ''
+    return '<div class="pc-listing-item' + (row.isOutlier ? ' is-outlier' : '') + (expanded ? ' is-expanded' : '') + '"' + orderKeys + '>' +
+      '<button type="button" class="pc-listing-row" data-action="' + p + '-expand:' + e(encodeURIComponent(it.id)) + '" aria-expanded="' + expanded + '"' +
+        (expanded ? ' aria-controls="' + e(listingDetailsId(p, it.id)) + '"' : '') + '>' +
         '<span class="pc-col-price">' +
-          '<strong>' + e(row.priceLabel) + '</strong>' +
-          (row.secondaryLabel ? '<small>' + e(row.secondaryLabel) + '</small>' : '') +
+          '<strong>' + priceHtml(row.priceLabel, row.currencyName, row.currencyShort) + '</strong>' +
+          (row.secondaryLabel ? '<small>' + priceHtml(row.secondaryLabel) + '</small>' : '') +
+          (row.staleConversion ? '<small class="pc-unconverted-tag">' +
+            (row.staleConversionExcluded ? 'Stale rate · excluded' : 'Stale rate') + '</small>' : '') +
+          (row.repeatSeller ? '<small class="pc-repeat" title="A cheaper or equally priced listing from this seller already counts toward the median">Same seller</small>' : '') +
           (row.isOutlier ? '<small class="pc-outlier-tag" title="' + e(row.outlierReason ?? 'Below remaining sample median') + '">Low outlier</small>' : '') +
           (row.displayValue === undefined && row.priceLabel !== 'Unpriced' ? '<small class="pc-unconverted-tag">Not converted</small>' : '') +
         '</span>' +
         '<span class="pc-col-status" title="' + e(statusTitle) + '">' +
-          '<span class="pc-status-pill ' + statusCls + '">' + (it.instant_buyout ? '⚡ ' : '') + e(statusText) + '</span>' +
+          '<span class="pc-status-pill ' + statusCls + '">' + (it.instant_buyout && it.gone !== true ? '⚡ ' : '') + e(statusText) + '</span>' +
+          (it.in_demand === true && it.gone !== true ? '<small title="Reported by Trade; not a sale count">High demand</small>' : '') +
           '<small class="' + (row.isStale ? 'is-stale' : '') + '">' + e(row.ageLabel) + '</small>' +
         '</span>' +
         '<span class="pc-col-spec">' +
-          '<span class="pc-spec-line">' + e(listingSummaryLine(row)) + '</span>' +
-          '<small class="pc-seller-line">' + e(it.character || it.account) + '</small>' +
+          '<span class="pc-spec-line" title="' + e(specs) + '">' + e(specs) + '</span>' +
+          '<small class="pc-seller-line" title="' + e(seller) + '">' + e(seller) + '</small>' +
         '</span>' +
         '<span class="pc-col-chev">' + icon('chevron', 13) + '</span>' +
       '</button>' +
-      (expanded ? renderListingModsDrawer(row, p, vm.resultDraft ?? vm.draft) : '') +
+      (expanded ? renderListingModsDrawer(it, p, vm.resultDraft ?? vm.draft) : '') + visit +
       '</div>'
   }).join('')
 
@@ -471,6 +762,36 @@ function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalys
     '<div class="pc-listings-wrap" data-scroll-key="' + p + '-listings">' + (vm.mode === 'compact' ? head : '') + rowsHtml + '</div>' + lowMatchRelax
 }
 
+function renderPriceCheckFooter(
+  vm: PriceCheckViewModel,
+  analysis: PriceCheckAnalysis | undefined,
+  tradeUrl: string,
+  cancelBtn: string,
+): string {
+  const { result, prefix: p, mode } = vm
+  const controlIconSize = mode === 'full' ? 16 : 12
+  return '<div class="pc-foot">' +
+    (result?.more_ids.length
+      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-more"' + (p === 'ov-pc' ? ' aria-disabled="' + Boolean(vm.loadingMore) + '"' : vm.loadingMore ? ' disabled' : '') + '>' +
+        icon('plus', mode === 'full' ? controlIconSize : 11) + (vm.loadingMore ? 'Loading…' : `Load ${Math.min(10, result.more_ids.length)} more`) + '</button>' +
+        (vm.loadingMore && mode === 'full' ? cancelBtn : '')
+      : '') +
+    (mode === 'full' ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-open-trade" data-url="' + e(tradeUrl) + '">' +
+      icon('external', controlIconSize) + 'PoE2 Trade</button>' : '') +
+    (result?.trade_url ? '<button type="button" class="button pc-mini-btn" title="Copy the submitted search URL" data-action="' + p + '-link">' +
+      icon('copy', controlIconSize) + 'Copy link</button>' : '') +
+    (analysis?.copyText
+      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-copy">' + icon('copy', controlIconSize) + 'Copy estimate</button>'
+      : '') +
+    (legacyWorkspaces.journal && vm.hasActiveSession && analysis?.logPayload
+      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-log">' + icon('plus', controlIconSize) + 'Log estimate</button>'
+      : '') +
+    (!vm.loading && !vm.loadingMore && (result || vm.error)
+      ? '<button type="button" class="button pc-mini-btn pc-clear-results" aria-label="Clear results" title="Clear these local results without changing filters" data-action="' + p + '-clear">' + icon('close', controlIconSize) + '<span>Clear results</span></button>'
+      : '') +
+    '</div>'
+}
+
 export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
   const { draft, result, prefix: p, mode } = vm
   const controlIconSize = mode === 'full' ? 16 : 12
@@ -483,14 +804,14 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
 
   const leagueControl = mode === 'compact'
     ? '<div class="pc-league-wrap">' +
-        '<button type="button" id="' + p + '-league-btn" class="pc-league-btn' + (vm.leagueMenuOpen ? ' active' : '') + '" data-action="' + p + '-league-toggle" aria-expanded="' + Boolean(vm.leagueMenuOpen) + '" aria-haspopup="menu" title="Select Trade league">' +
+        '<button type="button" id="' + p + '-league-btn" class="pc-league-btn' + (vm.leagueMenuOpen ? ' active' : '') + '" data-action="' + p + '-league-toggle" aria-expanded="' + Boolean(vm.leagueMenuOpen) + '" aria-haspopup="menu" aria-controls="' + p + '-league-menu" title="Select Trade league">' +
           '<span>' + e(activeLeagueText) + '</span>' + icon('chevron', 11) +
         '</button>' +
         (vm.leagueMenuOpen
-          ? '<div class="pc-league-menu" role="menu" aria-label="Trade league">' +
+          ? '<div id="' + p + '-league-menu" class="pc-league-menu" role="menu" aria-label="Trade league">' +
             leagueList.map(l => {
               const active = l.id === draft.league
-              return '<button type="button" role="menuitem" class="pc-league-option' + (active ? ' active' : '') + '" data-action="' + p + '-league-pick:' + e(encodeURIComponent(l.id)) + '">' +
+              return '<button type="button" role="menuitemradio" tabindex="-1" aria-checked="' + active + '" class="pc-league-option' + (active ? ' active' : '') + '" data-action="' + p + '-league-pick:' + e(encodeURIComponent(l.id)) + '">' +
                 e(l.text || l.id) + '</button>'
             }).join('') + '</div>'
           : '') +
@@ -501,12 +822,14 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
 
   const autoBtn = mode === 'compact'
     ? '<button type="button" class="pc-opt-pill' + (vm.autoCheck ? ' active' : '') + '" data-action="' + p + '-auto" aria-pressed="' + Boolean(vm.autoCheck) +
-      '" title="Automatically check live listings when capturing an item">Auto</button>'
+      '" title="Automatically check live listings when capturing an item">Auto check</button>'
     : ''
 
+  const filterButtonText = mode === 'compact'
+    ? vm.filtersOpen ? 'Hide filters' : 'Filters (' + compiled.activeFilterCount + ')'
+    : 'Filters (' + compiled.activeFilterCount + ')'
   const filterToggleBtn = '<button type="button" class="button pc-mini-btn' + (vm.filtersOpen ? ' active' : '') + '" data-action="' + p + '-filters" aria-expanded="' + vm.filtersOpen + '">' +
-    icon('settings', controlIconSize) + (mode === 'compact'
-      ? (result ? 'View results' : 'Done editing') : 'Filters (' + compiled.activeFilterCount + ')') + '</button>'
+    icon('settings', controlIconSize) + filterButtonText + '</button>'
 
   const primarySearchLabel = vm.loading ? 'Checking…' : result ? (vm.dirty ? 'Search Updated' : 'Refresh') : 'Price Check'
   const primaryAction = result ? `${p}-refresh` : `${p}-run`
@@ -517,131 +840,159 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
       (vm.loading || vm.loadingMore ? ' disabled' : '') + '>' + icon(vm.loading ? 'refresh' : 'search', controlIconSize) + e(primarySearchLabel) + '</button>'
     : ''
 
+  const matching = matchingMode(draft)
   const headerHtml = '<div class="pc-head">' +
-    '<div class="pc-head-title">' + icon('market', mode === 'full' ? 18 : 14) + '<strong>Live Price Check</strong>' + leagueControl + '</div>' +
+    '<div class="pc-head-title">' + icon('market', mode === 'full' ? 18 : 14) + (mode === 'compact' ? '<strong>Trade search</strong>' : '<strong>Price Check</strong>') + '<span class="match-mode">' + matching + '</span>' + leagueControl + '</div>' +
     '<div class="pc-head-actions">' + autoBtn + (mode === 'full'
-      ? filterToggleBtn + searchBtn + (vm.loading ? cancelBtn : '') : vm.filtersOpen ? filterToggleBtn : '') + '</div>' +
+      ? filterToggleBtn + searchBtn + (vm.loading ? cancelBtn : '') : filterToggleBtn) + '</div>' +
     '</div>'
 
-  let bodyHtml = ''
+  let bodyHtml = draft.unidentified && draft.mode === 'unique'
+    ? '<p class="fine pc-empty-note">Unidentified unique: compare the copied base and any verified tier, not a specific unique name.</p>' : ''
 
   if (vm.cooldownRemainingSecs > 0) {
-    bodyHtml += '<div class="pc-banner is-warn" role="status">' + icon('clock', 14) +
+    bodyHtml += '<div class="pc-banner is-warn"' + (p === 'ov-pc' ? '' : ' role="status"') + '>' + icon('clock', 14) +
       '<span>PoE2 Trade rate limit cooling down — ready in <b data-pc-cooldown-text>' + vm.cooldownRemainingSecs + 's</b>.</span></div>'
   }
 
   if (vm.error) {
-    bodyHtml += '<div class="pc-banner is-danger" role="alert">' + icon('bolt', 14) +
+    bodyHtml += '<div class="pc-banner is-danger"' + (p === 'ov-pc' ? '' : ' role="alert"') + '>' + icon('bolt', 14) +
       '<span>' + e(vm.error) + '</span></div>'
   }
 
-  const filtersHtml = vm.filtersOpen ? renderFilterBuilder(vm, compiled.activeFilterCount) : ''
+  const filtersHtml = vm.filtersOpen ? renderFilterBuilder(vm, compiled) : ''
   let resultHtml = ''
   let analysis: PriceCheckAnalysis | undefined
-  let countText = ''
+  if (!vm.desktop) {
+    resultHtml = '<p class="fine pc-empty-note">Live price estimates are available in the Lumina desktop app. Use Trade to review listings in your browser.</p>'
+  } else if (vm.loading && !result) {
+    resultHtml = '<div class="pc-loading"><span class="wb-spinner" aria-hidden="true"></span>' +
+      '<div' + (p === 'ov-pc' ? '' : ' role="status"') + '><strong>Searching ' + e(draft.league) + ' Trade…</strong>' +
+      '<small>Matching ' + e(draft.itemName) + ' against live seller listings</small></div>' + (mode === 'full' ? cancelBtn : '') + '</div>'
+  } else if (result && !result.rate_limited_secs) {
+    analysis = analyzeDesk(result, vm.resultDraft ?? draft, vm.bundle, vm.defaultCurrency, vm.desk ?? newDesk())
+    const rateSource = analysis.conversionSource === 'exchange' ? 'GGG Exchange'
+      : analysis.conversionSource === 'mixed' ? 'GGG Exchange and poe.ninja' : 'poe.ninja'
+    const usedStaleWarning = analysis.conversionStale && analysis.conversionObservedAt
+      ? '<p class="fine pc-raw-note">Estimate uses stale currency rates. Oldest rate: ' +
+        e(snapshotTime(analysis.conversionObservedAt)) + ' (' + e(rateSource) + ').</p>' : ''
+    const rateWarning = usedStaleWarning + (analysis.staleRateExclusion
+      ? '<p class="fine pc-raw-note">' + e(analysis.staleRateExclusion) + '</p>' : '')
+    const missing = result.missing_details ?? 0
+    const missingNote = missing > 0
+      ? '<p class="fine pc-raw-note">Trade did not return details for ' + e(missing.toLocaleString()) +
+        (missing === 1 ? ' requested listing.' : ' requested listings.') + ' Those asks are not in the estimate.</p>'
+      : ''
+    if (mode === 'compact') {
+      resultHtml = deskSummary(vm, analysis) + missingNote + rateWarning +
+        (analysis.unknownAgeWarning ? '<p class="fine pc-raw-note"><strong>Freshness unverified.</strong> <span>' +
+          e(analysis.unknownAgeWarning) + '</span></p>' : '') +
+        (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
+        listingDistribution(analysis, vm.prefix) + renderListingsTable(vm, analysis, result)
+    } else {
+      const countText = result.total >= 10000 ? '10,000+ matching' : `${result.total.toLocaleString()} matching`
+      const sampleMeta = `${analysis.fetchedCount} lowest fetched · ${analysis.comparableCount} comparable` +
+        (analysis.sampleCount < analysis.comparableCount ? ` (${analysis.sampleCount} in median)` : '')
+      const freshText = (result.cached ? 'Cached · ' : '') + snapshotTime(result.fetched_at)
+      const { displayCurrency, displayUnit } = analysis
+      const money = (label: string) => priceHtml(label, displayCurrency, displayUnit)
+      const floorPrice = analysis.floor === undefined ? '' : formatCompactPrice(analysis.floor) + ' ' + analysis.displayUnit
+      const resultDraft = vm.resultDraft ?? draft
+      const stackNote = resultDraft.stackSize && resultDraft.stackSize > 1 && analysis.median !== undefined
+        ? resultDraft.stackSize + '× stack ≈ ' + formatCompactPrice(analysis.median * resultDraft.stackSize) + ' ' + analysis.displayUnit
+        : ''
+      const estimateDetails = (floorPrice ? ' · Floor ' + money(floorPrice) : '') +
+          (analysis.secondaryNote ? ' · ' + priceHtml(analysis.secondaryNote) : '') +
+          (stackNote ? ' · ' + money(stackNote) : '')
+      const context = [resultDraft.broadened, analysis.reliability, analysis.highWarning].filter(Boolean).join(' · ')
+      const statsGrid = analysis.median !== undefined
+        ? '<div class="pc-summary-hero">' +
+            '<div class="pc-hero-main">' +
+              (context ? '<small class="match-note">' + e(context) + '</small>' : '') +
+              '<span class="pc-hero-range">' + money(analysis.rangeLabel) + '</span>' +
+              '<div class="pc-hero-sub">' +
+                '<b>' + money(analysis.medianLabel) + '</b>' + estimateDetails +
+              '</div>' +
+            '</div>' +
+            '<div class="pc-hero-meta">' +
+              '<span class="pill is-accent is-compact">' + e(countText) + '</span>' +
+              '<small>' + e(result.league + ' · ' + sampleMeta) + '</small>' +
+              '<small>' + e(freshText) + (vm.loading ? ' · Updating…' : '') + '</small>' +
+            '</div>' +
+          '</div>'
+        : '<div class="pc-summary-hero">' +
+            '<div class="pc-hero-main">' +
+              '<span class="pc-hero-range">No comparable prices in sample</span>' +
+            '</div>' +
+            '<div class="pc-hero-meta">' +
+              '<span class="pill is-muted is-compact">' + e(countText) + '</span>' +
+              '<small>' + e(result.league + ' · ' + sampleMeta) + '</small>' +
+              '<small>' + e(freshText) + (vm.loading ? ' · Updating…' : '') + '</small>' +
+            '</div>' +
+          '</div>'
+
+      const notesHtml =
+        (analysis.scopeNote ? '<p class="fine pc-scope-note">' + e(analysis.scopeNote) + '</p>' : '') +
+        (analysis.sparseWarning ? '<div class="pc-banner is-warn">' + icon('info', 13) + '<span>' + e(analysis.sparseWarning) + '</span></div>' : '') +
+        (analysis.rawFallback ? '<p class="fine pc-raw-note">Showing raw listing currency (' + e(analysis.displayCurrency) + ') — refresh Currency economy to convert mixed currencies.</p>' : '') +
+        missingNote +
+        (analysis.exclusionNote ? '<p class="fine pc-raw-note">' + e(analysis.exclusionNote) + '</p>' : '') +
+        rateWarning +
+        (analysis.outlierWarning ? '<div class="pc-banner is-warn">' + icon('bolt', 13) + '<span>' + e(analysis.outlierWarning) + '</span></div>' : '') +
+        (analysis.sellerWarning ? '<div class="pc-banner is-warn">' + icon('info', 13) + '<span>' + e(analysis.sellerWarning) + '</span></div>' : '') +
+        (analysis.unknownAgeWarning ? '<p class="fine pc-raw-note">' + e(analysis.unknownAgeWarning) + '</p>' : '') +
+        (analysis.staleWarning ? '<div class="pc-banner is-muted">' + icon('clock', 13) + '<span>' + e(analysis.staleWarning) + '</span></div>' : '')
+
+      resultHtml = statsGrid + retainedSampleLabel(analysis) +
+        deskToolbar(vm, analysis) +
+        notesHtml +
+        listingDistribution(analysis, vm.prefix) +
+        renderListingsTable(vm, analysis, result) +
+        '<p class="fine pc-disclaimer">Cheapest-first Trade asking prices (' + e(result.league) + ', ' + e(sampleMeta) + '), not completed sales.</p>'
+    }
+  } else if (!result && !vm.error && vm.cooldownRemainingSecs === 0) {
+    resultHtml = mode === 'compact' ? deskIntro(vm, vm.filtersOpen) + (vm.filtersOpen ? '' : renderActiveSummary(vm)) : '<div class="pc-idle-note">' +
+      '<p class="fine">Inspect live asking prices, review sample spreads, and refine modifier bounds.' + '</p>' +
+      '</div>'
+  }
+
+  const extraResults = renderRuneCraftPreview(draft, p, vm.bundle, vm.defaultCurrency, vm.desktop && !vm.loading && !vm.loadingMore && vm.cooldownRemainingSecs === 0) + renderBulkTrade(draft, p) + renderSavedItemTrend(draft, p, vm.bundle) +
+    renderObservedAnointment(draft, p, vm.bundle) + renderPriceCheckReferences(draft, p) + renderTradeRateStatus(result?.rate_limit, Boolean(result?.cached), vm.cooldownRemainingSecs)
+  const tradeUrl = (!vm.dirty && result?.trade_url) || compiled.fallbackUrl
+  const footerHtml = renderPriceCheckFooter(vm, analysis, tradeUrl, cancelBtn)
+
+  if (mode === 'compact') {
+    return deskLayout(vm, headerHtml, bodyHtml, filtersHtml,
+      resultHtml + extraResults,
+      result || vm.error ? footerHtml : '')
+  }
+  const problem = draftProblem(draft)
+  return '<section class="overlay-card pc-card pc-mode-' + mode + '" aria-label="Live PoE2 Trade Price Checker">' +
+    headerHtml + tradeFeedback(problem, bodyHtml, vm.result) + filtersHtml + resultHtml +
+    extraResults + footerHtml + '</section>'
+}
+
+export function renderDeskBoardContent(vm: PriceCheckViewModel): string {
+  const { draft, result } = vm
+  let resultHtml = ''
+  let analysis: PriceCheckAnalysis | undefined
   if (!vm.desktop) {
     resultHtml = '<p class="fine pc-empty-note">Live GGG Trade API price checks run inside the Lumina desktop app. Open PoE2 Trade via the button below to search in your browser.</p>'
   } else if (vm.loading && !result) {
     resultHtml = '<div class="pc-loading"><span class="wb-spinner" aria-hidden="true"></span>' +
       '<div role="status"><strong>Searching ' + e(draft.league) + ' Trade…</strong>' +
-      '<small>Matching ' + e(draft.itemName) + ' against live seller listings</small></div>' + (mode === 'full' ? cancelBtn : '') + '</div>'
+      '<small>Matching ' + e(draft.itemName) + ' against live seller listings</small></div></div>'
   } else if (result && !result.rate_limited_secs) {
-    analysis = analyzePriceCheck(result, vm.resultDraft ?? draft, vm.bundle, vm.defaultCurrency)
-    countText = result.total >= 10000 ? '10,000+ matching' : `${result.total.toLocaleString()} matching`
-    const sampleMeta = `${analysis.fetchedCount} lowest fetched · ${analysis.comparableCount} comparable` +
-      (analysis.outlierCount > 0 ? ` (${analysis.sampleCount} in median)` : '')
-    const freshText = (result.cached ? 'Cached · ' : '') + snapshotTime(result.fetched_at) +
-      (vm.dirty ? ' · Previous search' : '')
-    const floorPrice = analysis.floor === undefined ? '' : formatCompactPrice(analysis.floor) + ' ' + analysis.displayUnit
-    const estimateDetails = mode === 'compact'
-      ? (floorPrice ? '<span><b>Floor</b> ' + e(floorPrice) + '</span>' : '') +
-        (analysis.secondaryNote ? '<span>' + e(analysis.secondaryNote) + '</span>' : '')
-      : (floorPrice ? ' · Floor ' + e(floorPrice) : '') +
-        (analysis.secondaryNote ? ' · ' + e(analysis.secondaryNote) : '')
-    const statsGrid = analysis.median !== undefined
-      ? '<div class="pc-summary-hero">' +
-          '<div class="pc-hero-main">' +
-            '<span class="pc-hero-range">' + e(analysis.rangeLabel) + '</span>' +
-            '<div class="pc-hero-sub">' +
-              '<b>' + e(analysis.medianLabel) + '</b>' + estimateDetails +
-            '</div>' +
-          '</div>' +
-          '<div class="pc-hero-meta">' +
-            '<span class="pill is-accent is-compact">' + e(countText) + '</span>' +
-            '<small>' + e(result.league + ' · ' + sampleMeta) + '</small>' +
-            '<small>' + e(freshText) + (vm.loading ? ' · Updating…' : '') + '</small>' +
-          '</div>' +
-        '</div>'
-      : '<div class="pc-summary-hero">' +
-          '<div class="pc-hero-main">' +
-            '<span class="pc-hero-range">No comparable prices in sample</span>' +
-          '</div>' +
-          '<div class="pc-hero-meta">' +
-            '<span class="pill is-muted is-compact">' + e(countText) + '</span>' +
-            '<small>' + e(result.league + ' · ' + sampleMeta) + '</small>' +
-            '<small>' + e(freshText) + (vm.loading ? ' · Updating…' : '') + '</small>' +
-          '</div>' +
-        '</div>'
-
-    const notesHtml =
-      (analysis.scopeNote ? '<p class="fine pc-scope-note">' + e(analysis.scopeNote) + '</p>' : '') +
-      (analysis.sparseWarning ? '<div class="pc-banner is-warn">' + icon('info', 13) + '<span>' + e(analysis.sparseWarning) + '</span></div>' : '') +
-      (analysis.rawFallback ? '<p class="fine pc-raw-note">Showing raw listing currency (' + e(analysis.displayCurrency) + ') — refresh Currency economy to convert mixed currencies.</p>' : '') +
-      (analysis.exclusionNote ? '<p class="fine pc-raw-note">' + e(analysis.exclusionNote) + '</p>' : '') +
-      (analysis.conversionStale && analysis.conversionObservedAt ? '<p class="fine pc-raw-note">Currency conversion rates observed ' + e(snapshotTime(analysis.conversionObservedAt)) + ' (' + e(analysis.conversionSource === 'exchange' ? 'GGG Exchange' : 'poe.ninja') + ' · stale).</p>' : '') +
-      (analysis.outlierWarning ? '<div class="pc-banner is-warn">' + icon('bolt', 13) + '<span>' + e(analysis.outlierWarning) + '</span></div>' : '') +
-      (analysis.staleWarning ? '<div class="pc-banner is-muted">' + icon('clock', 13) + '<span>' + e(analysis.staleWarning) + '</span></div>' : '')
-
-    resultHtml = statsGrid +
-      notesHtml +
-      renderHistogram(analysis) +
-      renderListingsTable(vm, analysis, result) +
-      '<p class="fine pc-disclaimer">Cheapest-first Trade asking prices (' + e(result.league) + ', ' + e(sampleMeta) + '), not completed sales.</p>'
+    analysis = analyzeDesk(result, vm.resultDraft ?? draft, vm.bundle, vm.defaultCurrency, vm.desk ?? newDesk())
+    resultHtml = deskSummary(vm, analysis) + (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
+      listingDistribution(analysis, vm.prefix) + renderListingsTable(vm, analysis, result)
   } else if (!result && !vm.error && vm.cooldownRemainingSecs === 0) {
-    resultHtml = '<div class="pc-idle-note">' +
-      '<p class="fine">Inspect live asking prices, review sample spreads, and refine modifier bounds.' + (mode === 'compact' ? ' Press <kbd>P</kbd> to search.' : '') + '</p>' +
-      '</div>'
+    resultHtml = deskIntro(vm, vm.filtersOpen) + (vm.filtersOpen ? '' : renderActiveSummary(vm))
   }
-  if (mode === 'compact' && vm.filtersOpen) {
-    if (analysis && analysis.listings.length > 0) {
-      const prevBar = '<div class="pc-prev-bar">' +
-        '<span>' + (analysis.median !== undefined
-          ? '<strong>' + e(analysis.rangeLabel) + '</strong> · ' + e(analysis.medianLabel) + ' · '
-          : '') + '<span class="pc-prev-count">' + e(countText) + '</span></span>' +
-        '</div>'
-      bodyHtml += prevBar + filtersHtml
-    } else if (analysis && analysis.listings.length === 0) {
-      bodyHtml += resultHtml + filtersHtml
-    } else if (vm.loading && !result) {
-      bodyHtml += resultHtml + filtersHtml
-    } else {
-      bodyHtml += filtersHtml
-    }
-  } else {
-    bodyHtml += filtersHtml + resultHtml
-  }
-
-  const tradeUrl = (!vm.dirty && result?.trade_url) || compiled.fallbackUrl
-  const footerHtml = '<div class="pc-foot">' +
-    (result?.more_ids.length
-      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-more"' + (vm.loadingMore ? ' disabled' : '') + '>' +
-        icon('plus', mode === 'full' ? controlIconSize : 11) + (vm.loadingMore ? 'Loading…' : `Load ${Math.min(10, result.more_ids.length)} more`) + '</button>' +
-        (vm.loadingMore && mode === 'full' ? cancelBtn : '')
-      : '') +
-    (!vm.loading && !vm.loadingMore && (result || vm.error)
-      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-clear">' + icon('close', controlIconSize) + (mode === 'compact' ? 'Clear results' : 'Clear') + '</button>'
-      : '') +
-    (mode === 'full' ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-open-trade" data-url="' + e(tradeUrl) + '">' +
-      icon('external', controlIconSize) + 'PoE2 Trade</button>' : '') +
-    (analysis?.copyText
-      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-copy">' + icon('copy', controlIconSize) + 'Copy Est.</button>'
-      : '') +
-    (vm.hasActiveSession && analysis?.logPayload
-      ? '<button type="button" class="button primary pc-mini-btn" data-action="' + p + '-log">' + icon('plus', controlIconSize) + 'Log</button>'
-      : '') +
-    '</div>'
-
-  return '<section class="overlay-card pc-card pc-mode-' + mode + '" aria-label="Live PoE2 Trade Price Checker">' +
-    headerHtml + (mode === 'compact' && !vm.filtersOpen ? renderActiveSummary(vm) : '') + bodyHtml +
-    (mode === 'full' || (!vm.filtersOpen && (result || vm.error || analysis?.copyText)) ? footerHtml : '') + '</section>'
+  const footer = result || vm.error
+    ? renderPriceCheckFooter(vm, analysis, result?.trade_url ?? '', '')
+    : ''
+  return '<div class="desk-scroll" tabindex="0" role="region" aria-label="Trade results" data-scroll-key="desk-board">' +
+    resultHtml + renderRuneCraftPreview(draft, vm.prefix, vm.bundle, vm.defaultCurrency, vm.desktop && !vm.loading && !vm.loadingMore && vm.cooldownRemainingSecs === 0) + renderBulkTrade(draft, vm.prefix) + renderSavedItemTrend(draft, vm.prefix, vm.bundle) +
+    renderObservedAnointment(draft, vm.prefix, vm.bundle) + renderPriceCheckReferences(draft, vm.prefix) + renderTradeRateStatus(result?.rate_limit, Boolean(result?.cached), vm.cooldownRemainingSecs) + '</div>' + footer
 }

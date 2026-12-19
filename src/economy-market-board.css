@@ -1,0 +1,254 @@
+/* Lumina Economy, desktop only. Existing HUD and individual Exchange tools keep their own layouts. */
+.shell .eco-market-board {
+  --board-base: #0e1922;
+  --board-surface: #14232e;
+  --board-raised: #1b303b;
+  --board-border: #324752;
+  --board-muted: #b5c8d2;
+  --board-label: #9edacd;
+  --board-gold: #f4d7a5;
+  --board-positive: #8beac4;
+  --board-negative: #ffaca6;
+  container: economy / inline-size;
+  width: 100%; min-width: 0; min-height: 0;
+  display: flex; flex: 1 1 auto; flex-direction: column;
+  gap: 9px; color: #ebf3f8;
+}
+.shell .eco-board-top {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  border: 1px solid var(--board-border); border-radius: 8px; background: #152731; padding: 9px 12px;
+}
+.shell .eco-board-top h2 { font: 700 clamp(17px, 2vw, 23px)/1.2 var(--sans); margin: 1px 0 0; color: var(--board-gold); }
+.shell .eco-board-kicker {
+  color: var(--board-label); font: 700 10px/1.3 var(--sans); letter-spacing: .09em; text-transform: uppercase;
+}
+.shell .eco-board-health { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.shell .eco-board-health span, .shell .eco-board-health small {
+  font: 600 12px/1.3 var(--sans); padding: 3px 6px; border-radius: 4px; background: #203440;
+}
+.shell .eco-board-health small { color: var(--board-muted); }
+.shell .eco-market-board .eco-board-warn { color: #ffdb9e; }
+
+.shell .eco-board-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  align-items: stretch; min-height: 0; min-width: 0;
+}
+.shell .eco-board-main, .shell .eco-board-rail-host, .shell .eco-board-detail { min-width: 0; min-height: 0; }
+.shell .eco-board-main {
+  display: flex; flex-direction: column; border: 1px solid var(--board-border);
+  border-radius: 8px; background: var(--board-base); overflow: hidden;
+}
+.shell .eco-board-rail {
+  min-width: 0; padding: 6px 8px; background: var(--board-base); border: 1px solid var(--board-border);
+  border-radius: 8px; color: var(--board-muted);
+}
+.shell .eco-board-rail h3 { display: none; margin: 3px 3px 7px; color: var(--board-label); font: 700 11px/1.3 var(--sans); letter-spacing: .03em; }
+.shell .eco-board-category-list { display: none; }
+.shell .eco-board-category-heading {
+  margin: 6px 6px 2px; color: var(--board-label); font: 700 11px/1.3 var(--sans);
+}
+.shell .eco-board-pair span { color: var(--board-muted); }
+.shell .eco-board-category-list button {
+  display: flex; align-items: center; gap: 4px; min-height: 27px; padding: 4px 6px; text-align: left;
+  width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+  color: var(--board-muted); font: 600 12px/1.25 var(--sans); background: transparent; border: 1px solid transparent;
+}
+.shell .eco-board-category-list button:hover,
+.shell .eco-board-category-list button.is-active,
+.shell .eco-board-unit button[aria-pressed=true] { background: #23433d; color: #c0fae1; border-color: #497469; }
+.shell .eco-board-category-compact { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 12px/1.4 var(--sans); }
+.shell .eco-board-category-compact select { max-width: min(240px, 69%); font-size: 12px; }
+.shell .eco-board-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px; background: var(--board-surface); border-bottom: 1px solid var(--board-border); }
+.shell .eco-board-controls .search-field { flex: 1 1 165px; min-width: min(100%, 120px); }
+.shell .eco-board-controls input { width: 100%; min-width: 0; }
+.shell .eco-board-controls input, .shell .eco-board-controls select:not([size]) { min-height: 31px; font-size: 12px; }
+.shell .eco-board-controls select { flex: 0 0 auto; width: auto; max-width: 100%; }
+.shell .eco-board-unit { display: flex; flex-wrap: wrap; gap: 3px; }
+.shell .eco-board-unit button { min-height: 30px; padding: 3px 6px; border-color: var(--board-border); font-size: 11px; font-weight: 650; }
+.shell .eco-board-results { min-height: 0; min-width: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; }
+.shell .eco-board-count, .shell .eco-board-empty {
+  margin: 0; padding: 7px 9px; font: 600 11px/1.35 var(--sans); color: var(--board-muted);
+}
+.shell .eco-board-empty { padding-block: 15px; font-size: 13px; }
+.shell .eco-board-table-scroll { width: 100%; min-width: 0; overflow-x: auto; }
+.shell .eco-board-table { border-collapse: collapse; table-layout: fixed; width: 100%; font: 600 12px/1.35 var(--sans); }
+.shell .eco-board-table thead { background: #1a2d37; color: var(--board-label); }
+.shell .eco-board-table th, .shell .eco-board-table td {
+  text-align: left; padding: 5px 6px; border-bottom: 1px solid #293d4a;
+  vertical-align: middle; white-space: normal; overflow-wrap: anywhere;
+}
+.shell .eco-board-table :is(th,td) small { color: var(--board-muted); display: block; font: 500 10.5px/1.3 var(--sans); }
+.shell .eco-board-table th:first-child { width: 33%; }
+.shell .eco-board-table .eco-col-price { width: 18%; font-variant-numeric: tabular-nums; }
+.shell .eco-board-table .eco-col-change { width: 16%; font-variant-numeric: tabular-nums; }
+.shell .eco-board-table .eco-col-observed { width: 18%; }
+.shell .eco-board-table .eco-col-requiredLevel { width: 10%; }
+.shell .eco-board-table .eco-col-volume { width: 15%; }
+.shell .eco-board-table.is-equipment th:first-child { width: 28%; }
+.shell .eco-board-table.is-equipment .eco-col-price { width: 16%; }
+.shell .eco-board-table.is-equipment .eco-col-change { width: 13%; }
+.shell .eco-board-table.is-equipment .eco-col-listings { width: 12%; }
+.shell .eco-board-table.is-equipment .eco-col-requiredLevel { width: 13%; }
+.shell .eco-board-table thead button { white-space: nowrap; overflow-wrap: normal; }
+.shell .eco-board-table thead button {
+  display: inline-flex; align-items: baseline; gap: 4px; background: transparent; border: 0;
+  padding: 2px; min-height: 26px; text-align: left; font: 750 11px/1.2 var(--sans); color: inherit;
+}
+.shell .eco-board-table thead button:hover { color: #eefffa; }
+.shell .eco-board-table tbody tr:nth-child(even) { background: #12212b; }
+.shell .eco-board-table tbody tr:hover { background: #182e39; }
+.shell .eco-board-table tbody tr.is-selected { background: #1c3a3a; box-shadow: inset 2px 0 #7ad7bc; }
+.shell .eco-board-table tbody th button {
+  display: flex; align-items: center; gap: 3px; min-width: 0; width: 100%;
+  padding: 2px 1px; min-height: 25px; border: 0; background: transparent; color: #eef5f9; text-align: left; font: 650 12px/1.25 var(--sans);
+}
+.shell .eco-board-table tbody th button:hover { color: #b9fae0; }
+.shell .eco-board-table tbody th button .coin-label { align-items: center; overflow-wrap: anywhere; min-width: 0; }
+.shell .eco-board-table th button .currency-icon { width: 19px; height: 19px; }
+.shell .eco-board-table .eco-col-change > div { display: flex; align-items: center; flex-wrap: wrap; gap: 1px 3px; }
+.shell .eco-mini-trend { display: inline-flex; min-width: 0; }
+.shell .eco-mini-trend svg { width: min(44px, 100%); height: auto; max-height: 16px; }
+.shell .eco-market-board .is-positive { color: var(--board-positive); }
+.shell .eco-market-board .is-negative { color: var(--board-negative); }
+.shell .eco-board-blank { color: var(--board-muted); font-weight: 500; }
+.shell .eco-board-more { margin: 7px; min-height: 27px; font-size: 12px; }
+
+.shell .eco-board-detail { display: flex; flex-direction: column; gap: 7px; }
+.shell .eco-board-item, .shell .eco-board-toolbox {
+  border: 1px solid var(--board-border); border-radius: 8px; background: var(--board-base); color: inherit;
+}
+.shell .eco-board-item { padding: 9px; }
+.shell .eco-board-toolbox { margin-top: 5px; padding: 4px 8px; }
+.shell .eco-board-toolbox > summary { color: var(--board-label); cursor: pointer; padding: 4px 1px; font: 650 12px/1.4 var(--sans); }
+.shell .eco-board-toolbox > p { color: var(--board-muted); }
+.shell .eco-board-toolbox > .tri-currency-card { margin-top: 3px; padding-inline: 0; border: 0; box-shadow: none; background: transparent; }
+.shell .eco-board-item-head, .shell .eco-board-hero, .shell .eco-board-detail-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px;
+}
+.shell .eco-board-item-head { justify-content: space-between; }
+.shell .eco-board-item-head > div { flex: 1 1 130px; min-width: 0; }
+.shell .eco-board-item-head h3 { margin: 2px 0; color: var(--board-gold); font: 750 17px/1.25 var(--sans); overflow-wrap: anywhere; }
+.shell .eco-board-item .button { min-height: 27px; padding: 4px 6px; font-size: 11px; }
+.shell .eco-board-hero { padding: 5px 0 3px; }
+.shell .eco-board-hero > strong { color: var(--board-gold); font: 750 24px/1.2 var(--sans); overflow-wrap: anywhere; }
+.shell .eco-board-hero > span { font: 650 12px/1.3 var(--sans); }
+.shell .eco-board-observation { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.shell .eco-board-observation > span { font-size: 11px; color: var(--board-label); }
+.shell .eco-board-observation small, .shell .eco-board-item-head small { color: var(--board-muted); font: 500 11px/1.4 var(--sans); }
+.shell .eco-board-trend { margin: 8px 0; padding: 5px; border: 1px solid var(--board-border); border-radius: 6px; background: #112431; }
+.shell .eco-board-trend svg { display: block; width: 100%; height: auto; }
+.shell .eco-board-trend figcaption { margin-top: 2px; color: var(--board-label); font: 650 11px/1.3 var(--sans); }
+.shell .eco-board-trend figcaption small { display: block; margin-top: 2px; color: var(--board-muted); }
+.shell .eco-board-detail-actions { margin-top: 7px; }
+.shell .eco-market-board :is(button,summary,select,input):focus-visible { outline: 2px solid #83d6c8; outline-offset: -2px; }
+
+@container economy (min-width: 920px) {
+  .shell .eco-board-grid { grid-template-columns: minmax(118px, .16fr) minmax(0, 1.07fr) minmax(270px, .59fr); }
+  .shell .eco-board-rail h3 { display: block; }
+  .shell .eco-board-category-list { display: grid; gap: 2px; }
+  .shell .eco-board-category-compact { display: none; }
+}
+@container economy (max-width: 620px) {
+  .shell .eco-board-table .eco-col-volume, .shell .eco-board-table .eco-col-requiredLevel,
+  .shell .eco-board-table .eco-col-observed, .shell .eco-mini-trend { display: none; }
+  .shell .eco-board-table th:first-child { width: 44%; }
+  .shell .eco-board-table .eco-col-price { width: 29%; }
+  .shell .eco-board-table .eco-col-change { width: 27%; }
+  .shell .eco-board-table.is-equipment th:first-child { width: 38%; }
+  .shell .eco-board-table.is-equipment .eco-col-price { width: 23%; }
+  .shell .eco-board-table.is-equipment .eco-col-change { width: 21%; }
+  .shell .eco-board-table.is-equipment .eco-col-listings { width: 18%; }
+  .shell .eco-board-top { gap: 5px; }
+  .shell .eco-board-controls select { flex: 1 1 98px; }
+}
+@media (min-width: 1230px) and (min-height: 740px) {
+  .shell .exchange-live:has(.eco-market-board) { display: flex; min-height: 0; overflow: hidden; padding-bottom: 1px; }
+  .shell .eco-market-board { overflow: auto; }
+  .shell .eco-board-grid { flex: 1 1 0; }
+  .shell .eco-board-rail-host, .shell .eco-board-detail { overflow: auto; overscroll-behavior: contain; }
+}
+
+.shell .eco-equipment-filters {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 8px; padding: 7px 9px 9px;
+  border-bottom: 1px solid var(--board-border); background: var(--board-surface);
+}
+.shell .eco-equipment-filters > span {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; color: var(--board-gold); font-size: 12px; font-weight: 750;
+}
+.shell .eco-equipment-filters > label {
+  display: grid; gap: 2px; flex: 1 1 130px; min-width: min(100%, 100px); max-width: 260px;
+  color: var(--board-muted); font-size: 11px; font-weight: 650;
+}
+.shell .eco-equipment-filters :is(input,select,.button) { min-height: 33px; font-size: 12px; }
+.shell .eco-equipment-filters :is(input,select) { width: 100%; min-width: 0; }
+.shell .eco-equipment-detail { background: #0d1b25; border: 1px solid var(--board-border); border-radius: 7px; padding: 8px; overflow-wrap: anywhere; }
+.shell .eco-equipment-detail h4 { margin: 0 0 5px; font-size: 12px; color: #dce9ef; }
+.shell .eco-equipment-detail dl { display: grid; gap: 4px; margin: 0; }
+.shell .eco-equipment-detail dl > div { display: grid; gap: 7px; grid-template-columns: minmax(73px, .8fr) minmax(0, 1fr); }
+.shell .eco-equipment-detail :is(dt,dd,li) { margin: 0; font-size: 12px; line-height: 1.35; }
+.shell .eco-equipment-detail dt { color: var(--board-muted); }
+.shell .eco-equipment-detail dd { color: #e0edf2; }
+.shell .eco-equipment-facts { margin-top: 7px; }
+.shell .eco-equipment-facts > summary { color: #b2eee1; cursor: pointer; padding: 9px 5px; border-radius: 6px; }
+.shell .eco-equipment-facts > summary:focus-visible { outline: 2px solid #a5f2e6; }
+.shell .eco-equipment-facts > div { display: grid; padding: 5px; gap: 8px; }
+.shell .eco-equipment-facts ul { margin: 0; padding-inline-start: 15px; }
+
+.shell .eco-board-price-basis { margin: 0; color: var(--board-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+
+.shell .eco-board-unit button {
+  border-radius: 6px; background: #182932; color: #cbdde5; min-width: 33px;
+}
+.shell .eco-board-unit button:hover { background: #223c47; border-color: #72909c; color: #f0fbfe; }
+.shell .eco-board-unit button[aria-pressed=true] { background: #23433d; color: #d2ffed; border-color: #6b9d8e; }
+@media (max-width: 620px) {
+  .shell .eco-equipment-filters { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px 8px; }
+  .shell .eco-equipment-filters > span,
+  .shell .eco-equipment-filters > label:first-of-type,
+  .shell .eco-equipment-filters > button { grid-column: 1 / -1; }
+  .shell .eco-equipment-filters > span { min-height: unset; }
+  .shell .eco-equipment-filters > label { max-width: none; }
+}
+
+/* Exchange overview only: item and quote sprites stay large without changing Graphics or HUD. */
+.shell .eco-market-board {
+  --board-list-art: 38px;
+  --board-detail-art: 48px;
+}
+.shell .eco-market-board .eco-group-icon {
+  display: grid; place-items: center; flex: 0 0 30px;
+  inline-size: 30px; block-size: 30px; color: var(--board-gold);
+}
+.shell .eco-market-board .eco-group-icon .currency-icon { inline-size: 30px; block-size: 30px; }
+.shell .eco-market-board .eco-group-caption { min-width: 0; }
+.shell .eco-market-board .eco-board-rail h3 { font-size: 15px; margin: 4px 5px 9px; }
+.shell .eco-market-board .eco-board-category-heading { font-size: 12px; margin-block: 10px 4px; }
+.shell .eco-market-board .eco-board-category-list button {
+  min-block-size: 42px; gap: 7px; padding: 4px 7px; font-size: 14px; line-height: 1.3;
+}
+.shell .eco-market-board .eco-board-category-compact { font-size: 14px; }
+.shell .eco-market-board .eco-board-category-compact select { min-block-size: 38px; font-size: 14px; }
+.shell .eco-market-board .eco-board-table { font-size: 14px; }
+.shell .eco-market-board .eco-board-table :is(th,td) small { font-size: 12px; }
+.shell .eco-market-board .eco-board-table tbody th button { min-block-size: 42px; font-size: 14px; line-height: 1.3; }
+.shell .eco-market-board .eco-board-table tbody th button .currency-label { gap: 7px; min-width: 0; }
+.shell .eco-market-board .eco-board-table th button .currency-icon,
+.shell .eco-market-board .eco-board-table .money-unit[role=img] {
+  inline-size: var(--board-list-art); block-size: var(--board-list-art);
+}
+.shell .eco-market-board .eco-board-table th button .currency-icon svg,
+.shell .eco-market-board .eco-board-item-head .currency-icon svg { inline-size: 75%; block-size: 75%; }
+.shell .eco-market-board .eco-board-item-head .currency-icon,
+.shell .eco-market-board .eco-board-hero .money-unit[role=img] {
+  inline-size: var(--board-detail-art); block-size: var(--board-detail-art);
+}
+.shell .eco-market-board .eco-board-item-head h3 { font-size: 20px; }
+.shell .eco-market-board :is(.eco-board-count,.eco-board-observation > span,.eco-board-observation small,
+  .eco-board-item-head small,.eco-board-price-basis) { font-size: 12px; }
+@container economy (min-width: 920px) {
+  .shell .eco-market-board .eco-board-grid { grid-template-columns: minmax(156px,.23fr) minmax(0,1.02fr) minmax(267px,.58fr); }
+}
+@container economy (max-width: 420px) {
+  .shell .eco-market-board .eco-board-table tbody th button .currency-label { gap: 5px; }
+  .shell .eco-market-board .eco-board-table :is(th,td) { padding-inline: 5px; }
+}

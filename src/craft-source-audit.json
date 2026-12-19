@@ -1,0 +1,10 @@
+{
+  "patch": "1.0.0.3.3",
+  "equipmentDefinitions": 2682,
+  "withNumericMetadata": 2682,
+  "rawWeightFieldCounts": {
+    "0": 4192,
+    "1": 3201
+  },
+  "onlyBinaryWeights": true
+}

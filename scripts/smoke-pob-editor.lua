@@ -119,6 +119,106 @@ function launch:OnFrame()
         elseif step == #tabs+8 then
             assert(main.popups[1],"About dialog did not open")
             main:ClosePopup()
+        elseif step == #tabs+9 then
+            build.controls.modeItems:Click()
+            local items = build.itemsTab
+            local beforeDirty = build.modFlag
+            local ring1,ring2 = items.slots["Ring 1"],items.slots["Ring 2"]
+            local id1,id2 = ring1.selItemId,ring2.selItemId
+            local raw1,raw2 = items.items[id1].raw,items.items[id2].raw
+            items.controls.luminaCopyEquipped:Click()
+            local popup = main.popups[1]
+            assert(popup and popup.controls.slot and popup.controls.copy, "Equipped-base picker did not open")
+            local choice
+            for index,label in ipairs(popup.controls.slot.list) do
+                if label == "Ring 2: Sapphire Ring" then choice = index end
+            end
+            assert(choice, "Equipped Ring 2 not listed")
+            popup.controls.slot.selIndex = choice
+            local savedCopy = Copy
+            Copy = function() error("Equipped base touched the clipboard") end
+            local ok, copyErr = pcall(function() popup.controls.copy:Click() end)
+            Copy = savedCopy
+            assert(ok, copyErr)
+            local sentBase = assert(io.open("../.lumina-equipped-base","rb"))
+            local payload = sentBase:read("*a"):match("^%d+\n(.+)$")
+            sentBase:close()
+            assert(payload == "Lumina PoB2 base: Sapphire Ring", "Export did not contain only the selected slot's base")
+            assert(ring1.selItemId==id1 and ring2.selItemId==id2 and build.modFlag==beforeDirty,
+                "Copying an equipped base modified the build")
+            main:ClosePopup()
+            local candidate = new("Item"):Item(table.concat({
+                "Item Class: Rings", "Rarity: Rare", "Lumina QA Candidate", "Ruby Ring", "--------",
+                "Item Level: 22", "--------", "+100 to maximum Life"
+            }, "\n"))
+            assert(candidate.baseName=="Ruby Ring","PoB2 did not recognize the copied candidate")
+            assert(items:IsItemValidForSlot(candidate,"Ring 1") and items:IsItemValidForSlot(candidate,"Ring 2"))
+            local copiedExact = table.concat({
+                "Item Class: Rings", "Rarity: Rare", "Lumina QA Candidate", "Ruby Ring", "--------",
+                "Item Level: 65", "--------", "+100 to maximum Life", "Adds 10 to 20 Lightning Damage to Attacks",
+            }, "\n")
+            local mailbox = "../.lumina-price-preview"
+            local function stagePreview(stamp)
+                local handle = assert(io.open(mailbox, "wb"))
+                handle:write(tostring(stamp), " 123-456\n", copiedExact)
+                handle:close()
+            end
+            stagePreview(os.time() - 180)
+            items.luminaNextPricePreview = nil
+            items:ConsumeLuminaPricePreview()
+            assert(not items.displayItem, "Expired preview was accepted")
+            stagePreview(os.time())
+            items:SetDisplayItem(candidate)
+            items:ConsumeLuminaPricePreview()
+            assert(items.displayItem == candidate, "Existing preview was overwritten")
+            items:SetDisplayItem()
+            items.luminaNextPricePreview = nil
+            items:ConsumeLuminaPricePreview()
+            assert(not io.open(mailbox,"rb"), "Preview was not consumed")
+            candidate = items.displayItem
+            assert(candidate and items.controls.luminaCopySwap:IsShown(), "Pasted item did not enable swap export")
+            local clipboard, copyFn = nil, Copy
+            Copy = function() error("Swap handoff touched the clipboard") end
+            local swapOk, swapErr = pcall(function() items.controls.luminaCopySwap:Click() end)
+            Copy = copyFn
+            assert(swapOk, swapErr)
+            local returned = assert(io.open("../.lumina-swap-result","rb"))
+            clipboard = returned:read("*a"):match("^%d+ 123%-456\n(.+)$")
+            returned:close()
+            assert(clipboard and clipboard:match("^Lumina PoB2 swap v4\n"), "Swap did not export")
+            local buildHex, setHex = clipboard:match("^[^\n]+\n[^\n]+\n(%x+)\t(%x+)\n")
+            local function decodeHex(value) return (value:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end)) end
+            assert(decodeHex(assert(buildHex)) == build.buildName, "Snapshot did not name its source build")
+            assert(decodeHex(assert(setHex)) == (items.activeItemSet.title or "Default"), "Snapshot did not name its item set")
+            assert(clipboard:find("Ring 1\t", 1, true) and clipboard:find("Ring 2\t", 1, true),
+                "Swap export did not contain both compatible rings")
+            assert(not main.popups[1], "Direct return left a modal open")
+            local calc,baseline = build.calcsTab:GetMiscCalculator()
+            local first = calc({repSlotName="Ring 1",repItem=candidate}).Life
+            local secondOutput = calc({repSlotName="Ring 2",repItem=candidate})
+            local second = secondOutput.Life
+            local swapRow = clipboard:match("\n(Ring 2\t[^\n]+)")
+            local exportedDps = swapRow and tonumber(swapRow:match("\t(%d+)$"))
+            assert(baseline.FullDPS and baseline.FullDPS > 0 and secondOutput.FullDPS > baseline.FullDPS,
+                "Lightning Arrow did not benefit from added attack damage")
+            assert(exportedDps == math.floor(secondOutput.FullDPS * 10 + 0.5), "Wrong native Full DPS snapshot")
+            local fire,cap,over = clipboard:match("Ring 2\t%d+\t%d+\t(-?%d+)\t(-?%d+)\t(%d+)")
+            assert(tonumber(fire) == math.floor(secondOutput.FireResist + 0.5)
+                and tonumber(cap) == math.floor(secondOutput.FireResist + secondOutput.MissingFireResist + 0.5)
+                and tonumber(over) == math.floor(secondOutput.FireResistOverCap + 0.5), "Wrong native fire resistance snapshot")
+            assert(tonumber(clipboard:match("Ring 1\t(%d+)")) == math.floor(first + 0.5)
+                and tonumber(clipboard:match("Ring 2\t(%d+)")) == math.floor(second + 0.5),
+                "Snapshot results do not match the native replacement calculator")
+
+            assert(type(baseline.Life)=="number" and first>baseline.Life and second>first,
+                "Real PoB2 did not account for the different equipped Life in each ring slot")
+            items:SetDisplayItem()
+            assert(items.displayItem==nil and ring1.selItemId==id1 and ring2.selItemId==id2,
+                "Preview or cancel changed the equipped rings")
+            assert(items.items[id1].raw==raw1 and items.items[id2].raw==raw2 and build.modFlag==beforeDirty,
+                "Preview changed saved item data or marked the build dirty")
+            local again = build.calcsTab:GetMiscCalculator()
+            assert(again({}).Life==baseline.Life,"Preview changed the original calculator output")
         else
             local f=assert(io.open("lumina-smoke.txt","w"))
             f:write("PASS"); f:close()

@@ -1,0 +1,16 @@
+
+.eco-observed { display: grid; gap: 6px; padding-block: 8px; border-block: 1px solid var(--edge); }
+.eco-observed-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.eco-observed-head > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.eco-observed-head .button { min-height: 28px; padding: 3px 7px; }
+.eco-observed-head .button[aria-pressed=true] { background: #203f45; color: #adf5e4; border-color: #417977; }
+.eco-observed [data-observed-result] > p, .eco-observed-plot { margin: 0; }
+.eco-observed-plot svg { display: block; width: 100%; max-height: 120px; overflow: visible; }
+.eco-observed-plot circle { fill: #8ef0db; }
+.eco-observed-plot line { stroke: #67838e; }
+.eco-observed-axis { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
+.eco-observed-plot figcaption { color: var(--muted); font-size: 11px; margin-block: 4px; }
+.eco-observed-table { max-height: 14rem; overflow: auto; font-size: 11px; }
+.eco-observed-table summary { cursor: pointer; }
+.eco-observed-table table { width: 100%; }
+.eco-observed-table td:last-child, .eco-observed-table th:last-child { text-align: end; }

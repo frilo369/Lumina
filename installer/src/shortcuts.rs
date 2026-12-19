@@ -189,51 +189,126 @@ fn write(path: &Path, target: &Path) -> Result<(), String> {
 }
 
 /// A disabled install option also removes its matching shortcut from a previous install.
-pub fn sync(dir: &Path, start_menu: bool, desktop: bool) -> Result<(), String> {
+pub fn sync(
+    dir: &Path,
+    start_menu: bool,
+    desktop: bool,
+    finish: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let _apartment = Apartment::enter()?;
     let target = dir.join("lumina.exe");
-    for (folder, enabled) in [
-        (&FOLDERID_Programs, start_menu),
-        (&FOLDERID_Desktop, desktop),
-    ] {
-        let folder = known_folder(folder)?;
-        let path = folder.join("Lumina.lnk");
-        match fs::symlink_metadata(&path) {
-            Ok(meta) => {
-                let matches = !meta.is_symlink()
-                    && meta.is_file()
-                    && read_target(&path)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|old| same_location(&old, &target));
-                if matches && !enabled {
-                    fs::remove_file(&path).map_err(|err| path_error(&path, err))?;
+    sync_folders(
+        &target,
+        [
+            (known_folder(&FOLDERID_Programs)?, start_menu),
+            (known_folder(&FOLDERID_Desktop)?, desktop),
+        ],
+        finish,
+    )
+}
+
+fn sync_folders(
+    target: &Path,
+    folders: [(PathBuf, bool); 2],
+    finish: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut changes = Vec::new();
+    let result = (|| {
+        for (folder, enabled) in folders {
+            let path = folder.join("Lumina.lnk");
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => {
+                    let matches = !meta.is_symlink()
+                        && meta.is_file()
+                        && read_target(&path)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|old| same_location(&old, target));
+                    if matches && !enabled {
+                        let previous = fs::read(&path).map_err(|err| path_error(&path, err))?;
+                        fs::remove_file(&path).map_err(|err| path_error(&path, err))?;
+                        changes.push((path.clone(), Some(previous)));
+                    }
+                    if !matches && enabled {
+                        return Err(path_error(
+                            &path,
+                            "A shortcut with this name already points somewhere else.",
+                        ));
+                    }
                 }
-                if !matches && enabled {
-                    return Err(path_error(
-                        &path,
-                        "A shortcut with this name already points somewhere else.",
-                    ));
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    if enabled {
+                        fs::create_dir_all(&folder).map_err(|err| path_error(&folder, err))?;
+                        write(&path, target).map_err(|err| path_error(&path, err))?;
+                        changes.push((path, None));
+                    }
                 }
-                if matches && enabled {
-                    write(&path, &target).map_err(|err| path_error(&path, err))?;
-                }
+                Err(err) => return Err(path_error(&path, err)),
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if enabled {
-                    fs::create_dir_all(&folder).map_err(|err| path_error(&folder, err))?;
-                    write(&path, &target).map_err(|err| path_error(&path, err))?;
-                }
-            }
-            Err(err) => return Err(path_error(&path, err)),
         }
-    }
-    Ok(())
+        finish()
+    })();
+    result.map_err(|mut error| {
+        use std::io::Write;
+        for (path, previous) in changes.into_iter().rev() {
+            let restored = match previous {
+                Some(bytes) => {
+                    fs::File::create_new(&path).and_then(|mut file| file.write_all(&bytes))
+                }
+                None if read_target(&path)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|old| same_location(&old, target)) =>
+                {
+                    fs::remove_file(&path)
+                }
+                None => {
+                    error.push_str(&format!(
+                        "\nCheck the changed shortcut at {}.",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            if let Err(err) = restored {
+                error.push_str(&format!(
+                    "\nCould not restore shortcut at {} ({err}).",
+                    path.display()
+                ));
+            }
+        }
+        error
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_registration_restores_both_shortcut_choices() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("shortcut-rollback-{}", std::process::id()));
+        let menu = dir.join("menu");
+        let desktop = dir.join("desktop");
+        fs::create_dir_all(&menu).unwrap();
+        let target = dir.join("lumina.exe");
+        let original = menu.join("Lumina.lnk");
+        let _apartment = Apartment::enter().unwrap();
+        fs::write(&target, b"MZ").unwrap();
+        write(&original, &target).unwrap();
+        let bytes = fs::read(&original).unwrap();
+        let result = sync_folders(&target, [(menu, false), (desktop.clone(), true)], || {
+            assert!(!original.exists());
+            assert!(desktop.join("Lumina.lnk").exists());
+            Err("registration failed".into())
+        });
+        assert_eq!(result.unwrap_err(), "registration failed");
+        assert_eq!(fs::read(original).unwrap(), bytes);
+        assert!(!desktop.join("Lumina.lnk").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn round_trips_a_windows_shortcut_without_using_the_desktop() {

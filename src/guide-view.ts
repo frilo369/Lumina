@@ -1,3 +1,4 @@
+import { legacyWorkspaces } from './workspace-policy'
 import {
   CAMPAIGN_GROUPS,
   GUIDE_GROUPS,
@@ -11,7 +12,8 @@ import {
   type Guide,
   type GuideGroup,
 } from './guide'
-import { mapRiskDetails } from './item-card'
+import { mapChecks } from './waystones'
+import { campaignRewardCompass, latestGuideReward } from './guide-progress'
 import { activeMapRiskIds, atlasView, stashRegexControls } from './atlas-view'
 import { buildStashRegex, isMapItem, mapRiskRules } from './map-risk'
 import { activeCampaign, state, view } from './state'
@@ -169,14 +171,17 @@ function guideDetail(guide: Guide) {
   ].filter(Boolean).join('')
 
   const claimLabel = guide.reward ?? guide.name
+  const claimAction = 'Reward claimed'
+  const pinAction = 'Pin for later'
   const claimBtn = tracked
     ? '<button type="button" class="button ' + (claimed ? 'guide-claimed-btn' : 'primary') + '" data-action="guide-check:' + e(guide.id) +
-      '" aria-pressed="' + claimed + '" aria-label="' + e('Mark ' + claimLabel + (claimed ? ' unclaimed for ' : ' claimed for ') + campaign.name) + '">' +
-      icon('check', 16) + (claimed ? 'Claimed · Undo' : 'Mark reward claimed') + '</button>'
+      '" data-focus-key="guide-claim-' + e(guide.id) + '" aria-describedby="guide-claim-hint" aria-pressed="' + claimed +
+      '" aria-label="' + e(claimAction + ': ' + claimLabel + ' for ' + campaign.name) + '">' +
+      icon('check', 16) + claimAction + '</button>'
     : ''
   const pinBtn = '<button type="button" class="button' + (pinned ? ' active' : '') + '" data-action="pin:' + e(guide.id) +
-    '" aria-pressed="' + pinned + '" aria-label="' + e((pinned ? 'Unpin ' : 'Pin ') + guide.name) + '">' +
-    icon('pin', 15) + (pinned ? 'Pinned for later' : 'Pin for later') + '</button>'
+    '" data-focus-key="guide-pin-' + e(guide.id) + '" aria-pressed="' + pinned + '" aria-label="' + e(pinAction + ': ' + guide.name) + '">' +
+    icon('pin', 15) + pinAction + '</button>'
   const backBtn = '<button type="button" class="button guide-back-btn" data-action="guide-back-to-list">' +
     icon('arrow', 14) + 'Back to list</button>'
 
@@ -217,8 +222,11 @@ function guideDetail(guide: Guide) {
     '<h2 id="guide-detail-heading" tabindex="-1">' + e(guide.name) + '</h2>' +
     (statusPills ? '<div class="pill-row guide-detail-pills">' + statusPills + '</div>' : '') +
     '<p class="guide-summary">' + e(guide.summary) + '</p>' +
-    '<div class="actions controls guide-actions-bar">' + claimBtn + pinBtn + endgameLink + relatedLink + backBtn + '</div>' +
     rewardSection +
+    '<div class="guide-actions-bar"><div class="guide-action-group" role="group" aria-label="Track this guide">' + claimBtn + pinBtn + '</div>' +
+    (tracked ? '<p class="guide-action-hint" id="guide-claim-hint">' +
+      (claimed ? 'Claimed for this character. Select again to undo.' : 'Select after collecting this reward in game.') + '</p>' : '') +
+    '<div class="guide-action-group guide-action-links" role="group" aria-label="Guide navigation">' + endgameLink + relatedLink + backBtn + '</div></div>' +
     '<dl class="guide-steps">' +
       '<dt>Where to go</dt><dd>' + e(guide.whereToGo) + '</dd>' +
       '<dt>What to do</dt><dd>' + e(guide.whatToDo) + '</dd>' +
@@ -226,20 +234,20 @@ function guideDetail(guide: Guide) {
     tipsSection +
     (guide.caveat ? '<p class="callout guide-caveat"><strong>Watch out:</strong> ' + e(guide.caveat) + '</p>' : '') +
     (guide.confirmInGame ? '<p class="callout guide-confirm-note">' + e('In-game check note · ' + guide.confirmInGame) + '</p>' : '') +
-    '<footer class="guide-meta-footer">' +
+    '<footer class="guide-meta-footer"><details class="guide-verification" data-details-key="guide-sources-' + e(guide.id) + '"><summary>Sources &amp; patch notes</summary>' +
       '<p class="fine">' + e(verificationParts) + '</p>' +
       '<div class="actions guide-sources">' +
         sources.map(src => referenceAction(src.label, src.url)).join('') +
       '</div>' +
-    '</footer>' +
+    '</details></footer>' +
   '</article>'
 }
 
 export function guideDetailHtml(entries = filteredGuides()) {
   const activeGuide = (view.guide && entries.some(entry => entry.id === view.guide?.id) ? view.guide : entries[0])
   const endgameBanner = (view.guideGroup === 'Endgame' || activeGuide?.group === 'Endgame')
-    ? '<div class="callout guide-endgame-scope"><div><strong>Endgame coverage</strong><p class="fine">Field Guide covers Waystone modifier safety and Precursor pinnacle boss cues. Use Atlas Desk for full 0.5.5 Atlas route milestones and stash regexes.</p></div>' +
-      '<button type="button" class="button" data-nav="atlas">' + icon('compass', 14) + 'Open Atlas Desk</button></div>'
+    ? '<div class="callout guide-endgame-scope"><div><strong>Endgame coverage</strong><p class="fine">Field Guide covers Waystone modifier safety and Precursor pinnacle boss cues. Open Waystone Checker to review map risks and build a stash regex.</p></div>' +
+      (legacyWorkspaces.atlas ? '<button type="button" class="button" data-nav="atlas">' + icon('compass', 14) + 'Open Atlas Desk</button>' : '') + '</div>'
     : ''
   if (activeGuide) {
     return endgameBanner + guideDetail(activeGuide)
@@ -261,12 +269,7 @@ export function riskResult() {
   if (!view.riskChecked) return ''
   const text = view.riskDraft.trim()
   if (!text) return '<p class="callout">Paste a Waystone, Tablet, or modifier line first.</p>'
-  const parsed = safeItem(text)
-  if (parsed && !isMapItem(parsed)) {
-    return '<p class="callout error">That copied item is in ' + e(parsed.itemClass) + '. Paste a Waystone, Tablet, or raw modifier lines.</p>'
-  }
-  return (parsed ? '<p class="fine">' + e(parsed.name) + '</p>' : '') +
-    mapRiskDetails(parsed?.modifiers ?? text.split(/\r?\n/), state.ignoredMapRisks)
+  return mapChecks(text, state)
 }
 
 export function guideHeaderBar() {
@@ -291,9 +294,9 @@ export function guideHeaderBar() {
     ...CAMPAIGN_GROUPS.map(group => {
       const stats = rewardProgress(current.checked, group)
       const active = view.guideGroup === group
-      const tone = active ? ' active' : stats.claimed === stats.total ? ' is-good' : stats.claimed > 0 ? ' is-accent' : ''
+      const tone = active ? ' active' : stats.total && stats.claimed === stats.total ? ' is-good' : stats.claimed > 0 ? ' is-accent' : ''
       return '<button type="button" class="chip guide-act-chip' + tone + '" data-action="group:' + e(group) + '" aria-pressed="' + active + '">' +
-        e(group) + ' <span class="tabular">' + stats.claimed + '/' + stats.total + '</span></button>'
+        e(group) + (stats.total ? ' <span class="tabular">' + stats.claimed + '/' + stats.total + '</span>' : '') + '</button>'
     }),
     '<button type="button" class="chip guide-act-chip' + (view.guideGroup === 'Endgame' ? ' active' : '') +
       '" data-action="group:Endgame" aria-pressed="' + (view.guideGroup === 'Endgame') + '">Endgame</button>',
@@ -327,12 +330,12 @@ export function guideHeaderBar() {
       '<div class="guide-progress-block">' +
         '<div class="guide-progress-head">' +
           '<span>' + e(formatRewardProgress(current.checked, activeAct)) + '</span>' +
-          '<strong class="tabular">' + prog.claimed + ' / ' + prog.total + '</strong>' +
+          (prog.total ? '<strong class="tabular">' + prog.claimed + ' / ' + prog.total + '</strong>' : '') +
         '</div>' +
-        '<div class="progress-track" role="progressbar" aria-label="' + e(formatRewardProgress(current.checked, activeAct)) +
+        (prog.total ? '<div class="progress-track" role="progressbar" aria-label="' + e(formatRewardProgress(current.checked, activeAct)) +
           '" aria-valuenow="' + prog.claimed + '" aria-valuemin="0" aria-valuemax="' + prog.total + '">' +
           '<i style="width:' + pct + '%"></i>' +
-        '</div>' +
+        '</div>' : '<small>Check /passives in game for quest rewards.</small>') +
       '</div>' +
     '</div>' +
     '<div class="guide-filter-row">' +
@@ -344,34 +347,74 @@ export function guideHeaderBar() {
             e(btn.label) + (btn.count !== undefined ? ' <span class="tabular">' + btn.count + '</span>' : '') + '</button>'
         }).join('') +
       '</div>' +
-      '<div class="guide-act-group" role="group" aria-label="Filter by act or stage">' + actChips + '</div>' +
+      '<details class="guide-act-filter" data-details-key="guide-act-filter"><summary><span>Act or stage</span><b>' +
+        e(view.guideGroup === 'All' ? 'All acts' : view.guideGroup) + '</b></summary>' +
+        '<div class="guide-act-group" role="group" aria-label="Filter by act or stage">' + actChips + '</div></details>' +
     '</div>' +
     '<div id="guide-area-chip" class="guide-area-inline">' + guideAreaStrip() + '</div>' +
   '</section>'
 }
 
+function rewardNoticeHtml(checked: readonly string[]) {
+  const notice = latestGuideReward()
+  if (!notice) return ''
+  const label = notice.signal === 'weaponSetPoints' ? '2 Weapon Set Passive Skill Points' : '2 Passive Skill Points'
+  const matches = notice.signal === 'weaponSetPoints' ? guides.filter(guide =>
+    isTrackedReward(guide) && !checked.includes(guide.id) && guide.reward === '+2 Weapon Set Passive Skill Points') : []
+  return '<details data-details-key="guide-reward-notice"><summary>Game log: ' + e(label) + '</summary>' +
+    '<p>The notice does not name the quest or character. Nothing was checked off automatically.</p>' +
+    (matches.length ? '<p>Review unchecked rewards of this type for the selected character:</p><div class="quick-chips">' +
+      matches.map(guide => '<button type="button" class="button" data-guide="' + e(guide.id) + '">' +
+        e(guide.name) + '</button>').join('') + '</div>' : '') + '</details>'
+}
+
+function rewardCompass() {
+  const current = activeCampaign(state)
+  const selected = isGuideGroup(view.guideGroup) ? view.guideGroup : undefined
+  const progress = campaignRewardCompass(current.checked, view.zone, selected)
+  const next = progress.suggested
+  const explanation = next?.context === 'observed-area' ? 'In last observed area' :
+    next?.context === 'selected-act' ? 'From the selected act' : 'From your unchecked list'
+  return '<section class="guide-reward-compass" aria-label="Campaign reward progress">' +
+    '<div class="guide-reward-lead"><div><h3>Campaign compass</h3><p>' +
+    e(current.name) + ' · ' + e(progress.manual) + '/' + e(progress.total) + ' marked manually</p></div>' +
+    (next ? '<div class="guide-reward-next"><span>Suggested reward check</span>' +
+      '<button type="button" class="button" data-guide="' + e(next.guide.id) + '">' + e(next.guide.name) + '</button>' +
+      '<small>' + e(explanation) + ' · ' + e(next.guide.reward ?? next.guide.zone) + '</small></div>' :
+      '<p>' + (progress.missing ? 'No reward left to verify in the selected act.' : 'All tracked rewards are marked in your checklist.') + '</p>') +
+    '</div>' + rewardNoticeHtml(current.checked) + '<details data-details-key="guide-reward-compass"><summary>Rewards to verify (' + e(progress.missing) + ')</summary>' +
+    '<p>Area visits are not reward claims. Some game notices report points without saying which quest or character they belong to. Unchecked rewards are not confirmed missing. The checklist covers tracked Acts 1–4 rewards.</p>' +
+    progress.byGroup.map(group => '<div class="guide-reward-act"><h4>' + e(group.group) + ' <small>' +
+      e(group.manual) + '/' + e(group.total) + ' marked manually</small></h4>' +
+      (group.pending.length ? '<ul>' + group.pending.map(guide =>
+        '<li><button type="button" class="button" data-guide="' + e(guide.id) + '">' + e(guide.name) + '</button><span>' +
+        e(guide.reward ?? guide.zone) + '</span></li>').join('') + '</ul>' : '<p>All tracked rewards marked.</p>') +
+      '</div>').join('') + '</details></section>'
+}
+
 export function guideAreaStrip() {
   const current = activeCampaign(state)
+  const compass = rewardCompass()
   if (view.zone) {
     const matches = guidesForZone(view.zone)
     if (matches.length) {
-      return '<div class="guide-area-label">' + icon('crosshair', 14) + '<span class="pill is-accent is-compact">Last observed area</span><strong>' + e(view.zone) + '</strong></div>' +
+      return compass + '<div class="guide-area-label">' + icon('crosshair', 14) + '<span class="pill is-accent is-compact">Last observed area</span><strong>' + e(view.zone) + '</strong></div>' +
         '<div class="guide-area-matches">' + matches.map(guide => {
           const claimed = current.checked.includes(guide.id)
-          const badge = isTrackedReward(guide) ? (claimed ? 'Claimed' : 'Unclaimed') : guide.kindLabel.split('·')[0].trim()
+          const badge = isTrackedReward(guide) ? (claimed ? 'Marked manually' : 'To verify') : guide.kindLabel.split('·')[0].trim()
           const selected = view.guide?.id === guide.id
           return '<button type="button" class="button guide-area-pick' + (selected ? ' active' : '') + '" data-guide="' + e(guide.id) + '">' +
             '<span>' + e(guide.name) + '</span><span class="pill ' + (isTrackedReward(guide) ? (claimed ? 'is-good' : 'is-warn') : 'is-muted') + ' is-compact">' + e(badge) + '</span></button>'
         }).join('') + '</div>'
     }
-    return '<div class="guide-area-label">' + icon('crosshair', 14) + '<span class="pill is-muted is-compact">Last observed area</span><strong>' + e(view.zone) + '</strong>' +
+    return compass + '<div class="guide-area-label">' + icon('crosshair', 14) + '<span class="pill is-muted is-compact">Last observed area</span><strong>' + e(view.zone) + '</strong>' +
       '<span class="fine">No curated Field Guide entry for this area.</span></div>' +
       '<div class="guide-area-matches"><button type="button" class="button pob-btn-compact" data-action="guide-scope:unclaimed">View unclaimed rewards</button></div>'
   }
   const msg = view.logWatching
     ? 'Waiting for next area in Client.txt — search or choose an Act above.'
     : 'Area tracking is off. Browse or search the guide.'
-  return '<div class="guide-area-label">' + icon('compass', 14) + '<span class="fine">' + e(msg) + '</span></div>' +
+  return compass + '<div class="guide-area-label">' + icon('compass', 14) + '<span class="fine">' + e(msg) + '</span></div>' +
     '<div class="guide-area-matches"><button type="button" class="button pob-btn-compact" data-action="settings-open-log">Log settings</button></div>'
 }
 
@@ -384,17 +427,21 @@ export function fieldGuide() {
 
   const entries = filteredGuides()
   const guidesBody = '<div id="guide-workspace" class="guide-workspace" role="tabpanel" aria-labelledby="guide-tab-guides">' +
+    '<div class="guide-find-bar" role="search" aria-label="Field Guide search">' +
+      '<div class="guide-search-row">' +
+        '<div class="search-field">' + icon('search') +
+          '<input id="guide-search" type="search" maxlength="100" placeholder="Search bosses, areas, or rewards" aria-label="Search Field Guide" aria-keyshortcuts="/" aria-controls="guide-list" value="' + e(view.guideQuery) + '">' +
+        '</div>' +
+        '<kbd class="guide-search-key" aria-hidden="true">/</kbd>' +
+        (view.guideQuery.trim() ? '<button type="button" class="icon-button" data-action="guide-clear-search" aria-label="Clear search" title="Clear search">' + icon('close', 15) + '</button>' : '') +
+      '</div>' +
+    '</div>' +
     '<div id="guide-header-host">' + guideHeaderBar() + '</div>' +
     '<div id="guide-live-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>' +
     '<div class="guide-layout">' +
-      '<section class="panel guide-index" aria-label="Field Guide entries">' +
-        '<div class="guide-search-row">' +
-          '<div class="search-field">' + icon('search') +
-            '<input id="guide-search" type="search" maxlength="100" placeholder="Search boss, area, or reward…" aria-label="Search Field Guide" value="' + e(view.guideQuery) + '">' +
-          '</div>' +
-          (view.guideQuery.trim() ? '<button type="button" class="icon-button" data-action="guide-clear-search" aria-label="Clear search" title="Clear search">' + icon('close', 15) + '</button>' : '') +
-        '</div>' +
-        '<p id="guide-result-count" class="guide-result-count tabular">' + e(guideCountText(entries)) + '</p>' +
+      '<section class="panel guide-index" aria-labelledby="guide-index-heading">' +
+        '<div class="guide-index-head"><h2 id="guide-index-heading">Entries</h2>' +
+          '<p id="guide-result-count" class="guide-result-count tabular">' + e(guideCountText(entries)) + '</p></div>' +
         '<div id="guide-list" class="guide-results" data-scroll-key="guide-list" tabindex="-1" aria-label="Matching entries">' + guideList(entries) + '</div>' +
       '</section>' +
       '<div id="guide-detail-host" class="sticky-panel" data-scroll-key="guide-detail" tabindex="-1">' + guideDetailHtml(entries) + '</div>' +
@@ -410,19 +457,21 @@ export function fieldGuide() {
   const riskBody = '<div id="guide-workspace" class="waystone-workspace" role="tabpanel" aria-labelledby="guide-tab-risk">' +
     '<section class="panel waystone-checker" data-scroll-key="waystone-checker" tabindex="0" aria-label="Waystone and Tablet risk check">' +
     panelTitle('shield', 'Waystone & Tablet risk check') +
-    '<p class="muted">Paste Waystone, Precursor Tablet, or raw modifier lines from Path of Exile 2. Uses the same risk rules as Exchange, Inspector, and Atlas Desk. Whether a flagged modifier is safe depends on your build’s resistances, recovery, and damage mitigation.</p>' +
+    '<p class="muted">Paste up to 24 Waystones or Tablets together, one Item Class header per copy. Sort by risk, tier or item rarity. Single modifier lines work too.</p>' +
     '<textarea id="risk-input" aria-label="Waystone and tablet text" rows="5" maxlength="65536" placeholder="Paste Waystone, Tablet, or modifier lines here.">' + e(view.riskDraft) + '</textarea>' +
     '<div class="actions controls">' +
       action('Check modifiers', 'risk', 'shield', hasRiskText) +
       action('Paste & check', 'guide-risk-paste', 'copy', !hasRiskText) +
+      action('Add copy', 'batch-append', 'plus') +
+      action('Recent maps', 'batch-recent', 'clock') +
       (lastInspectedMap ? action('Use last inspected (' + lastInspectedMap.name + ')', 'guide-risk-last', 'copy') : '') +
       (hasRiskText ? action('Clear', 'risk-clear', 'close') : '') +
     '</div><div id="risk-result" aria-live="polite">' + riskResult() + '</div></section>' +
     '<section class="panel waystone-profile" data-scroll-key="waystone-profile" tabindex="0" aria-label="Build risk profile and stash regex">' +
     panelTitle('build', 'Build Risk Profile & PoE2 Stash Regex') +
-    '<details open data-details-key="guide-risk-rules">' +
+    '<details data-details-key="guide-risk-rules">' +
       '<summary>Customize ignored modifiers (' + activeRiskIds.length + ' / ' + mapRiskRules.length + ' active)</summary>' +
-      '<p class="fine">Disabled rules stay ignored across Field Guide, Atlas Desk, Exchange, and Inspector.</p>' +
+      '<p class="fine">Disabled rules stay ignored in Field Guide and the Inspector.</p>' +
       '<div class="quick-chips mt" role="group" aria-label="Active map risk rules">' +
         mapRiskRules.map(rule => {
           const active = activeRiskIds.includes(rule.id)
@@ -435,7 +484,8 @@ export function fieldGuide() {
     '</details></section></div>'
 
   return '<div class="field-guide-header">' +
-    title('Field Guide', 'Campaign rewards, area notes, and Waystone checks · PoE2 0.5.5.',
-    referenceAction('PoE2DB gems', poe2dbIndexes.gems) + referenceAction('PoE2DB Atlas', poe2dbIndexes.atlas)) +
+    title('Field Guide', 'Acts 1–6 and Waystones · Permanent reward tracking covers Acts 1–4.',
+    '<details class="guide-quick-references" data-details-key="guide-reference-links"><summary>Reference links</summary><div class="actions">' +
+      referenceAction('PoE2DB gems', poe2dbIndexes.gems) + referenceAction('PoE2DB Atlas', poe2dbIndexes.atlas) + '</div></details>') +
     guideTabs + '</div>' + (view.guideTab === 'risk' ? riskBody : guidesBody)
 }

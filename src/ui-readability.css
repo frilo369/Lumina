@@ -1,0 +1,126 @@
+/* Readable supporting information without zooming the whole HUD.
+   Body labels remain larger than metadata, and color complements text. */
+.shell .overview-workspace .overview-hero-eyebrow,
+.shell .overview-workspace .overview-disclosure > summary small,
+.shell .overview-workspace .overview-disclosure kbd,
+.shell .guide-workspace :is(.eyebrow, .guide-reward-kicker, .guide-steps dt, .pill.is-compact),
+.overlay-panel .overlay-field-layout :is(.eyebrow, .pill, .peek-guide-actions .button),
+.overlay-panel :is(.overlay-session-meta strong,.session-counts,.search-kbd),
+.overlay-panel .is-currency :is(.overlay-row-source, .overlay-result-sub small, .overlay-defaults-bar .quick-chips > span,
+  .tri-cell-head, .overlay-hero-desc, .conv-meta, .pill.is-compact),
+.overlay-panel .has-desk :is(.item-mods-head, .eyebrow, .hud-item-damage dt),
+.shell .wb-shortlist :is(.eyebrow, .wb-shortlist-num, .wb-shortlist-pick small, .wb-shortlist-pick .pill) {
+  font-size: max(12px, .75rem);
+  line-height: 1.32;
+}
+
+.shell .pc-card :is(.pc-filter-text,.pc-spec-line,.pc-listing-row .pc-col-price),
+.overlay-panel .overlay-field-grid .peek p,
+.overlay-panel .is-currency .overlay-hero-desc {
+  font-size: max(13px, .8125rem);
+  line-height: 1.35;
+}
+.shell .pc-card .pc-filter-text { white-space: normal; overflow-wrap: anywhere; }
+:is(.shell,.overlay-panel) .pc-card :is(.pc-condition-note,.pc-pool-tag,.pc-hist-count,.pc-hist-label,
+  .pc-status-pill,.pc-col-seller small,.pc-seller-line,.pc-outlier-tag,.pc-unconverted-tag,
+  .desk-title,.desk-title small,.pc-disclosure > summary small,.pc-listing-facts,
+  .desk-option-group > span,.pc-tier-meter small,.pc-banner,.pc-rate-note small) {
+  font-size: max(12px, .75rem);
+  line-height: 1.32;
+}
+:is(.shell,.overlay-panel) .pc-card .pc-pool-tag.is-local { color: #b2bfce; }
+:is(.shell,.overlay-panel) .pc-card .pc-status-pill {
+  padding-inline: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.shell,.overlay-panel) .pc-card .pc-status-pill.is-offline { color: #b7c4d2; }
+:is(.shell,.overlay-panel) .pc-card .pc-status-pill.is-afk { color: var(--amber); }
+:is(.shell,.overlay-panel) .pc-card .pc-status-pill.is-buyout { color: var(--aqua); }
+
+:is(.shell,.overlay-panel) .pc-card :is(.desk-tool,.pc-chip-group button,.pc-mini-pill,
+  .pc-mini-btn,.pc-opt-pill,.pc-league-btn,.pc-scope-control,.pc-roll-snap) {
+  min-height: 30px;
+  font-size: max(12px, .75rem);
+  line-height: 1.24;
+}
+:is(.shell,.overlay-panel) .pc-card button.pc-roll-snap { min-inline-size: 32px; text-align: center; }
+:is(.shell,.overlay-panel) .pc-card :is(.pc-range-inputs,.desk-prices) input[type=number] {
+  min-height: 30px;
+  font-size: max(13px, .8125rem);
+}
+:is(.shell,.overlay-panel) .pc-card .pc-check-label input[type=checkbox] { width: 16px !important; height: 16px; }
+:is(.shell,.overlay-panel) .pc-card :is(.pc-mini-btn,.pc-league-btn) > svg,
+.overlay-panel :is(.overlay-session-actions,.overlay-field-layout,.overlay-currency-directory,.has-desk .overlay-item-quickbar) .button > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+}
+.overlay-panel .overlay-session-actions .overlay-mini-btn,
+.overlay-panel .overlay-field-filters button,
+.overlay-panel .overlay-defaults-bar .quick-chips button,
+.overlay-panel .overlay-refresh-btn {
+  min-height: 30px;
+  font-size: max(12px, .75rem);
+}
+.overlay-panel .overlay-cat-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+}
+.overlay-panel .overlay-cat-more > summary::before { content: '▸'; color: var(--aqua); }
+.overlay-panel .overlay-cat-more[open] > summary::before { content: '▾'; }
+.overlay-panel .is-currency .overlay-row-source.is-missing { color: var(--muted); }
+.overlay-panel .is-currency .overlay-row-source.is-stale { color: var(--amber); }
+.overlay-panel .is-currency :is(.tri-cell-head,.overlay-defaults-bar) .currency-icon {
+  inline-size: 20px;
+  block-size: 20px;
+  flex: none;
+}
+.overlay-panel .is-currency .overlay-star-btn {
+  min-inline-size: 28px;
+  min-block-size: 28px;
+}
+.overlay-panel :is(.overlay-star-btn,.overlay-cat-more > summary,.overlay-field-details > summary):focus-visible {
+  outline: 2px solid var(--aqua);
+  outline-offset: 1px;
+}
+@media (max-width: 520px) {
+  .overlay-panel .price-desk :is(.pc-listing-row,.pc-listings-head) {
+    grid-template-columns: 76px 55px minmax(0,1fr) 14px;
+  }
+  .overlay-panel .is-currency .tri-cell-head { gap: 3px; letter-spacing: .02em; }
+}
+
+/* The compact HUD shell has tighter defaults than the dashboard. Lift just
+   the interactive labels and result metadata back onto the shared scale. */
+.overlay-panel #overlay-price-check .pc-card :is(.pc-mini-btn,.pc-league-btn),
+.overlay-panel :is(.overlay-footer .button,.overlay-item-quickbar .overlay-mini-btn,
+  .overlay-item-quickbar details > summary,.overlay-item-decisions .overlay-mini-btn) {
+  min-height: 30px;
+  font-size: max(12px, .75rem);
+  line-height: 1.25;
+}
+.overlay-panel .overlay-item-quickbar details > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.overlay-panel .overlay-item-decisions .overlay-mini-btn > svg { inline-size: 16px; block-size: 16px; flex: none; }
+:is(.shell,.overlay-panel) .pc-card :is(.pc-col-status small,.pc-listing-age-key,.pc-hero-meta small,.pc-hero-meta .pill),
+.overlay-panel .is-currency :is(.overlay-sec-head,.overlay-qty-label,.overlay-stack-bar .quick-chips button,.overlay-bag-toggle button),
+.overlay-panel .has-desk :is(.verdict-tag,.item-card .pill),
+.shell .guide-workspace .guide-result-count > span {
+  font-size: max(12px, .75rem);
+  line-height: 1.32;
+}
+.overlay-panel .is-currency .overlay-sec-head svg { inline-size: 15px; block-size: 15px; flex: none; }
+:is(.shell,.overlay-panel) .pc-card .pc-col-status small.is-stale { color: var(--amber); }
+.overlay-panel .overlay-item-quickbar kbd { min-inline-size: 16px; text-align: center; }
+@media (forced-colors: active) {
+  .overlay-panel .overlay-tabs .chip.active,
+  :is(.shell,.overlay-panel) .pc-card [aria-pressed=true] {
+    border-color: Highlight;
+  }
+}

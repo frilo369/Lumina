@@ -1,4 +1,4 @@
-import { comparisonProblem, isComparableGear, itemDifference, type Item } from './items'
+import { comparisonProblem, isComparableGear, isCorruptedItem, itemDifference, type Item } from './items'
 import { countAffixes, type ModGroup, type ModifierKind } from './modifiers'
 import { preferredBaseline, type AppState } from './state'
 import { baselineLabel, matchingBaselines, sameItemText, type BaselineSlot } from './gear'
@@ -33,7 +33,7 @@ function parseSocketCount(value?: string) {
 }
 
 function flagTone(flag: string): PillTone {
-  if (flag === 'Corrupted' || flag === 'Unmodifiable') return 'is-danger'
+  if (flag === 'Corrupted' || flag === 'Twice Corrupted' || flag === 'Unmodifiable') return 'is-danger'
   if (flag === 'Unidentified') return 'is-warn'
   if (flag === 'Fractured Item' || flag === 'Desecrated' || flag === 'Sanctified') return 'is-accent'
   return 'is-muted'
@@ -81,7 +81,7 @@ function itemSummaryPills(item: Item, dpsParts: string[], compact: boolean) {
   if (sockets) pills.push(pill(sockets + (sockets === 1 ? ' Socket' : ' Sockets'), 'is-muted'))
   const affixes = openAffixSummary(item)
   if (affixes) {
-    const locked = item.flags.some(f => f === 'Corrupted' || f === 'Unmodifiable' || f === 'Mirrored')
+    const locked = isCorruptedItem(item) || item.flags.some(f => f === 'Unmodifiable' || f === 'Mirrored')
     pills.push(formatOpenAffixPill(affixes, locked))
   }
   if (item.weaponDps !== undefined) {
@@ -204,7 +204,7 @@ function parseMapMetric(
   let total = 0
   let found = false
   for (const raw of item.modifiers) {
-    const line = cleanModRollRanges(raw.replace(/\s*\((?:explicit|implicit|fractured|desecrated|crafted|corrupted|augmented)\)/gi, ''))
+    const line = cleanModRollRanges(raw.replace(/\s*\((?:explicit|implicit|fractured|desecrated|crafted|corrupted|sanctified|rune|augmented)\)/gi, ''))
     const match = modRe.exec(line)
     if (match) {
       const num = Number(match[1])
@@ -222,6 +222,12 @@ function parseMapTier(item: Item): number | undefined {
   if (fromPropOrMod !== undefined && fromPropOrMod > 0) return Math.round(fromPropOrMod)
   const fromBase = /\bWaystone\s*\(Tier\s*(\d+)\)/i.exec(item.base ?? item.name)?.[1]
   return fromBase ? Number(fromBase) : undefined
+}
+
+export function waystoneName(item?: Item) {
+  if (!item || !/^waystones?$/i.test(item.itemClass) || item.flags.includes('Unidentified')) return ''
+  const tier = parseMapTier(item)
+  return (tier && !/\bTier\s+\d+/i.test(item.name) ? 'T' + tier + ' · ' : '') + item.name
 }
 
 export function itemStatHighlights(item: Item): StatHighlight[] {
@@ -274,6 +280,8 @@ export function itemStatHighlights(item: Item): StatHighlight[] {
   }
   const esProp = parsePropNum(item.properties['Energy Shield'])
   if (esProp) push('Energy Shield', '+' + esProp.toLocaleString(), 'shield')
+  const wardProp = parsePropNum(item.properties['Runic Ward'])
+  if (wardProp) push('Runic Ward', '+' + wardProp.toLocaleString(), 'shield')
   const armourProp = parsePropNum(item.properties.Armour)
   if (armourProp) push('Armour', armourProp.toLocaleString(), 'shield')
   const evasionProp = parsePropNum(item.properties['Evasion Rating'])
@@ -285,7 +293,7 @@ export function itemStatHighlights(item: Item): StatHighlight[] {
   if (move && !item.uncertainStats.has('Movement Speed')) push('Move Speed', (move > 0 ? '+' : '') + move + '%', 'bolt')
   const spirit = item.stats.Spirit
   if (spirit && !item.uncertainStats.has('Spirit')) push('Spirit', (spirit > 0 ? '+' : '') + spirit, 'bolt')
-  const iasMatch = item.modifiers.reduce((sum, line) => {
+  const iasMatch = item.modifierGroups.flatMap(g => g.lines).reduce((sum, line) => {
     const m = /^(\d+(?:\.\d+)?)(?:\([^)]*\))?% increased Attack Speed$/i.exec(line.trim())
     return sum + (m ? Number(m[1]) : 0)
   }, 0)
@@ -328,6 +336,23 @@ export function itemArtwork(
     : ''
 }
 
+/** Flat bonuses on the item itself. Never present conditional rolls as guaranteed. */
+export function itemResistances(item: Item) {
+  if (!isComparableGear(item) || item.flags.includes('Unidentified')) return ''
+  const types = ['Fire', 'Cold', 'Lightning', 'Chaos']
+  const keys = types.map(type => type + ' Resistance')
+  if (!keys.some(key => key in item.stats || item.uncertainStats.has(key))) return ''
+  const check = keys.some(key => item.uncertainStats.has(key))
+  return '<div class="item-resists" role="group" aria-label="Item resistances">' +
+    keys.map((key, i) => {
+      const value = item.stats[key] ?? 0
+      const uncertain = item.uncertainStats.has(key)
+      const label = uncertain ? 'Check' : value === 0 ? '—' : (value > 0 ? '+' : '') + value + '%'
+      return '<div data-element="' + types[i] + '" title="' + key + (uncertain ? ' · Review modifiers' : ' on this item') + '">' +
+        '<span>' + types[i] + '</span><strong>' + label + '</strong></div>'
+    }).join('') + (check ? '<small>Check the conditions on the marked modifiers.</small>' : '') + '</div>'
+}
+
 export function itemCard(item: Item, compact = false, illustrated = false) {
   const props = Object.entries(item.properties).slice(0, compact ? 3 : 16)
   const requirements = Object.entries(item.requirements).map(([key, value]) => e(key) + ' <b>' + e(value) + '</b>').join(' · ')
@@ -349,7 +374,7 @@ export function itemCard(item: Item, compact = false, illustrated = false) {
     '<div class="item-title-copy">' +
     (illustrated ? '' : eyebrow(item.rarity + ' · ' + item.itemClass)) + '<h2>' +
     (compact ? e(item.name) : currencyLabel(item.name, item.rarity === 'Currency')) + '</h2>' + (item.base && item.name !== item.base ? '<p>' + (compact ? e(item.base) : currencyLabel(item.base)) + '</p>' : '') + '</div></div>' +
-    itemSummaryPills(item, dpsParts, compact) +
+    itemSummaryPills(item, dpsParts, compact) + itemResistances(item) +
     (props.length || item.weaponDps ? '<div class="item-props' + (compact ? ' is-strip' : '') + '">' + props.map(([key, value]) => '<div><span>' + e(key) + '</span><b>' + e(value) + '</b></div>').join('') +
       (item.weaponDps && (!compact || props.length < 3) ? '<div class="is-highlight"><span>' + (item.properties['Reload Time'] ? 'DPS (pre-reload)' : 'Weapon DPS') + '</span><b>' + e(Number(item.weaponDps.toFixed(1))) +
         (dpsParts.length > 1 && !compact ? ' <small>(' + e(dpsParts.join(' · ')) + ')</small>' : '') + '</b></div>' : '') + '</div>' : '') +
@@ -369,7 +394,7 @@ export function mapRiskDetails(lines: string[], ignored: readonly string[] = [])
   const ignoredNote = summary.ignoredRisks.length
     ? '<p class="fine mt">Ignored for your build: ' + e(summary.ignoredRisks.map(r => r.text).join(' · ')) + '</p>'
     : ''
-  const banner = '<div class="verdict-banner ' + bannerClass + '"><div><strong>' + e(summary.verdict) + '</strong><p>' + e(summary.detail) + '</p>' + counts + '</div></div>'
+  const banner = '<div class="verdict-banner ' + bannerClass + '"><div><strong>' + e(summary.level === 'safe' ? 'No active flags' : summary.verdict) + '</strong><p>' + e(summary.detail) + '</p>' + counts + '</div></div>'
   if (!summary.risks.length) return banner + ignoredNote
   return banner + '<div class="risk-list">' + summary.risks.map(rule =>
     '<article><div class="pill-row">' + pill(rule.severity === 'high' ? 'High risk' : 'Caution', rule.severity === 'high' ? 'is-danger' : 'is-warn') +

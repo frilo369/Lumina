@@ -18,12 +18,14 @@ import {
   matchingUpgradeGoals,
   overlayBody,
   overlayConversionCopyText,
+  overlayConversionReadout,
   overlayCurrencyCard,
   overlayCurrencyRatesHtml,
   overlayCurrencyResults,
+  resolveOverlaySelection,
   overlayFieldGuides,
   overlayMapRisks,
-  overlaySessionBar,
+  journalSessionBar,
   overlayUpgradeGoalCard,
   overlayVerdict,
   overlayCurrencyPopular,
@@ -59,6 +61,33 @@ function installCompass(t: TestContext) {
   saveBuildCompassSnapshot(snapshot)
   return snapshot
 }
+
+test('Currency warns about the actual stale rate on screen and in copied conversions', () => {
+  const now = Date.now()
+  const league = 'Converter Test'
+  const quote = (name: string, price: number) => ({ id: name.toLowerCase(), name, price, trend: [] })
+  const currency = {
+    league, category: 'Currency' as const, primary: 'exalted', primary_name: 'Exalted Orb',
+    observed_at: now - 3 * 3600000, valid_until: now - 1000,
+    quotes: [quote('Chaos Orb', 2)],
+  }
+  const fragments = {
+    league, category: 'Fragments' as const, primary: 'exalted', primary_name: 'Exalted Orb',
+    observed_at: now - 60000, valid_until: now + 3600000,
+    quotes: [quote('Breachstone', 100)],
+  }
+  const data: OverlayMarketData = { league, market: null, loading: false, snapshots: [currency, fragments] }
+  const direct = overlayConversionReadout('Breachstone', 'Exalted Orb', 1, data)
+  assert.doesNotMatch(direct, /Stale cached rate/)
+  assert.match(overlayConversionReadout('Breachstone', 'Chaos Orb', 1, data), /Stale cached rate/)
+  assert.match(overlayConversionCopyText('Chaos Orb', 'Breachstone', 1, data) ?? '', /Stale cached rate in Converter Test/)
+  assert.doesNotMatch(overlayConversionReadout('Chaos Orb', 'Chaos Orb', 1, data), /Stale cached rate/)
+  const fromDirectory = overlayCurrencyResults('Breachstone', data, 'Chaos Orb', '')
+  assert.match(fromDirectory, /overlay-row-source is-stale/)
+  const card = overlayCurrencyCard('Breachstone', 1, data, 'Chaos Orb')
+  assert.match(card, /Chaos<\/span><small class="tri-rate-stale"/)
+  assert.doesNotMatch(card, /Exalted<\/span><small class="tri-rate-stale"/)
+})
 
 function bundle(): OverlayMarketData {
   const snapshot: EconomySnapshot = {
@@ -125,8 +154,9 @@ test('Item leads with a first baseline action, estimated build fit and compact a
   assert.match(html, /Build Fit Estimate.*data-action="overlay-compare-planner".*Quick estimate vs Frost Step · before gear swap/)
   assert.match(html, /Level shortfall 4.*Dexterity shortfall 3.*Intelligence shortfall 4/)
   assert.match(html, /Cold: covers 8% of 35% gap.*Lightning: covers 29% of 50% gap/)
-  assert.match(html, /overlay-item-quickbar.*overlay-quick-price.*Price Check <kbd>P<\/kbd>.*Trade \[T\].*Open in Lumina \[W\].*Copy Criteria \[C\]/)
-  assert.match(html, /pc-active-summary.*Buyout \+ Online · ±12%.*Edit filters \(F\).*Move Speed 18–22%.*Ele Res 40–50%.*Life 42–54/)
+  assert.match(html, /overlay-item-quickbar.*overlay-quick-price.*Price Check <kbd>P<\/kbd>.*Trade<\/span><kbd aria-hidden="true">T<\/kbd>.*Open in Lumina \[W\].*Copy Criteria \[C\]/)
+  assert.match(html, /Filters [(][0-9]+[)].*pc-active-summary.*Instant Buyout · ±12%.*Move Speed 18–22%.*Ele Res 40–50%/)
+  assert.match(html, /pc-active-summary.*Life.*63–81/)
   assert.match(html, /overlay-info-card.*Item Info.*PoE2DB/)
   assert.doesNotMatch(html, /Market &amp; Tools|Stat Summary|Compare Item|class="overlay-compare-cta"/)
   for (const action of ['overlay-trade-search', 'overlay-workbench', 'overlay-criteria']) {
@@ -135,10 +165,12 @@ test('Item leads with a first baseline action, estimated build fit and compact a
   assert.doesNotMatch(html, /pc-filter-builder/)
   assert.doesNotMatch(renderPriceCheckPanel({ ...priceCheck, mode: 'full', prefix: 'wb-pc' }), /pc-active-summary/)
   const loading = overlayBody(SAMPLE_ITEM, 'item', null, state, undefined, undefined, null, '', '', { priceCheck: { ...priceCheck, loading: true } })
-  assert.match(loading, /data-action="overlay-quick-price" disabled>.*overlay-quick-price-loading">Searching…<\/span><\/button>/)
+  assert.match(loading, /data-action="overlay-quick-price" aria-disabled="true">.*overlay-quick-price-loading">Searching…<\/span><\/button>/)
   assert.match(loading, /data-action="ov-pc-cancel" data-overlay-quick-cancel>.*?Cancel \[Esc\]/)
   assert.match(html, /data-action="ov-pc-cancel" data-overlay-quick-cancel hidden/)
-  assert.match(html, /data-action="overlay-clear-item" title="Clear current item to inspect or search something else">.*?Clear<\/button>/)
+  assert.match(html, /id="overlay-price-check-status" class="sr-only" role="status" aria-atomic="true"><\/div><div id="overlay-price-check">/)
+  assert.match(html, /data-action="overlay-clear-item" aria-label="Clear captured item"/)
+  assert.match(html, /data-action="overlay-trade-search" title="Open PoE2 Trade [(]T[)]"/)
   assert.equal(addFirstBaseline(state, item), true)
   assert.equal(addFirstBaseline(state, parseItem(SAMPLE_ITEM.replace('Bramble Pace', 'Another Pair'))), false)
   const savedVerdict = overlayVerdict(item, state)
@@ -146,20 +178,30 @@ test('Item leads with a first baseline action, estimated build fit and compact a
   assert.doesNotMatch(savedVerdict, /Save as baseline|Build Fit Estimate/)
 })
 
-test('empty Item shows the configured shortcut, sample and shortcuts to every other tab', () => {
+test('empty Item shows the configured shortcut and sample without repeating navigation', () => {
   const state = { ...decodeState(null), shortcut: 'Ctrl+Alt+I' }
   const html = overlayBody(null, 'item', null, state)
   assert.match(html, /Copy an item first.*<kbd>Ctrl\+C<\/kbd>.*<kbd>Ctrl\+Alt\+I<\/kbd>/)
   assert.match(html, /data-action="overlay-try-sample".*Try sample item/)
-  assert.match(html, /overlay-start-tabs.*overlay-tab:currency.*Currency \(2\).*overlay-tab:field.*Field Guide \(3\).*overlay-tab:build.*Build Compass \(4\)/)
-  assert.match(overlayBody(null, 'item', null, { ...state, shortcut: '' }), /Ctrl\+Shift\+D/)
+  assert.match(html, /overlay-capture-steps/)
+  assert.doesNotMatch(html, /overlay-start-tabs|class="overlay-footer"/)
+  assert.equal(html.match(/data-action="close-overlay"/g)?.length, 1)
+  assert.equal(html.match(/data-action="overlay-tab:currency"/g)?.length, 1)
+  const disabled = overlayBody(null, 'item', null, { ...state, shortcut: '' })
+  assert.match(disabled, /Enable the item shortcut in Settings/)
+  assert.doesNotMatch(disabled, /Ctrl\+Shift\+D/)
+  const history = overlayBody(null, 'item', 'Oriath Harbour', state, undefined, undefined, null, '', '', {
+    historyItems: [{ id: 'abc:1', active: false, name: '<Boots>', itemClass: 'Boots', rarity: 'Rare' }],
+  })
+  assert.match(history, /overlay-history-pick:abc%3A1.*&lt;Boots&gt;/)
+  assert.match(history, /hud-zone.*Oriath Harbour/)
 })
 
 test('Currency ticker shows headline rates next to trends and card provenance keeps fallback display-only', () => {
   const cached = bundle()
   cached.snapshots[0].quotes[0].trend = [-2, 0, 2]
   const ticker = overlayCurrencyPopular(cached, 'Exalted Orb', 'Divine Orb')
-  assert.match(ticker, /overlay-pop-name"[^>]*>Divine Orb<.*overlay-pop-rate" title="200 Ex">200 Ex<.*<svg.*trend-delta/)
+  assert.match(ticker, /overlay-pop-name"[^>]*>Divine Orb<.*overlay-pop-rate" title="200 Ex">200 <span class="money-unit" role="img" title="Exalted Orb".*<svg.*trend-delta/)
   const fresh = overlayCurrencyCard('Divine Orb', 1, cached, 'Exalted Orb')
   assert.match(fresh, /Market price provenance.*poe\.ninja.*Observed 1h ago/)
   assert.doesNotMatch(fresh, />Stale<|Showing Test League/)
@@ -214,10 +256,11 @@ test('Enter releases keyboard focus from the overlay Field Guide search and Curr
     dataset = {}
     constructor(readonly id: string, readonly type: string) {}
     matches() { return true }
+    closest() { return null }
     blur() { this.blurred = true }
   }
   const overlayWindow = new EventTarget()
-  const root = new EventTarget()
+  const root = Object.assign(new EventTarget(), { querySelectorAll: () => [] })
   const globals = {
     window: overlayWindow,
     document: { querySelector: () => root, body: { classList: { add() {} } } },
@@ -256,9 +299,9 @@ test('Currency ticker abbreviates large rates and keeps the exact values availab
   const ticker = overlayCurrencyPopular(cached, 'Exalted Orb', mirror.name, [mirror.name])
   const mirrorRow = ticker.match(/<div class="overlay-pop-row active">(.*?)<\/div>/)?.[1] ?? ''
   const fullMirror = mirror.price.toLocaleString()
-  assert.ok(mirrorRow.includes(`title="${fullMirror} Ex">3.07M Ex</strong>`))
+  assert.ok(mirrorRow.includes(`title="${fullMirror} Ex">3.07M <span class="money-unit" role="img" title="Exalted Orb"`))
   assert.match(mirrorRow, /<svg[^>]*width="44".*trend-delta.*overlay-star-btn is-pinned[^>]*>★<\/button>/)
-  assert.ok(ticker.includes(`title="${fracture.price.toLocaleString()} Ex">125k Ex</strong>`))
+  assert.ok(ticker.includes(`title="${fracture.price.toLocaleString()} Ex">125k <span class="money-unit" role="img" title="Exalted Orb"`))
 
   const card = overlayCurrencyCard(mirror.name, 1, cached, 'Exalted Orb')
   assert.ok(card.includes(`class="tri-val">${fullMirror}</strong>`))
@@ -308,7 +351,7 @@ test('Currency renders official art across its directory, converter, and bag', (
     recentCurrencies: ['Chaos Orb'],
     quickBag: { open: true, items: [{ name: 'Divine Orb', quantity: 2 }] },
   })
-  for (const term of ['Omen', 'Essence', 'Fragment', 'Soul Core', 'Rune', 'Catalyst']) {
+  for (const term of ['Omen', 'Essence', 'Fragment', 'Soul Core', 'Rune', 'Catalyst', 'Breach']) {
     assert.match(html, new RegExp('data-action="overlay-cat:' + encodeURIComponent(term) + '"[^>]*><span class="currency-icon"[^>]*><span class="currency-art"'))
   }
   assert.match(html, /Popular Currencies.*orb-emblem[^"]*has-official-art.*currency-art/)
@@ -322,6 +365,52 @@ test('Currency renders official art across its directory, converter, and bag', (
   assert.match(overlayCurrencyResults('Divine', bundle(), 'Exalted Orb', 'Divine Orb'), /has-official-art.*currency-art/)
   assert.match(overlayCurrencyCard('Goldrim', 1, null, 'Exalted Orb'), /has-official-art.*poe2-sprite poe2-art-sq/)
   assert.match(overlayCurrencyCard('Lightning Arrow', 1, null, 'Exalted Orb'), /has-official-art.*poe2-sprite poe2-art-gem/)
+})
+
+test('HUD only exposes the three current tabs and gives Breach its own catalog shortcut', () => {
+  const html = overlayBody(null, 'currency', null, decodeState(null), undefined, undefined, null, 'Breach')
+  assert.deepEqual([...html.matchAll(/data-action="overlay-tab:([^"]+)"/g)].map(([, name]) => name), ['item', 'currency', 'field'])
+  assert.match(html, /data-action="overlay-cat:Breach"/)
+  assert.match(html, /data-action="overlay-page:economy"[^>]*>.*Open PoE Ninja/)
+  assert.doesNotMatch(html, /overlay-page:exchange/)
+  assert.match(html, /More categories.*overlay-cat:Delirium.*overlay-cat:Abyss.*overlay-cat:Expedition/)
+  assert.match(html, /Breach \(29\).*Breach Splinter.*Breachstone/)
+  assert.deepEqual(resolveOverlaySelection('Breach', '', null, null).results.map(r => r.category), Array(29).fill('Breach'))
+  assert.equal(resolveOverlaySelection('Rune', '', null, null).results.length, 150)
+  assert.ok(resolveOverlaySelection('Catalyst', '', null, null).results.some(r => r.name === 'Reaver Catalyst'))
+
+})
+
+test('Currency category aliases browse full groups and safely merge current-league cached entries', () => {
+  const names = (query: string, data: OverlayMarketData | null = null) =>
+    resolveOverlaySelection(query, '', null, data).results.map(row => row.name)
+  for (const [a, b] of [
+    ['Omen', ' Omens '], ['Catalyst', 'CATALYSTS'], ['Rune', 'Runes'],
+    ['Soul Core', 'SoulCores'], ["Atziri's Temple", "Atziri\u2019s Temple"], ['Currency', 'Basic currency'],
+  ]) assert.deepEqual(names(a), names(b), a)
+  assert.ok(!names('Omens').includes("Uhtred's Omen"))
+  assert.ok(names('Catalysts').includes('Reaver Catalyst'))
+  assert.ok(names('Currency').includes('Exalted Orb'))
+  assert.ok(names('Runes').length > 100)
+  assert.ok(names('Delirium').includes('Simulacrum Splinter'))
+
+  const data = bundle()
+  const [base] = data.snapshots
+  const quote = (name: string, variant?: string) => ({ id: name, name, price: 1, trend: [], variant })
+  data.snapshots = [...data.snapshots,
+    { ...base, category: 'Breach', quotes: [
+      quote('Fresh Fixture Catalyst'), quote('Reaver Catalyst'), quote('Variant-Only Fixture Catalyst', 'variant'),
+    ] },
+    { ...base, category: 'Breach', league: 'Another League', quotes: [quote('Off-League Fixture Catalyst')] },
+  ]
+  for (const query of ['Catalysts', 'Breach']) {
+    const available = names(query, data)
+    assert.ok(available.includes('Fresh Fixture Catalyst'))
+    assert.equal(available.filter(name => name === 'Reaver Catalyst').length, 1)
+    assert.ok(!available.includes('Off-League Fixture Catalyst'))
+    assert.ok(!available.includes('Variant-Only Fixture Catalyst'))
+  }
+  assert.match(overlayCurrencyResults('Orb', null, 'Exalted Orb', ''), /Top matches \(up to 24\)/)
 })
 
 test('the test script includes all TypeScript suites and the economy proxy suite', () => {
@@ -374,7 +463,8 @@ test('a swapped converter keeps its direction when the card re-renders', () => {
   assert.match(html, /1 Exalted Orb buys 0\.005 Divine Orb/)
   assert.match(overlayConversionCopyText('Exalted Orb', 'Divine Orb', 1, bundle()) ?? '', /^1 Exalted Orb ≈ 0\.005 Divine Orb/)
   assert.match(html, /aria-label="Swap conversion direction: currently Exalted Orb to Divine Orb"/)
-  assert.match(html, /Test League · Observed/)
+  assert.match(html, /class="conv-meta">poe\.ninja estimate \u00b7 Test League<\/small>/)
+  assert.doesNotMatch(html, /class="conv-meta">[^<]*Observed/)
 
   const missing = overlayCurrencyCard('Unpriced Relic', 1, bundle(), 'Exalted Orb', false)
   assert.match(missing, /<div class="conv-main conv-missing"><span class="conv-source"><span class="orb-emblem orb-generic[^>]*>.*?<\/span><b>1<\/b> Unpriced Relic →<\/span>/)
@@ -396,8 +486,8 @@ test('Currency opens one in-DOM converter menu and retains the swapped pair', ()
     assert.doesNotMatch(html, /<select\b/)
     assert.match(html, new RegExp(`id="overlay-conv-${side}-btn"[^>]*aria-expanded="true" aria-controls="overlay-conv-${side}-menu"`))
     assert.match(html, new RegExp(`id="overlay-conv-${side}-menu" class="overlay-conv-menu" role="menu" aria-label="${label}"`))
-    assert.match(html, new RegExp(`role="menuitemradio" aria-checked="true" data-action="overlay-conv-pick:${side}:${encodeURIComponent(current)}">${current}<`))
-    assert.match(html, new RegExp(`role="menuitemradio" aria-checked="false" data-action="overlay-conv-pick:${side}:Chaos%20Orb">Chaos Orb<`))
+    assert.match(html, new RegExp(`role="menuitemradio" tabindex="-1" aria-checked="true" data-action="overlay-conv-pick:${side}:${encodeURIComponent(current)}">${current}<`))
+    assert.match(html, new RegExp(`role="menuitemradio" tabindex="-1" aria-checked="false" data-action="overlay-conv-pick:${side}:Chaos%20Orb">Chaos Orb<`))
     assert.doesNotMatch(html, new RegExp(`id="overlay-conv-${other}-menu"|data-action="overlay-conv-pick:${other}:`))
     assert.match(html, /aria-label="Swap conversion direction: currently Exalted Orb to Divine Orb"/)
     assert.match(html, /<b>2<\/b> Exalted Orb buys.*0\.01 Divine Orb/)
@@ -594,11 +684,11 @@ test('overlaySessionBar surfaces maps per hour and currency net per hour pace ba
       ],
     },
   }
-  const bar = overlaySessionBar(saved, 'Exalted Orb')
+  const bar = journalSessionBar(saved, 'Exalted Orb')
   assert.match(bar, /session-pace">12\.0 maps\/hr</)
   assert.match(bar, /\(\+300\/hr\)/)
   drop.amount = 4.266
-  assert.match(overlaySessionBar(saved), /\(\+4\.3\/hr\)/)
+  assert.match(journalSessionBar(saved), /\(\+4\.3\/hr\)/)
 })
 
 test('overlay topbar Pin, Center, and History popover isolate prior item names when closed', () => {
@@ -750,7 +840,7 @@ test('0.1.34 regressions: overlay rate rounding, offline Quick Bag manual source
   assert.match(realHtml, /<kbd>L<\/kbd> Pin/)
 })
 
-test('Item prioritizes price check above verdict and activates edit-filters workspace layout', () => {
+test('Item keeps the equipment verdict in the item rail alongside the price desk', () => {
   const state = decodeState(null)
   const item = parseItem(SAMPLE_ITEM)
   const draft = buildPriceCheckDraft(item, 'Test League')
@@ -761,10 +851,123 @@ test('Item prioritizes price check above verdict and activates edit-filters work
 
   const closedHtml = overlayBody(SAMPLE_ITEM, 'item', null, state, undefined, undefined, null, '', '', { priceCheck: baseVm })
   assert.doesNotMatch(closedHtml, /overlay-grid is-item is-pc-editing/)
-  assert.ok(closedHtml.indexOf('id="overlay-price-check"') < closedHtml.indexOf('id="overlay-verdict"'))
+  assert.match(closedHtml, /overlay-col-item.*id="overlay-verdict".*overlay-col-decision.*id="overlay-price-check"/)
 
   const openHtml = overlayBody(SAMPLE_ITEM, 'item', null, state, undefined, undefined, null, '', '', {
     priceCheck: { ...baseVm, filtersOpen: true },
   })
   assert.match(openHtml, /overlay-grid is-item is-pc-editing/)
+})
+
+test('overlay key sheet reflects the panel and skips unavailable desktop actions', () => {
+  const state = decodeState(null)
+  const currency = overlayBody(SAMPLE_ITEM, 'currency', null, state, undefined, undefined, null, '', '', {showPin:false})
+  assert.match(currency, /id="hud-keys" popover="auto"/)
+  assert.match(currency, /Select currency/)
+  assert.doesNotMatch(currency, /Toggle filters|Browse captures|Pin \/ Unpin/)
+  assert.match(currency, /Ctrl\+Shift\+E/)
+})
+
+test('item resistances distinguish stacked, conditional, negative and unidentified rolls', () => {
+  const render = (text: string) => overlayBody(text, 'item', null, decodeState(null)).split('class="item-resists"')[1]?.split('class="item-props')[0]
+  assert.match(render(SAMPLE_ITEM)!, /Lightning.*?<strong>\+29%/)
+  const mixed = render(SAMPLE_ITEM + '\n-12% to Chaos Resistance\n+15% to Fire Resistance while moving')
+  assert.match(mixed!, /Fire.*?<strong>Check/)
+  assert.match(mixed!, /Chaos.*?<strong>-12%/)
+  assert.equal(render(SAMPLE_ITEM + '\n--------\nUnidentified'), undefined)
+})
+
+test('Overlay Currency HUD includes pinned currencies in converter and links Exchange-only omens to /omens', () => {
+  const hour = Math.floor(Date.now() / 3_600_000) * 3600
+  const data: OverlayMarketData = {
+    league: 'Conquerors of Wraeclast',
+    snapshots: [],
+    market: {
+      names: { 'omen-whittling': 'Omen of Whittling' },
+      markets: [
+        { hour, league: 'Conquerors of Wraeclast', from: 'omen-whittling', to: 'CurrencyAddModToRare', from_volume: 1, to_volume: 420 },
+      ],
+      observed_at: hour * 1000,
+      missing_hours: 0,
+      saved: false,
+      warning: null,
+    },
+  }
+  const html = overlayCurrencyCard(
+    'Omen of Whittling',
+    1,
+    data,
+    'Exalted Orb',
+    true,
+    false,
+    ['Vaal Orb', 'Fracturing Orb'],
+    '',
+    7,
+    undefined,
+    '',
+    'from',
+  )
+  assert.match(html, /data-action="overlay-conv-pick:from:Vaal%20Orb">Vaal Orb</)
+  assert.match(html, /data-action="overlay-conv-pick:from:Fracturing%20Orb">Fracturing Orb</)
+  assert.match(html, /https%3A%2F%2Fpoe\.ninja%2Fpoe2%2Feconomy%2Fconquerorsofwraeclast%2Fomens/)
+})
+
+test('matchingUpgradeGoals matches Jewels, Ring 3, and Weapon Set III slots', () => {
+  const jewel = parseItem([
+    'Item Class: Jewels',
+    'Rarity: Rare',
+    'Shimmering Eye',
+    'Sapphire',
+    '--------',
+    '10% increased Maximum Energy Shield',
+  ].join('\n'))
+  const ring = parseItem([
+    'Item Class: Rings',
+    'Rarity: Rare',
+    'Iron Loop',
+    'Ruby Ring',
+    '--------',
+    '+40 to maximum Life',
+  ].join('\n'))
+  const shield = parseItem([
+    'Item Class: Shields',
+    'Rarity: Rare',
+    'Oak Wall',
+    'Tower Shield',
+    '--------',
+    '+40 to maximum Life',
+  ].join('\n'))
+  const goals = [
+    { id: 'g-jewel', buildId: 'b', buildName: 'B', loadout: '', slot: 'Jewel 123', league: 'Standard', budgetAmount: 10, budgetCurrency: 'Exalted Orb' as const, requirements: [], updatedAt: 1 },
+    { id: 'g-ring3', buildId: 'b', buildName: 'B', loadout: '', slot: 'Ring 3', league: 'Standard', budgetAmount: 10, budgetCurrency: 'Exalted Orb' as const, requirements: [], updatedAt: 1 },
+    { id: 'g-set3', buildId: 'b', buildName: 'B', loadout: '', slot: 'Weapon 2 Set 3', league: 'Standard', budgetAmount: 10, budgetCurrency: 'Exalted Orb' as const, requirements: [], updatedAt: 1 },
+  ]
+  assert.deepEqual(matchingUpgradeGoals(jewel, goals).map(g => g.id), ['g-jewel'])
+  assert.deepEqual(matchingUpgradeGoals(ring, goals).map(g => g.id), ['g-ring3'])
+  assert.deepEqual(matchingUpgradeGoals(shield, goals).map(g => g.id), ['g-set3'])
+})
+
+test('currency HUD rows label the active-league provider and hide an unrelated pair trend', () => {
+  const standard = bundle()
+  const league = 'Test League'
+  const observed = Date.now() - 3 * 3600000
+  const row = { name: 'Divine Orb', category: 'Currency', valuation: {
+    name: 'Divine Orb', category: 'Currency', league, source: 'exchange' as const, observedAt: observed,
+    rates: { 'Exalted Orb': 200, 'Chaos Orb': 40 }, trend: [-5, 0, 5],
+    trendPair: 'Exalted Orb', changePct: 5,
+  } }
+  const otherPair = overlayCurrencyResults('Divine', standard, 'Chaos Orb', 'Divine Orb', [row])
+  assert.match(otherPair, /overlay-row-source is-stale" title="GGG Exchange.*Test League.*Observed.*">GGG Exchange.*3h ago.*Stale/)
+  assert.match(otherPair, />40 <span class="money-unit"[^>]*title="Chaos Orb"/)
+  assert.doesNotMatch(otherPair, /trend-delta|class="sparkline"/)
+  const samePair = overlayCurrencyResults('Divine', standard, 'Exalted Orb', 'Divine Orb', [row])
+  assert.match(samePair, /class="sparkline".*trend-delta/)
+  const offLeague = overlayCurrencyResults('Divine', standard, 'Exalted Orb', 'Divine Orb',
+    [{ ...row, valuation: { ...row.valuation, league: 'Standard' } }])
+  assert.match(offLeague, /No quote in Test League/)
+  assert.doesNotMatch(offLeague, />200 <|trend-delta/)
+  const unpriced = overlayCurrencyResults('Divine', standard, 'Exalted Orb', 'Divine Orb',
+    [{ ...row, valuation: { ...row.valuation, rates: { 'Exalted Orb': 0 } } }])
+  assert.match(unpriced, /No priced pair/)
+  assert.doesNotMatch(unpriced, />0 <|trend-delta/)
 })

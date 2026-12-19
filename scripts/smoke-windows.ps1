@@ -1,6 +1,6 @@
 # Repeatable Windows smoke test for Lumina using a disposable WebView2 and data profile.
 param(
-    [ValidateSet('all', 'clean', 'upgrade')][string]$Mode = 'all',
+    [ValidateSet('all', 'clean', 'upgrade', 'editor', 'numbers')][string]$Mode = 'all',
     [switch]$KeepProfile,
     [string]$Executable
 )
@@ -9,10 +9,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = if ($Executable) { $Executable } else { Join-Path $root 'src-tauri\target\release\lumina.exe' }
 
-if ($Mode -ne 'upgrade' -and (Get-Process -Name 'PathOfExile*' -ErrorAction SilentlyContinue)) {
+if ($Mode -in @('all', 'clean') -and (Get-Process -Name 'PathOfExile*' -ErrorAction SilentlyContinue)) {
     throw 'Keep Path of Exile 2 closed while running the Lumina Windows smoke test.'
 }
-if ($Mode -ne 'upgrade' -and (Get-CimInstance Win32_Process -Filter "Name = 'lumina.exe'" |
+if ($Mode -in @('all', 'clean') -and (Get-CimInstance Win32_Process -Filter "Name = 'lumina.exe'" |
         Where-Object CommandLine -NotMatch '(?:^|\s)--pob-(?:worker|session)(?:\s|$)')) {
     throw 'Close running Lumina instances before starting the smoke test.'
 }

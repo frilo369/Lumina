@@ -1,79 +1,142 @@
 <p align="center">
-  <img src="src/assets/emblem.svg" width="72" height="72" alt="Lumina emblem">
+  <img src="src/assets/emblem.svg" width="76" height="76" alt="Lumina emblem">
 </p>
+
 <h1 align="center">Lumina</h1>
+
 <p align="center">
-  <strong>An independent Windows companion for Path of Exile 2.</strong>
+  <strong>An independent, offline-first Windows companion for Path of Exile 2.</strong><br>
+  Instant Buyout price checks, a 1.3× non-activating in-game overlay, built-in PoE Ninja &amp; Path of Building 2, crafting tools, and a full offline game database.
 </p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-x64-1b2638?style=flat-square&logo=windows&logoColor=8ce6d6" alt="Windows x64">
+  <img src="https://img.shields.io/badge/PoE2-1.0.0.3.3-1b2638?style=flat-square&labelColor=101826&color=ffcf89" alt="PoE2 1.0.0.3.3">
+  <img src="https://img.shields.io/badge/version-0.2.29-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.29">
+  <img src="https://img.shields.io/badge/offline-first-1b2638?style=flat-square&labelColor=101826&color=93ebc2" alt="Offline-First">
+</p>
+
 <p align="center">
   <strong><a href="https://github.com/frilo369/Lumina/releases/latest">Download for Windows</a></strong> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#data-and-character-builds">Data and character builds</a> ·
-  <a href="docs/intelligence.md">Integration guide</a>
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="#development">Development</a>
 </p>
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" width="100%" alt="Lumina desktop Overview dashboard">
+</p>
+
+---
 
 ## Quick start
 
-1. Download `Lumina_<version>_x64-setup.exe` from [the latest GitHub Release](https://github.com/frilo369/Lumina/releases/latest) (Windows x64 with Microsoft Edge WebView2 Runtime). Optionally verify the download against `SHA256SUMS.txt`. Because the setup executable is currently unsigned, Windows SmartScreen may show a prompt on first launch.
-2. Run Lumina, then select **Preview overlay** on the Overview page. In Path of Exile 2, use windowed or borderless mode.
-3. Hover a drop, press **Ctrl+C** in the game, then press **Ctrl+Shift+D** to inspect it.
+1. **Install** — Download `Lumina_<version>_x64-setup.exe` from [Releases](https://github.com/frilo369/Lumina/releases/latest) (Windows x64 with Microsoft Edge WebView2 Runtime).
+2. **Display mode** — Set Path of Exile 2 to **Windowed** or **Borderless Fullscreen** (exclusive fullscreen may hide overlays).
+3. **Inspect in-game** — Hover any item, press **`Ctrl+C`**, then press **`Ctrl+Shift+D`** to price check it without alt-tabbing. Copying a currency item opens its live **PoE Ninja** page right inside the overlay (toggleable in Settings).
 
-The overlay opens at 1280×840 logical pixels and fits within the available work area. Use it to price-check items, browse saved currency prices, view pinned guides and area hints, or check build checkpoints and Run Compass targets. Press **Esc** or **Cancel** to stop an active Trade lookup. Press the Lumina shortcut again to close the panel. Use Settings to rebind or disable it. Exclusive fullscreen may cover Lumina. Use borderless or windowed mode if the panel does not appear.
+> **Tip:** Press **`Ctrl+K`** anywhere inside the desktop app to jump to tools, saved baselines, crafting budgets, currencies, guides, or offline database entries.
 
-- **Build Library & Overview** serve as Lumina's home hub: manage, create, import, sync, duplicate, switch, and recover builds from one place, inspect overview readiness diagnostics, and keep up to 12 Run Compass build targets synchronized with the overlay.
-- **Build Planner** embeds PoB2 0.24.0 calculations across nine workstation tabs: **Overview** (damage composition, build signature, all skill links, defensive layers, weapon sets), **Tree** (Weapon Set I/II brushes, per-point radial heatmap, instant hover paths with live stat deltas, jewel radius & modifier tooltips, attribute node switching), **Gear** (paper doll/list, PoE2 Runes & Soul Cores, PoB2-ranked Anoints, searchable/tag-filtered Crafter, Unique browser, stash & trade links), **Skills** (DPS-ranked support/active gem picker, Spirit reservation breakdown, conditional buff toggles, group presets & reordering), **Config**, **Calcs** (modifier breakdowns & slot/skill deep-links), **Notes**, **Compare** (stats, passives, gear, skills, and configuration diffs), and **History** (snapshot timeline & multi-step undo).
-- **Currency Exchange** displays clickable default-currency tiles, named pairs with completed-hour activity in Grinding Gear Games’ public feed, an interactive **Graphics** tab for multi-currency historical comparisons with timeframe filters (plus snapshot-anchored poe.ninja trend estimates when an economy proxy is configured), and an offline **Currency directory** for item effects and stack values by league.
-- **Item Price Check (Exchange)** runs live official Trade asking-price queries with toggleable modifier filters, compares visible gear stats against optional manual overlay baselines and guardrails, and sends items directly into **Build Planner → Gear** (`Compare in Gear`).
-- **Game Database** searches the bundled game catalog, including gear, gems, currency, passives, bosses, and mechanics. Open equipment bases to browse natural affixes by item level.
-- **Crafting Bench** totals material costs and repeat attempts using manual prices or observed direct Exchange pairs from the chosen league.
-- **Field Guide** covers selected campaign, Interlude, and endgame encounters. Pin references and keep a separate reward checklist for each character.
-- **Atlas Desk** tracks the current Early Access Atlas route and boss-entry objectives by character. Check copied map modifiers or record a map attempt in the active journal.
-- **Session Journal** records notes, map attempts, deaths, recorded asking-price estimates, and manual expenses, keeps recent sessions, and exports CSV with separate valuation sources. Select your PoE2 `logs/Client.txt` in Settings to watch for zone transitions, level-ups, and deaths (skipping existing history, waiting safely if `Client.txt` is temporarily absent, retrying brief file locks, and avoiding history replay after log rotation). Quit Lumina from Settings or the Windows tray to stop watching the log.
-- **PoE2 Account** shows official account snapshots once a registered GGG public OAuth client is configured. It displays characters, gear, skills, passives, leagues, and opted-in online item filters. See the [account setup guide](docs/intelligence.md#ggg-account).
+---
 
-The Windows release targets English item copy and keyboard/mouse. Data stays in local app storage. The guide is curated and campaign/endgame checklists continue to track Early Access patches. Item comparison is limited to supported English item text and unconditional stats. Treat build thresholds as estimates from the uncapped totals you entered.
+## Features
 
-Lumina is not affiliated with or endorsed by Grinding Gear Games.
+| Feature | What it does |
+| --- | --- |
+| **In-Game Overlay** | Non-activating 1.3× scaled HUD (`1664×1092` logical) that keeps PoE2 focused, supports direct keyboard limit editing, pinning, dragging, and one-click **Price Check**, **Currency**, and **Field Guide** tabs. |
+| **Instant Buyout Price Check** | Queries official PoE2 Trade **Instant Buyout** (`securable`) listings by default—no in-person sellers unless you opt in—with Smart/Exact origin matching, roll deltas, tier tags (`P2`/`S1`), outlier detection, and one-click **Secure on Trade**. |
+| **Built-in PoE Ninja** | Opens `poe.ninja/poe2` natively inside both the desktop app and the overlay **Currency** tab—with quick-jump orbs (**Divine**, **Exalted**, **Chaos**, **Annul**), copied stack badges, **Back** / **Reload** (`R`) / **Search** (`/`), and a **Converter & Offline** fallback. |
+| **Build Planner (PoB2)** | Bundles **Path of Building 2** (`0.25.0`) offline directly inside Lumina, with one-click item handoff from Price Check for safe read-only swap previews. |
+| **Lumina Craft** | Plan crafting **Budgets**, simulate outcomes (**Emulator** & **Simulator**), inspect exact affix probabilities (**Calculator**), browse modifier pools, and manage saved crafting **Inventory**. |
+| **Field Guide & Waystones** | Acts 1–6 campaign and endgame boss/reward reference with per-character reward checklists, plus a **Waystone Checker** that scores up to 24 Waystones/Tablets and builds stash search regexes. |
+| **Game Database** | Fast offline SQLite catalog covering **PoE2 1.0.0.3.3** (24,022 records: item bases, uniques, gems, 11,250 affixes, 5,450 passives, Atlas passives, bosses, areas, and mechanics). |
+| **PoE2 Account** | Optional official GGG OAuth snapshot viewer for characters, gear, skills, passives, leagues, and online item filters. |
 
-## Data and character builds
+---
 
-Use **Ctrl+K** to search the bundled game catalog. Copy an item with advanced details for the most reliable affix identification. Settings displays the bundled patch and can check the live patch.
+## Screenshots
 
-In **Exchange → Item Price Check**, paste a complete copy into the paste field or select all and paste to inspect and query Trade asking prices (`Ctrl+Enter` inspects edited text). Open **Recent inspections** or search with **Ctrl+K** to revisit saved copies. Settings controls automatic inspection on paste, recent item storage, and transactional local data backups (while PoB2 builds export separately as XML from Build Planner). Waystone and tablet checks use the modifiers in the copy you supplied.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overlay-price-check.png" alt="In-game overlay Price Check showing Bramble Pace boots and Instant Buyout listings"><br>
+      <sub><strong>In-Game Overlay · Price Check</strong> — Smart/Exact filters, roll deltas, tier tags, and Instant Buyout listings at 1.3× scale.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/overlay-currency.png" alt="In-game overlay Currency view showing Converter and Offline directory"><br>
+      <sub><strong>In-Game Overlay · Currency</strong> — Live embedded PoE Ninja view plus instant Converter &amp; Offline directory fallback.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/item-price-check.png" alt="Desktop Item Price Check workspace with shortlist and editable modifiers"><br>
+      <sub><strong>Item Price Check</strong> — Paste items, shortlist candidates, compare against equipped baselines, and hand off to PoB2.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/lumina-craft.png" alt="Lumina Craft workspace with Budget, Calculator, Emulator, and Simulator tabs"><br>
+      <sub><strong>Lumina Craft</strong> — Budgets, odds Calculator, crafting Emulator, branching Simulator, and offline Modifier data.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/field-guide.png" alt="Field Guide showing Acts 1-6 rewards and per-character checklist"><br>
+      <sub><strong>Field Guide</strong> — Campaign reward checklists, boss cues, area-linked hints, and the Waystone Checker.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/game-database.png" alt="Offline Game Database for PoE2 1.0.0.3.3"><br>
+      <sub><strong>Game Database</strong> — 24,022 searchable offline PoE2 1.0.0.3.3 records with item-level affix browsing.</sub>
+    </td>
+  </tr>
+</table>
 
-Save each equipped ring or weapon you want to compare to a separate slot in **Manual overlay baselines & guardrails**. **Stat changes** remembers your chosen slot for that item class and the overlay starts with that choice. You can switch slots in the overlay, then select **+** (`overlay-compare-open`) or **Price Check** to open that item in **Exchange → Item Price Check** or **Build Planner → Gear**. Existing baselines and their thresholds move to slot 1.
+---
 
-In **Build Planner**, create a PoB2 character or import a share code, pobb.in link, or XML file from the Build Library home hub. Edit the passive tree (Weapon Set I/II brushes, per-point heatmap, live path and sidebar hover stat deltas, jewel radius and modifier tooltips, right-click attribute node switching), gear (Runes & Soul Cores, PoB2-ranked Anoints, searchable/tag-filtered Crafter, unique browser), skills (DPS-ranked picker, Spirit breakdown, buff switches, group presets), configuration, calcs, notes, comparisons (including config diffs), and multi-step undo history, then save, export a share code, or recover/export XML safely if a build file is damaged. The bundled engine calculates offline and also powers swap simulations in **Exchange → Item Price Check** and **Gear**. **Full PoB2 editor** opens an editable copy in Lumina’s bundled, themed portable editor. First launch prepares the editor locally and works offline. The right statistics sidebar appears on wider windows; select **All stats** to see PoB2’s full sidebar.
+## Shortcuts
 
-The public GGG exchange view and native official Trade asking-price queries are available by default. The overlay and Item Price Check open PoE2DB references for copied items. To display poe.ninja estimates inside Lumina, save and test an economy proxy in **Settings**. **Check price** refreshes the item’s market context while keeping completed exchange activity, trade asking prices, and player-entered values clearly separated. See the [data integration guide](docs/intelligence.md) for setup and coverage.
+| Context | Key | Action |
+| --- | --- | --- |
+| **In Path of Exile 2** | `Ctrl+C` | Copy hovered item (currency opens its PoE Ninja page in overlay) |
+| **In Path of Exile 2** | `Ctrl+Shift+D` | Open / toggle the in-game overlay on the copied item |
+| **In Path of Exile 2** | `Ctrl+Shift+E` | Open / toggle the overlay directly on **Currency** |
+| **Overlay** | `1` / `2` / `3` | Switch between **Price Check**, **Currency**, and **Field Guide** |
+| **Overlay (Price Check)** | `P` / `F` / `T` / `E` | Run search · Toggle filters · Open on Trade · Copy estimate |
+| **Overlay (Currency)** | `/` / `R` | Focus PoE Ninja search (or offline filter) · Reload / refresh |
+| **Overlay (General)** | `L` / `?` / `Esc` | Pin overlay · Toggle shortcut sheet · Cancel active search or close |
+| **Desktop** | `Ctrl+K` | Global Quick Search across tools, gear, currency, guides & catalog |
+
+> All overlay shortcuts can be rebound or disabled in **Settings**. While editing numeric Price Check bounds in borderless PoE2, Lumina temporarily handles digits and releases them as soon as you commit, press `Esc`, click away, or pause for 20 seconds.
+
+---
 
 <details>
-<summary>Development and credits</summary>
+<summary><strong>Safety, privacy &amp; fair play</strong></summary>
 
-Requires Windows with Rust MSVC tooling, WebView2, and pnpm. With pnpm 11, use Node 22.13+.
+- **Independent companion** — Lumina is not affiliated with or endorsed by Grinding Gear Games.
+- **Manual input only** — Read-only clipboard inspection triggered by your explicit shortcuts/settings and optional event-driven `Client.txt` reads. Zero memory reading, zero packet inspection, zero automated game inputs.
+- **Local storage** — Profiles, baselines, crafting budgets, and backups stay on your machine. Data provenance (GGG Trade asking prices, completed Exchange pairs, poe.ninja estimates, manual values) is kept clearly labeled.
+- **SmartScreen note** — Local release installers are currently unsigned, so Windows SmartScreen may prompt on first run. Verify integrity against `SHA256SUMS.txt` when attached to a release.
+- **More docs** — [Integration guide](docs/intelligence.md) · [Lumina Craft](docs/lumina-craft.md) · [UI readability audit](docs/ui-readability-audit.md) · [PoE Ninja web pane](docs/economy-web.md)
 
-- `pnpm install`
-- `pnpm check`
-- `pnpm test`
-- `pnpm tauri dev`
-- `cargo test --manifest-path src-tauri/Cargo.toml`
-- `pnpm run setup`
+</details>
 
-Run `pwsh -File scripts/check.ps1` for the full local TypeScript, proxy, and Rust check. `pnpm run setup` compiles Lumina's custom themed WebView2 self-extracting installer and matching uninstaller (`installer/` + `scripts/build-setup.py`), writing `src-tauri/target/release/bundle/setup/Lumina_<version>_x64-setup.exe`. Setup requires the Microsoft Edge WebView2 Runtime. Bare `pnpm setup` runs pnpm’s own setup command.
+<details>
+<summary><strong>Development &amp; credits</strong></summary>
 
-The local installer is unsigned. For public distribution, use trusted, timestamped Authenticode signing with a consistent publisher identity. A signature can establish publisher identity, and SmartScreen reputation can still take time. [Tauri Windows signing](https://v2.tauri.app/distribute/sign/windows/) · [Microsoft SmartScreen guidance](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+Requires **Windows**, **Rust (MSVC)**, **WebView2 Runtime**, **Node 22.13+**, and **pnpm**.
 
-The project bundles Figtree and Cinzel under the SIL Open Font License and Lucide icons under ISC/MIT. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and [LICENSE](LICENSE).
+```powershell
+pnpm install
+pnpm check          # TypeScript type-check
+pnpm test           # Frontend & proxy unit tests
+pnpm tauri dev      # Run Lumina in dev mode
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm run setup      # Build standalone Windows installer
+```
 
-The original hero artwork was made with built-in Codex imagegen and optimized to WebP. Prompt
-
-> Wide cinematic backdrop artwork for the home page of a premium dark fantasy Windows companion named Lumina. Original photorealistic concept painting. Seen from within ruined black gothic stone arches, view onto a desolate foggy mountain valley and a towering weathered cathedral fortress in the right third, thin muted pale gold shaft of light breaking through cold charcoal clouds at the right, faint ember orange near the fortress. Left half extremely dark low contrast and mostly empty to hold white interface typography on top. Restrained near-black and slate with warm desaturated bronze accents, medieval gothic realism, fine film grain. Wide horizontal composition, visual focus on far right, no people, no writing, no symbols, no logos, no UI. 3:1 banner composition.
-
-The 0.1.3 artwork uses the supplied Lumina mockup as its visual reference. The [bundled assets](src/assets) include separate WebP illustrations and a shared SVG emblem.
-
-- **Shrine artwork prompt.** A hooded saint in weathered charcoal stone with a spoked antique brass halo, a worn crimson mantle and a few candles. Place the sculpture in the lower half of a tall cathedral niche and leave the upper half dark for the navigation. Photorealistic stone and restrained warmth, with no lettering or interface.
-- **Tool artwork prompt.** Four dark medieval still lifes in a 2×2 grid. Use a battered steel helmet and sword hilt for Workbench, a parchment map and compass for Field Guide, a brass orrery for Build Planner and worn bronze coins for Exchange. Place each subject to the right and keep the left in shadow for readable text.
-
-With Pillow installed, run `python scripts/prepare-art.py --sidebar shrine.png --cards still-lifes.png` to prepare the sidebar, tools and stone texture. Pass a hero image as the positional argument or use `--icon` with a transparent 256 px PNG render of `src/assets/emblem.svg` to regenerate the Windows icon.
+- Run `pwsh -File scripts/check.ps1` for the full local TypeScript, proxy, and Rust verification suite.
+- `pnpm run setup` builds `src-tauri/target/release/bundle/setup/Lumina_<version>_x64-setup.exe` using the custom Rust WebView2 installer in [`installer/`](installer/) and [`scripts/build-setup.py`](scripts/build-setup.py). (Note: bare `pnpm setup` invokes pnpm's own command.)
+- **Credits**: Bundles **Figtree** and **Cinzel** (SIL Open Font License), **Lucide** icons (ISC/MIT), and **Path of Building 2** (`0.25.0`). See [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) and [`LICENSE`](LICENSE).
 
 </details>

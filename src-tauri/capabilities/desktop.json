@@ -1,7 +1,7 @@
 {
   "identifier": "desktop",
   "description": "Lumina desktop and inspection panel",
-  "windows": [
+  "webviews": [
     "main",
     "overlay"
   ],

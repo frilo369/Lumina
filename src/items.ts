@@ -9,6 +9,9 @@ export interface Item {
   rarity: string
   itemClass: string
   itemLevel?: number
+  unidentifiedTier?: number
+  unrevealedMods?: number
+  ultimatumHint?: "Victorious" | "Cowardly" | "Deadly"
   properties: Record<string, string>
   requirements: Record<string, number>
   modifiers: string[]
@@ -22,6 +25,8 @@ export interface Item {
   chaosDps?: number
   totalElementalResistance?: number
 }
+
+export const POB_BASE_COMPARISON = 'PoB2 base comparison'
 
 const allowedRarity = new Set(['Normal', 'Magic', 'Rare', 'Unique', 'Currency', 'Gem', 'Quest'])
 const attributes = ['Strength', 'Dexterity', 'Intelligence'] as const
@@ -41,13 +46,18 @@ export function additiveModifierStats(line: string): string[] {
   if (attr) return attributes.filter(type => attr === 'all attributes' || attr.includes(type.toLowerCase()))
   return movementRoll.test(line) ? ['Movement Speed'] : []
 }
-const defences = ['Armour', 'Evasion Rating', 'Energy Shield', 'Spirit', 'Block Chance']
-const damageTypes = ['Physical Damage', 'Elemental Damage', 'Chaos Damage']
+const defences = ['Armour', 'Evasion Rating', 'Energy Shield', 'Runic Ward', 'Spirit', 'Block Chance']
+const elementalDamageTypes = ['Elemental Damage', 'Fire Damage', 'Cold Damage', 'Lightning Damage'] as const
+const damageTypes = ['Physical Damage', ...elementalDamageTypes, 'Chaos Damage']
 const propertyNames = new Map([...defences, ...damageTypes, 'Quality', 'Sockets', 'Critical Hit Chance', 'Attacks per Second',
-  'Reload Time', 'Weapon Range', 'Stack Size', 'Waystone Tier', 'Map Tier', 'Level', 'Mana Cost', 'Cast Time', 'Attack Speed',
+  'Reload Time', 'Weapon Range', 'Stack Size', 'Waystone Tier', 'Map Tier', 'Item Rarity', 'Item Quantity',
+  'Monster Pack Size', 'Waystone Drop Chance', 'Monster Rarity', 'Monster Effectiveness', 'Revives Available', 'Area Level', 'Number of Trials',
+  'Level', 'Mana Cost', 'Cast Time', 'Attack Speed',
   'Attack Damage', 'Limited to', 'Radius', 'Charm Slots', 'Duration'].map(name => [name.toLowerCase(), name]))
 propertyNames.set('chance to block', 'Block Chance')
-const gearClasses = new Set('Amulets|Belts|Body Armours|Boots|Gloves|Helmets|Rings|Shields|Bucklers|Foci|Quivers|Sceptres|Wands|Staves|Quarterstaves|Bows|Crossbows|Claws|Daggers|Flails|Spears|Talismans|One Hand Axes|Two Hand Axes|One Hand Maces|Two Hand Maces|One Hand Swords|Two Hand Swords'.toLowerCase().split('|'))
+propertyNames.set('pack size', 'Monster Pack Size')
+propertyNames.set('revives', 'Revives Available')
+const gearClasses = new Set('Amulets|Belts|Body Armours|Boots|Gloves|Helmets|Rings|Shields|Tower Shields|Crest Shields|Targes|Bucklers|Foci|Quivers|Traps|Sceptres|Wands|Staves|Quarterstaves|Bows|Crossbows|Claws|Daggers|Flails|Spears|Talismans|One Hand Axes|Two Hand Axes|One Hand Maces|Two Hand Maces|One Hand Swords|Two Hand Swords'.toLowerCase().split('|'))
 const requirementAliases: Record<string, string> = { level: 'Level', str: 'Strength', strength: 'Strength', dex: 'Dexterity',
   dexterity: 'Dexterity', int: 'Intelligence', intelligence: 'Intelligence' }
 
@@ -66,7 +76,7 @@ function recordRequirement(target: Stats, key: string, text: string) {
 
 function readInlineRequirements(value: string, target: Stats) {
   for (const part of value.split(/,\s+(?=\S)/)) {
-    const text = part.replace(/\s*\(augmented\)/gi, '').trim()
+    const text = part.replace(/\s*\((?:augmented|unmet)\)/gi, '').trim()
     const level = text.match(/^Level\s+(\d+)$/i)
     const attribute = text.match(/^([\d,]+)\s+(Str(?:ength)?|Dex(?:terity)?|Int(?:elligence)?)$/i)
     if (level) recordRequirement(target, 'level', level[1])
@@ -77,7 +87,7 @@ function readInlineRequirements(value: string, target: Stats) {
 function damageAverage(value: string): number | undefined {
   let sum = 0
   for (const range of value.replace(/\s*\(augmented\)/gi, '').split(/,\s+(?=\S)/)) {
-    const match = range.trim().match(/^([\d,.]+)\s*[-–]\s*([\d,.]+)(?:\s+(?:Fire|Cold|Lightning|Chaos|Physical))?$/i)
+    const match = range.trim().match(/^([\d,.]+)\s*[-–]\s*([\d,.]+)(?:\s+\(?(?:Fire|Cold|Lightning|Chaos|Physical)\)?)?$/i)
     if (!match) return undefined
     const lower = truncatedNumber(match[1])
     const upper = truncatedNumber(match[2])
@@ -122,6 +132,7 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
     if (/\bMovement Speed\b/i.test(line)) uncertainStats.add('Movement Speed')
     if (/\bmaximum Life\b/i.test(line)) uncertainStats.add('Maximum Life')
     if (/\bmaximum Mana\b/i.test(line)) uncertainStats.add('Maximum Mana')
+    if (properties.Spirit !== undefined && /^\d+(?:\.\d+)?% (?:increased|reduced) Spirit$/i.test(line)) continue
     if (/\bSpirit\b/i.test(line)) uncertainStats.add('Spirit')
   }
 
@@ -130,7 +141,12 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
   const averages = new Map<string, number | undefined>(presentTypes.map(key => [key, damageAverage(properties[key])]))
   const validDps = attacks !== undefined && attacks > 0 && presentTypes.length > 0 && [...averages.values()].every(value => value !== undefined)
   const physicalDps = validDps && averages.get('Physical Damage') !== undefined ? averages.get('Physical Damage')! * attacks : undefined
-  const elementalDps = validDps && averages.get('Elemental Damage') !== undefined ? averages.get('Elemental Damage')! * attacks : undefined
+  const elementalParts = elementalDamageTypes
+    .map(key => averages.get(key))
+    .filter((value): value is number => value !== undefined)
+  const elementalDps = validDps && elementalParts.length > 0
+    ? elementalParts.reduce((sum, value) => sum + value, 0) * attacks
+    : undefined
   const chaosDps = validDps && averages.get('Chaos Damage') !== undefined ? averages.get('Chaos Damage')! * attacks : undefined
   const weaponDps = validDps ? (physicalDps ?? 0) + (elementalDps ?? 0) + (chaosDps ?? 0) : undefined
   if (weaponDps !== undefined) stats['Weapon DPS'] = weaponDps
@@ -172,6 +188,9 @@ export function parseItem(raw: string): Item {
   const modifiers: string[] = []
   const modifierGroups: ModGroup[] = []
   const flags: string[] = []
+  let unidentifiedTier: number | undefined
+  let unrevealedMods = 0
+  let ultimatumHint: Item["ultimatumHint"]
   let itemLevel: number | undefined
 
   for (const section of sections.slice(1)) {
@@ -187,8 +206,23 @@ export function parseItem(raw: string): Item {
         recordRequirement(requirements, key, keyValue[2])
       } else if (key === 'item level') {
         itemLevel = truncatedNumber(keyValue![2])
-      } else if (/^(Corrupted|Unidentified|Mirrored|Fractured Item|Split|Desecrated|Sanctified|Unmodifiable)$/.test(line)) {
+      } else if (line === POB_BASE_COMPARISON && section.length === 1 && rarity === 'Normal') {
+        flags.push(POB_BASE_COMPARISON)
+      } else if (/^Unidentified(?:\s*\(Tier\s*\d+\))?$/.test(line)) {
+        flags.push('Unidentified')
+        const tier = Number(/\(Tier\s*(\d+)\)/.exec(line)?.[1])
+        if (Number.isSafeInteger(tier) && tier > 0) unidentifiedTier = tier
+      } else if (['Rare', 'Magic', 'Unique'].includes(rarity) && /^(?:Desecrated|Unrevealed) (?:Prefix|Suffix)$/.test(line)) {
+        unrevealedMods++
+      } else if (names.includes('Inscribed Ultimatum') && /^(?:Victorious|Cowardly|Deadly)\b/.test(line)) {
+        const hint = /^(Victorious|Cowardly|Deadly)\b/.exec(line)?.[1]
+        if (hint === 'Victorious' || hint === 'Cowardly' || hint === 'Deadly') ultimatumHint = hint
+      } else if (rarity === 'Unique' && line === 'Foil Unique') {
         flags.push(line)
+      } else if (/^(Twice Corrupted|Corrupted|Mirrored|Fractured Item|Split|Desecrated|Sanctified|Unmodifiable)$/.test(line)) {
+        flags.push(line)
+      } else if (keyValue && /^quality\s*\([^)]+\)$/i.test(key)) {
+        properties.Quality = keyValue[2]
       } else if (keyValue && propertyNames.has(key)) {
         properties[propertyNames.get(key)!] = keyValue[2]
       } else {
@@ -201,12 +235,19 @@ export function parseItem(raw: string): Item {
   return {
     raw, name: names[0], base: names[1] ?? ((rarity === 'Magic' || ((rarity === 'Rare' || rarity === 'Unique') && !flags.includes('Unidentified'))) ? undefined : names[0]),
     rarity, itemClass, itemLevel, properties, modifiers, modifierGroups, requirements, flags,
+    ...(unidentifiedTier ? { unidentifiedTier } : {}),
+    ...(unrevealedMods > 0 && unrevealedMods <= 8 ? { unrevealedMods } : {}),
+    ...(ultimatumHint ? { ultimatumHint } : {}),
     ...summarize(properties, modifierGroups.flatMap(group => group.lines)),
   }
 }
 
 export function itemClassKey(item: Pick<Item, 'itemClass'>) {
   return item.itemClass.toLowerCase()
+}
+
+export function isCorruptedItem(item: Pick<Item, 'flags'>) {
+  return item.flags.includes('Corrupted') || item.flags.includes('Twice Corrupted')
 }
 
 export function isComparableGear(item: Pick<Item, 'itemClass'>) {
@@ -220,16 +261,18 @@ const slotHints: Record<string, string[]> = {
   boots: ['Boots'],
   amulets: ['Amulet'],
   belts: ['Belt'],
-  rings: ['Ring 1', 'Ring 2'],
-  shields: ['Weapon 2'],
-  bucklers: ['Weapon 2'],
-  foci: ['Weapon 2'],
-  quivers: ['Weapon 2'],
+  rings: ['Ring 1', 'Ring 2', 'Ring 3'],
+  shields: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  bucklers: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  foci: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  quivers: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
 }
 
 export function suggestedPobSlot(item: Pick<Item, 'itemClass'>, slots: string[]): string {
   const key = itemClassKey(item)
-  const preferred = slotHints[key] ?? (gearClasses.has(key) ? ['Weapon 1', 'Weapon 2'] : [])
+  const preferred = slotHints[key] ?? (gearClasses.has(key)
+    ? ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3', 'Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3']
+    : [])
   return preferred.find(slot => slots.includes(slot)) ?? ''
 }
 
@@ -279,7 +322,7 @@ export function tradeCriteria(item: Item): string {
     item.base ? 'Base: ' + item.base : '',
     item.rarity === 'Unique' && !item.flags.includes('Unidentified') ? 'Unique: ' + item.name : '',
     item.itemLevel ? 'Item level: ' + item.itemLevel : '',
-    item.flags.includes('Corrupted') ? 'Corrupted: Yes' : '',
+    isCorruptedItem(item) ? 'Corrupted: Yes' : '',
   ].filter(Boolean)
 
   const weapon = item.weaponDps !== undefined ? [

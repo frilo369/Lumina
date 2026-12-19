@@ -35,12 +35,32 @@ local function snapshot()
     return assert(build:SaveDB("Lumina session"))
 end
 
+-- The bundled XML reader trims text nodes, including intentional line breaks
+-- in notes. Recover only the padding inside the exact wrapper its writer emits.
+-- Keep the decoded body and exported XML entirely in PoB2's hands.
+local function restore_note_spacing(xml)
+    local prefix = "\n\t<Notes>\n\t\t"
+    local _, start = xml:find(prefix, 1, true)
+    if not start then return end
+    local stop = xml:find("\n\t</Notes>", start + 1, true)
+    if not stop or stop <= start + 1 then return end
+    local raw = xml:sub(start + 1, stop - 1)
+    if raw:find("<", 1, true) or not (raw:find("^%s") or raw:find("%s$")) then return end
+    local tab = build.notesTab
+    local inner = tab.controls.edit.buf or ""
+    local leading = raw:match("^%s*")
+    local trailing = #leading < #raw and raw:reverse():match("^%s*"):reverse() or ""
+    tab.controls.edit:SetText(leading .. inner .. trailing)
+    tab.lastContent = tab.controls.edit.buf
+end
+
 -- Each load builds a fresh PoB2 build object; collect the old one first, or a few undo steps on a
 -- large build exceed the worker's memory limit while the previous build is still garbage.
 local function reload(xml)
     collectgarbage("collect")
     loadBuildFromXML(xml, "Lumina")
     ensure_output()
+    restore_note_spacing(xml)
 end
 
 -- PoB2 writes configuration placeholders in hash order and fills some defaults on reload,
@@ -90,7 +110,9 @@ local function headline()
 end
 
 local function points()
-    local used, asc, secondary, sockets, set1, set2 = build.spec:CountAllocNodes()
+    local used, asc, secondary, sockets, set1, set2, set3 = build.spec:CountAllocNodes()
+    set3 = set3 or 0
+    local wsCount = math.max((build.itemsTab and build.itemsTab.GetWeaponSetCount and build.itemsTab:GetWeaponSetCount()) or 2, set3 > 0 and 3 or 2)
     local output = build.calcsTab.mainOutput or {}
     local extra = output.ExtraPoints or 0
     local level = build.characterLevel or 1
@@ -114,10 +136,11 @@ local function points()
         local lvl, qp = estimate(spent)
         if lvl <= level then available, quest = spent, qp end
     end
+    local shared = wsCount >= 3 and (set1 + set2 + set3 - math.max(set1, set2, set3)) or math.min(set1, set2)
     local sets = (build.maxWeaponSets or 0) + (output.PassivePointsToWeaponSetPoints or 0)
-    return {used = used - math.min(set1, set2), available = available, quest = quest,
+    return {used = used - shared, available = available, quest = quest,
         extra = extra, ascendancy = asc, ascendancy_max = 8, secondary = secondary, sockets = sockets,
-        weapon_set_1 = set1, weapon_set_2 = set2, weapon_set_max = sets}
+        weapon_set_1 = set1, weapon_set_2 = set2, weapon_set_3 = set3, weapon_set_count = wsCount, weapon_set_max = sets}
 end
 
 local function allocated()
@@ -473,7 +496,9 @@ local function mutate(change)
             if set and not tab:IsSocketGroupWeaponSetValid(group, set) then
                 error("Scenario: this skill cannot use the selected weapon set")
             end
-            group.set1, group.set2 = set ~= 2, set ~= 1
+            group.set1 = set == nil or set == 1
+            group.set2 = set == nil or set == 2
+            group.set3 = set == nil or set == 3
             group.slot = change.slot ~= "" and change.slot or nil
         end
         tab:ProcessSocketGroup(group)
@@ -575,6 +600,7 @@ local function mutate(change)
             slot = src.slot,
             set1 = src.set1,
             set2 = src.set2,
+            set3 = src.set3,
             gemList = {},
         }
         for _, g in ipairs(src.gemList or {}) do
@@ -817,6 +843,16 @@ local function node_power(metric)
     local calcFunc, calcBase = calcs:GetMiscCalculator()
     local granted = calcs.mainEnv.grantedPassives or {}
     local cache, rows = {}, {}
+    local function power_cache_key(env, node)
+        local key = node.modKey .. "|" .. (node.type or "")
+            .. (node.isAttribute and "|attribute" or "")
+            .. (node.ascendancyName and "|" .. node.ascendancyName or "")
+            .. "|" .. (node.allocMode or 0)
+        for index, rad in ipairs(env and env.radiusJewelList or {}) do
+            if rad.nodes and rad.nodes[node.id] then key = key .. "|" .. index end
+        end
+        return key
+    end
     local function measure(key, override)
         local hit = cache[key]
         if hit then return hit end
@@ -852,7 +888,7 @@ local function node_power(metric)
             and node.type ~= "AscendClassStart" and not locked(node) then
             local row
             if not node.alloc and node.path then
-                local hit = measure(node.modKey, {addNodes = {[node] = true}})
+                local hit = measure(power_cache_key(calcs.mainEnv, node), {addNodes = {[node] = true}})
                 local distance = distance_of(node)
                 row = {offence = hit.offence, defence = hit.defence, single = hit.single, distance = distance}
                 if selection and distance > 1 and not node.ascendancyName then
@@ -862,7 +898,7 @@ local function node_power(metric)
                     relieve()
                 end
             elseif node.alloc then
-                local hit = measure(node.modKey .. "_remove", {removeNodes = {[node] = true}})
+                local hit = measure(power_cache_key(calcs.mainEnv, node) .. "_remove", {removeNodes = {[node] = true}})
                 local depends = node.depends or {}
                 row = {offence = hit.offence, defence = hit.defence, single = hit.single, distance = math.max(1, #depends)}
                 -- Upstream pathPower for a taken node: refunding it also refunds every node that depends on it.

@@ -1,4 +1,4 @@
--- PoB2 v0.24.0 headless adapter. The Lua engine and game tables are upstream.
+-- PoB2 v0.25.0 headless adapter. The Lua engine and game tables are upstream.
 package.path = "./?.lua;./?/init.lua;../runtime/lua/?.lua;../runtime/lua/?/init.lua"
 package.cpath = ""
 arg = {}
@@ -35,7 +35,8 @@ local statKeys = {
     "Life", "EnergyShield", "Mana", "Spirit", "TotalEHP", "PhysicalMaximumHitTaken", "FireMaximumHitTaken",
     "ColdMaximumHitTaken", "LightningMaximumHitTaken", "ChaosMaximumHitTaken", "FireResist", "ColdResist",
     "LightningResist", "ChaosResist", "FireResistOverCap", "ColdResistOverCap", "LightningResistOverCap",
-    "Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt", "SpiritReserved", "SpiritUnreserved"
+    "Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt", "SpiritReserved", "SpiritUnreserved",
+    "EffectiveMovementSpeedMod"
 }
 
 local function stats(output)
@@ -85,7 +86,7 @@ local function config_definitions()
 end
 
 local structuralConditions = {
-    Combat = true, Effective = true, Buffed = true, WeaponSet1 = true, WeaponSet2 = true,
+    Combat = true, Effective = true, Buffed = true, WeaponSet1 = true, WeaponSet2 = true, WeaponSet3 = true,
     CannotConsumeCharges = true, CommandableSkill = true, MainHandAttack = true, OffHandAttack = true,
     RareOrUnique = true, Unique = true, NormalOrMagic = true, PhysicalDamageOnly = true,
     UsingBow = true, UsingSword = true, UsingAxe = true, UsingMace = true, UsingClaw = true,
@@ -621,14 +622,37 @@ local function select_set(change)
     end
 end
 
+local function weapon_set_count()
+    local tab = build.itemsTab
+    return (tab and tab.GetWeaponSetCount and tab:GetWeaponSetCount()) or 2
+end
+
+local function active_weapon_set()
+    local itemSet = build.itemsTab and build.itemsTab.activeItemSet
+    if not itemSet then return 1 end
+    return tonumber(itemSet.weaponSet) or (itemSet.useSecondWeaponSet and 2 or 1)
+end
+
+local function group_weapon_set(group)
+    local count = weapon_set_count()
+    local enabledCount, single = 0, nil
+    for set = 1, count do
+        if group["set" .. set] ~= false then
+            enabledCount = enabledCount + 1
+            single = set
+        end
+    end
+    if enabledCount == 1 then return single end
+    return 0
+end
+
 local function skill_group_enabled(group, weaponSet)
-    if weaponSet == nil then weaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1 end
-    if weaponSet == 2 then return group.set2 ~= false end
-    return group.set1 ~= false
+    if weaponSet == nil then weaponSet = active_weapon_set() end
+    return group["set" .. weaponSet] ~= false
 end
 
 local function slot_active(slot)
-    local weaponSet = build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
+    local weaponSet = active_weapon_set()
     return slot and not slot.inactive and not slot.nodeId and (not slot.weaponSet or slot.weaponSet == weaponSet) and slot.shown()
 end
 
@@ -837,7 +861,7 @@ local function skills()
             end
             local types = activeSkill.skillTypes or {}
             local data = activeSkill.skillData or {}
-            if (types[SkillType.HasReservation] or data.SupportedByAutoexertion) and not types[SkillType.ReservationBecomesCost] then
+            if (types[SkillType.HasReservation] or data.SupportedByAutoexertion or (types[SkillType.SummonsTotem] and modDB and modDB:Flag(nil, "AncestralBond"))) and not types[SkillType.ReservationBecomesCost] then
                 activeSpiritByGem[src] = (activeSpiritByGem[src] or 0) + (tonumber(data.SpiritReservedBase) or 0)
             end
         end
@@ -875,8 +899,8 @@ local function skills()
         groups[#groups + 1] = {id = index, name = plain(group.displayLabel or group.label or group.gemList[1] and group.gemList[1].nameSpec or "Skill group"),
             enabled = group.enabled ~= false, active = index == build.mainSocketGroup, full_dps = not not group.includeInFullDPS,
             editable = group.source == nil, label = group.label or "", slot = group.slot, slot_enabled = inSelectedSet,
-            weapon_set = group.set1 == false and 2 or group.set2 == false and 1 or 0, weapon_set_locked = not not group.forcedBoth,
-            weapon_set_1_valid = validity[1], weapon_set_2_valid = validity[2],
+            weapon_set = group_weapon_set(group), weapon_set_locked = not not group.forcedBoth,
+            weapon_set_1_valid = validity[1], weapon_set_2_valid = validity[2], weapon_set_3_valid = validity[3],
             source = group.source ~= nil and plain(group.sourceItem and (group.sourceItem.title or group.sourceItem.name)
                 or group.sourceNode and (group.sourceNode.dn or group.sourceNode.name) or tostring(group.source)) or nil,
             source_slot = source_slot_for(group),
@@ -1098,7 +1122,8 @@ local function candidate_item(text, name)
 end
 
 local function passive_alloc_mode(node, requested)
-    if (requested == 1 or requested == 2) and not node.ascendancyName and not node.containJewelSocket
+    if (requested == 1 or requested == 2 or (requested == 3 and weapon_set_count() >= 3))
+        and not node.ascendancyName and not node.containJewelSocket
         and node.type ~= "Keystone" and node.type ~= "Socket" and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
         return requested
     end
@@ -1157,8 +1182,19 @@ local function mutate(change)
                 local switchMode = change.alloc_mode ~= nil and mode ~= (node.allocMode or 0)
                 if not (switchAttribute or switchMode) then error("Scenario: that passive is already allocated") end
                 if switchAttribute then build.spec:SwitchAttributeNode(node.id, attribute) end
-                if switchMode then node.allocMode = mode end
-                build.spec:BuildAllDependsAndPaths()
+                if switchMode then
+                    local beforeCount = 0
+                    for _ in pairs(build.spec.allocNodes or {}) do beforeCount = beforeCount + 1 end
+                    node.allocMode = mode
+                    build.spec:BuildAllDependsAndPaths()
+                    local afterCount = 0
+                    for _ in pairs(build.spec.allocNodes or {}) do afterCount = afterCount + 1 end
+                    if not node.alloc or afterCount < beforeCount then
+                        error("Scenario: changing this passive's weapon set would disconnect allocated nodes")
+                    end
+                else
+                    build.spec:BuildAllDependsAndPaths()
+                end
             else
                 if node.isAttribute and attribute then build.spec:SwitchAttributeNode(node.id, attribute) end
                 with_passive_alloc_mode(mode, function() build.spec:AllocNode(node) end)
@@ -1235,7 +1271,7 @@ local function report_build(full)
         warnings.spirit.items = spiritItems
     end
     local output = build.calcsTab.mainOutput
-    return {engine = "0.24.0", tree = build.spec.treeVersion or "",
+    return {engine = "0.25.0", tree = build.spec.treeVersion or "",
         level = build.characterLevel or 0, class = build.spec.curClassName or "", ascendancy = build.spec.curAscendClassName or "",
         loadout = active_loadout(),
         stats = stats(output), calculations = with_resist_caps(numeric_stats(output)), minion = numeric_stats(output.Minion),
@@ -1255,8 +1291,9 @@ local function gear_comparison(item, slot)
         unsupported = unsupported(upgrade)}
     local gate = calculator({repSlotName = slot}, false)
     local shortfalls = {}
+    local reqSlot = baseWeaponSlotName and baseWeaponSlotName(slot) or slot
     for _, attribute in ipairs({"Str", "Dex", "Int"}) do
-        local requirement = output[attribute .. "RequirementsOn" .. slot]
+        local requirement = output[attribute .. "RequirementsOn" .. reqSlot]
         local available = gate[attribute]
         local aggregate = output["Req" .. attribute] or 0
         if requirement and available and aggregate >= requirement and requirement > available then

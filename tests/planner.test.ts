@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { decodePreferences, type PobNode, type PobReport } from '../src/intelligence'
 import { changeFromOriginal, defaultBuildName, detectImportFormat, formatSyncTime, headlineDps, importFormatLabel, isPlannerReport, legacyBuildId, libraryBuildId, metaDetail, opLabel, sourceLabel } from '../src/planner/store'
 import type { GemPowerRow, NodePowerRow, PlannerMeta, PlannerReport, TreeGeometry } from '../src/planner/api'
-import { activeGems, bestDpsMetricForGroup, bulkGemOps, collectEquippedBuffKeys, filterSkillGroups, formatGemMetaBadge, gemRank, gemRequirementIssues, gemSupportsLevel, gemSupportsQuality, isGemMaxed, percentChange, rankFresh, rankRequestKey, resolveSupportPickerGroup, skillsState, supportTable, validGemNumbers, weaponSet } from '../src/planner/skills-model'
+import { activeGems, bestDpsMetricForGroup, bulkGemOps, clearSkillsTransientState, collectEquippedBuffKeys, filterSkillGroups, formatGemMetaBadge, gemRank, gemRequirementIssues, gemSupportsLevel, gemSupportsQuality, isGemMaxed, percentChange, rankFresh, rankRequestKey, resolveSupportPickerGroup, skillsState, supportTable, validGemNumbers, weaponSet } from '../src/planner/skills-model'
 import { buildIntelligence, currentPobReport, plannerBarHtml, plannerPanelHtml, pobView } from '../src/pob-view'
 import { planner } from '../src/planner/store'
 import { intel, preferences } from '../src/intelligence'
@@ -27,9 +27,9 @@ import type { CalcSection } from '../src/planner/api'
 import { compareConfig, compareGear, comparePassives, compareSkills, compareState, compareStatRows, resolveComparisonOrientation, summarizeComparison } from '../src/planner/compare-model'
 import { plannerCompareTab } from '../src/planner/compare'
 import { activePickerRows, plannerSkillsTab } from '../src/planner/skills'
-import { noteSegments, notesPreviewHtml } from '../src/planner/notes'
+import { noteSegments, notesPreviewHtml, notesState, plannerNotesTab } from '../src/planner/notes'
 import { commandRows, matchCommands, plannerCommands, shortcutSheetHtml } from '../src/planner/commands'
-import { activeSkillAssumesRequirementsMet, isEmptyBuildReport, pobDiagnostics, resistCap } from '../src/pob-diagnostics'
+import { activeSkillAssumesRequirementsMet, coreEquipment, isEmptyBuildReport, pobDiagnostics, resistCap } from '../src/pob-diagnostics'
 import { parseItem, SAMPLE_CURRENT, SAMPLE_ITEM } from '../src/items'
 import { decodeBackup, encodeBackup } from '../src/backup'
 import { decodeCraftLibrary, evaluateCraftBudget } from '../src/craft-budget'
@@ -54,6 +54,7 @@ import {
 import {
   buildDraftApplyConfirm,
   comparisonTargetKey,
+  invalidateWorkbenchBuild,
   matchingCachedResult,
   percentagePointLabel,
   removeShortlist,
@@ -402,6 +403,9 @@ test('Statistics sidebar exposes both weapon sets, capped resistance spare, cost
       LifeLeechGainRate: 25, ManaLeechGainRate: 10 },
   }
   const html = statsSidebar(current, undefined, false)
+  const third = statsSidebar({ ...current, weapon_set: 3, weapon_set_count: 3 }, undefined, false)
+  assert.match(third, /planner-weapon-set:3" aria-pressed="true" aria-label="Weapon Set III"/)
+  assert.doesNotMatch(html, /planner-weapon-set:3/)
   assert.match(html, /Active weapon set.*planner-weapon-set:1" aria-pressed="false">Weapon Set I.*planner-weapon-set:2" aria-pressed="true">Weapon Set II/)
   assert.match(statsSidebar(current, undefined, true), /planner-weapon-set:2" aria-pressed="true" disabled/)
   assert.match(html, /<span>Fire<\/span><b>75%<small>\/ 75%<\/small><small[^>]*>\(\+18%\)/)
@@ -988,6 +992,31 @@ test('compare lists stat differences, passives by importance, gear by slot and s
   assert.deepEqual(skills.map(row => [row.name, row.same, row.there?.map(gem => gem.label)]), [['Lightning Arrow', false, ['Lightning Arrow 10']]])
 })
 
+test('notes wait for the right build, preserve leading blank lines and allow retry after read failure', () => {
+  const saved = { ...notesState }
+  const report = {}
+  try {
+    Object.assign(notesState, { report, build: 'a', text: '\nFirst note', saved: '\nFirst note', loading: false, failed: '' })
+    assert.match(plannerNotesTab(false, report, 'a'), /<textarea[^>]+>\n\nFirst note<\/textarea>/)
+    for (const id of ['a', 'b']) {
+      const pending = plannerNotesTab(false, {}, id)
+      assert.match(pending, /<textarea[^>]+ disabled>/)
+      assert.doesNotMatch(pending, /First note/)
+    }
+    notesState.failed = 'Failed to load'
+    const failed = plannerNotesTab(false, report, 'a')
+    assert.match(failed, /planner-notes-retry/)
+    assert.match(failed, /<textarea[^>]+ disabled>/)
+    assert.doesNotMatch(failed, /First note/)
+    notesState.failed = ''
+    notesState.text = 'Unsaved change'
+    assert.match(plannerNotesTab(false, {}, 'a'), /Unsaved change/)
+    assert.doesNotMatch(plannerNotesTab(false, {}, 'b'), /Unsaved change/)
+  } finally {
+    Object.assign(notesState, saved)
+  }
+})
+
 test('note colour codes split into coloured segments and escape HTML', () => {
   assert.deepEqual(noteSegments('Plan ^xB97123fire^7 done ^1red'), [
     { text: 'Plan ', colour: undefined }, { text: 'fire', colour: '#b97123' }, { text: ' done ', colour: undefined }, { text: 'red', colour: '#ff0000' }])
@@ -1456,9 +1485,12 @@ test('backup round-trip preserves upgrade goals, saved candidates, recorded pric
   assert.equal(reconnected.craftBudgets[0].link?.loadout, 'Bossing')
 })
 
-test('economy lookup category groups lead with Currency and league categories with core currencies ordered first', () => {
+test('economy lookup category groups lead with Currency and Conquerors and core currencies are ordered first', () => {
   const groups = economyCategoryGroups()
   assert.equal(groups[0].name, 'Currency')
+  assert.equal(groups[1].name, 'Conquerors')
+  assert.equal(groups[1].iconItem, 'Crimson Copper')
+  assert.ok(groups[1].items.length > 0)
   assert.ok(groups.some(g => g.name === 'Ritual' && g.items.length > 0))
   assert.ok(groups.some(g => g.name === 'Breach' && g.items.length > 0))
   assert.ok(groups.some(g => g.name === 'Abyss' && g.items.length > 0))
@@ -1510,6 +1542,7 @@ test('gear swap preview and compare respect lower-is-better polarity, greyscale 
 
   const fakeReport = {
     stats: { Life: 100, ManaCost: 24, ColdResist: -28, EnergyShield: 0 },
+    item_slots: [], items: [], settings: [], skill_groups: [], weapon_set: 1,
   } as unknown as Parameters<typeof swapSummary>[0]
   itemsState.selected = 7
   itemsCache.swap = {
@@ -2260,4 +2293,85 @@ test('Phase 5 Compare, Calcs, Config & History helpers surface diffs, deep-links
     preferences.character = prevChar
     planner.meta = prevMeta
   }
+})
+
+test('Full audit planner regressions: buff keys, transient reset, compareConfig customMods:*, Set 3 coreEquipment, MS target, resistCap, and preview deadlock', async () => {
+  // 1. collectEquippedBuffKeys ignores inactive-set groups and buff_blocked gems
+  const buffReport: PlannerReport = {
+    ...report,
+    skill_groups: [
+      { id: 1, name: 'Active', enabled: true, active: true, full_dps: true, editable: true, slot_enabled: true },
+      { id: 2, name: 'InactiveSet', enabled: true, active: false, full_dps: false, editable: true, slot_enabled: false },
+    ],
+    gems: [
+      { group: 1, index: 1, name: 'Herald', level: 1, quality: 0, enabled: true, buff_keys: ['buffA'], buff_active: true },
+      { group: 1, index: 2, name: 'Blocked', level: 1, quality: 0, enabled: true, buff_keys: ['buffBlocked'], buff_active: false, buff_blocked: 'Enemy condition locked' },
+      { group: 2, index: 1, name: 'OffSet', level: 1, quality: 0, enabled: true, buff_keys: ['buffSet2'], buff_active: false },
+    ],
+  }
+  assert.deepEqual(collectEquippedBuffKeys(buffReport), { keys: ['buffA'], active: 1, total: 1 })
+
+  // 2. clearSkillsTransientState resets groupFilter, collapsed, and add drawer state
+  skillsState.groupFilter = 'set3'
+  skillsState.collapsed.add(2)
+  skillsState.addOpen = true
+  clearSkillsTransientState()
+  assert.equal(skillsState.groupFilter, 'all')
+  assert.equal(skillsState.collapsed.size, 0)
+  assert.equal(skillsState.addOpen, false)
+
+  // 3. compareConfig skips customMods:* and does not false-positive on matching settings keys
+  const cfgLeft: PlannerReport = {
+    ...report,
+    settings: [
+      { key: 'enemyIsBoss', label: 'Boss', section: 'Enemy', kind: 'list', default: 'None', value: 'None' },
+      { key: 'customMods:2', label: 'Extra', section: 'Custom Modifiers', kind: 'text', default: '' },
+    ],
+    config: { enemyIsBoss: 'None', customMods: '10% increased Life', 'customMods:2': 'Gain an additional Weapon Set' },
+  }
+  const cfgRight: PlannerReport = {
+    ...report,
+    settings: [
+      { key: 'enemyIsBoss', label: 'Boss', section: 'Enemy', kind: 'list', default: 'None' },
+      { key: 'customMods:2', label: 'Extra', section: 'Custom Modifiers', kind: 'text', default: '' },
+    ],
+    config: { customMods: '', 'customMods:2': '' },
+  }
+  assert.deepEqual(compareConfig(cfgLeft, cfgRight), [])
+
+  // 4. coreEquipment strips Set 3 and counts Weapon 1 Set 3
+  const set3Core = coreEquipment({
+    ...report,
+    slots: ['Weapon 1 Set 3', 'Helmet'],
+    equipment: [{ slot: 'Helmet', name: 'Cap', base: 'Cap', rarity: 'Rare', corrupted: false }],
+  })
+  assert.deepEqual(set3Core, { totalCoreSlots: 2, equippedCount: 1, emptyCoreSlots: ['Weapon 1 Set 3'] })
+
+  // 5. evaluateBuildTargets normalizes EffectiveMovementSpeedMod multiplier (1.30 -> +30%)
+  const msChecks = evaluateBuildTargets(
+    { replacement: { EffectiveMovementSpeedMod: 1.3 } },
+    { buildTargets: [{ key: 'MovementSpeed', min: 30 }] },
+  )
+  assert.equal(msChecks[0].actual, 30)
+  assert.equal(msChecks[0].status, 'met')
+
+  // 6. summarizeGearReadiness uses resistCap (Resist + MissingResist)
+  const readiness = summarizeGearReadiness({
+    ...report,
+    stats: { FireResist: 80 },
+    calculations: { MissingFireResist: 5 },
+  })
+  assert.equal(readiness.resists.find(r => r.key === 'FireResist')?.cap, 85)
+
+  // 7. runWorkbenchPreview clears busy even if invalidateWorkbenchBuild runs mid-flight
+  let releaseFirst!: () => void
+  const firstPending = new Promise<void>(resolve => { releaseFirst = resolve })
+  const firstRun = runWorkbenchPreview('k1', async () => { await firstPending }, () => {})
+  invalidateWorkbenchBuild('b-1')
+  releaseFirst()
+  await firstRun
+  assert.equal(workbenchBuild.busy, false)
+  let secondRan = false
+  await runWorkbenchPreview('k2', async () => { secondRan = true }, () => {})
+  assert.equal(secondRan, true)
 })

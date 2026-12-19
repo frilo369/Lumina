@@ -152,7 +152,7 @@
   border: 1px solid transparent;
   border-radius: var(--radius);
   background: transparent;
-  color: #dfd4c2;
+  color: var(--warm);
   text-align: left;
   font: 500 0.9375rem/1.2 var(--sans);
   text-shadow: 0 1px 4px #000000c8;
@@ -193,7 +193,7 @@
 }
 .side-bottom .nav-button:not(.active) {
   background: #0e0c0ad2;
-  border-color: #2b231b;
+  border-color: var(--edge);
 }
 .side-bottom .nav-button:not(.active):hover {
   background: #1f1914ec;
@@ -285,7 +285,7 @@
   padding: 4px 10px;
   border: 1px solid var(--edge);
   border-radius: var(--radius);
-  background: #14110f;
+  background: var(--surface);
   color: var(--warm);
   font-size: 0.85rem;
   font-weight: 550;
@@ -316,7 +316,7 @@
   padding: 4px 8px 4px 10px;
   border: 1px solid var(--bronze-subtle);
   border-radius: var(--radius);
-  background: #12100e;
+  background: var(--ink);
   color: var(--muted);
   font-size: 0.875rem;
 }
@@ -542,7 +542,7 @@
   align-content: start;
   padding: 9px 11px;
   counter-increment: loop-step;
-  background: #14110f;
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 .overview-game-loop li::before {
@@ -656,26 +656,26 @@
 }
 .overview-shortcut-card.art-workbench {
   background:
-    linear-gradient(96deg, #13110ff7 0%, #13110fe6 48%, #13110f78 100%),
-    url("./assets/workbench.webp") right center / 66% auto no-repeat,
+    linear-gradient(90deg, #14202b 0%, #14202bfa 34%, #13202cb0 62%, #13202c08), linear-gradient(0deg, #0b141ff7, transparent 75%),
+    url("./assets/workbench.webp") right center / 72% auto no-repeat,
     var(--surface);
 }
 .overview-shortcut-card.art-planner {
   background:
-    linear-gradient(96deg, #13110ff7 0%, #13110fe6 48%, #13110f78 100%),
-    url("./assets/planner.webp") right center / 66% auto no-repeat,
+    linear-gradient(90deg, #14202b 0%, #14202bfa 34%, #13202cb0 62%, #13202c08), linear-gradient(0deg, #0b141ff7, transparent 75%),
+    url("./assets/planner.webp") right center / 72% auto no-repeat,
     var(--surface);
 }
 .overview-shortcut-card.art-atlas {
   background:
-    linear-gradient(96deg, #13110ff7 0%, #13110fe6 48%, #13110f78 100%),
-    url("./assets/guide.webp") right center / 66% auto no-repeat,
+    linear-gradient(90deg, #14202b 0%, #14202bfa 34%, #13202cb0 62%, #13202c08), linear-gradient(0deg, #0b141ff7, transparent 75%),
+    url("./assets/guide.webp") right center / 72% auto no-repeat,
     var(--surface);
 }
 .overview-shortcut-card.art-exchange {
   background:
-    linear-gradient(96deg, #13110ff7 0%, #13110fe6 48%, #13110f78 100%),
-    url("./assets/exchange.webp") right center / 66% auto no-repeat,
+    linear-gradient(90deg, #14202b 0%, #14202bfa 34%, #13202cb0 62%, #13202c08), linear-gradient(0deg, #0b141ff7, transparent 75%),
+    url("./assets/exchange.webp") right center / 72% auto no-repeat,
     var(--surface);
 }
 .overview-shortcut-card:hover {
@@ -694,7 +694,7 @@
 .overview-shortcut-top .tile-icon.crest {
   width: 34px;
   height: 34px;
-  background: #14110e;
+  background: var(--surface);
   border-color: var(--bronze);
 }
 .overview-shortcut-body {
@@ -711,7 +711,7 @@
   overflow-wrap: anywhere;
 }
 .overview-shortcut-body small {
-  color: #c2b6a3;
+  color: var(--warm);
   font-size: 12px;
   line-height: 1.4;
   text-shadow: 0 1px 4px #000000b8;
@@ -756,7 +756,7 @@
 .overview-recent-box {
   border: 1px solid var(--edge);
   border-radius: var(--card-radius);
-  background: #12100e;
+  background: var(--ink);
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
@@ -807,33 +807,33 @@
   border-bottom: 1px solid #3c3022;
   background:
     radial-gradient(60% 100% at 50% 30%, #c9a45f1c, transparent 70%),
-    linear-gradient(180deg, #1b1611 0%, #12100e 100%);
+    linear-gradient(180deg, #1b1611 0%, var(--ink) 100%);
   overflow: hidden;
 }
 .wb-item-art::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, #0b0a0924 0%, #0b0a0940 52%, #141210 100%);
+  background: linear-gradient(180deg, #0b0a0924 0%, #0b0a0940 52%, var(--surface) 100%);
   pointer-events: none;
 }
 .wb-item-art.art-gear {
   background:
     linear-gradient(90deg, #0e0c0ab0 0%, #0e0c0a24 44%, #0e0c0a38 100%),
     url("./assets/workbench.webp") 72% 46% / cover no-repeat,
-    #12100e;
+    var(--ink);
 }
 .wb-item-art.art-currency {
   background:
     linear-gradient(90deg, #0e0c0aa8 0%, #0e0c0a24 46%, #0e0c0a38 100%),
     url("./assets/exchange.webp") 68% 46% / cover no-repeat,
-    #12100e;
+    var(--ink);
 }
 .wb-item-art.art-map {
   background:
     linear-gradient(90deg, #0e0c0aa8 0%, #0e0c0a24 46%, #0e0c0a38 100%),
     url("./assets/guide.webp") 68% 48% / cover no-repeat,
-    #12100e;
+    var(--ink);
 }
 .wb-item-art.art-neutral::before {
   content: "";
@@ -879,14 +879,14 @@
   padding: 11px 13px;
   border: 1px solid var(--edge);
   border-radius: var(--card-radius);
-  background: #13110f;
+  background: var(--surface);
   box-shadow: var(--shadow-card);
   text-align: left;
   color: var(--text);
 }
 button.activity-card:hover {
   border-color: var(--bronze);
-  background: linear-gradient(180deg, #211b15, #161310);
+  background: linear-gradient(180deg, var(--raised), var(--surface));
   box-shadow: var(--shadow-lift);
   transform: translateY(-1px);
 }
@@ -993,7 +993,7 @@ button.activity-card:hover > svg { color: var(--gold-light); opacity: 1; }
 .shell.is-rail-collapsed .shell-status small { display: none; }
 .shell.is-rail-collapsed .nav-button { justify-content: center; padding: 7px 0; }
 .shell.is-rail-collapsed .nav-button.active::after { display: none; }
-.shell.is-rail-collapsed .nav-group { padding-top: 4px; border-top: 1px solid #2b231b; }
+.shell.is-rail-collapsed .nav-group { padding-top: 4px; border-top: 1px solid var(--edge); }
 .shell.is-rail-collapsed .nav-group:first-child { padding-top: 0; border-top: 0; }
 .shell.is-rail-collapsed .shell-status { justify-content: center; padding: 6px 0; }
 
@@ -1025,7 +1025,7 @@ button.activity-card:hover > svg { color: var(--gold-light); opacity: 1; }
   .rail-toggle { display: none; }
   .shell .nav-button { justify-content: center; padding: 7px 0; }
   .nav-button.active::after { display: none; }
-  .nav-group { padding-top: 4px; border-top: 1px solid #2b231b; }
+  .nav-group { padding-top: 4px; border-top: 1px solid var(--edge); }
   .nav-group:first-child { padding-top: 0; border-top: 0; }
   .shell .shell-status { justify-content: center; padding: 6px 0; }
   .activity-grid, .overview-shortcuts { grid-template-columns: minmax(0, 1fr); }
@@ -1109,32 +1109,6 @@ button.activity-card:hover > svg { color: var(--gold-light); opacity: 1; }
 
 @media (min-width: 1180px) {
   .shell .overview-bento { grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.68fr); align-items: start; }
-  .shell .overview-workspace .overview-hero {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, .62fr);
-    align-items: center;
-    min-height: 152px;
-  }
-  .shell .overview-workspace .overview-hero.is-fresh { grid-template-rows: minmax(0, 1fr) auto; }
-  .shell .overview-workspace .overview-hero.is-fresh .overview-hero-copy { grid-row: span 2; }
-  .shell .overview-workspace .overview-hero-copy { max-width: none; }
-  .shell .overview-workspace .overview-hero-foot {
-    justify-content: flex-end;
-    align-self: end;
-    border: 0;
-    padding: 0;
-  }
-  .shell .overview-workspace .overview-game-loop {
-    grid-template-columns: minmax(0, 1fr);
-    align-self: end;
-    justify-self: end;
-    width: min(100%, 340px);
-  }
-  .shell .overview-workspace .overview-game-loop li { padding: 6px 10px; }
-}
-@media (min-width: 1500px) and (min-height: 780px) {
-  .shell .overview-workspace .overview-hero { min-height: 220px; padding: 20px 26px; }
-  .shell .overview-workspace .overview-shortcut-card { min-height: 120px; }
 }
 
 @media (max-width: 520px) {

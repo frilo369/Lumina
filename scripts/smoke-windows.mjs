@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
 const [exePath, scratchRoot, mode = 'all'] = process.argv.slice(2)
 if (!exePath || !scratchRoot) {
-  throw new Error('Usage: node scripts/smoke-windows.mjs <lumina.exe> <scratch-dir> [all|clean|upgrade]')
+  throw new Error('Usage: node scripts/smoke-windows.mjs <lumina.exe> <scratch-dir> [all|clean|upgrade|editor|numbers]')
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -317,7 +317,7 @@ function createMockProxy() {
   }
 }
 
-async function launchLumina({ webviewDir, dataDir, helperPid }) {
+async function launchLumina({ webviewDir, dataDir, helperPid, executable = exePath }) {
   const cdpPort = await freePort()
   const env = {
     ...process.env,
@@ -327,7 +327,7 @@ async function launchLumina({ webviewDir, dataDir, helperPid }) {
   }
   if (helperPid) env.LUMINA_TEST_OWNER_PID = String(helperPid)
   else delete env.LUMINA_TEST_OWNER_PID
-  const proc = spawn(exePath, [], { env, stdio: 'ignore' })
+  const proc = spawn(executable, [], { env, stdio: 'ignore' })
   let cdp
   try {
     await once(proc, 'spawn')
@@ -380,6 +380,45 @@ async function seedOfficialExchangeCache(dataDir) {
   }
   await fs.mkdir(dataDir, { recursive: true })
   await fs.writeFile(path.join(dataDir, 'exchange-v2.json'), JSON.stringify(cache), 'utf8')
+}
+
+async function checkPlannerWorkspace(cdp) {
+  await waitFor(() => cdp.eval(`!!document.querySelector('#pob-character:enabled')`), 'library ready')
+  await cdp.eval(`document.querySelector('[data-action^="pob-open-build:"]:enabled')?.click()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('#pob-tab-overview')`), 'open migrated build', 20000)
+  const tabs = ['overview', 'tree', 'gear', 'skills', 'config', 'calculations', 'compare', 'history', 'notes']
+  for (const tab of tabs) {
+    await cdp.eval(`document.querySelector('#pob-tab-${tab}').click()`)
+    await waitFor(() => cdp.eval(`(() => {
+      const panel = document.querySelector('#pob-panel')
+      const active = document.querySelectorAll('.planner-tabs [aria-selected="true"]')
+      return active.length === 1 && active[0].id === 'pob-tab-${tab}' &&
+        active[0].tabIndex === 0 && panel?.dataset.tab === '${tab}' &&
+        panel.getAttribute('aria-labelledby') === active[0].id && panel.clientHeight > 80 &&
+        panel.innerText.trim().length > 0 && panel.scrollWidth <= panel.clientWidth + 4 &&
+        !document.querySelector('#planner-error-slot')?.innerText.trim()
+    })()`), 'planner panel ' + tab, 10000)
+  }
+  await waitFor(() => cdp.eval(`!!document.querySelector('#planner-notes-text:enabled')`), 'notes loaded')
+  const original = await cdp.eval(`document.querySelector('#planner-notes-text').value`)
+  const edited = original + '\nQA checkpoint ^xAF6025Unique^7'
+  await cdp.eval(`(() => {
+    const field = document.querySelector('#planner-notes-text')
+    field.value = ${JSON.stringify(edited)}
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
+  })()`)
+  async function checkNotes(value, action) {
+    await waitFor(() => cdp.eval(`document.querySelector('#planner-notes-text:enabled')?.value === ${JSON.stringify(value)} &&
+      !!document.querySelector('[data-action="pob-${action}"]:enabled') &&
+      !!document.querySelector('[data-action="planner-notes-apply"]:disabled')`), 'notes before ' + action, 15000)
+  }
+  await checkNotes(edited, 'undo')
+  for (const action of ['undo', 'redo', 'undo']) {
+    await cdp.eval(`document.querySelector('[data-action="pob-${action}"]').click()`)
+    await checkNotes(action === 'undo' ? original : edited, action === 'undo' ? 'redo' : 'undo')
+  }
+  console.log('PASS: All nine planner tabs, applying notes with Ctrl+Enter and undo/redo')
 }
 
 async function runCleanWalkthrough(helper) {
@@ -561,6 +600,16 @@ async function runCleanWalkthrough(helper) {
       assert.equal(parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).fg, helper.testHwnd, 'control returned to desktop test window')
     }
 
+    // Two actual captures of the same class, independent of desktop history or baselines.
+    await openInspector(ITEM_1.replace('Bramble Pace', 'Tempest Trail').replace('+43 to maximum Life', '+53 to maximum Life'))
+    await waitFor(() => overlayCdp.eval('document.querySelector(".item-card h2")?.textContent.includes("Tempest Trail")'), 'second boots shown')
+    await overlayCdp.eval('document.querySelector("[data-action=overlay-compare-drops]").click()')
+    await waitFor(() => overlayCdp.eval('document.querySelector("#drop-compare[open]")?.innerText.includes("Bramble Pace")'), 'capture comparison')
+    assert.ok(await overlayCdp.eval('document.querySelector(".dc-scroll").innerText.includes("-10")'), 'life delta against capture')
+    await overlayCdp.eval('document.querySelector("#drop-compare [data-dismiss]").click()')
+    await closeInspector(overlayCdp)
+    await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '0', 'overlay hidden after comparison')
+
     // Item 2 -> previous item is gone
     await openInspector(ITEM_2_GEM)
     await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '1', 'overlay visible for Item 2')
@@ -572,7 +621,12 @@ async function runCleanWalkthrough(helper) {
     for (const [label, text] of [['empty text', ''], ['unrelated text', 'plain unrelated notes']]) {
       await openInspector(text)
       await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '1', `overlay visible for ${label}`)
-      await waitFor(() => overlayCdp.eval('document.body.textContent.includes("Copy an item first") && !document.body.textContent.includes("Uncut Skill Gem")'), `${label} cleared prior item`)
+      // Recent captures are deliberately available on the empty card. Verify the active item cleared,
+      // and make sure the old name occurs only inside the history controls.
+      await waitFor(() => overlayCdp.eval('(() => { const copy = document.querySelector(".overlay-panel")?.cloneNode(true); ' +
+        'if (!copy?.querySelector("#overlay-start-title")?.textContent.includes("Copy an item first")) return false; ' +
+        'copy.querySelectorAll(".capture-recent, #overlay-history-wrap").forEach(el => el.remove()); ' +
+        'return !copy.querySelector(".item-card, #overlay-price-check, .overlay-item-quickbar") && !copy.textContent.includes("Uncut Skill Gem") })()'), `${label} cleared prior item`)
       await closeInspector(overlayCdp)
       await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '0', `overlay hidden for ${label}`)
     }
@@ -841,6 +895,7 @@ async function runCleanWalkthrough(helper) {
     // Also import Witch PoB2 XML so offline restart verifies local build calculation
     const witchXml = await fs.readFile(path.join(repoRoot, 'tests/fixtures/pob-witch.xml'), 'utf8')
     await app.cdp.eval(`document.querySelector('[data-nav="builds"]').click()`)
+    await waitFor(() => app.cdp.eval(`!!document.querySelector('#pob-form button[type=submit]:enabled')`), 'import ready')
     await app.cdp.eval(`(() => {
       document.querySelector('#pob-text').value = ${JSON.stringify(witchXml)};
       document.querySelector('#pob-name').value = 'Offline Witch';
@@ -879,6 +934,12 @@ async function runCleanWalkthrough(helper) {
     const econTarget = await waitForTarget(app.cdpPort, t => t.type === 'page' && t.url.includes('view=overlay'))
     const econOverlayCdp = await CdpClient.connect(econTarget.webSocketDebuggerUrl)
     await waitFor(() => econOverlayCdp.eval('Boolean(document.querySelector("#overlay-currency-query")) && /exalted/i.test(document.querySelector("#overlay-currency-card")?.textContent || "") && (document.querySelector("#overlay-currency-card")?.textContent || "").includes("Divine Orb")'), 'economy overlay currency lookup rendered')
+    await econOverlayCdp.eval(`document.querySelector('[data-action="overlay-log-map"]').click()`)
+    await waitFor(() => app.cdp.eval(`!!document.querySelector('.topbar-chip.is-live lumina-timer')`), 'HUD timer synced to desktop')
+    await econOverlayCdp.eval(`document.querySelector('[data-action="overlay-stop-map"]').click()`)
+    await waitFor(() => app.cdp.eval(`!document.querySelector('.topbar-chip.is-live lumina-timer') &&
+      JSON.parse(localStorage.getItem('lumina.v1')).session.entries.at(-1).kind === 'map-end'`), 'HUD stop saved')
+    console.log('PASS: Overlay timer started and stopped from Currency, synced to the dashboard')
     const econScroll = await econOverlayCdp.eval(`(() => {
       const el = document.querySelector('.overlay-scroll');
       return el ? { sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight } : null;
@@ -900,26 +961,13 @@ async function runCleanWalkthrough(helper) {
     await waitFor(() => app.cdp.eval('document.querySelector("#item-intelligence")?.innerText?.includes("Uncut Skill Gem (Level 20)")'), 'gem ready before restart')
     console.log('PASS: Market recovery, currency stack -> Crafting Bench, and PoB2 import verified')
 
-    // 7. Close to tray, reopen via single-instance, and quit
+    // 7. A close request must exit the dashboard instead of leaving it in the tray.
+    assert.notEqual(parseKv(await helper.cmd('WINDOW_STATE Lumina')).hwnd, '0')
     await helper.cmd('CLOSE_MAIN')
-    await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina')).visible === '0', 'main hidden to tray')
-    assert.equal(app.proc.exitCode, null, 'Lumina must stay running in tray after close')
-    const second = spawn(exePath, [], { env: app.env, stdio: 'ignore' })
-    try {
-      await once(second, 'spawn')
-      await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina')).visible === '1', 'main reopened from tray')
-      assert.equal(await waitExit(second, 5000), 0, 'second launch hands off to the original instance')
-    } finally {
-      if (second.pid && second.exitCode === null) second.kill()
-    }
-
-    await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
-    await app.cdp.eval(`document.querySelector('[data-action="settings-tab:overlay"]')?.click()`)
-    await app.cdp.eval(`document.querySelector('[data-action="quit"]').click()`)
-    const quitCode = await waitExit(app.proc, 10000)
-    assert.equal(quitCode, 0, 'Lumina quit cleanly with code 0')
+    assert.equal(await waitExit(app.proc, 15000), 0, 'Lumina quit cleanly from the title bar')
     app.cdp.close()
-    console.log('PASS: Close to tray, reopen, and clean quit verified')
+    console.log('PASS: title-bar close exits Lumina')
+
   } finally {
     app?.cdp.close()
     if (app?.proc.exitCode === null) app.proc.kill()
@@ -968,6 +1016,43 @@ async function runCleanWalkthrough(helper) {
   } finally {
     if (offline.proc.exitCode === null) offline.proc.kill()
   }
+}
+
+// Exercise the production SQLite bridge, not a mock list. No game input or clipboard.
+async function checkQuickSearch(cdp) {
+  await cdp.eval('document.querySelector(".quick-search").click()')
+  await cdp.eval('document.querySelector(".qs-scopes button:last-child").click()')
+  await cdp.eval('(() => { const q = document.querySelector("#global-search"); ' +
+    'for (const term of ["arc", "divine orb"]) { q.value = term; q.dispatchEvent(new Event("input", { bubbles: true })) } })()')
+  await waitFor(() => cdp.eval('document.querySelector(".qs-preview h2")?.textContent === "Divine Orb"'), 'catalog preview')
+  const press = key => cdp.eval('document.querySelector("#global-search").dispatchEvent(new KeyboardEvent("keydown", { key: ' +
+    JSON.stringify(key) + ', bubbles: true }))')
+  await press('ArrowDown')
+  await press('ArrowUp')
+  assert.equal(await cdp.eval('document.activeElement.id'), 'global-search')
+  await press('Enter')
+  await waitFor(() => cdp.eval('document.querySelector("#database-details h2")?.textContent.trim() === "Divine Orb" && ' +
+    'document.querySelector("#database-results [aria-pressed=true]")?.textContent.includes("Divine Orb")'), 'open selected database record')
+  await cdp.eval('document.querySelector(".quick-search").click()')
+  await cdp.eval('(() => { const q = document.querySelector("#global-search"); q.value = "clearfell"; ' +
+    'q.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector("#search-results [data-guide]").click() })()')
+  await waitFor(() => cdp.eval('!!document.querySelector("#guide-list") && !document.querySelector("#search-dialog").open'), 'search to guide')
+  for (const [name, expected] of [
+    ['Ash Walk', `document.querySelector('#baseline-input')?.value.includes('Ash Walk')`],
+    ['Boots Craft', `document.querySelector('#craft-name')?.value === 'Boots Craft'`],
+    ['Saved Variant', `document.querySelector('#pob-character')?.selectedOptions[0]?.textContent.includes('Saved Variant') && !!document.querySelector('#pob-panel')`],
+  ]) {
+    await cdp.eval(`(() => {
+      document.querySelector('.quick-search').click()
+      Array.from(document.querySelectorAll('.qs-scopes button')).find(el => el.textContent === 'Saved').click()
+      const input = document.querySelector('#global-search')
+      input.value = ${JSON.stringify(name)}
+      input.dispatchEvent(new Event('input', {bubbles: true}))
+    })()`)
+    await press('Enter')
+    await waitFor(() => cdp.eval(expected), 'saved search for ' + name, 20000)
+  }
+  console.log('PASS: Keyboard search, offline record preview, guides, saved baselines, budgets and builds')
 }
 
 async function runUpgradeAndCorruptWalkthrough() {
@@ -1076,6 +1161,7 @@ async function runUpgradeAndCorruptWalkthrough() {
       assert.ok(await app.cdp.eval('document.body.innerText.includes("2 /")'), `pass ${pass}: per-character Atlas progress survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="builds"]').click()`)
       await waitFor(() => app.cdp.eval('document.querySelector("#pob-character")?.textContent?.includes("Saved Witch") && document.querySelector("#pob-character")?.textContent?.includes("Saved Variant") && document.body.innerText.includes("392")'), `pass ${pass}: PoB2 build & variant survived`, 20000)
+      if (pass === 2) await checkPlannerWorkspace(app.cdp)
       await app.cdp.eval(`document.querySelector('[data-nav="craft"]').click()`)
       assert.ok(await app.cdp.eval('document.querySelector("#craft-name")?.value === "Boots Craft" && document.body.innerText.includes("Divine Orb")'), `pass ${pass}: craft budget survived`)
       await app.cdp.eval(`document.querySelector('[data-nav="exchange"]').click()`)
@@ -1085,7 +1171,13 @@ async function runUpgradeAndCorruptWalkthrough() {
       const retentionText = await app.cdp.eval('document.querySelector("#journal-retention")?.innerText || ""')
       const expectedDropped = pass === 1 ? '4 older events were dropped' : '5 older events were dropped'
       assert.ok(retentionText.includes(expectedDropped) && retentionText.includes('retained events'), `pass ${pass}: journal retention warning visible: ${retentionText}`)
-      assert.ok(await app.cdp.eval('document.body.innerText.includes("Showing the latest 75 of 1,000 retained events")'), `pass ${pass}: 75-of-1000 notice visible`)
+      for (const visible of [75, 150]) {
+        const count = await app.cdp.eval(`document.querySelectorAll('#journal-entries .timeline-row').length`)
+        assert.equal(count, visible, `pass ${pass}: visible journal events`)
+        const more = await app.cdp.eval(`document.querySelector('[data-action="journal-more"]')?.innerText`)
+        assert.ok(more?.includes(`(${1000 - visible})`), `pass ${pass}: remaining events count ${more}`)
+        if (visible === 75) await app.cdp.eval(`document.querySelector('[data-action="journal-more"]').click()`)
+      }
       assert.ok(await app.cdp.eval('document.querySelector("#session-timeline")?.innerText?.includes("Old Archived Run")'), `pass ${pass}: journal archive survived`)
       // Trigger one save on pass 1 to verify normalized rewrite survives pass 2
       if (pass === 1) {
@@ -1096,6 +1188,7 @@ async function runUpgradeAndCorruptWalkthrough() {
         await waitFor(() => app.cdp.eval('document.body.innerText.includes("Post-upgrade note")'), 'post-upgrade note saved')
       } else {
         assert.ok(await app.cdp.eval('document.body.innerText.includes("Post-upgrade note")'), 'pass 2 preserved post-upgrade note')
+        await checkQuickSearch(app.cdp)
       }
       await app.cdp.eval(`document.querySelector('[data-nav="settings"]').click()`)
       await app.cdp.eval(`document.querySelector('[data-action="settings-tab:log"]')?.click()`)
@@ -1111,7 +1204,248 @@ async function runUpgradeAndCorruptWalkthrough() {
   }
 }
 
+async function runEditorWalkthrough() {
+  const dataDir = await fs.mkdtemp(path.join(scratchRoot, 'planner-'))
+  const webviewDir = path.join(dataDir, 'webview')
+  for (const pass of ['fresh', 'saved']) {
+    const directory = path.join(dataDir, pass)
+    await fs.mkdir(directory)
+    let executable = exePath
+    if (pass === 'saved') {
+      // The launcher refreshes Build.lua from its bundle on each open. Add the
+      // synthetic save flow to a private copy of the bundle, not the release.
+      const release = path.join(directory, 'release-fixture')
+      await fs.mkdir(release)
+      executable = path.join(release, path.basename(exePath))
+      await fs.copyFile(exePath, executable)
+      await fs.cp(path.join(path.dirname(exePath), 'resources'), path.join(release, 'resources'), { recursive: true })
+      // Simulate upgrading an already extracted 0.2.19 launcher in place.
+      const store = path.join(dataDir, 'pob2-lumina-0.25.0-r2')
+      await fs.copyFile(path.join(path.dirname(exePath), 'resources', 'pob-editor', 'Launch.lua'), path.join(store, 'Launch.lua'))
+      const config = path.join(store, 'SimpleGraphic', 'SimpleGraphic.cfg')
+      await fs.writeFile(config, 'set vid_mode "8"\nset vid_fullscreen "1"\nset vid_last "2560,1346,0,29,1"\nset con_fontSize "14"\n')
+      // Add a test-only unsaved edit and drive the real PoB Save Changes
+      // callback after Lumina has brought the parked editor back into view.
+      const build = path.join(release, 'resources', 'pob-editor', 'Build.lua')
+      const source = await fs.readFile(build, 'utf8')
+      const fixture = `
+local close = buildMode.CanExit
+local frame = buildMode.OnFrame
+function buildMode:CanExit(mode)
+    if mode == "EXIT" and not self.luminaSmokeClose then
+        self.luminaSmokeClose = true
+        self.unsaved = true
+        local f = assert(io.open(".smoke-save-prompt", "w"))
+        f:close()
+    end
+    return close(self, mode)
+end
+function buildMode:OnFrame(...)
+    if not self.luminaGemProbe then
+        self.luminaGemProbe = true
+        local search = new("GemSelectControl"):GemSelectControl(nil, {0, 0, 300, 20}, self.skillsTab, 1, function() end)
+        search.sortCache = {canSupport={}, dps={}}
+        local function results(query, name, support)
+            search:BuildList(query)
+            for _, id in ipairs(search.list) do
+                local data = search.gems[id]
+                if data and data.name == name and (not not data.grantedEffect.support) == support then return true end
+            end
+        end
+        local supportName
+        for _, data in pairs(search.gems) do
+            if data.grantedEffect.support and not data.grantedEffect.legacy and data.name:match("^%a+ %a+$") then
+                supportName = data.name
+                break
+            end
+        end
+        local result = assert(io.open(".smoke-gem-search", "w"))
+        result:write(search.placeholder == "Search active or support gems" and supportName
+            and results("ice shot", "Ice Shot", false)
+            and results(supportName:lower(), supportName, true) and "ok" or "failed")
+        result:close()
+    end
+    if self.luminaSmokeClose then
+        local request = io.open(".smoke-save-accept", "r")
+        if request then
+            request:close()
+            os.remove(".smoke-save-accept")
+            main:ClosePopup()
+            self.dbFileName = "smoke-saved-build.xml"
+            self.actionOnSave = "EXIT"
+            self:SaveDBFile()
+            return
+        end
+    end
+    return frame(self, ...)
+end
+
+return buildMode
+`
+      assert.ok(source.trimEnd().endsWith('return buildMode'))
+      await fs.writeFile(build, source.replace(/return buildMode\s*$/, fixture))
+    }
+    const { proc, cdp } = await launchLumina({ dataDir, webviewDir, executable })
+    const click = selector => cdp.eval(`document.querySelector('${selector}').click()`)
+    const inspect = async stage => {
+      const child = spawn('python', [path.join(__dirname, 'check-editor-window.py'), String(proc.pid), directory, stage], { stdio: 'inherit' })
+      assert.equal((await once(child, 'exit'))[0], 0, pass + ': ' + stage)
+    }
+    const enter = async stage => {
+      const trace = inspect(stage).catch(error => error)
+      await waitFor(() => fs.stat(path.join(directory, stage + '.watch')).catch(() => false), 'frame sampler')
+      const stamp = await cdp.eval(`(() => {
+        const start = Date.now()
+        document.querySelector('.sidebar [data-nav="builds"]').click()
+        return start
+      })()`)
+      await fs.writeFile(path.join(directory, stage + '.time'), String(stamp))
+      const failure = await trace
+      if (failure) throw failure
+    }
+    const ready = async () => {
+      await waitFor(() => cdp.eval(`document.querySelector('#pob-native-status')?.textContent === '' &&
+        getComputedStyle(document.querySelector('#pob-native-retry')).display === 'none'`), 'planner display', 30000)
+    }
+    try {
+      const startup = inspect('startup').catch(error => error)
+      await waitFor(() => fs.stat(path.join(directory, 'watching')).catch(() => false), 'editor monitor')
+      await enter('cold')
+      const failure = await startup
+      if (failure) throw failure
+      await ready()
+      await inspect('tree')
+      if (pass === 'saved') {
+        const marker = path.join(dataDir, 'pob2-lumina-0.25.0-r2', '.smoke-gem-search')
+        await waitFor(() => fs.stat(marker).catch(() => false), 'native gem search test')
+        assert.equal(await fs.readFile(marker, 'utf8'), 'ok', 'Active and support gem searches')
+        console.log('PASS: native picker found both Ice Shot and a support gem')
+      }
+      await inspect('skills')
+      await click('.sidebar [data-nav="home"]')
+      await sleep(500)
+      await inspect('parked')
+      await enter('warm')
+      await ready()
+      await inspect('back')
+      await inspect('restore')
+      await inspect('maximize')
+      // Give the real native command a rectangle entirely outside the client.
+      await cdp.eval(`(() => {
+        window.originalRatio = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+        Object.defineProperty(window, 'devicePixelRatio', { value: 100, configurable: true })
+        document.querySelector('#pob-native-workspace').style.marginLeft = '1px'
+      })()`)
+      await waitFor(() => cdp.eval(`!!document.querySelector('#pob-native-retry:not([hidden])')?.offsetWidth &&
+        document.querySelector('#pob-native-status').textContent.includes('no visible space')`), 'visible display error')
+      await cdp.eval("Object.defineProperty(window,'devicePixelRatio',window.originalRatio); true")
+      await click('#pob-native-retry')
+      await ready()
+      await inspect('retry')
+      if (pass === 'saved') {
+        await click('.sidebar [data-nav="home"]')
+        await sleep(500)
+        await inspect('parked')
+      }
+      if (pass === 'fresh') {
+        await inspect('quit')
+      } else {
+        await inspect('request-window-close')
+        const store = path.join(dataDir, 'pob2-lumina-0.25.0-r2')
+        await waitFor(() => fs.stat(path.join(store, '.smoke-save-prompt')).catch(() => false), 'PoB started its save flow')
+        await waitFor(() => cdp.eval('!!document.querySelector("#pob-native-workspace")'), 'Lumina showed the parked editor for saving', 15000)
+        assert.equal(proc.exitCode, null, 'Lumina waited for unsaved work')
+        await fs.writeFile(path.join(store, '.smoke-save-accept'), 'save')
+        await waitFor(() => fs.stat(path.join(store, 'smoke-saved-build.xml')).catch(() => false), 'PoB saved the build', 15000)
+      }
+      assert.equal(await waitExit(proc, 15000), 0, 'Lumina exited after the owned editor')
+      if (pass === 'saved') console.log('PASS: title-bar close waited for the parked editor to save and exit')
+      console.log('PASS: embedded planner, ' + pass + ' profile')
+    } finally {
+      if (proc.exitCode === null) await cdp.eval("window.__TAURI_INTERNALS__.invoke('quit_lumina')").catch(() => {})
+      await waitExit(proc, 30000)
+      cdp.close()
+    }
+  }
+}
+
+async function checkNumberEditing() {
+  const helper = await WinHelper.start()
+  let app, hud
+  try {
+    app = await launchLumina({ webviewDir: path.join(scratchRoot, 'web'), dataDir: path.join(scratchRoot, 'data'), helperPid: helper.pid })
+    await helper.cmd('WATCH_PID ' + app.proc.pid)
+    const free = async () => parseKv(await helper.cmd('PROBE_DIGIT')).free === '1'
+    assert.ok(await free(), 'Digit 2 is already reserved')
+    await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('set_economy_shortcut',{shortcut:'Ctrl+Shift+E'})")
+    assert.equal(parseKv(await helper.cmd('FOCUS_TEST')).fg, helper.testHwnd, 'Unlocked desktop required')
+    await helper.cmd('SEND_HOTKEY 17,16 69')
+    const target = await waitForTarget(app.cdpPort, t => t.type === 'page' && t.url.includes('view=overlay'))
+    hud = await CdpClient.connect(target.webSocketDebuggerUrl)
+    await hud.send('Runtime.enable')
+    const click = async selector => {
+      const sel = JSON.stringify(selector)
+      await waitFor(() => hud.eval('!!document.querySelector(' + sel + ')'), selector)
+      const pt = await hud.eval('(() => {const el=document.querySelector(' + sel + '); el.scrollIntoView({block:"center"}); const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+      for (const type of ['mousePressed','mouseReleased']) await hud.send('Input.dispatchMouseEvent', {type, ...pt, button:'left', clickCount:1})
+    }
+    const key = async code => assert.equal(parseKv(await helper.cmd('TEST_KEY ' + code)).sent, '2')
+    const editing = async () => {
+      // A probe briefly claims the key, so do not race the IPC registration.
+      await sleep(200)
+      const state = parseKv(await helper.cmd('WINDOW_STATE Lumina overlay'))
+      assert.equal(state.fg, helper.testHwnd, JSON.stringify(state) + ' ' + await helper.cmd('HOOK_STATS'))
+      assert.ok(!(await free()), 'Digit unassigned ' + await hud.eval("document.querySelector('#toast')?.innerText") + ' ' + await hud.eval("document.querySelector('.is-number-edit')?.outerHTML"))
+    }
+    const released = () => waitFor(free, 'digit released after editing')
+    await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '1', 'visible HUD')
+    await click('#overlay-stack-qty')
+    await editing()
+    await key(97)
+    await key(52)
+    await key(13)
+    await released()
+    await waitFor(() => hud.eval("document.querySelector('#overlay-stack-qty').value === '14'"), 'typed amount')
+    await hud.eval(`document.querySelector('[data-action="overlay-tab:item"]').click(); document.querySelector('[data-action="overlay-try-sample"]').click()`)
+    const selector = 'input[data-pc-bound=min][data-pc-kind=stat]'
+    await click(selector)
+    await editing()
+    await key(50)
+    await key(8)
+    await key(52)
+    await waitFor(() => hud.eval("document.querySelector('.is-number-edit')?.value === '4'"), 'typed filter')
+    await key(27)
+    await released()
+    await waitFor(() => hud.eval(`document.querySelector('${selector}').value === '18'`), 'Escape restored original filter')
+    await click(selector)
+    await editing()
+    await key(50)
+    await key(50)
+    await waitFor(() => hud.eval("document.querySelector('.is-number-edit')?.value === '22'"), 'repeated digits')
+    await click('.pc-filter-row:has([data-pc-kind=stat]) .pc-range-inputs:has(input[data-pc-bound=min])')
+    await released()
+    assert.equal(await hud.eval(`document.querySelector('${selector}').value`), '22')
+    assert.equal(parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).fg, helper.testHwnd)
+    assert.equal(parseKv(await helper.cmd('HOOK_STATS')).activations, '0')
+    await click(selector)
+    await editing()
+    await hud.eval("window.__TAURI_INTERNALS__.invoke('dismiss_overlay')")
+    await released()
+    console.log('PASS Windows number editing, foreground unchanged, Enter, Escape and dismiss release keys')
+  } finally {
+    hud?.close()
+    if (app) {
+      await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('quit_lumina')").catch(() => {})
+      app.cdp.close()
+      await waitExit(app.proc).catch(() => app.proc.kill())
+    }
+    await helper.stop()
+  }
+}
+
 async function main() {
+  if (mode === 'numbers') return checkNumberEditing()
+  if (mode === 'editor') return runEditorWalkthrough()
   const helper = (mode === 'all' || mode === 'clean') ? await WinHelper.start() : null
   try {
     if (mode === 'all' || mode === 'clean') await runCleanWalkthrough(helper)

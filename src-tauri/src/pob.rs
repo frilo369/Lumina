@@ -17,7 +17,7 @@ use std::{
 };
 use tauri::{async_runtime::spawn_blocking, WebviewWindow};
 
-const REVISION: &str = "473b801a0c64ab8d735f92077334e49134c4c8c5";
+const REVISION: &str = "9a094f80853e72e5ca4a71530363dd5ea478dcb0";
 pub(crate) const MAX_XML: usize = 2 * 1024 * 1024;
 const MAX_IPC: usize = MAX_XML * 3;
 pub(crate) const MAX_RESULT: usize = 4 * 1024 * 1024;

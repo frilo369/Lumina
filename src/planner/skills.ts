@@ -156,12 +156,14 @@ function groupFilterBar(report: PlannerReport) {
   const total = report.skill_groups.length
   const enabledCount = report.skill_groups.filter(g => g.enabled).length
   const dpsCount = report.skill_groups.filter(g => g.full_dps).length
+  const hasSet3 = (report.weapon_set_count ?? 2) >= 3 || report.weapon_set === 3 || report.skill_groups.some(g => weaponSet(g) === 3)
   const filters: [SkillGroupFilter, string][] = [
     ['all', 'All (' + total + ')'],
     ['enabled', 'Active (' + enabledCount + ')'],
     ['dps', 'Full DPS (' + dpsCount + ')'],
     ['set1', 'Set I'],
     ['set2', 'Set II'],
+    ...(hasSet3 ? [['set3', 'Set III'] as [SkillGroupFilter, string]] : []),
   ]
   const anyCollapsed = report.skill_groups.some(g => skillsState.collapsed.has(g.id))
   const matches = matchingGems(report, skillsState.groupQuery)
@@ -194,20 +196,33 @@ function groupFilterBar(report: PlannerReport) {
   '</div>'
 }
 
-function setSelect(group: PobSkillGroup, busy: boolean) {
+function setSelect(group: PobSkillGroup, busy: boolean, hasSet3: boolean) {
   const set = weaponSet(group)
-  const options: [string, string][] = [['', 'Both sets'], ['Weapon 1', 'Set I'], ['Weapon 1 Swap', 'Set II']]
+  const options: [string, string][] = [
+    ['', hasSet3 ? 'All sets' : 'Both sets'],
+    ['Weapon 1', 'Set I'],
+    ['Weapon 1 Swap', 'Set II'],
+    ...(hasSet3 || set === 3 ? [['Weapon 1 Set 3', 'Set III'] as [string, string]] : []),
+  ]
   const legacySlot = group.weapon_set === undefined && !set ? group.slot : undefined
   if (legacySlot) options.push([legacySlot, legacySlot])
-  const value = set === 1 ? (group.slot === 'Weapon 2' ? 'Weapon 2' : 'Weapon 1') : set === 2 ? (group.slot === 'Weapon 2 Swap' ? 'Weapon 2 Swap' : 'Weapon 1 Swap') : legacySlot ?? ''
+  const value = set === 1
+    ? (group.slot === 'Weapon 2' ? 'Weapon 2' : 'Weapon 1')
+    : set === 2
+      ? (group.slot === 'Weapon 2 Swap' ? 'Weapon 2 Swap' : 'Weapon 1 Swap')
+      : set === 3
+        ? (group.slot === 'Weapon 2 Set 3' ? 'Weapon 2 Set 3' : 'Weapon 1 Set 3')
+        : legacySlot ?? ''
   if (value === 'Weapon 2') options.splice(2, 0, ['Weapon 2', 'Set I · off-hand'])
-  if (value === 'Weapon 2 Swap') options.push(['Weapon 2 Swap', 'Set II · off-hand'])
+  if (value === 'Weapon 2 Swap') options.splice(hasSet3 ? 3 : options.length, 0, ['Weapon 2 Swap', 'Set II · off-hand'])
+  if (value === 'Weapon 2 Set 3') options.push(['Weapon 2 Set 3', 'Set III · off-hand'])
   const unavailable = (slot: string) => {
     const optionSet = weaponSet({ slot })
     if (optionSet === 1) return group.weapon_set_1_valid === false
     if (optionSet === 2) return group.weapon_set_2_valid === false
-    return (group.weapon_set_1_valid === false && group.weapon_set_2_valid === true) ||
-      (group.weapon_set_1_valid === true && group.weapon_set_2_valid === false)
+    if (optionSet === 3) return group.weapon_set_3_valid === false
+    const valids = [group.weapon_set_1_valid, group.weapon_set_2_valid, ...(hasSet3 ? [group.weapon_set_3_valid] : [])]
+    return valids.some(v => v === false) && valids.some(v => v === true)
   }
   return '<select class="planner-group-slot" data-group="' + group.id + '" aria-label="Weapon set for ' + e(group.name) + '"' + off(busy || !group.editable || group.weapon_set_locked === true) + '>' +
     options.map(([slot, label]) => '<option value="' + e(slot) + '"' + (slot === value ? ' selected' : '') + off(unavailable(slot)) + '>' + e(label) + '</option>').join('') + '</select>'
@@ -584,7 +599,7 @@ function groupCard(report: PlannerReport, group: PobSkillGroup, busy: boolean, a
         '<span>Granted by <b>' + e(group.source || 'equipped item or passive') + '</b> — you can toggle Active, Full DPS, or Weapon Set here; change the source ' +
         (group.source_slot ? 'gear slot' : 'item or passive') + ' to alter the skill.</span>' +
         (group.source_slot
-          ? '<button type="button" class="button pob-btn-compact" data-action="planner-jump-source-slot:' + encodeURIComponent(group.source_slot) + '">' + icon('sword', 13) + 'Inspect ' + e(group.source_slot.replace(/ Swap$/, '')) + '</button>'
+          ? '<button type="button" class="button pob-btn-compact" data-action="planner-jump-source-slot:' + encodeURIComponent(group.source_slot) + '">' + icon('sword', 13) + 'Inspect ' + e(group.source_slot.replace(/ (?:Swap|Set 3)$/, '')) + '</button>'
           : '') +
       '</div>'
     : ''
@@ -629,7 +644,7 @@ function groupCard(report: PlannerReport, group: PobSkillGroup, busy: boolean, a
       '</div>' +
       '<div class="planner-group-actions">' +
         (!group.active ? '<button type="button" class="button pob-btn-compact" data-action="planner-skill-main:' + group.id + '" aria-label="Set ' + e(groupLabel) + ' as main skill"' + off(busy) + '>' + icon('bolt', 13) + 'Set main</button>' : '') +
-        (set || group.editable ? setSelect(group, busy) : '') +
+        (set || group.editable ? setSelect(group, busy, (report.weapon_set_count ?? 2) >= 3 || report.weapon_set === 3 || set === 3) : '') +
         '<button type="button" class="button pob-btn-compact planner-toggle-pill' + (group.full_dps ? ' is-on' : '') + '" data-action="planner-group-dps:' + group.id + '" aria-pressed="' + group.full_dps + '" aria-label="Include ' + e(groupLabel) + ' in Full DPS"' + off(busy) +
         ' title="Include this skill group in Full DPS"><span aria-hidden="true">' + (group.full_dps ? '★ ' : '☆ ') + '</span>Full DPS</button>' +
         '<button type="button" class="button pob-btn-compact planner-toggle-pill' + (group.enabled ? ' is-active-pill' : '') + '" data-action="planner-group-enable:' + group.id + '" aria-pressed="' + group.enabled + '" aria-label="' + (group.enabled ? 'Disable ' : 'Enable ') + e(groupLabel) + '"' + off(busy) +

@@ -2,8 +2,11 @@ import { categories, isStale, type CatalogResult, type ItemEstimate, type ItemMa
 import { amount, e } from './ui'
 import { currencyLabel } from './currency-view'
 
+let snapshotFormatter: Intl.DateTimeFormat | undefined
 export function snapshotTime(value: number) {
-  return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return date.toLocaleString()
+  return (snapshotFormatter ??= new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })).format(date)
 }
 
 export function catalogLine(result: CatalogResult | undefined) {

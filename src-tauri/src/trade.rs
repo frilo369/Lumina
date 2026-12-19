@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::WebviewWindow;
+use tauri::Webview;
 
 const TRADE_BASE: &str = "https://www.pathofexile.com/api/trade2";
 const TRADE_WEB_BASE: &str = "https://www.pathofexile.com/trade2/search/poe2";
@@ -45,6 +45,10 @@ pub struct TradeListing {
     pub online: bool,
     pub afk: bool,
     pub instant_buyout: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_demand: Option<bool>,
     pub fee: Option<u64>,
     pub whisper: Option<String>,
     pub item_name: String,
@@ -52,16 +56,29 @@ pub struct TradeListing {
     pub rarity: String,
     pub ilvl: Option<u32>,
     pub corrupted: bool,
+    pub mirrored: bool,
+    pub unidentified: bool,
+    pub split: bool,
+    pub stack_size: Option<u32>,
     pub sockets: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gem_sockets: Option<u32>,
     pub quality: Option<u32>,
     pub dps: Option<f64>,
     pub pdps: Option<f64>,
     pub edps: Option<f64>,
+    pub aps: Option<f64>,
+    pub crit: Option<f64>,
     pub armour: Option<f64>,
     pub evasion: Option<f64>,
     pub energy_shield: Option<f64>,
+    pub runic_ward: Option<f64>,
     pub block: Option<f64>,
     pub spirit: Option<f64>,
+    pub gem_level: Option<u32>,
+    pub map_tier: Option<u32>,
+    pub map_iir: Option<u32>,
+    pub map_revives: Option<u32>,
     pub implicit_mods: Vec<String>,
     pub enchant_mods: Vec<String>,
     pub fractured_mods: Vec<String>,
@@ -69,7 +86,15 @@ pub struct TradeListing {
     pub crafted_mods: Vec<String>,
     pub explicit_mods: Vec<String>,
     pub rune_mods: Vec<String>,
+    pub sanctum_mods: Vec<String>,
+    pub mutated_mods: Vec<String>,
+    pub granted_skills: Vec<String>,
     pub matched_hashes: Vec<String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub mod_tiers: HashMap<String, Vec<Option<String>>>,
+    pub double_corrupted: bool,
+    pub sanctified: bool,
+    pub unidentified_tier: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -81,6 +106,7 @@ pub struct TradePriceCheckResult {
     pub fetched_at: u64,
     pub listings: Vec<TradeListing>,
     pub more_ids: Vec<String>,
+    pub missing_details: usize,
     pub cached: bool,
     pub rate_limit: TradeRateLimit,
     pub rate_limited_secs: Option<u64>,
@@ -137,6 +163,9 @@ impl PolicyLimiter {
             while let Some(&front) = bucket.timestamps.front() {
                 if now.duration_since(front) >= window {
                     bucket.timestamps.pop_front();
+                    if self.last_updated.is_some_and(|at| front <= at) {
+                        bucket.server_used = bucket.server_used.saturating_sub(1);
+                    }
                 } else {
                     break;
                 }
@@ -279,11 +308,7 @@ impl PolicyLimiter {
     }
 
     fn summary(&mut self, now: Instant) -> TradeRateLimit {
-        self.prune(now);
-        let cooldown_secs = self
-            .blocked_until
-            .map(|until| until.saturating_duration_since(now).as_secs())
-            .unwrap_or(0);
+        let cooldown_secs = self.check_cooldown(now).unwrap_or(0);
         let mut worst_ratio = 2.0f64;
         let mut best_summary = TradeRateLimit {
             remaining: 5,
@@ -378,8 +403,9 @@ fn now_epoch_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn check_window(window: &WebviewWindow) -> Result<(), String> {
-    if matches!(window.label(), "main" | "overlay") {
+fn check_window(webview: &Webview) -> Result<(), String> {
+    if matches!(webview.label(), "main" | "overlay") && webview.window().label() == webview.label()
+    {
         Ok(())
     } else {
         Err("Live trade checks belong to Lumina.".into())
@@ -397,7 +423,8 @@ fn validate_league(raw: &str) -> Result<String, String> {
 fn validate_query_id(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
-        || trimmed.len() > 200
+        // Trade2 issued 251-byte handles in 1.0. Treat these as opaque, bounded URL segments.
+        || trimmed.len() > 4096
         || trimmed
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | '?' | '#' | '&'))
@@ -476,7 +503,13 @@ fn parse_first_f64(raw: &str) -> Option<f64> {
     let clean = strip_poe2_markup(raw);
     let mut start = None;
     for (idx, ch) in clean.char_indices() {
-        if ch.is_ascii_digit() || (ch == '.' && start.is_some()) {
+        let thousands_sep = ch == ','
+            && start.is_some()
+            && clean[idx + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit());
+        if ch.is_ascii_digit() || (ch == '.' && start.is_some()) || thousands_sep {
             if start.is_none() {
                 start = Some(idx);
             }
@@ -507,6 +540,67 @@ pub fn extract_mod_strings(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+fn extract_granted_skills(value: Option<&Value>) -> Vec<String> {
+    let Some(arr) = value.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|entry| {
+            if let Some(raw) = entry.as_str() {
+                let clean = strip_poe2_markup(raw).trim().to_owned();
+                return (!clean.is_empty()).then_some(clean);
+            }
+            let name = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(strip_poe2_markup)
+                .map(|s| s.trim().to_owned())
+                .unwrap_or_default();
+            if name.is_empty() {
+                let raw = entry
+                    .get("description")
+                    .or_else(|| entry.get("text"))
+                    .and_then(|v| v.as_str())?;
+                let clean = strip_poe2_markup(raw).trim().to_owned();
+                return (!clean.is_empty()).then_some(clean);
+            }
+            let level = entry
+                .get("values")
+                .and_then(|v| v.as_array())
+                .and_then(|rows| rows.first())
+                .and_then(|pair| pair.as_array())
+                .and_then(|pair| pair.first())
+                .and_then(|v| v.as_str())
+                .map(strip_poe2_markup)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            if let Some(lvl) = level {
+                let lvl_text = if lvl.to_ascii_lowercase().starts_with("level ") {
+                    lvl
+                } else {
+                    format!("Level {lvl}")
+                };
+                Some(format!("Grants Skill: {lvl_text} {name}"))
+            } else if name.to_ascii_lowercase().starts_with("grants skill") {
+                Some(name)
+            } else {
+                Some(format!("Grants Skill: {name}"))
+            }
+        })
+        .collect()
+}
+
+fn first_property_f64(prop: &Value) -> Option<f64> {
+    let first_val = prop
+        .get("values")?
+        .as_array()?
+        .first()?
+        .as_array()?
+        .first()?
+        .as_str()?;
+    parse_first_f64(first_val)
+}
+
 fn property_number(item: &Value, names: &[&str]) -> Option<f64> {
     let props = item.get("properties")?.as_array()?;
     for prop in props {
@@ -515,17 +609,25 @@ fn property_number(item: &Value, names: &[&str]) -> Option<f64> {
             .iter()
             .any(|candidate| name.eq_ignore_ascii_case(candidate))
         {
-            if let Some(first_val) = prop
-                .get("values")
-                .and_then(|v| v.as_array())
-                .and_then(|arr| arr.first())
-                .and_then(|pair| pair.as_array())
-                .and_then(|pair| pair.first())
-                .and_then(|v| v.as_str())
-            {
-                if let Some(num) = parse_first_f64(first_val) {
-                    return Some(num);
-                }
+            if let Some(num) = first_property_f64(prop) {
+                return Some(num);
+            }
+        }
+    }
+    None
+}
+
+fn quality_number(item: &Value) -> Option<u32> {
+    if let Some(num) = property_number(item, &["Quality"]) {
+        return Some(num.round() as u32);
+    }
+    let props = item.get("properties")?.as_array()?;
+    for prop in props {
+        let name = strip_poe2_markup(prop.get("name").and_then(|v| v.as_str()).unwrap_or(""));
+        let lower = name.trim().to_ascii_lowercase();
+        if lower.starts_with("quality (") && lower.ends_with(')') {
+            if let Some(num) = first_property_f64(prop) {
+                return Some(num.round() as u32);
             }
         }
     }
@@ -559,6 +661,110 @@ fn collect_matched_hashes(item: &Value) -> Vec<String> {
     hashes
 }
 
+// Trade2 has used both inline metadata and a legacy hash-to-metadata link.
+// Keep this presentation evidence separate from price matching/stat hashes.
+fn trade_mod_tiers(item: &Value) -> HashMap<String, Vec<Option<String>>> {
+    let fields = [
+        ("implicit", "implicitMods", "implicit_mods"),
+        ("enchant", "enchantMods", "enchant_mods"),
+        ("fractured", "fracturedMods", "fractured_mods"),
+        ("desecrated", "desecratedMods", "desecrated_mods"),
+        ("crafted", "craftedMods", "crafted_mods"),
+        ("explicit", "explicitMods", "explicit_mods"),
+        ("rune", "runeMods", "rune_mods"),
+        ("sanctum", "sanctumMods", "sanctum_mods"),
+        ("mutated", "mutatedMods", "mutated_mods"),
+    ];
+    let mut result = HashMap::new();
+    let extended = item.get("extended");
+    let metadata = extended.and_then(|ext| ext.get("mods"));
+    let hashes = extended.and_then(|ext| ext.get("hashes"));
+    for (origin, api_key, output_key) in fields {
+        let Some(entries) = item.get(api_key).and_then(Value::as_array) else {
+            continue;
+        };
+        let tiers: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                // Match extract_mod_strings' retention, but use the original
+                // zero-based position before any discarded display lines.
+                let raw = entry
+                    .as_str()
+                    .or_else(|| entry.get("description").and_then(Value::as_str))
+                    .or_else(|| entry.get("text").and_then(Value::as_str))?;
+                if strip_poe2_markup(raw).trim().is_empty() {
+                    return None;
+                }
+
+                let mut labels = Vec::new();
+                if let Some(inline) = entry.get("mods").and_then(Value::as_array) {
+                    labels.extend(inline.iter().filter_map(read_affix_tier));
+                } else if entry.is_string() {
+                    let indices = hashes
+                        .and_then(|map| map.get(origin))
+                        .and_then(|rows| rows.get(index))
+                        .and_then(|pair| pair.get(1))
+                        .and_then(Value::as_array);
+                    if let (Some(indices), Some(metadata)) =
+                        (indices, metadata.and_then(|map| map.get(origin)))
+                    {
+                        labels.extend(indices.iter().filter_map(|value| {
+                            let i = usize::try_from(value.as_u64()?).ok()?;
+                            read_affix_tier(metadata.get(i)?)
+                        }));
+                    }
+                }
+                Some((!labels.is_empty()).then(|| labels.join(" + ")))
+            })
+            .collect();
+        if tiers.iter().any(Option::is_some) {
+            result.insert(output_key.to_owned(), tiers);
+        }
+    }
+    result
+}
+
+fn read_affix_tier(data: &Value) -> Option<&str> {
+    // Known Trade2 tier labels are P<n>/S<n>. An empty, malformed or future
+    // label is absent evidence, never a new inferred tier.
+    let label = data.get("tier")?.as_str()?.trim();
+    let (prefix, digits) = label.as_bytes().split_first()?;
+    if matches!(prefix, b'P' | b'S')
+        && !digits.is_empty()
+        && digits.len() <= 3
+        && digits.iter().all(u8::is_ascii_digit)
+        && digits.iter().any(|digit| *digit != b'0')
+    {
+        Some(label)
+    } else {
+        None
+    }
+}
+
+// Gem support slots are not equipment rune sockets. When a listing embeds
+// multiple skills, no one slot count can truthfully describe the listing.
+fn listing_gem_sockets(item: &Value) -> Option<u32> {
+    let observed = |value: &Value| {
+        let slots = value.as_array()?;
+        (!slots.is_empty() && slots.len() <= 32 && slots.iter().all(Value::is_string))
+            .then_some(slots.len() as u32)
+    };
+    if let Some(slots) = item.get("gemSockets") {
+        return observed(slots);
+    }
+    let mut socketed = item
+        .get("socketedItems")?
+        .as_array()?
+        .iter()
+        .filter_map(|skill| skill.get("gemSockets"));
+    let slots = socketed.next()?;
+    if socketed.next().is_some() {
+        return None;
+    }
+    observed(slots)
+}
+
 pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
     let id = row.get("id").and_then(|v| v.as_str())?.to_owned();
     let listing = row.get("listing")?;
@@ -583,14 +789,16 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
     let account = account_obj
         .and_then(|a| a.get("name"))
         .and_then(|v| v.as_str())
-        .unwrap_or("Seller")
+        // Keep missing accounts distinct from a real seller with this display name.
+        .map(str::trim)
+        .unwrap_or_default()
         .to_owned();
     let character = account_obj
         .and_then(|a| a.get("lastCharacterName"))
         .and_then(|v| v.as_str())
         .map(ToOwned::to_owned);
     let online_val = account_obj.and_then(|a| a.get("online"));
-    let online = online_val.is_some_and(|v| !v.is_null());
+    let online = online_val.is_some_and(|v| v.is_object() || v.as_bool() == Some(true));
     let afk = online_val
         .and_then(|v| v.get("status"))
         .and_then(|v| v.as_str())
@@ -644,22 +852,46 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
     let ilvl = item
         .get("ilvl")
         .and_then(|v| v.as_u64())
+        .filter(|&v| v > 0)
+        .and_then(|v| u32::try_from(v).ok())
+        .or_else(|| property_number(item, &["Area Level"]).map(|n| n.round() as u32));
+    let double_corrupted = item.get("doubleCorrupted").and_then(Value::as_bool) == Some(true);
+    let corrupted =
+        double_corrupted || item.get("corrupted").and_then(Value::as_bool) == Some(true);
+    let mirrored = item.get("mirrored").and_then(Value::as_bool) == Some(true)
+        || item.get("duplicated").and_then(Value::as_bool) == Some(true);
+    let unidentified = item.get("identified").and_then(Value::as_bool) == Some(false);
+    let unidentified_tier = unidentified
+        .then(|| item.get("unidentifiedTier").and_then(Value::as_u64))
+        .flatten()
+        .and_then(|tier| u32::try_from(tier).ok())
+        .filter(|tier| *tier > 0);
+    let sanctified = item.get("sanctified").and_then(Value::as_bool) == Some(true);
+    let split = item.get("split").and_then(|v| v.as_bool()).unwrap_or(false);
+    let stack_size = item
+        .get("stackSize")
+        .and_then(|v| v.as_u64())
+        .filter(|&v| v > 1)
         .and_then(|v| u32::try_from(v).ok());
-    let corrupted = item
-        .get("corrupted")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
     let sockets = item
         .get("sockets")
         .and_then(|v| v.as_array())
         .map(|arr| arr.len() as u32)
         .unwrap_or(0);
-    let quality = property_number(item, &["Quality"]).map(|n| n.round() as u32);
+    let quality = quality_number(item);
 
     let ext = item.get("extended");
     let dps = ext.and_then(|e| e.get("dps")).and_then(|v| v.as_f64());
     let pdps = ext.and_then(|e| e.get("pdps")).and_then(|v| v.as_f64());
     let edps = ext.and_then(|e| e.get("edps")).and_then(|v| v.as_f64());
+    let aps = ext
+        .and_then(|e| e.get("aps"))
+        .and_then(|v| v.as_f64())
+        .or_else(|| property_number(item, &["Attacks per Second"]));
+    let crit = ext
+        .and_then(|e| e.get("crit"))
+        .and_then(|v| v.as_f64())
+        .or_else(|| property_number(item, &["Critical Hit Chance"]));
     let armour = ext
         .and_then(|e| e.get("ar"))
         .and_then(|v| v.as_f64())
@@ -672,6 +904,10 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         .and_then(|e| e.get("es"))
         .and_then(|v| v.as_f64())
         .or_else(|| property_number(item, &["Energy Shield"]));
+    let runic_ward = ext
+        .and_then(|e| e.get("ward"))
+        .and_then(|v| v.as_f64())
+        .or_else(|| property_number(item, &["Runic Ward"]));
     let block = ext
         .and_then(|e| e.get("block"))
         .and_then(|v| v.as_f64())
@@ -680,6 +916,18 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         .and_then(|e| e.get("spirit"))
         .and_then(|v| v.as_f64())
         .or_else(|| property_number(item, &["Spirit"]));
+    let gem_level = if rarity.eq_ignore_ascii_case("Gem")
+        || item.get("frameType").and_then(|v| v.as_u64()) == Some(4)
+        || item_base.to_ascii_lowercase().contains("gem")
+    {
+        property_number(item, &["Level"]).map(|n| n.round() as u32)
+    } else {
+        None
+    };
+    let map_tier = property_number(item, &["Waystone Tier", "Map Tier"]).map(|n| n.round() as u32);
+    let map_iir = property_number(item, &["Item Rarity"]).map(|n| n.round() as u32);
+    let map_revives =
+        property_number(item, &["Revives Available", "Revives"]).map(|n| n.round() as u32);
 
     Some(TradeListing {
         id,
@@ -692,6 +940,8 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         online,
         afk,
         instant_buyout,
+        gone: row.get("gone").and_then(Value::as_bool),
+        in_demand: listing.get("in_demand").and_then(Value::as_bool),
         fee,
         whisper,
         item_name,
@@ -699,16 +949,28 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         rarity,
         ilvl,
         corrupted,
+        mirrored,
+        unidentified,
+        split,
+        stack_size,
         sockets,
+        gem_sockets: listing_gem_sockets(item),
         quality,
         dps,
         pdps,
         edps,
+        aps,
+        crit,
         armour,
         evasion,
         energy_shield,
+        runic_ward,
         block,
         spirit,
+        gem_level,
+        map_tier,
+        map_iir,
+        map_revives,
         implicit_mods: extract_mod_strings(item.get("implicitMods")),
         enchant_mods: extract_mod_strings(item.get("enchantMods")),
         fractured_mods: extract_mod_strings(item.get("fracturedMods")),
@@ -716,7 +978,14 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         crafted_mods: extract_mod_strings(item.get("craftedMods")),
         explicit_mods: extract_mod_strings(item.get("explicitMods")),
         rune_mods: extract_mod_strings(item.get("runeMods")),
+        sanctum_mods: extract_mod_strings(item.get("sanctumMods")),
+        mutated_mods: extract_mod_strings(item.get("mutatedMods")),
+        granted_skills: extract_granted_skills(item.get("grantedSkills")),
         matched_hashes: collect_matched_hashes(item),
+        mod_tiers: trade_mod_tiers(item),
+        double_corrupted,
+        sanctified,
+        unidentified_tier,
     })
 }
 
@@ -735,10 +1004,10 @@ fn parse_error_message(body: &str, status: StatusCode) -> String {
 
 #[tauri::command]
 pub async fn trade_leagues(
-    window: WebviewWindow,
+    webview: Webview,
     state: tauri::State<'_, TradeState>,
 ) -> Result<Vec<TradeLeague>, String> {
-    check_window(&window)?;
+    check_window(&webview)?;
     {
         let inner = state
             .inner
@@ -806,14 +1075,110 @@ pub async fn trade_leagues(
 
 #[tauri::command]
 pub async fn trade_price_check(
-    window: WebviewWindow,
+    webview: Webview,
     state: tauri::State<'_, TradeState>,
     league: String,
     query: Value,
     max_listings: Option<usize>,
     force: Option<bool>,
 ) -> Result<TradePriceCheckResult, String> {
-    check_window(&window)?;
+    check_window(&webview)?;
+    run_price_check(&state, league, query, max_listings, force).await
+}
+
+fn parse_search(json: &Value) -> Result<(String, u64, Vec<String>), String> {
+    let err = "Unexpected PoE2 Trade search data. Try opening Trade in your browser.";
+    #[cfg(test)]
+    if std::env::var_os("LUMINA_QA_QUERY").is_some() {
+        println!(
+            "Trade summary: id length {}, result length {:?}, total {:?}",
+            json["id"].as_str().map_or(0, str::len),
+            json["result"].as_array().map(Vec::len),
+            json["total"].as_u64()
+        );
+    }
+    let id = validate_query_id(json["id"].as_str().ok_or(err)?)?;
+    let total = json["total"].as_u64().ok_or(err)?;
+    let rows = json["result"].as_array().ok_or(err)?;
+    let mut ids = Vec::new();
+    for row in rows.iter().take(40) {
+        let value = row
+            .as_str()
+            .filter(|s| {
+                !s.is_empty() && s.len() <= 96 && s.chars().all(|c| c.is_ascii_alphanumeric())
+            })
+            .ok_or(err)?;
+        if !ids.iter().any(|id| id == value) {
+            ids.push(value.to_owned());
+        }
+    }
+    if (total == 0) != ids.is_empty() {
+        return Err(
+            "Trade returned an incomplete match list. Refresh or open Trade in your browser."
+                .into(),
+        );
+    }
+    Ok((id, total, ids))
+}
+
+fn parse_listings(json: &Value) -> Result<Vec<TradeListing>, String> {
+    let error = "Unexpected PoE2 Trade listing format. Open Trade to inspect listings.";
+    let rows = json["result"].as_array().ok_or(error)?;
+    let mut listings = Vec::new();
+    for row in rows.iter().filter(|r| !r.is_null()) {
+        let listing = parse_trade_listing(row).ok_or(error)?;
+        if !listings.iter().any(|l: &TradeListing| l.id == listing.id) {
+            listings.push(listing);
+        }
+    }
+    Ok(listings)
+}
+
+fn parse_requested_listings(json: &Value, batch: &[String]) -> Result<Vec<TradeListing>, String> {
+    let listings = parse_listings(json)?;
+    if listings.iter().any(|row| !batch.contains(&row.id)) {
+        return Err(
+            "Trade returned unexpected listing details. Refresh or open Trade in your browser."
+                .into(),
+        );
+    }
+    let mut by_id: HashMap<_, _> = listings
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
+    Ok(batch.iter().filter_map(|id| by_id.remove(id)).collect())
+}
+
+fn store_cached_query(
+    cache: &mut HashMap<String, CachedQuery>,
+    key: String,
+    result: TradePriceCheckResult,
+) {
+    if cache.len() >= QUERY_CACHE_MAX_ENTRIES {
+        if let Some(oldest_key) = cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.fetched_at)
+            .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest_key);
+        }
+    }
+    cache.insert(
+        key,
+        CachedQuery {
+            fetched_at: Instant::now(),
+            result,
+        },
+    );
+}
+
+async fn run_price_check(
+    state: &TradeState,
+    league: String,
+    query: Value,
+    max_listings: Option<usize>,
+    force: Option<bool>,
+) -> Result<TradePriceCheckResult, String> {
     let league = validate_league(&league)?;
     if !query.is_object() {
         return Err("Invalid trade search query.".into());
@@ -825,7 +1190,7 @@ pub async fn trade_price_check(
     }
     let force_refresh = force.unwrap_or(false);
     let batch_size = max_listings.unwrap_or(10).clamp(1, 10);
-    let cache_key = format!("{league}\0{canonical_query}");
+    let cache_key = format!("{league}\0{batch_size}\0{canonical_query}");
     let now = Instant::now();
 
     let mut search_rate_summary;
@@ -845,7 +1210,15 @@ pub async fn trade_price_check(
                 return Ok(cloned);
             }
         }
-        if let Some(wait_secs) = inner.search_limiter.check_cooldown(now) {
+        let search_wait = inner.search_limiter.check_cooldown(now);
+        let fetch_wait = inner.fetch_limiter.check_cooldown(now);
+        if search_wait.is_some() || fetch_wait.is_some() {
+            let wait_secs = search_wait.unwrap_or(0).max(fetch_wait.unwrap_or(0));
+            let rate_limit = if fetch_wait.unwrap_or(0) > search_wait.unwrap_or(0) {
+                inner.fetch_limiter.summary(now)
+            } else {
+                inner.search_limiter.summary(now)
+            };
             return Ok(TradePriceCheckResult {
                 query_id: String::new(),
                 trade_url: trade_web_url(&league, ""),
@@ -854,8 +1227,9 @@ pub async fn trade_price_check(
                 fetched_at: now_epoch_ms(),
                 listings: Vec::new(),
                 more_ids: Vec::new(),
+                missing_details: 0,
                 cached: false,
-                rate_limit: inner.search_limiter.summary(now),
+                rate_limit,
                 rate_limited_secs: Some(wait_secs),
             });
         }
@@ -897,6 +1271,7 @@ pub async fn trade_price_check(
                     fetched_at: now_epoch_ms(),
                     listings: Vec::new(),
                     more_ids: Vec::new(),
+                    missing_details: 0,
                     cached: false,
                     rate_limit: search_rate_summary,
                     rate_limited_secs: Some(wait),
@@ -911,28 +1286,10 @@ pub async fn trade_price_check(
 
     let search_json: Value =
         serde_json::from_str(&search_body).map_err(|_| "Unexpected PoE2 Trade search response.")?;
-    let query_id = search_json
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_owned();
-    let total = search_json
-        .get("total")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let ids: Vec<String> = search_json
-        .get("result")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(ToOwned::to_owned))
-                .take(40)
-                .collect()
-        })
-        .unwrap_or_default();
+    let (query_id, total, ids) = parse_search(&search_json)?;
 
     let trade_url = trade_web_url(&league, &query_id);
-    if ids.is_empty() || query_id.is_empty() {
+    if ids.is_empty() {
         let empty_result = TradePriceCheckResult {
             query_id,
             trade_url,
@@ -941,28 +1298,13 @@ pub async fn trade_price_check(
             fetched_at: now_epoch_ms(),
             listings: Vec::new(),
             more_ids: Vec::new(),
+            missing_details: 0,
             cached: false,
             rate_limit: search_rate_summary,
             rate_limited_secs: None,
         };
         if let Ok(mut inner) = state.inner.lock() {
-            if inner.query_cache.len() >= QUERY_CACHE_MAX_ENTRIES {
-                if let Some(oldest_key) = inner
-                    .query_cache
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.fetched_at)
-                    .map(|(k, _)| k.clone())
-                {
-                    inner.query_cache.remove(&oldest_key);
-                }
-            }
-            inner.query_cache.insert(
-                cache_key,
-                CachedQuery {
-                    fetched_at: Instant::now(),
-                    result: empty_result.clone(),
-                },
-            );
+            store_cached_query(&mut inner.query_cache, cache_key, empty_result.clone());
         }
         return Ok(empty_result);
     }
@@ -985,6 +1327,7 @@ pub async fn trade_price_check(
                 fetched_at: now_epoch_ms(),
                 listings: Vec::new(),
                 more_ids: ids,
+                missing_details: 0,
                 cached: false,
                 rate_limit: inner.fetch_limiter.summary(fetch_now),
                 rate_limited_secs: Some(wait_secs),
@@ -1025,6 +1368,7 @@ pub async fn trade_price_check(
                 fetched_at: now_epoch_ms(),
                 listings: Vec::new(),
                 more_ids: ids,
+                missing_details: 0,
                 cached: false,
                 rate_limit: fetch_rate_summary,
                 rate_limited_secs: Some(wait),
@@ -1038,17 +1382,17 @@ pub async fn trade_price_check(
 
     let fetch_json: Value =
         serde_json::from_str(&fetch_body).map_err(|_| "Unexpected PoE2 Trade listing payload.")?;
-    let listings: Vec<TradeListing> = fetch_json
-        .get("result")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(parse_trade_listing).collect())
-        .unwrap_or_default();
+    let listings = parse_requested_listings(&fetch_json, &first_batch)?;
+    let missing_details = first_batch.len() - listings.len();
 
-    let combined_limit = if fetch_rate_summary.remaining < search_rate_summary.remaining {
-        fetch_rate_summary
+    let mut combined_limit = if fetch_rate_summary.remaining < search_rate_summary.remaining {
+        fetch_rate_summary.clone()
     } else {
-        search_rate_summary
+        search_rate_summary.clone()
     };
+    combined_limit.cooldown_secs = search_rate_summary
+        .cooldown_secs
+        .max(fetch_rate_summary.cooldown_secs);
 
     let result = TradePriceCheckResult {
         query_id,
@@ -1058,29 +1402,14 @@ pub async fn trade_price_check(
         fetched_at: now_epoch_ms(),
         listings,
         more_ids,
+        missing_details,
         cached: false,
         rate_limit: combined_limit,
         rate_limited_secs: None,
     };
 
     if let Ok(mut inner) = state.inner.lock() {
-        if inner.query_cache.len() >= QUERY_CACHE_MAX_ENTRIES {
-            if let Some(oldest_key) = inner
-                .query_cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.fetched_at)
-                .map(|(k, _)| k.clone())
-            {
-                inner.query_cache.remove(&oldest_key);
-            }
-        }
-        inner.query_cache.insert(
-            cache_key,
-            CachedQuery {
-                fetched_at: Instant::now(),
-                result: result.clone(),
-            },
-        );
+        store_cached_query(&mut inner.query_cache, cache_key, result.clone());
     }
 
     Ok(result)
@@ -1088,13 +1417,22 @@ pub async fn trade_price_check(
 
 #[tauri::command]
 pub async fn trade_fetch_more(
-    window: WebviewWindow,
+    webview: Webview,
     state: tauri::State<'_, TradeState>,
     league: String,
     query_id: String,
     ids: Vec<String>,
 ) -> Result<TradeFetchMoreResult, String> {
-    check_window(&window)?;
+    check_window(&webview)?;
+    fetch_page(&state, league, query_id, ids).await
+}
+
+async fn fetch_page(
+    state: &TradeState,
+    league: String,
+    query_id: String,
+    ids: Vec<String>,
+) -> Result<TradeFetchMoreResult, String> {
     let _ = validate_league(&league)?;
     let query_id = validate_query_id(&query_id)?;
     let batch: Vec<String> = ids
@@ -1180,11 +1518,7 @@ pub async fn trade_fetch_more(
 
     let payload: Value =
         serde_json::from_str(&body).map_err(|_| "Unexpected PoE2 Trade listing payload.")?;
-    let listings = payload
-        .get("result")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(parse_trade_listing).collect())
-        .unwrap_or_default();
+    let listings = parse_requested_listings(&payload, &batch)?;
 
     Ok(TradeFetchMoreResult {
         listings,
@@ -1195,8 +1529,235 @@ pub async fn trade_fetch_more(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trade2_listing_reads_runic_ward_from_extended_or_copied_property() {
+        let mut row = serde_json::json!({
+            "id": "ward-fixture",
+            "listing": {},
+            "item": {
+                "extended": {"ward": 61},
+                "properties": [{"name": "Runic Ward", "values": [["57", 1]]}]
+            }
+        });
+        assert_eq!(
+            super::parse_trade_listing(&row).unwrap().runic_ward,
+            Some(61.0)
+        );
+        row["item"]["extended"] = serde_json::Value::Null;
+        assert_eq!(
+            super::parse_trade_listing(&row).unwrap().runic_ward,
+            Some(57.0)
+        );
+        row["item"]["properties"] = serde_json::Value::Null;
+        assert_eq!(super::parse_trade_listing(&row).unwrap().runic_ward, None);
+    }
+
+    #[test]
+    fn trade2_listing_mod_tiers_align_after_invalid_rows() {
+        let row = serde_json::json!({
+            "id": "fixture",
+            "listing": {},
+            "item": {
+                "implicitMods": [
+                    {"description": "", "mods": [{"tier": "P1"}]},
+                    {"description": "+10 to Spirit", "mods": [{"tier": "S3"}]},
+                    {"description": "Adds Damage", "mods": [{"tier": "P2"}, {"tier": "P5"}, {"tier": "<tag>"}]}
+                ],
+                "explicitMods": ["Adds Damage", " ", "+30 to maximum Life", "Other"],
+                "extended": {
+                    "mods": {"explicit": [{"tier": "P7"}, {"tier": "S5"}]},
+                    "hashes": {"explicit": [["explicit.1", [0]], ["explicit.2", [0]], ["explicit.3", [0, 1]], ["explicit.4", [27, -1]]]}
+                },
+                "identified": false,
+                "unidentifiedTier": 6,
+                "doubleCorrupted": true,
+                "duplicated": true,
+                "sanctified": true
+            }
+        });
+        let listing = super::parse_trade_listing(&row).expect("listing");
+        assert_eq!(listing.implicit_mods, ["+10 to Spirit", "Adds Damage"]);
+        assert_eq!(
+            listing.explicit_mods,
+            ["Adds Damage", "+30 to maximum Life", "Other"]
+        );
+        assert_eq!(
+            listing.mod_tiers["implicit_mods"],
+            [Some("S3".to_owned()), Some("P2 + P5".to_owned())]
+        );
+        assert_eq!(
+            listing.mod_tiers["explicit_mods"],
+            [Some("P7".to_owned()), Some("P7 + S5".to_owned()), None]
+        );
+        assert_eq!(listing.unidentified_tier, Some(6));
+        assert!(
+            listing.double_corrupted && listing.corrupted && listing.mirrored && listing.sanctified
+        );
+    }
+
+    #[test]
+    fn trade2_listing_omits_unobserved_affix_tiers() {
+        let row = serde_json::json!({
+            "id": "fixture",
+            "listing": {},
+            "item": {
+                "identified": true,
+                "unidentifiedTier": 8,
+                "runeMods": [{"description": "+5 to Spirit", "mods": [{"tier": ""}]}],
+                "explicitMods": ["Adds Damage"]
+            }
+        });
+        let listing = super::parse_trade_listing(&row).expect("listing");
+        assert!(listing.mod_tiers.is_empty());
+        assert!(listing.unidentified_tier.is_none());
+        assert!(serde_json::to_value(listing)
+            .expect("JSON")
+            .get("mod_tiers")
+            .is_none());
+    }
     use super::*;
     use reqwest::header::HeaderValue;
+
+    #[test]
+    #[ignore = "One live request with the built-in fixture. Use scripts/check-live-prices.ps1"]
+    fn live_price_fixture() -> Result<(), String> {
+        let input =
+            std::env::var("LUMINA_QA_QUERY").map_err(|_| "Run scripts/check-live-prices.ps1")?;
+        let query = serde_json::from_str(&input).map_err(|_| "Invalid sample")?;
+        let state = TradeState::default();
+        let mut result = tauri::async_runtime::block_on(run_price_check(
+            &state,
+            "Conquerors of Wraeclast".into(),
+            query,
+            Some(10),
+            Some(false),
+        ))?;
+        if let Some(wait) = result.rate_limited_secs {
+            return Err(format!(
+                "Trade cooldown of {wait} seconds. No automatic retry."
+            ));
+        }
+        println!(
+            "Trade returned {} matches and {} listings",
+            result.total,
+            result.listings.len()
+        );
+        if result.listings.is_empty() {
+            return Err("No live listings to verify".into());
+        }
+        let requested = result.more_ids.iter().take(10).cloned().collect::<Vec<_>>();
+        if requested.is_empty() {
+            return Err("Too few listings to verify pagination.".into());
+        }
+        let next = tauri::async_runtime::block_on(fetch_page(
+            &state,
+            result.league.clone(),
+            result.query_id.clone(),
+            requested.clone(),
+        ))?;
+        if next.listings.is_empty()
+            || next.listings.iter().any(|row| {
+                !requested.contains(&row.id) || result.listings.iter().any(|old| old.id == row.id)
+            })
+        {
+            return Err("Additional listings missing or incorrect.".into());
+        }
+        println!(
+            "Next page returned {} distinct listings from requested IDs",
+            next.listings.len()
+        );
+        result.listings.extend(next.listings);
+        let speed_matches = result
+            .listings
+            .iter()
+            .filter(|l| {
+                l.explicit_mods
+                    .iter()
+                    .chain(&l.fractured_mods)
+                    .chain(&l.desecrated_mods)
+                    .chain(&l.crafted_mods)
+                    .any(|line| {
+                        line.to_lowercase().contains("increased movement speed")
+                            && parse_first_f64(line).is_some_and(|n| (18.0..=22.0).contains(&n))
+                    })
+            })
+            .count();
+        println!("Direct movement rolls in 18–22% range: {speed_matches}/{} (other sources require review)",result.listings.len());
+        // Export only the amounts and currency identifiers needed to recalculate the median.
+        let rows: Vec<_> = result
+            .listings
+            .drain(..)
+            .map(|l| {
+                serde_json::json!({
+                    "price_amount":l.price_amount, "price_currency":l.price_currency, "account":""
+                })
+            })
+            .collect();
+        let safe = serde_json::json!({"listings":rows,"league":result.league,"fetched_at":result.fetched_at,"total":result.total});
+        println!("LUMINA_SAMPLE {safe}");
+        Ok(())
+    }
+
+    #[test]
+    fn current_search_handles_survive_pagination_and_url_encoding() {
+        let handle = "a_B-".repeat(64);
+        let checked = validate_query_id(&handle).unwrap();
+        let url = trade_fetch_url(&["a1".into()], &checked).unwrap();
+        assert!(url.query_pairs().any(|(k, v)| k == "query" && v == handle));
+        assert!(trade_web_url("Standard", &checked).ends_with(&handle));
+        for bad in ["a/b", "a?b", "a#b", "a&b", "", &"x".repeat(4097)] {
+            assert!(validate_query_id(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn malformed_search_is_not_an_empty_market() {
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"id":"q","result":[],"total":9}),
+            serde_json::json!({"id":"q","result":[null],"total":1}),
+        ] {
+            assert!(parse_search(&bad).is_err());
+        }
+        assert!(
+            parse_search(&serde_json::json!({"id":"q","total":0,"result":[]}))
+                .unwrap()
+                .2
+                .is_empty()
+        );
+        assert_eq!(
+            parse_search(&serde_json::json!({"id":"q","total":2,"result":["a","a","b"]}))
+                .unwrap()
+                .2,
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn expired_rows_can_be_null_but_invalid_batches_fail() {
+        assert!(parse_listings(&serde_json::json!({"result":[null]}))
+            .unwrap()
+            .is_empty());
+        assert!(parse_listings(&serde_json::json!({"result":[{}]})).is_err());
+        assert!(parse_listings(&serde_json::json!({"error":"offline"})).is_err());
+    }
+
+    #[test]
+    fn trade_batch_ignores_duplicates_orders_matches_and_rejects_foreign_details() {
+        let row = |id: &str| serde_json::json!({"id": id, "listing": {}, "item": {}});
+        let ids = vec!["first".to_owned(), "missing".to_owned(), "later".to_owned()];
+        let rows = serde_json::json!({"result": [row("later"), null, row("first"), row("later")]});
+        let result = parse_requested_listings(&rows, &ids).unwrap();
+        assert_eq!(
+            result
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "later"]
+        );
+        let wrong = serde_json::json!({"result": [row("first"), row("foreign")]});
+        assert!(parse_requested_listings(&wrong, &ids).is_err());
+    }
 
     #[test]
     fn strips_poe2_markup_links_cleanly() {
@@ -1275,6 +1836,14 @@ mod tests {
     }
 
     #[test]
+    fn missing_accounts_do_not_share_a_synthetic_seller_name() {
+        for account in [serde_json::Value::Null, serde_json::json!({"name":"   "})] {
+            let row = serde_json::json!({"id":"r", "listing":{"account":account}, "item":{}});
+            assert!(parse_trade_listing(&row).unwrap().account.is_empty());
+        }
+    }
+
+    #[test]
     fn parses_trade2_fetch_listing_objects_and_buyout_fees() {
         let sample = serde_json::json!({
             "id": "abc123",
@@ -1300,6 +1869,9 @@ mod tests {
                 "sockets": [{ "group": 0 }, { "group": 0 }],
                 "properties": [
                     { "name": "Quality", "values": [["+20%", 1]] },
+                    { "name": "Critical Hit Chance", "values": [["6.50%", 0]] },
+                    { "name": "Attacks per Second", "values": [["1.45", 0]] },
+                    { "name": "Armour", "values": [["1,240", 1]] },
                     { "name": "Spirit", "values": [["30", 0]] }
                 ],
                 "implicitMods": ["+2 [Projectile|Projectile]"],
@@ -1328,6 +1900,9 @@ mod tests {
         assert!(parsed.afk);
         assert_eq!(parsed.sockets, 2);
         assert_eq!(parsed.quality, Some(20));
+        assert_eq!(parsed.aps, Some(1.45));
+        assert_eq!(parsed.crit, Some(6.5));
+        assert_eq!(parsed.armour, Some(1240.0));
         assert_eq!(parsed.spirit, Some(30.0));
         assert_eq!(parsed.dps, Some(412.5));
         assert_eq!(parsed.crafted_mods, ["+35% to Fire Resistance"]);
@@ -1337,5 +1912,199 @@ mod tests {
             "+4 to Level of all Projectile Skills"
         );
         assert_eq!(parsed.matched_hashes.len(), 2);
+    }
+
+    #[test]
+    fn parses_comma_formatted_numbers_and_gem_or_waystone_properties() {
+        assert_eq!(parse_first_f64("1,240"), Some(1240.0));
+        assert_eq!(parse_first_f64("1,240 (augmented)"), Some(1240.0));
+        assert_eq!(parse_first_f64("12,345.5"), Some(12345.5));
+        assert_eq!(parse_first_f64("10, 20"), Some(10.0));
+
+        let gem = serde_json::json!({
+            "id": "gem1",
+            "listing": { "account": { "name": "Seller" } },
+            "item": {
+                "typeLine": "Uncut Skill Gem",
+                "baseType": "Uncut Skill Gem",
+                "rarity": "Gem",
+                "properties": [{ "name": "Level", "values": [["19", 0]] }]
+            }
+        });
+        assert_eq!(parse_trade_listing(&gem).unwrap().gem_level, Some(19));
+
+        let waystone = serde_json::json!({
+            "id": "map1",
+            "listing": { "account": { "name": "Seller" } },
+            "item": {
+                "typeLine": "Waystone",
+                "baseType": "Waystone",
+                "rarity": "Rare",
+                "properties": [
+                    { "name": "Waystone Tier", "values": [["15", 0]] },
+                    { "name": "Item Rarity", "values": [["+85%", 1]] },
+                    { "name": "Revives Available", "values": [["2", 0]] }
+                ]
+            }
+        });
+        let parsed_map = parse_trade_listing(&waystone).unwrap();
+        assert_eq!(parsed_map.map_tier, Some(15));
+        assert_eq!(parsed_map.map_iir, Some(85));
+        assert_eq!(parsed_map.map_revives, Some(2));
+
+        let catalyst_ring = serde_json::json!({
+            "id": "ring1",
+            "listing": { "account": { "name": "Seller" } },
+            "item": {
+                "typeLine": "Breach Ring",
+                "baseType": "Breach Ring",
+                "rarity": "Rare",
+                "properties": [
+                    { "name": "Quality (Attack Modifiers)", "values": [["+50%", 1]] }
+                ]
+            }
+        });
+        assert_eq!(
+            parse_trade_listing(&catalyst_ring).unwrap().quality,
+            Some(50)
+        );
+
+        let barya = serde_json::json!({
+            "id": "barya1",
+            "listing": { "account": { "name": "Seller" } },
+            "item": {
+                "typeLine": "Djinn Barya",
+                "baseType": "Djinn Barya",
+                "rarity": "Currency",
+                "ilvl": 0,
+                "properties": [{ "name": "Area Level", "values": [["80", 0]] }]
+            }
+        });
+        assert_eq!(parse_trade_listing(&barya).unwrap().ilvl, Some(80));
+    }
+
+    #[test]
+    fn fetch_cooldown_blocks_price_check_before_spending_search_quota() {
+        let state = TradeState::default();
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", HeaderValue::from_static("20"));
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.fetch_limiter.apply_headers(
+                &headers,
+                StatusCode::TOO_MANY_REQUESTS,
+                Instant::now(),
+            );
+        }
+        let res = tauri::async_runtime::block_on(run_price_check(
+            &state,
+            "Standard".into(),
+            serde_json::json!({ "query": {} }),
+            Some(10),
+            Some(false),
+        ))
+        .expect("cooldown should return cleanly");
+        assert!(res.rate_limited_secs.unwrap_or(0) >= 19);
+        let search_remaining = state
+            .inner
+            .lock()
+            .unwrap()
+            .search_limiter
+            .summary(Instant::now())
+            .remaining;
+        assert_eq!(search_remaining, 5);
+    }
+
+    #[test]
+    fn parses_poe2_flags_sanctum_granted_skills_and_proactive_cooldown() {
+        let mut limiter = PolicyLimiter::new(&[(2, 10, 60)]);
+        let now = Instant::now();
+        limiter.record_request(now);
+        assert_eq!(limiter.summary(now).cooldown_secs, 0);
+        limiter.record_request(now);
+        let exhausted = limiter.summary(now);
+        assert_eq!(exhausted.remaining, 0);
+        assert!(exhausted.cooldown_secs >= 9);
+
+        let sample = serde_json::json!({
+            "id": "poe2x",
+            "listing": { "account": { "name": "Seller" } },
+            "item": {
+                "name": "Astramentis",
+                "typeLine": "Stellar Amulet",
+                "baseType": "Stellar Amulet",
+                "rarity": "Unique",
+                "identified": false,
+                "mirrored": true,
+                "split": true,
+                "stackSize": 10,
+                "sanctumMods": ["12% increased [Honour|Maximum Honour]"],
+                "mutatedMods": ["+20 to Strength"],
+                "grantedSkills": [{ "name": "Blink", "values": [["Level 18", 0]] }]
+            }
+        });
+        let parsed = parse_trade_listing(&sample).expect("listing should parse");
+        assert!(parsed.unidentified);
+        assert!(parsed.mirrored);
+        assert!(parsed.split);
+        assert_eq!(parsed.stack_size, Some(10));
+        assert_eq!(parsed.sanctum_mods, ["12% increased Maximum Honour"]);
+        assert_eq!(parsed.mutated_mods, ["+20 to Strength"]);
+        assert_eq!(parsed.granted_skills, ["Grants Skill: Level 18 Blink"]);
+    }
+
+    #[test]
+    fn preserves_trade_availability_and_separate_observed_gem_slots() {
+        let mut response = serde_json::json!({
+            "id": "fixture",
+            "gone": true,
+            "listing": { "in_demand": false, "price": { "amount": 8, "currency": "exalted" } },
+            "item": { "baseType": "Fixture Bow", "sockets": [{}],
+                "gemSockets": ["R", "G", "B"], "socketedItems": [{ "gemSockets": ["R"] }] }
+        });
+        let parsed = parse_trade_listing(&response).unwrap();
+        assert_eq!(parsed.gone, Some(true));
+        assert_eq!(parsed.in_demand, Some(false));
+        assert_eq!(parsed.price_amount, Some(8.0));
+        assert_eq!(parsed.sockets, 1);
+        assert_eq!(parsed.gem_sockets, Some(3));
+
+        response["gone"] = serde_json::json!("true");
+        response["listing"]["in_demand"] = serde_json::json!(1);
+        response["item"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gemSockets");
+        let parsed = parse_trade_listing(&response).unwrap();
+        assert_eq!(parsed.gem_sockets, Some(1));
+        let payload = serde_json::to_value(parsed).unwrap();
+        assert!(payload.get("gone").is_none());
+        assert!(payload.get("in_demand").is_none());
+
+        response["item"]["socketedItems"] =
+            serde_json::json!([{ "gemSockets": ["R"] }, { "gemSockets": ["R", "B"] }]);
+        assert_eq!(parse_trade_listing(&response).unwrap().gem_sockets, None);
+        response["item"]["gemSockets"] = serde_json::json!(["R", null]);
+        assert_eq!(parse_trade_listing(&response).unwrap().gem_sockets, None);
+    }
+
+    #[test]
+    fn rate_limiter_decays_server_used_as_local_requests_expire() {
+        let mut limiter = PolicyLimiter::new(&[(2, 60, 0)]);
+        let t0 = Instant::now();
+        limiter.record_request(t0);
+        limiter.record_request(t0 + Duration::from_secs(10));
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-rate-limit-ip", HeaderValue::from_static("2:60:0"));
+        headers.insert("x-rate-limit-ip-state", HeaderValue::from_static("2:60:0"));
+        limiter.apply_headers(&headers, StatusCode::OK, t0 + Duration::from_secs(10));
+        assert!(limiter
+            .check_cooldown(t0 + Duration::from_secs(10))
+            .is_some());
+
+        // Once t0 expires at t0 + 60s, server_used must drop from 2 to 1 and end the cooldown.
+        assert_eq!(limiter.check_cooldown(t0 + Duration::from_secs(60)), None);
+        assert_eq!(limiter.summary(t0 + Duration::from_secs(60)).remaining, 1);
     }
 }

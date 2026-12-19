@@ -1,3 +1,5 @@
+import { writeLocalStores, type StorageLike } from './storage'
+export type { StorageLike } from './storage'
 import { decodeCraftLibrary, type CraftLibrary } from './craft-budget'
 import { decodeRecentItems, type RecentItem } from './inspection-history'
 import { decodePreferences, type Preferences } from './intelligence'
@@ -102,8 +104,17 @@ export function decodeBackup(raw: string): DecodedBackup {
   if (obj.ui !== undefined && !isPlainObject(obj.ui)) {
     throw new Error('Backup layout settings section is corrupted.')
   }
+  // Startup recovery can fall back to clean defaults. A restore would overwrite the
+  // current workspace with those defaults, so validate the export envelope first.
+  const state = obj.state
+  if (obj.version === 1) {
+    const legacyKeys = new Set([...Object.keys(decodeState(null)), 'baseline', 'guardrails', 'checked'])
+    if (!Object.keys(state).some(key => legacyKeys.has(key))) {
+      throw new Error('This Lumina backup has no workspace data. Choose another export.')
+    }
+  }
   const json = (value: unknown) => value === undefined ? null : JSON.stringify(value)
-  return {
+  const decoded: DecodedBackup = {
     version: obj.version,
     state: decodeState(json(obj.state)),
     intelligence: decodePreferences(json(obj.intelligence)),
@@ -114,12 +125,38 @@ export function decodeBackup(raw: string): DecodedBackup {
     ...(obj.plannerSettings !== undefined ? { plannerSettings: decodePlannerSettings(json(obj.plannerSettings)) } : {}),
     ...(obj.ui !== undefined ? { ui: { sidebarCollapsed: obj.ui.sidebarCollapsed === true } } : {}),
   }
-}
-
-export interface StorageLike {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-  removeItem(key: string): void
+  // Startup decoders recover valid rows from partial stores. During a restore,
+  // losing a row would overwrite the user's good copy with incomplete data.
+  if (obj.version === 2) {
+    const sameCount = (raw: unknown, rows: readonly unknown[]): raw is unknown[] =>
+      Array.isArray(raw) && raw.length === rows.length
+    const budgets = obj.craftLibrary?.budgets
+    const campaigns = decoded.state.campaigns
+    const sessions = decoded.state.journalArchive
+    const intactSession = (row: unknown, session: AppState['session']) =>
+      isPlainObject(row) && session && sameCount(row.entries, session.entries)
+    if (!sameCount(state.gear, decoded.state.gear) ||
+        !sameCount(state.campaigns, campaigns) ||
+        state.campaigns.some((row, i) => !isPlainObject(row) ||
+          row.id !== campaigns[i].id || row.name !== campaigns[i].name ||
+          !sameCount(row.checked, campaigns[i].checked)) ||
+        (state.session !== undefined && !intactSession(state.session, decoded.state.session)) ||
+        (state.journalArchive !== undefined && (!sameCount(state.journalArchive, sessions) ||
+          state.journalArchive.some((row, i) => !intactSession(row, sessions[i])))) ||
+        !sameCount(state.pinned, decoded.state.pinned) ||
+        state.inspected !== decoded.state.inspected ||
+        !sameCount(obj.intelligence?.characters, decoded.intelligence.characters) ||
+        !sameCount(obj.recentItems, decoded.recentItems) ||
+        !sameCount(obj.exchangeWatch, decoded.exchangeWatch) ||
+        !sameCount(obj.upgradeGoals, decoded.upgradeGoals) ||
+        !sameCount(budgets, decoded.craftLibrary.budgets) ||
+        budgets.some((row, i) => !isPlainObject(row) ||
+          typeof row.name !== 'string' || !row.name.trim() ||
+          !sameCount(row.materials, decoded.craftLibrary.budgets[i].materials))) {
+      throw new Error('This Lumina backup is incomplete or damaged. Some saved entries could not be restored.')
+    }
+  }
+  return decoded
 }
 
 /**
@@ -127,11 +164,13 @@ export interface StorageLike {
  * key if any write fails so partial restores never leave torn workspace data.
  */
 export function applyBackupToStorage(decoded: DecodedBackup, storage: StorageLike = localStorage): void {
+  // Match replaceState: game-copy preferences belong to this installation.
+  const { ninjaOnCurrencyCopy, priceCheckOnGameCopy } = decodeState(storage.getItem('lumina.v1'))
   const activeCraft =
     decoded.craftLibrary.budgets.find(b => b.id === decoded.craftLibrary.activeId) ??
     decoded.craftLibrary.budgets[0]
   const ops: Array<{ key: string; value: string | null }> = [
-    { key: 'lumina.v1', value: JSON.stringify(decoded.state) },
+    { key: 'lumina.v1', value: JSON.stringify({ ...decoded.state, ninjaOnCurrencyCopy, priceCheckOnGameCopy }) },
     { key: 'lumina.intelligence.v1', value: JSON.stringify(decoded.intelligence) },
     { key: 'lumina.craft-library.v1', value: JSON.stringify(decoded.craftLibrary) },
     { key: 'lumina.craft-budget.v1', value: activeCraft ? JSON.stringify(activeCraft) : null },
@@ -146,38 +185,5 @@ export function applyBackupToStorage(decoded: DecodedBackup, storage: StorageLik
     ops.push({ key: 'lumina.ui.v1', value: JSON.stringify({ sidebarCollapsed: decoded.ui.sidebarCollapsed }) })
   }
 
-  const snapshots = ops.map(op => ({ key: op.key, previous: storage.getItem(op.key) }))
-  const applied: Array<{ key: string; previous: string | null }> = []
-  try {
-    for (let i = 0; i < ops.length; i++) {
-      const { key, value } = ops[i]
-      applied.push(snapshots[i])
-      if (value === null) storage.removeItem(key)
-      else storage.setItem(key, value)
-    }
-    for (const op of ops) {
-      if (storage.getItem(op.key) !== op.value) {
-        throw new Error('Stored backup data could not be verified on disk.')
-      }
-    }
-  } catch (writeError) {
-    let rollbackFailed = false
-    for (let i = applied.length - 1; i >= 0; i--) {
-      const { key, previous } = applied[i]
-      try {
-        if (storage.getItem(key) !== previous) {
-          if (previous === null) storage.removeItem(key)
-          else storage.setItem(key, previous)
-        }
-        if (storage.getItem(key) !== previous) rollbackFailed = true
-      } catch {
-        rollbackFailed = true
-      }
-    }
-    const reason = writeError instanceof Error ? writeError.message : 'Storage write failed.'
-    if (rollbackFailed) {
-      throw new Error(`Could not finish restoring the backup (${reason}), and rolling back previous local storage also failed. Export any intact data before restarting.`)
-    }
-    throw new Error(`Could not restore the backup (${reason}). Your previous local workspace was restored unchanged.`)
-  }
+  writeLocalStores(storage, ops, 'restore the backup')
 }

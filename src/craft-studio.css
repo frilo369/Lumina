@@ -1,0 +1,13 @@
+.shell .lumina-craft-studio { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.shell .lumina-craft-studio > .page-heading, .shell .studio-tablist { flex: none; margin-block: 0; }
+.shell .studio-tablist { display: flex; flex-wrap: wrap; gap: 4px; }
+.shell .craft-studio-content { min-width: 0; min-height: 0; }
+.shell .craft-inventory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.shell .craft-inventory-row { padding: 8px 0; border-bottom: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere; }
+.shell .craft-inventory-row button { max-width: 100%; }
+.shell .craft-inventory-row .actions { flex-wrap: wrap; }
+@media(min-width:1100px) {
+  .shell .lumina-craft-studio { flex: 1 1 auto; }
+  .shell .craft-studio-content { flex: 1 1 auto; }
+  .shell .craft-studio-content:has(> .craft-workspace) { display: flex; flex-direction: column; }
+}

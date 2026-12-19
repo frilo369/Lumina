@@ -281,9 +281,22 @@ pub async fn account_save_config(
     if port < 1024 {
         return Err("Choose a callback port between 1024 and 65535 (default 17691).".into());
     }
+    let state = window.state::<AccountState>();
+    let mut connection = state.connection.lock().await;
+    if connection.pending
+        || !connection_status(&window, &mut connection)
+            .scopes
+            .is_empty()
+    {
+        return Err("Disconnect or finish signing in before changing OAuth settings.".into());
+    }
     let path = saved_config_path(&window).ok_or("Lumina’s local data folder is unavailable.")?;
     if clean_id.is_empty() {
-        let _ = std::fs::remove_file(&path);
+        if let Err(error) = std::fs::remove_file(&path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err("Windows could not clear Lumina’s OAuth settings.".into());
+            }
+        }
     } else {
         if !valid_client_id(&clean_id) {
             return Err(
@@ -313,8 +326,6 @@ pub async fn account_save_config(
             return Err("Windows could not save Lumina’s OAuth settings.".into());
         }
     }
-    let state = window.state::<AccountState>();
-    let mut connection = state.connection.lock().await;
     Ok(connection_status(&window, &mut connection))
 }
 
@@ -332,11 +343,11 @@ pub async fn account_disconnect(window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Status, String> {
     guard(&window)?;
+    let state = window.state::<AccountState>();
+    let mut connection = state.connection.lock().await;
     let (id, port) = config(&window)
         .0
         .ok_or("Enter your registered GGG public OAuth Client ID first.")?;
-    let state = window.state::<AccountState>();
-    let mut connection = state.connection.lock().await;
     check_limits(&connection)?;
     if connection.pending
         || !connection_status(&window, &mut connection)
@@ -491,35 +502,43 @@ pub async fn account_read(
     let (scope, url) = section.endpoint(name.as_deref())?;
     let state = window.state::<AccountState>();
     let ticket = state.generation.load(Ordering::Acquire);
-    let mut connection = state.connection.lock().await;
-    connection_status(&window, &mut connection);
-    let session = connection
-        .session
-        .as_ref()
-        .ok_or("Connect your GGG account to load this information.")?;
-    if !session.scopes.iter().any(|granted| granted == scope) {
-        return Err("GGG did not grant access to this account section.".into());
-    }
-    if let Some((_, stored, value)) = session.snapshots.iter().find(|(path, _, _)| path == &url) {
-        if !refresh || stored.elapsed() < SNAPSHOT_TTL {
-            return Ok(value.clone());
+    let (client, token) = {
+        let mut connection = state.connection.lock().await;
+        connection_status(&window, &mut connection);
+        let session = connection
+            .session
+            .as_ref()
+            .ok_or("Connect your GGG account to load this information.")?;
+        if !session.scopes.iter().any(|granted| granted == scope) {
+            return Err("GGG did not grant access to this account section.".into());
         }
-    }
-    check_limits(&connection)?;
-    let response = session
-        .client
+        if let Some((_, stored, value)) = session.snapshots.iter().find(|(path, _, _)| path == &url)
+        {
+            if !refresh || stored.elapsed() < SNAPSHOT_TTL {
+                return Ok(value.clone());
+            }
+        }
+        check_limits(&connection)?;
+        (session.client.clone(), session.token.clone())
+    };
+    let response = client
         .get(url.clone())
-        .bearer_auth(&session.token)
+        .bearer_auth(&token)
         .send()
         .await
         .map_err(|_| "Could not reach the GGG account API.")?;
-    apply_limits(&mut connection, &response);
-    if response.status() == StatusCode::UNAUTHORIZED {
-        connection.session = None;
-        return Err("GGG account access expired or was revoked. Connect again.".into());
-    }
-    if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        check_limits(&connection)?;
+    {
+        let mut connection = state.connection.lock().await;
+        apply_limits(&mut connection, &response);
+        if response.status() == StatusCode::UNAUTHORIZED {
+            if state.generation.load(Ordering::Acquire) == ticket {
+                connection.session = None;
+            }
+            return Err("GGG account access expired or was revoked. Connect again.".into());
+        }
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            check_limits(&connection)?;
+        }
     }
     if !response.status().is_success() {
         return Err(format!(
@@ -528,9 +547,6 @@ pub async fn account_read(
         ));
     }
     let value = read_json::<Value>(response, 2 * 1024 * 1024).await?;
-    if state.generation.load(Ordering::Acquire) != ticket {
-        return Err("The account was disconnected.".into());
-    }
     let snapshot = Snapshot {
         checked_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -538,10 +554,14 @@ pub async fn account_read(
             .as_millis() as u64,
         data: account_payload(&section, value)?,
     };
+    let mut connection = state.connection.lock().await;
+    if state.generation.load(Ordering::Acquire) != ticket {
+        return Err("The account was disconnected.".into());
+    }
     let session = connection
         .session
         .as_mut()
-        .expect("session protected by lock");
+        .ok_or("The account was disconnected.")?;
     session.snapshots.retain(|(path, _, _)| path != &url);
     if session.snapshots.len() >= 8 {
         session.snapshots.pop_front();

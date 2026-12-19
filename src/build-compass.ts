@@ -271,7 +271,7 @@ export function evaluateItemBuildFit(item: Item, compass: BuildCompassSnapshot):
   const coversGap = chips.some(chip => chip.tone === 'is-good')
   const life = item.stats['Maximum Life']
   const es = item.stats['Energy Shield']
-  if (life > 0) chips.push({ text: `+${life} Life on item`, tone: 'is-muted' })
+  if (life > 0 && !item.uncertainStats.has('Maximum Life')) chips.push({ text: `+${life} Life on item`, tone: 'is-muted' })
   if (es > 0) chips.push({ text: `${es} ES on item`, tone: 'is-muted' })
   if (!chips.length) return undefined
   return {

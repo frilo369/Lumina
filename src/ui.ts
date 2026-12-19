@@ -79,7 +79,12 @@ export function empty(glyph: string, titleText: string, detail: string, controls
 export function safeItem(text: string) {
   try { return parseItem(text) } catch { return undefined }
 }
-export const timeText = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+let shortTime: Intl.DateTimeFormat | undefined
+export const timeText = (at: number) => {
+  const date = new Date(at)
+  if (!Number.isFinite(date.getTime())) return date.toLocaleTimeString()
+  return (shortTime ??= new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' })).format(date)
+}
 export function formatRelativeAge(epochMs: number): string {
   const minutes = Math.floor((Date.now() - epochMs) / 60_000)
   if (!Number.isFinite(minutes)) return 'unknown age'
@@ -88,7 +93,9 @@ export function formatRelativeAge(epochMs: number): string {
   if (minutes < 1440) return Math.floor(minutes / 60) + 'h ago'
   return Math.floor(minutes / 1440) + 'd ago'
 }
-export const amount = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 6 })
+let significantAmount: Intl.NumberFormat | undefined
+export const amount = (value: number) => (significantAmount ??= new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 })).format(value)
+let utcHour: Intl.DateTimeFormat | undefined
 export function dateHour(hour: number) {
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', hourCycle: 'h23' }).format(hour * 1000) + ' UTC'
+  return (utcHour ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', hourCycle: 'h23' })).format(hour * 1000) + ' UTC'
 }

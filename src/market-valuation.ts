@@ -1,10 +1,25 @@
 import { currencyGroups, currencyKey } from './currency-catalog'
-import { marketIdByName, marketItemName, pairHistory, type MarketHistory } from './market'
-import type { EconomySnapshot, Quote } from './intelligence'
+import { indexedPairHistory, isPrivateLeague, leagueRank, marketIdByName, marketItemName, orderedMarketLeagues, pairHistory, preferredMarketLeague, type MarketHistory } from './market'
+import type { Category, EconomySnapshot, Quote } from './intelligence'
 
 export type TradeCurrency = 'Exalted Orb' | 'Chaos Orb' | 'Divine Orb'
 
 export const TRADE_CURRENCIES: readonly TradeCurrency[] = ['Exalted Orb', 'Chaos Orb', 'Divine Orb']
+
+export interface RateEvidence {
+  observedAt?: number
+  warning?: boolean
+  source?: 'exchange' | 'poe.ninja' | 'mixed'
+}
+
+function combineRateEvidence(a: RateEvidence, b: RateEvidence): RateEvidence {
+  const times = [a.observedAt, b.observedAt].filter((n): n is number => n !== undefined)
+  return {
+    observedAt: times.length ? Math.min(...times) : undefined,
+    warning: Boolean(a.warning || b.warning),
+    source: !a.source ? b.source : !b.source || a.source === b.source ? a.source : 'mixed',
+  }
+}
 
 export interface TriCurrencyValue {
   name: string
@@ -14,6 +29,7 @@ export interface TriCurrencyValue {
   observedAt?: number
   stale?: boolean
   rates: Partial<Record<TradeCurrency, number>>
+  rateEvidence?: Partial<Record<TradeCurrency, RateEvidence>>
   trend: (number | null)[]
   trendPair?: string | null
   changePct?: number
@@ -45,6 +61,7 @@ export interface CurrencyConversion {
   unitRate: number
   total: number
   inverseRate: number
+  stale?: boolean
   source: 'exchange' | 'poe.ninja' | 'mixed' | 'none'
 }
 
@@ -71,6 +88,7 @@ const NINJA_CATEGORY_LABELS: Record<string, string> = {
   Delirium: 'Liquid emotions',
   Breach: 'Catalysts',
   Verisium: 'Verisium',
+  Forgemarks: 'Forgemarks & bloodmarks',
   UniqueWeapons: 'Unique weapons',
   UniqueArmours: 'Unique armour',
   UniqueAccessories: 'Unique accessories',
@@ -119,6 +137,32 @@ function categoryLabel(raw: string): string {
   return NINJA_CATEGORY_LABELS[raw] ?? raw
 }
 
+const CATEGORY_BY_ALIAS = new Map<string, Category>()
+for (const [key, label] of Object.entries(NINJA_CATEGORY_LABELS)) {
+  const cat = key as Category
+  CATEGORY_BY_ALIAS.set(key.toLowerCase(), cat)
+  CATEGORY_BY_ALIAS.set(label.toLowerCase(), cat)
+}
+CATEGORY_BY_ALIAS.set('uncut gems', 'UncutGems')
+CATEGORY_BY_ALIAS.set('soul cores', 'SoulCores')
+CATEGORY_BY_ALIAS.set('lineage support gems', 'LineageSupportGems')
+
+/** Maps a TriCurrency valuation's explicit `ninjaCategory` or display `category` to a supported poe.ninja `Category`. */
+export function resolveNinjaCategory(valuation: Pick<TriCurrencyValue, 'ninjaCategory' | 'category'>): Category | undefined {
+  const explicit = valuation.ninjaCategory?.trim()
+  if (explicit) {
+    const match = Object.hasOwn(NINJA_CATEGORY_LABELS, explicit)
+      ? (explicit as Category)
+      : CATEGORY_BY_ALIAS.get(explicit.toLowerCase())
+    if (match) return match
+  }
+  const cat = valuation.category.trim()
+  if (!cat) return undefined
+  return Object.hasOwn(NINJA_CATEGORY_LABELS, cat)
+    ? (cat as Category)
+    : CATEGORY_BY_ALIAS.get(cat.toLowerCase())
+}
+
 function resolveLeague(
   market: MarketHistory | null | undefined,
   snapshots: EconomySnapshot[],
@@ -128,8 +172,8 @@ function resolveLeague(
   if (explicit) return explicit
   const snapLeague = snapshots.find(row => row.league.trim().length > 0)?.league
   if (snapLeague) return snapLeague
-  const marketLeagues = market?.markets.map(row => row.league).filter(Boolean) ?? []
-  if (marketLeagues.length) return [...new Set(marketLeagues)].sort()[0]
+  const preferred = market ? preferredMarketLeague(market.markets) : ''
+  if (preferred) return preferred
   return ''
 }
 
@@ -157,11 +201,20 @@ function latestDirectExchangeRate(
   const fromId = marketIdByName(market, league, fromName)
   const toId = marketIdByName(market, league, toName)
   if (!fromId || !toId || fromId === toId) return undefined
-  const history = pairHistory(market.markets, league, fromId, toId)
+  const history = indexedPairHistory(market, league, fromId, toId)
   const latest = history.at(-1)
   if (!latest || !validPositive(latest.rate)) return undefined
   return { rate: latest.rate, hour: latest.hour, spent: latest.spent, received: latest.received, history }
 }
+
+type ExchangeTradeMatrix = Record<TradeCurrency, Partial<Record<TradeCurrency, { rate: number; evidence: RateEvidence }>>>
+const exchangeMatrixCache = new WeakMap<MarketHistory, {
+  rows: MarketHistory['markets']
+  names: MarketHistory['names']
+  count: number
+  observed: number
+  byLeague: Map<string, ExchangeTradeMatrix>
+}>()
 
 /**
  * Builds a 3x3 observed conversion table among TradeCurrencies strictly within `league`.
@@ -170,19 +223,42 @@ function latestDirectExchangeRate(
 function buildExchangeTradeMatrix(
   market: MarketHistory | null | undefined,
   league: string,
-): Record<TradeCurrency, Partial<Record<TradeCurrency, number>>> {
-  const matrix: Record<TradeCurrency, Partial<Record<TradeCurrency, number>>> = {
-    'Exalted Orb': { 'Exalted Orb': 1 },
-    'Chaos Orb': { 'Chaos Orb': 1 },
-    'Divine Orb': { 'Divine Orb': 1 },
+): ExchangeTradeMatrix {
+  if (!market || !league) {
+    return {
+      'Exalted Orb': { 'Exalted Orb': { rate: 1, evidence: {} } },
+      'Chaos Orb': { 'Chaos Orb': { rate: 1, evidence: {} } },
+      'Divine Orb': { 'Divine Orb': { rate: 1, evidence: {} } },
+    }
   }
-  if (!market || !league) return matrix
+  let cache = exchangeMatrixCache.get(market)
+  if (!cache || cache.rows !== market.markets || cache.names !== market.names ||
+      cache.count !== market.markets.length || cache.observed !== market.observed_at) {
+    cache = {
+      rows: market.markets,
+      names: market.names,
+      count: market.markets.length,
+      observed: market.observed_at,
+      byLeague: new Map(),
+    }
+    exchangeMatrixCache.set(market, cache)
+  }
+  const hit = cache.byLeague.get(league)
+  if (hit) return hit
+
+  const matrix: ExchangeTradeMatrix = {
+    'Exalted Orb': { 'Exalted Orb': { rate: 1, evidence: {} } },
+    'Chaos Orb': { 'Chaos Orb': { rate: 1, evidence: {} } },
+    'Divine Orb': { 'Divine Orb': { rate: 1, evidence: {} } },
+  }
 
   for (const from of TRADE_CURRENCIES) {
     for (const to of TRADE_CURRENCIES) {
       if (from === to) continue
       const direct = latestDirectExchangeRate(market, league, from, to)
-      if (direct) matrix[from][to] = direct.rate
+      if (direct) matrix[from][to] = { rate: direct.rate, evidence: {
+        observedAt: direct.hour * 1000, warning: Boolean(market.warning), source: 'exchange',
+      } }
     }
   }
 
@@ -194,14 +270,15 @@ function buildExchangeTradeMatrix(
         if (pivot === from || pivot === to) continue
         const a = matrix[from][pivot]
         const b = matrix[pivot][to]
-        if (validPositive(a) && validPositive(b) && validPositive(a * b)) {
-          matrix[from][to] = a * b
+        if (a && b && validPositive(a.rate * b.rate)) {
+          matrix[from][to] = { rate: a.rate * b.rate, evidence: combineRateEvidence(a.evidence, b.evidence) }
           break
         }
       }
     }
   }
 
+  cache.byLeague.set(league, matrix)
   return matrix
 }
 
@@ -255,10 +332,16 @@ function evaluateNinjaCandidate(
 
   const primaryCurrency = asTradeCurrency(matchedSnapshot.primary_name)
   const selfCurrency = asTradeCurrency(matchedQuote.name)
+  const rateEvidence: NonNullable<TriCurrencyValue['rateEvidence']> = {}
+  const snapshotEvidence = (snap: EconomySnapshot): RateEvidence => ({
+    observedAt: snap.observed_at, warning: Boolean(snap.warning) || snap.valid_until < now, source: 'poe.ninja',
+  })
+  const baseEvidence = snapshotEvidence(matchedSnapshot)
   const rates: Partial<Record<TradeCurrency, number>> = {}
   if (selfCurrency) rates[selfCurrency] = 1
   if (primaryCurrency) {
     rates[primaryCurrency] = selfCurrency === primaryCurrency ? 1 : matchedQuote.price
+    rateEvidence[primaryCurrency] = selfCurrency === primaryCurrency ? {} : baseEvidence
   }
 
   // Derive cross-rates using same-league Currency snapshots (checking all Currency snapshots so a focused single-quote wrapper never hides full trade-currency quotes).
@@ -273,7 +356,10 @@ function evaluateNinjaCandidate(
         const tcInCur = currencySnapshotValueInPrimary(currencySnap, tc)
         if (validPositive(tcInCur)) {
           const derived = baseValue * (primaryInCur / tcInCur)
-          if (validPositive(derived)) rates[tc] = derived
+          if (validPositive(derived)) {
+            rates[tc] = derived
+            rateEvidence[tc] = combineRateEvidence(rateEvidence[primaryCurrency] ?? {}, snapshotEvidence(currencySnap))
+          }
         }
       }
       if (TRADE_CURRENCIES.every(tc => rates[tc] !== undefined)) break
@@ -288,16 +374,19 @@ function evaluateNinjaCandidate(
       for (const tc of TRADE_CURRENCIES) {
         if (rates[tc] !== undefined) continue
         const cross = exchangeMatrix[primaryCurrency][tc]
-        if (validPositive(cross)) {
-          const derived = rates[primaryCurrency]! * cross
-          if (validPositive(derived)) rates[tc] = derived
+        if (cross) {
+          const derived = rates[primaryCurrency]! * cross.rate
+          if (validPositive(derived)) {
+            rates[tc] = derived
+            rateEvidence[tc] = combineRateEvidence(rateEvidence[primaryCurrency] ?? {}, cross.evidence)
+          }
         }
       }
     }
   }
 
   const trend = Array.isArray(matchedQuote.trend) ? matchedQuote.trend : []
-  const stale = Boolean(matchedSnapshot.warning) || (now - matchedSnapshot.observed_at > 2 * 60 * 60 * 1000)
+  const stale = Boolean(matchedSnapshot.warning) || matchedSnapshot.valid_until < now || (now - matchedSnapshot.observed_at > 2 * 60 * 60 * 1000)
 
   return {
     name: matchedQuote.name,
@@ -306,7 +395,7 @@ function evaluateNinjaCandidate(
     source: 'poe.ninja',
     observedAt: matchedSnapshot.observed_at,
     stale,
-    rates,
+    rates, rateEvidence,
     trend,
     trendPair: matchedQuote.trend_pair ?? matchedSnapshot.primary_name,
     changePct: ninjaChangePct(trend),
@@ -334,6 +423,7 @@ function evaluateExchangeCandidate(
 
   const canonicalName = marketItemName(market, itemId) || name
   const selfCurrency = asTradeCurrency(canonicalName)
+  const rateEvidence: NonNullable<TriCurrencyValue['rateEvidence']> = {}
   const rates: Partial<Record<TradeCurrency, number>> = {}
   if (selfCurrency) rates[selfCurrency] = 1
 
@@ -348,10 +438,11 @@ function evaluateExchangeCandidate(
     if (tc === selfCurrency) continue
     const tcId = marketIdByName(market, league, tc)
     if (!tcId || tcId === itemId) continue
-    const history = pairHistory(market.markets, league, itemId, tcId)
+    const history = indexedPairHistory(market, league, itemId, tcId)
     const latest = history.at(-1)
     if (!latest || !validPositive(latest.rate)) continue
     rates[tc] = latest.rate
+    rateEvidence[tc] = { observedAt: latest.hour * 1000, warning: Boolean(market.warning), source: 'exchange' }
     directCurrencies.push(tc)
     if (latest.hour > latestHour) latestHour = latest.hour
     const betterTrend = history.length > bestHistory.length ||
@@ -372,8 +463,9 @@ function evaluateExchangeCandidate(
       for (const pivot of pivots) {
         const base = rates[pivot]
         const cross = matrix[pivot][targetTc]
-        if (validPositive(base) && validPositive(cross) && validPositive(base * cross)) {
-          rates[targetTc] = base * cross
+        if (validPositive(base) && cross && validPositive(base * cross.rate)) {
+          rates[targetTc] = base * cross.rate
+          rateEvidence[targetTc] = combineRateEvidence(rateEvidence[pivot] ?? {}, cross.evidence)
           break
         }
       }
@@ -404,7 +496,7 @@ function evaluateExchangeCandidate(
     source: 'exchange',
     observedAt,
     stale,
-    rates,
+    rates, rateEvidence,
     trend,
     trendPair: bestTrendCurrency,
     changePct,
@@ -424,11 +516,11 @@ export function lookupCurrencyValuation(
   market: MarketHistory | null | undefined,
   snapshots: EconomySnapshot[],
   league?: string,
+  now = Date.now(),
 ): TriCurrencyValue {
   const trimmed = name.trim()
   const targetKey = currencyKey(trimmed)
   const activeLeague = resolveLeague(market, snapshots, league)
-  const now = Date.now()
 
   const ninja = trimmed ? evaluateNinjaCandidate(targetKey, activeLeague, snapshots, market, now) : undefined
   const exchange = trimmed ? evaluateExchangeCandidate(trimmed, targetKey, activeLeague, market, now) : undefined
@@ -490,15 +582,29 @@ export function lookupCurrencyCardValuation(
   league: string,
   preferredFallback = '',
 ): TriCurrencyValue {
-  const leagues = new Set([preferredFallback, ...snapshots.map(row => row.league), ...(market?.markets.map(row => row.league) ?? [])])
+  const orderedAll = [
+    preferredFallback,
+    ...snapshots.map(row => row.league),
+    ...orderedMarketLeagues(market?.markets ?? []),
+  ].filter(Boolean)
+  const leagues = new Set(orderedAll)
   const leagueKey = league.toLowerCase()
   const exactLeague = [...leagues].find(candidate => candidate.toLowerCase() === leagueKey) ?? league
   const observed = (value: TriCurrencyValue) => value.source !== 'none' && TRADE_CURRENCIES.some(currency =>
     currencyKey(currency) !== currencyKey(value.name) && value.rates[currency] !== undefined)
   const value = lookupCurrencyValuation(name, market, snapshots, exactLeague)
   if (!league || observed(value)) return value
-  for (const candidate of leagues) {
-    if (!candidate || candidate.toLowerCase() === leagueKey) continue
+  const fallbackCandidates = [...leagues]
+    .filter(candidate => candidate.toLowerCase() !== leagueKey && !isPrivateLeague(candidate))
+    .sort((a, b) => {
+      if (preferredFallback) {
+        const aPref = a.toLowerCase() === preferredFallback.toLowerCase() ? 0 : 1
+        const bPref = b.toLowerCase() === preferredFallback.toLowerCase() ? 0 : 1
+        if (aPref !== bPref) return aPref - bPref
+      }
+      return leagueRank(a) - leagueRank(b)
+    })
+  for (const candidate of fallbackCandidates) {
     const fallback = lookupCurrencyValuation(name, market, snapshots, candidate)
     if (observed(fallback)) return fallback
   }
@@ -687,20 +793,31 @@ export function sparklineSvg(points: (number | null)[], width = 88, height = 24)
 
   const delta = valid[valid.length - 1].value - valid[0].value
   const stroke = delta > 0.05 ? '#5ce08a' : delta < -0.05 ? '#ff6b6b' : '#e6c273'
-  const linePoints = coords.map(([x, y]) => `${x},${y}`).join(' ')
-  const firstCoord = coords[0]
+  const segments: typeof coords[] = []
+  for (let i = 0; i < valid.length; i++) {
+    if (i === 0 || valid[i].index - valid[i - 1].index > 1) segments.push([])
+    segments[segments.length - 1].push(coords[i])
+  }
+  const allPoints = coords.map(([x, y]) => `${x},${y}`).join(' ')
   const lastCoord = coords[coords.length - 1]
   const baseY = Number((h - 1).toFixed(1))
-  const areaPoints = `${firstCoord[0]},${baseY} ${linePoints} ${lastCoord[0]},${baseY}`
-  const gradId = `sp-${stableHash(`${w}x${h}:${linePoints}`)}`
+  const gradId = `sp-${stableHash(`${w}x${h}:${allPoints}`)}`
+  const paths = segments.map((seg, idx) => {
+    if (seg.length === 1) {
+      return idx === segments.length - 1 ? '' : `<circle cx="${seg[0][0]}" cy="${seg[0][1]}" r="1.4" fill="${stroke}"/>`
+    }
+    const linePoints = seg.map(([x, y]) => `${x},${y}`).join(' ')
+    const areaPoints = `${seg[0][0]},${baseY} ${linePoints} ${seg[seg.length - 1][0]},${baseY}`
+    return `<polygon points="${areaPoints}" fill="url(#${gradId})"/>` +
+      `<polyline points="${linePoints}" fill="none" stroke="${stroke}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>`
+  }).join('')
 
   return `<svg class="sparkline" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Price trend" focusable="false">` +
     `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">` +
     `<stop offset="0%" stop-color="${stroke}" stop-opacity="0.34"/>` +
     `<stop offset="100%" stop-color="${stroke}" stop-opacity="0"/>` +
     `</linearGradient></defs>` +
-    `<polygon points="${areaPoints}" fill="url(#${gradId})"/>` +
-    `<polyline points="${linePoints}" fill="none" stroke="${stroke}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>` +
+    paths +
     `<circle cx="${lastCoord[0]}" cy="${lastCoord[1]}" r="2.1" fill="${stroke}"/>` +
     `</svg>`
 }
@@ -774,40 +891,43 @@ export function convertBetweenCurrencies(
   const toVal = lookupCurrencyValuation(toName, market, snapshots, activeLeague)
   if (fromVal.league && toVal.league && fromVal.league !== toVal.league) return undefined
 
-  let unitRate: number | undefined
-  let source: CurrencyConversion['source'] = 'none'
-
+  const evidenceFor = (value: TriCurrencyValue, target: TradeCurrency): RateEvidence =>
+    value.rateEvidence?.[target] ?? { observedAt: value.observedAt, warning: value.stale,
+      source: value.source === 'none' ? undefined : value.source }
+  const candidates: Array<{ unitRate: number; source: CurrencyConversion['source']; evidence: RateEvidence }> = []
+  const offer = (unitRate: number | undefined, source: CurrencyConversion['source'], evidence: RateEvidence = {}) => {
+    if (validPositive(unitRate)) candidates.push({ unitRate, source: evidence.source ?? source, evidence })
+  }
   if (currencyKey(fromVal.name) === currencyKey(toVal.name)) {
-    unitRate = 1
-    source = fromVal.source
-  } else if (isTradeCurrency(toVal.name) && fromVal.source !== 'none' && validPositive(fromVal.rates[toVal.name])) {
-    unitRate = fromVal.rates[toVal.name]
-    source = fromVal.source
-  } else if (isTradeCurrency(fromVal.name) && toVal.source !== 'none' && validPositive(toVal.rates[fromVal.name])) {
-    unitRate = 1 / toVal.rates[fromVal.name]!
-    source = toVal.source
+    offer(1, 'none')
   } else {
+    if (isTradeCurrency(toVal.name) && fromVal.source !== 'none') {
+      offer(fromVal.rates[toVal.name], fromVal.source, evidenceFor(fromVal, toVal.name))
+    }
+    if (isTradeCurrency(fromVal.name) && toVal.source !== 'none') {
+      const inverse = toVal.rates[fromVal.name]
+      if (validPositive(inverse)) offer(1 / inverse, toVal.source, evidenceFor(toVal, fromVal.name))
+    }
     if (fromVal.source !== 'none' && toVal.source !== 'none') {
       for (const tc of TRADE_CURRENCIES) {
         const fromRate = fromVal.rates[tc]
         const toRate = toVal.rates[tc]
-        if (validPositive(fromRate) && validPositive(toRate)) {
-          unitRate = fromRate / toRate
-          source = fromVal.source === toVal.source ? fromVal.source : 'mixed'
-          break
-        }
+        if (!validPositive(fromRate) || !validPositive(toRate)) continue
+        offer(fromRate / toRate, fromVal.source === toVal.source ? fromVal.source : 'mixed',
+          combineRateEvidence(evidenceFor(fromVal, tc), evidenceFor(toVal, tc)))
       }
     }
-    if (unitRate === undefined && activeLeague) {
-      const direct = latestDirectExchangeRate(market, activeLeague, fromVal.name, toVal.name)
-      if (direct && validPositive(direct.rate)) {
-        unitRate = direct.rate
-        source = 'exchange'
-      }
-    }
+    const direct = latestDirectExchangeRate(market, activeLeague, fromVal.name, toVal.name)
+    if (direct) offer(direct.rate, 'exchange', {
+      observedAt: direct.hour * 1000, warning: Boolean(market?.warning),
+    })
   }
-
-  if (!validPositive(unitRate)) return undefined
+  // Honor the preferred path when it is fresh. A stale leg should not mask a
+  // verified fresh alternative; never infer freshness from a missing timestamp.
+  const pick = candidates.find(({ evidence }) => validPositive(evidence.observedAt) &&
+    !rateObservationIsStale(evidence.observedAt, evidence.warning)) ?? candidates[0]
+  if (!pick) return undefined
+  const { unitRate, source, evidence } = pick
   const total = unitRate * quantity
   const inverseRate = 1 / unitRate
   if (!validPositive(total) || !validPositive(inverseRate)) return undefined
@@ -820,6 +940,7 @@ export function convertBetweenCurrencies(
     total,
     inverseRate,
     source,
+    stale: rateObservationIsStale(evidence.observedAt, evidence.warning),
   }
 }
 
@@ -836,15 +957,21 @@ export function buildPriceHistorySeries(
   if (allValid.length < 2) return undefined
 
   let valid = allValid
-  if (windowDays === 3 && allValid.length >= 4) {
-    valid = allValid.slice(-4)
-  } else if (windowDays === 1 && allValid.length >= 2) {
-    valid = allValid.slice(-2)
+  if (windowDays === 3 || windowDays === 1) {
+    const cutoff = Math.max(0, trend.length - 1 - windowDays)
+    const sliced = allValid.filter(pt => pt.index >= cutoff)
+    if (sliced.length >= 2) {
+      valid = sliced
+    } else if (trend.length > windowDays + 1) {
+      return undefined
+    }
   }
 
+  const tail = trend.at(-1)
+  const lastSlotValid = typeof tail === 'number' && Number.isFinite(tail)
   const lastPct = valid[valid.length - 1].pct
   const lastFactor = 1 + lastPct / 100
-  const isValue = typeof currentRate === 'number' && Number.isFinite(currentRate) && currentRate > 0 && lastFactor > 0.05
+  const isValue = lastSlotValid && typeof currentRate === 'number' && Number.isFinite(currentRate) && currentRate > 0 && lastFactor > 0.05
   const series = valid.map(pt => ({
     index: pt.index,
     value: isValue ? (currentRate! / lastFactor) * (1 + pt.pct / 100) : pt.pct,
@@ -912,12 +1039,24 @@ export function priceHistoryChartSvg(
       `<text x="${leftPad - 6}" y="${Number((y + 3.5).toFixed(1))}" text-anchor="end" fill="#8993a8" font-size="10" font-family="inherit">${fmtTick(val)}</text>`
   }).join('')
 
-  const linePoints = coords.map(([x, y]) => `${x},${y}`).join(' ')
-  const first = coords[0]
+  const segments: typeof coords[] = []
+  for (let i = 0; i < series.length; i++) {
+    if (i === 0 || series[i].index - series[i - 1].index > 1) segments.push([])
+    segments[segments.length - 1].push(coords[i])
+  }
+  const allPoints = coords.map(([x, y]) => `${x},${y}`).join(' ')
   const last = coords[coords.length - 1]
   const baseY = Number((topPad + plotH).toFixed(1))
-  const areaPoints = `${first[0]},${baseY} ${linePoints} ${last[0]},${baseY}`
-  const gradId = `hc-${stableHash(`${width}x${height}:${linePoints}`)}`
+  const gradId = `hc-${stableHash(`${width}x${height}:${allPoints}`)}`
+  const paths = segments.map((seg, idx) => {
+    if (seg.length === 1) {
+      return idx === segments.length - 1 ? '' : `<circle cx="${seg[0][0]}" cy="${seg[0][1]}" r="2.2" fill="#f0cd7e"/>`
+    }
+    const linePoints = seg.map(([x, y]) => `${x},${y}`).join(' ')
+    const areaPoints = `${seg[0][0]},${baseY} ${linePoints} ${seg[seg.length - 1][0]},${baseY}`
+    return `<polygon points="${areaPoints}" fill="url(#${gradId})"/>` +
+      `<polyline points="${linePoints}" fill="none" stroke="#f0cd7e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
+  }).join('')
 
   return `<svg class="history-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Observed price history" focusable="false">` +
     `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">` +
@@ -925,8 +1064,7 @@ export function priceHistoryChartSvg(
     `<stop offset="100%" stop-color="#e8c373" stop-opacity="0.01"/>` +
     `</linearGradient></defs>` +
     ticks +
-    `<polygon points="${areaPoints}" fill="url(#${gradId})"/>` +
-    `<polyline points="${linePoints}" fill="none" stroke="#f0cd7e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` +
+    paths +
     `<circle cx="${last[0]}" cy="${last[1]}" r="3.4" fill="#ffe7ad" stroke="#151821" stroke-width="1.5"/>` +
     `</svg>`
 }
@@ -966,13 +1104,18 @@ export function marketMovers(
     if (Math.abs(valuation.changePct) < 0.5) continue
     scored.push({ name: valuation.name, category: valuation.category, valuation })
   }
+  const isThinNoise = (row: MarketSearchResult) =>
+    row.valuation.listings != null && row.valuation.listings < 5 &&
+    (row.valuation.volume == null || row.valuation.volume < 5)
   const gainers = scored
     .filter(row => (row.valuation.changePct ?? 0) > 0)
-    .sort((a, b) => (b.valuation.changePct ?? 0) - (a.valuation.changePct ?? 0) || a.name.localeCompare(b.name))
+    .sort((a, b) => Number(isThinNoise(a)) - Number(isThinNoise(b)) ||
+      (b.valuation.changePct ?? 0) - (a.valuation.changePct ?? 0) || a.name.localeCompare(b.name))
     .slice(0, count)
   const decliners = scored
     .filter(row => (row.valuation.changePct ?? 0) < 0)
-    .sort((a, b) => (a.valuation.changePct ?? 0) - (b.valuation.changePct ?? 0) || a.name.localeCompare(b.name))
+    .sort((a, b) => Number(isThinNoise(a)) - Number(isThinNoise(b)) ||
+      (a.valuation.changePct ?? 0) - (b.valuation.changePct ?? 0) || a.name.localeCompare(b.name))
     .slice(0, count)
   return { gainers, decliners }
 }
@@ -1018,6 +1161,13 @@ export function evaluateBulkBag(
   return { rows, totals, missingByCurrency, league: activeLeague }
 }
 
+// Reuse formatters selected by precision rather than creating one per market row.
+const rateFormatters: (Intl.NumberFormat | undefined)[] = []
+function rateWithDigits(value: number, maximumFractionDigits: number) {
+  return (rateFormatters[maximumFractionDigits] ??=
+    new Intl.NumberFormat(undefined, { maximumFractionDigits })).format(value)
+}
+
 export function formatTriRate(value: number | undefined, multiplier = 1): string {
   if (value === undefined || !Number.isFinite(value) || value < 0) return '—'
   if (!Number.isFinite(multiplier) || multiplier < 0) return '—'
@@ -1025,12 +1175,12 @@ export function formatTriRate(value: number | undefined, multiplier = 1): string
   if (!Number.isFinite(total)) return '—'
   if (total === 0) return '0'
   if (total >= 1000) return Math.round(total).toLocaleString(undefined)
-  if (total >= 100) return total.toLocaleString(undefined, { maximumFractionDigits: 1 })
-  if (total >= 1) return total.toLocaleString(undefined, { maximumFractionDigits: 2 })
-  if (total >= 0.01) return total.toLocaleString(undefined, { maximumFractionDigits: 3 })
+  if (total >= 100) return rateWithDigits(total, 1)
+  if (total >= 1) return rateWithDigits(total, 2)
+  if (total >= 0.01) return rateWithDigits(total, 3)
   if (total >= 0.0001) {
     const decimals = Math.min(6, Math.max(3, -Math.floor(Math.log10(total)) + 2))
-    return total.toLocaleString(undefined, { maximumFractionDigits: decimals })
+    return rateWithDigits(total, decimals)
   }
   return total.toExponential(1)
 }

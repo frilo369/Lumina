@@ -13,3 +13,5 @@ src-tauri/resources/pob-editor-stage-*/
 .claude/settings.local.json
 *.log
 __pycache__/
+
+installer/target/

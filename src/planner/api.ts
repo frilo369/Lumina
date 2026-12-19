@@ -36,7 +36,8 @@ export interface PobLocalBuild {
 
 export interface PlannerPoints {
   used: number; available: number; quest: number; extra: number; ascendancy: number; ascendancy_max: number
-  secondary: number; sockets: number; weapon_set_1: number; weapon_set_2: number; weapon_set_max: number
+  secondary: number; sockets: number; weapon_set_1: number; weapon_set_2: number; weapon_set_3?: number
+  weapon_set_count?: 2 | 3; weapon_set_max: number
 }
 
 export interface PlannerHistory { undo: string[]; redo: string[]; original?: Record<string, number> }
@@ -78,7 +79,8 @@ export type GemInfoQuery = { group?: number; index?: number; id?: string; name?:
 /** The live session report: PoB2's build report plus planner state. */
 export interface PlannerReport extends PobReport {
   points: PlannerPoints; allocated: number[]; history: PlannerHistory; main_group: number
-  items: PlannerItem[]; jewels: PlannerJewel[]; toggles: PlannerToggle[]; weapon_set: 1 | 2; item_slots: PlannerItemSlot[]
+  items: PlannerItem[]; jewels: PlannerJewel[]; toggles: PlannerToggle[]
+  weapon_set: 1 | 2 | 3; weapon_set_count?: 2 | 3; item_slots: PlannerItemSlot[]
   /** PoB2's top bar: level mode, classes and loadouts. Missing from reports of older workers. */
   character?: PlannerCharacter
   before?: Record<string, number>; label?: string; clean?: boolean; restarted?: boolean
@@ -141,7 +143,7 @@ export type PlannerOp = PobScenario
   | { kind: 'add_item'; text: string; slot?: string }
   | { kind: 'edit_item'; id: number; text: string }
   | { kind: 'delete_item'; id: number }
-  | { kind: 'weapon_set'; set: 1 | 2 }
+  | { kind: 'weapon_set'; set: 1 | 2 | 3 }
   | { kind: 'flask'; slot: string; active: boolean }
   | { kind: 'anoint'; id: number; node: number }
   | { kind: 'socket_runes'; id: number; sockets?: number; runes: string[] }

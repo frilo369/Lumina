@@ -73,7 +73,8 @@ test('shared cache prioritizes s-maxage and inherits directives across a headerl
   now += 36000
   const next = await fetch(route, { headers: { 'If-None-Match': '"original"' } })
   assert.equal(next.status, 304)
-  assert.equal(next.headers.get('x-lumina-observed'), String(now))
+  assert.equal(next.headers.get('x-lumina-observed'), first.headers.get('x-lumina-observed'))
+  assert.equal(next.headers.get('x-lumina-checked'), String(now))
   assert.match(next.headers.get('cache-control'), /max-age=60.*must-revalidate/)
   now += 61000
   const expired = await fetch(route)
@@ -124,4 +125,37 @@ test('holds the full Retry-After interval from the moment the provider responds'
   assert.equal(blocked.headers.get('retry-after'), '1')
   await blocked.json()
   assert.equal(requests, 1)
+})
+
+
+test('documented Forgemarks and unique stash routes work through a loopback proxy without leaving fixtures', async t => {
+  const routed = []
+  const server = economyProxy({ contact: 'https://example.org/lumina', fetcher: async url => {
+    routed.push(url)
+    const path = new URL(url)
+    if (path.pathname.endsWith('/leagues')) return Response.json([{id:'Fixture',name:'Fixture'}])
+    assert.equal(path.searchParams.get('league'),'Fixture')
+    const type=path.searchParams.get('type')
+    if (type==='Forgemarks') {
+      assert.equal(path.pathname,'/poe2/api/economy/exchange/current/overview')
+      return Response.json({core:{primary:'divine',secondary:'exalted',items:[{id:'verified-mark',name:'Fixture mark'}],rates:{exalted:200}},
+        lines:[{id:'verified-mark',primaryValue:0.25,volumePrimaryValue:30,maxVolumeCurrency:'exalted',maxVolumeRate:50,sparkline:{data:[1,null,2]}}]})
+    }
+    assert.equal(type,'UniqueWeapons')
+    assert.equal(path.pathname,'/poe2/api/economy/stash/current/item/overview')
+    return Response.json({core:{primary:'divine'},lines:[{id:17,itemId:'fixture-unique',name:'Fixture unique',
+      category:'Crossbows',baseType:'Siege Crossbow',variant:'Fixture Variant',levelRequired:72,listingCount:9,primaryValue:4}]})
+  } })
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const host='http://127.0.0.1:'+server.address().port
+  for (const [category, value, column] of [['Forgemarks',30,'volumePrimaryValue'],['UniqueWeapons',9,'listingCount']]) {
+    const res=await fetch(host+'/v1/prices?league=Fixture&category='+category)
+    assert.equal(res.status,200)
+    assert.equal((await res.json()).lines[0][column],value)
+  }
+  assert.equal((await fetch(host+'/v1/prices?league=Other&category=Forgemarks')).status,400)
+  assert.equal((await fetch(host+'/poe2/api/builds')).status,404)
+  assert.ok(routed.every(raw=>['/poe2/api/economy/leagues','/poe2/api/economy/exchange/current/overview',
+    '/poe2/api/economy/stash/current/item/overview'].includes(new URL(raw).pathname)))
 })

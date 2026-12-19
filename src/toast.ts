@@ -1,4 +1,5 @@
 export interface ToastOptions {
+  scope?: 'price-check'
   success?: boolean
   actionLabel?: string
   onAction?: () => void
@@ -10,9 +11,12 @@ const timers = new Map<string, number>()
 function showTopLayer(el: HTMLElement) {
   try {
     el.setAttribute('popover', 'manual')
-    const pop = el as HTMLElement & { showPopover?: () => void; matches?: (s: string) => boolean }
+    const pop = el as HTMLElement & { showPopover?: () => void; hidePopover?: () => void; matches?: (s: string) => boolean }
     if (typeof pop.showPopover === 'function') {
-      try { if (!el.matches(':popover-open')) pop.showPopover() } catch { pop.showPopover() }
+      try {
+        if (el.matches(':popover-open')) pop.hidePopover?.()
+        pop.showPopover()
+      } catch { pop.showPopover() }
     }
   } catch { /* fallback to z-index */ }
 }
@@ -28,6 +32,13 @@ function hideToast(el: HTMLElement) {
     const pop = el as HTMLElement & { hidePopover?: () => void }
     if (typeof pop.hidePopover === 'function') pop.hidePopover()
   } catch { /* ignore */ }
+}
+
+export function dismissNotices(scope: NonNullable<ToastOptions['scope']>) {
+  for (const id of timers.keys()) {
+    const el = document.getElementById(id)
+    if (el?.dataset.scope === scope) hideToast(el)
+  }
 }
 
 function ensureToast(id: string) {
@@ -50,6 +61,7 @@ export function notify(message: string, successOrOptions: boolean | ToastOptions
   const targetId = !hasAction && actionActive ? 'toast-secondary' : 'toast'
   const toast = ensureToast(targetId)
 
+  toast.dataset.scope = options.scope ?? ''
   toast.innerHTML = ''
   const text = document.createElement('span')
   text.className = 'toast-text'

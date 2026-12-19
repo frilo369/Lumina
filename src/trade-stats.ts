@@ -47,6 +47,7 @@ export interface TradeStatMatch {
   comparableSupported: boolean
   limitationNote?: string
   pool: TradeStatPool
+  conditional?: boolean
   originObserved?: boolean
 }
 
@@ -60,6 +61,7 @@ export interface MatchedTradeStat extends TradeStatMatch {
   isPseudo: boolean
   isLocal: boolean
   isDamageRange: boolean
+  negated?: boolean
   statCategory: PriceStatCategory
   affix?: 'prefix' | 'suffix'
   tier?: number
@@ -81,6 +83,11 @@ const CODE_TO_POOL: Record<string, TradeStatPool> = {
 
 const INHERENT_POOL_CODES = 'eifcdn'
 const VERIFIED_PSEUDO_IDS = new Set(DATA.pseudo.map(([id]) => id))
+
+export const TRARTHAN_AMMO_LOCK_ID = DATA.stats.some(([text, suffix, mask]) =>
+  text === 'Cannot load or fire Ammunition' && suffix === 'stat_3663551379' && mask.includes('i'))
+  ? 'implicit.stat_3663551379' : undefined
+
 const ELEMENTS = ['Fire', 'Cold', 'Lightning'] as const
 const SINGLE_TOTALS = [
   ...[...ELEMENTS, 'Chaos'].map(element => ({
@@ -112,15 +119,30 @@ export function tradeStatScope(stat: TradeStatMatch): string {
   return 'Exact: ' + (stat.pool[0].toUpperCase() + stat.pool.slice(1))
 }
 
-export function coveredByTotal(stat: Pick<MatchedTradeStat, 'isPseudo' | 'rawText'>, keys: ReadonlySet<string>): boolean {
-  if (stat.isPseudo) return false
-  const contributors = additiveModifierStats(stat.rawText.split(' + ')[0])
-  if (contributors.length !== 1) return false
-  const [contributor] = contributors
-  const total = SINGLE_TOTALS.find(candidate => candidate.stat === contributor)
-  return Boolean(total && keys.has(total.key)) ||
-    (ELEMENTS.some(element => contributor === element + ' Resistance') && keys.has('pseudo:ele-res')) ||
-    (['Strength', 'Dexterity', 'Intelligence'].includes(contributor) && keys.has('pseudo:attributes'))
+export function coveredByTotal(stat: Pick<MatchedTradeStat, 'key' | 'isPseudo' | 'rawText'>, keys: ReadonlySet<string>): boolean {
+  if (stat.isPseudo) {
+    // A combined total already includes the individual totals. Keep the latter
+    // available for players targeting one resistance or attribute specifically.
+    return (keys.has('pseudo:ele-res') && ELEMENTS.some(el => stat.key === 'pseudo:' + el.toLowerCase() + '-res')) ||
+      (keys.has('pseudo:attributes') && ['pseudo:strength', 'pseudo:dexterity', 'pseudo:intelligence'].includes(stat.key))
+  }
+  const source = cleanCopiedModText(stat.rawText.split(' + ')[0])
+  if (keys.has('pseudo:total-life') && /^[+-]?\d+ to maximum Life$/i.test(source)) return true
+  const contributors = additiveModifierStats(source)
+  if (!contributors.length) return false
+  if (contributors.length === 1) {
+    const [contributor] = contributors
+    const total = SINGLE_TOTALS.find(candidate => candidate.stat === contributor)
+    if (total && keys.has(total.key)) return true
+  }
+  const allResistance = contributors.every(c => c === 'Chaos Resistance' || ELEMENTS.some(el => c === el + ' Resistance'))
+  if (allResistance && contributors.every(c => keys.has(c === 'Chaos Resistance' ? 'pseudo:chaos-res' : 'pseudo:ele-res'))) {
+    return true
+  }
+  if (contributors.every(c => c === 'Strength' || c === 'Dexterity' || c === 'Intelligence') && keys.has('pseudo:attributes')) {
+    return true
+  }
+  return false
 }
 
 const OBSERVED_POOL_CODES: Partial<Record<ModifierKind, string>> = {
@@ -146,7 +168,27 @@ interface IndexedEntry {
   local: number
 }
 
-let statIndex: Map<string, IndexedEntry[]> | undefined
+interface WildcardEntry {
+  entry: IndexedEntry
+  slots: (number | null)[]
+}
+
+interface TaggedEntry {
+  entry: IndexedEntry
+  tag: string
+}
+
+interface StatIndex {
+  statsRef: readonly RawStatRow[]
+  exact: Map<string, IndexedEntry[]>
+  wildcard: Map<string, WildcardEntry[]>
+  pluralExact: Map<string, IndexedEntry[]>
+  pluralWildcard: Map<string, WildcardEntry[]>
+  tagged: Map<string, TaggedEntry[]>
+  multilineFirstLines: Set<string>
+}
+
+let statIndex: StatIndex | undefined
 
 function normalizeSkeletonKey(text: string): string {
   return text
@@ -157,18 +199,102 @@ function normalizeSkeletonKey(text: string): string {
     .trim()
 }
 
-function getStatIndex(): Map<string, IndexedEntry[]> {
-  if (statIndex) return statIndex
-  const map = new Map<string, IndexedEntry[]>()
+export function canonicalizePluralUnits(skeleton: string): string {
+  return skeleton
+    .replace(/\b(second|use|metre|meter|charge|time|soul|stack|slot|arrow|projectile|socket|target|chain|bolt|minion|level|trap|totem|curse|hit|modifier|spirit|exile|hand|pack|chest|marker)s\b/g, (_, u: string) =>
+      u === 'meter' ? 'metre' : u)
+    .replace(/\b(strongbox|abyss)es\b/g, '$1')
+    .replace(/\benemies\b/g, 'enemy')
+    .replace(/\ballies\b/g, 'ally')
+}
+
+const NUM_TOKEN = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?'
+const SIGNED_NUM_RE = new RegExp(`[+-]?${NUM_TOKEN}`, 'g')
+const TIER_ANNO_RE = new RegExp(`(${NUM_TOKEN})\\s*\\([+-]?${NUM_TOKEN}\\s*[-–]\\s*[+-]?${NUM_TOKEN}\\)`, 'g')
+const TIER_RANGE_RE = new RegExp(`\\(([+-]?${NUM_TOKEN})\\s*[-–]\\s*([+-]?${NUM_TOKEN})\\)`, 'g')
+const DAMAGE_RANGE_RE = new RegExp(`\\b(?:Adds|Deals)\\s+${NUM_TOKEN}\\s+to\\s+${NUM_TOKEN}\\b`, 'i')
+
+export function normalizeModSkeleton(line: string): string {
+  const cleaned = line
+    .replace(TIER_ANNO_RE, '$1')
+    .replace(/\b(?:an|a)\s+additional\b/gi, '# additional')
+    .replace(SIGNED_NUM_RE, '#')
+  return canonicalizePluralUnits(normalizeSkeletonKey(cleaned))
+}
+
+function extractWildcardSlots(template: string): { wildcardSkeleton: string; slots: (number | null)[] } | undefined {
+  if (!/\d/.test(template)) return undefined
+  const slots: (number | null)[] = []
+  const replaced = template
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .replace(/[+-]?#|[+-]?\d+(?:\.\d+)?/g, token => {
+      if (token.includes('#')) {
+        slots.push(null)
+      } else {
+        const val = Number(token)
+        slots.push(Number.isFinite(val) ? val : null)
+      }
+      return '#'
+    })
+  return { wildcardSkeleton: replaced.toLowerCase().trim(), slots }
+}
+
+function pushMap<K, V>(map: Map<K, V[]>, key: K, val: V) {
+  const existing = map.get(key)
+  if (existing) existing.push(val)
+  else map.set(key, [val])
+}
+
+function getStatIndex(): StatIndex {
+  if (statIndex && statIndex.statsRef === DATA.stats) return statIndex
+  const exact = new Map<string, IndexedEntry[]>()
+  const wildcard = new Map<string, WildcardEntry[]>()
+  const pluralExact = new Map<string, IndexedEntry[]>()
+  const pluralWildcard = new Map<string, WildcardEntry[]>()
+  const tagged = new Map<string, TaggedEntry[]>()
+  const multilineFirstLines = new Set<string>()
+
   for (const [template, suffix, mask, local] of DATA.stats) {
-    const key = normalizeSkeletonKey(template)
-    const existing = map.get(key)
     const entry: IndexedEntry = { template, suffix, mask, local }
-    if (existing) existing.push(entry)
-    else map.set(key, [entry])
+    const key = normalizeSkeletonKey(template)
+    pushMap(exact, key, entry)
+    const pluralKey = canonicalizePluralUnits(key)
+    if (pluralKey !== key) pushMap(pluralExact, pluralKey, entry)
+
+    const wild = extractWildcardSlots(template)
+    if (wild) {
+      const we: WildcardEntry = { entry, slots: wild.slots }
+      pushMap(wildcard, wild.wildcardSkeleton, we)
+      const pluralWild = canonicalizePluralUnits(wild.wildcardSkeleton)
+      if (pluralWild !== wild.wildcardSkeleton) pushMap(pluralWildcard, pluralWild, we)
+    }
+
+    const tagMatch = /\s*\(([^()]+)\)\s*$/.exec(template)
+    if (tagMatch) {
+      const untagged = template.slice(0, tagMatch.index).trim()
+      const untaggedKey = normalizeSkeletonKey(untagged)
+      const tag = tagMatch[1].trim().toLowerCase()
+      pushMap(tagged, untaggedKey, { entry, tag })
+      const pluralUntagged = canonicalizePluralUnits(untaggedKey)
+      if (pluralUntagged !== untaggedKey) pushMap(tagged, pluralUntagged, { entry, tag })
+    }
+
+    const nl = template.indexOf('\n')
+    if (nl >= 0) {
+      const firstLine = template.slice(0, nl)
+      const firstExact = normalizeSkeletonKey(firstLine)
+      multilineFirstLines.add(firstExact)
+      multilineFirstLines.add(canonicalizePluralUnits(firstExact))
+      const firstWild = extractWildcardSlots(firstLine)
+      if (firstWild) {
+        multilineFirstLines.add(firstWild.wildcardSkeleton)
+        multilineFirstLines.add(canonicalizePluralUnits(firstWild.wildcardSkeleton))
+      }
+    }
   }
-  statIndex = map
-  return map
+  statIndex = { statsRef: DATA.stats, exact, wildcard, pluralExact, pluralWildcard, tagged, multilineFirstLines }
+  return statIndex
 }
 
 const EXTRA_CURRENCIES: Record<string, string> = {
@@ -219,23 +345,32 @@ const WEAPON_LOCAL_CLASSES = new Set([
 ])
 
 const ARMOUR_LOCAL_CLASSES = new Set([
-  'helmets', 'body armours', 'body armour', 'gloves', 'boots', 'shields', 'bucklers', 'foci',
+  'helmets', 'body armours', 'body armour', 'gloves', 'boots',
+  'shields', 'crest shields', 'tower shields', 'targes', 'bucklers', 'foci',
 ])
+
+const JEWELLERY_CLASSES = new Set(['amulets', 'rings', 'belts'])
+const CASTER_WEAPON_CLASSES = new Set(['wands', 'sceptres', 'staves'])
+
+function isFlaskOrCharmHeaderLine(line: string, itemClassLower: string): boolean {
+  if (!itemClassLower.includes('flask') && itemClassLower !== 'charms') return false
+  return /^(?:Recovers\s+[\d,.]+\s+(?:Life|Mana)\s+over\s+[\d,.]+\s+Seconds?|Lasts\s+[\d,.]+\s+Seconds?|Consumes\s+[\d,.]+\s+of\s+[\d,.]+\s+Charges?\s+on\s+use|Currently\s+has\s+[\d,.]+\s+Charges?)$/i.test(line)
+}
 
 function cleanCopiedModText(raw: string): string {
   return raw
-    .replace(/(\d+(?:\.\d+)?)\s*\([+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\)/g, '$1')
+    .replace(TIER_ANNO_RE, '$1')
     .replace(/\s+\((?:explicit|implicit|fractured|corrupted|rune|socketed|enchant|crafted|desecrated|sanctified|augmented)\)$/gi, '')
     .replace(/[ \t]+/g, ' ')
     .trim()
 }
 
 export function extractTierRange(raw: string, isRange = false): [number, number] | undefined {
-  const re = /\(([+-]?\d+(?:\.\d+)?)\s*[-–]\s*([+-]?\d+(?:\.\d+)?)\)/g
   const ranges: [number, number][] = []
-  for (let m = re.exec(raw); m; m = re.exec(raw)) {
-    const a = Number(m[1])
-    const b = Number(m[2])
+  TIER_RANGE_RE.lastIndex = 0
+  for (let m = TIER_RANGE_RE.exec(raw); m; m = TIER_RANGE_RE.exec(raw)) {
+    const a = Number(m[1].replaceAll(',', ''))
+    const b = Number(m[2].replaceAll(',', ''))
     if (Number.isFinite(a) && Number.isFinite(b)) {
       ranges.push([Math.min(a, b), Math.max(a, b)])
     }
@@ -256,16 +391,17 @@ export function classifyStatCategory(
   isPseudo: boolean,
   isDamageRange: boolean,
 ): PriceStatCategory {
-  if (/\bto Level of all\b/i.test(rawText)) return 'skill_level'
+  if (/\bto Level of all\b/i.test(rawText) || /^Grants Skill:.*\bLevel\s+\d+\b/i.test(rawText)) return 'skill_level'
   if (/movement speed/i.test(rawText)) return 'movement'
   if (isPseudo && /resistance/i.test(rawText)) return 'pseudo_resist'
+  if (/maximum .+ resistance/i.test(rawText) && rolled !== undefined && Number.isInteger(rolled) && Math.abs(rolled) <= 5) return 'discrete'
   if (/resistance/i.test(rawText)) return 'resist'
   if (isDamageRange) return 'added_damage'
   if (rolled !== undefined && !Number.isInteger(rolled)) return 'decimal'
   if (/(?:maximum life|maximum mana|\bspirit\b)/i.test(rawText) && unit === '') return 'flat_life_mana'
   if (/(?:strength|dexterity|intelligence|all attributes|total to attributes)/i.test(rawText) && unit === '') return 'attribute'
+  if (rolled !== undefined && Number.isInteger(rolled) && Math.abs(rolled) >= 1 && Math.abs(rolled) <= 4) return 'discrete'
   if (unit === '%') return rolled !== undefined && Math.abs(rolled) <= 45 ? 'percent_small' : 'percent_large'
-  if (rolled !== undefined && Math.abs(rolled) >= 1 && Math.abs(rolled) <= 4) return 'discrete'
   return 'generic_flat'
 }
 
@@ -277,11 +413,11 @@ function extractNumbersAndSkeleton(cleaned: string): {
   const numbers: number[] = []
   let isRange = false
   // Detect `Adds a to b` or `Deals a to b` damage ranges before replacing all numbers.
-  if (/\b(?:Adds|Deals)\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\b/i.test(cleaned)) {
+  if (DAMAGE_RANGE_RE.test(cleaned)) {
     isRange = true
   }
-  const withPlaceholders = cleaned.replace(/[+-]?\d+(?:\.\d+)?/g, match => {
-    const val = Number(match)
+  const withPlaceholders = cleaned.replace(SIGNED_NUM_RE, match => {
+    const val = Number(match.replaceAll(',', ''))
     if (Number.isFinite(val)) numbers.push(val)
     return '#'
   })
@@ -300,7 +436,9 @@ function resolvePoolAndEntries(
   const observed = OBSERVED_POOL_CODES[kind]
   if (observed && !(isRelic && observed === 'e')) {
     const matching = entries.filter(entry => entry.mask.includes(observed))
-    return matching.length ? { poolCode: observed, matching } : undefined
+    if (matching.length) return { poolCode: observed, matching }
+    if (entries.every(entry => entry.mask === 'k')) return { poolCode: 'k', matching: entries }
+    return undefined
   }
   const basePref = KIND_POOL_PREFERENCE[kind] ?? 'eindfrskc'
   const pref = isRelic
@@ -316,9 +454,11 @@ function resolvePoolAndEntries(
 function shortStatLabel(text: string): string {
   return text
     .replace(/^Allocates\s+/i, 'Allocates ')
-    .replace(/Level of all (.+?) Skills/i, '+Lv $1 Skills')
-    .replace(/Level of all Skills/i, '+Lv All Skills')
-    .replace(/Resistance/gi, 'Res')
+    .replace(/^([+-]?[\d#]+)\s+to\s+Level of all (.+?) Skills/i, '$1 Lv $2 Skills')
+    .replace(/^([+-]?[\d#]+)\s+to\s+Level of all Skills/i, '$1 Lv All Skills')
+    .replace(/Level of all (.+?) Skills/i, 'Lv $1 Skills')
+    .replace(/Level of all Skills/i, 'Lv All Skills')
+    .replace(/Resistances?/gi, 'Res')
     .replace(/Movement Speed/i, 'Move Speed')
     .replace(/maximum Energy Shield/i, 'Max ES')
     .replace(/maximum Life/i, 'Max Life')
@@ -327,7 +467,7 @@ function shortStatLabel(text: string): string {
     .replace(/Critical Damage Bonus/i, 'Crit Bonus')
     .replace(/Elemental Damage with Attacks/i, 'Ele Dmg Attacks')
     .replace(/Rarity of Items found/i, 'Item Rarity')
-    .replace(/Damage as Extra (Fire|Cold|Lightning|Chaos) Damage/i, 'Gain % as Extra $1')
+    .replace(/Damage as Extra (Fire|Cold|Lightning|Chaos) Damage/i, 'Dmg as Extra $1')
     .replace(/\n/g, ' / ')
 }
 
@@ -338,22 +478,29 @@ function scoreStatPriority(text: string, pool: TradeStatPool, isLocal: boolean):
   else if (/movement speed/.test(lower)) score = 95
   else if (/\bspirit\b/.test(lower)) score = 92
   else if (/as extra (fire|cold|lightning|chaos) damage/.test(lower)) score = 90
+  else if (/additional (?:arrow|projectile|bolt)/.test(lower)) score = 88
+  else if (/maximum (?:fire|cold|lightning|chaos) res|all maximum res/.test(lower)) score = 86
   else if (/critical hit chance|critical damage bonus/.test(lower)) score = 86
+  else if (/^(?:allocates|passives in radius of)\s+/i.test(lower)) score = 86
   else if (/chaos res/.test(lower)) score = 84
+  else if (/\bcharm slots?\b/.test(lower)) score = 84
   else if (/maximum life/.test(lower)) score = 82
-  else if (/damage to attacks|spell damage|attack speed|cast speed/.test(lower)) score = 80
-  else if (/rarity of items found/.test(lower)) score = 76
+  else if (/honour resistance|maximum honour|bosses take .* increased damage|quantity of relics|merchant has .* additional|additional rooms? (?:are|is) revealed/.test(lower)) score = 82
+  else if (/damage to attacks|elemental damage with attacks|allies in your presence deal|spell damage|skill speed|attack speed|cast speed/.test(lower)) score = 80
+  else if (/rarity of items found/.test(lower)) score = 78
+  else if (/recover #%? of maximum (?:mana|life) on kill|recover \d+%? of maximum (?:mana|life) on kill/.test(lower)) score = 76
+  else if (/\bincreased (?:fire|cold|lightning|chaos|physical|elemental) damage\b/.test(lower)) score = 74
+  else if (/amount recovered|instant recovery|charges per second|charges per use|increased charges|increased duration|recovery rate/.test(lower)) score = 74
+  else if (/quantity of items found|pack size|players in area are .* delirious|additional (?:breach|ritual|expedition|delirium|shrine|strongbox|rogue exile|abyss|azmeri)/.test(lower)) score = 74
+  else if (/honour restored|sacred water|\bfountains?\b/.test(lower)) score = 72
   else if (/all attributes|strength|dexterity|intelligence/.test(lower)) score = 72
   else if (/fire res|cold res|lightning res|all elemental res/.test(lower)) score = 70
-  else if (/energy shield|armour|evasion/.test(lower)) score = 66
+  else if (/energy shield|armour|evasion|deflection/.test(lower)) score = 66
   else if (/maximum mana|mana regeneration/.test(lower)) score = 56
-  else if (/accuracy|stun|attribute requirements/.test(lower)) score = 34
+  else if (/^grants skill:/i.test(lower)) score = 58
+  else if (/light radius|thorns|accuracy|stun|attribute requirements|\bsell\b/.test(lower)) score = 30
 
-  if (pool === 'fractured') score += 8
-  else if (pool === 'desecrated') score += 6
-  else if (pool === 'enchant') score += 4
-  else if (pool === 'implicit') score += 2
-  else if (pool === 'rune') score = 20
+  if (pool === 'rune') score = 20
 
   if (isLocal) score = Math.min(score, 28)
   return Math.max(5, Math.min(100, score))
@@ -371,12 +518,93 @@ function isLocalRollForClass(template: string, itemClassLower: string, indexedLo
       /^#% increased (?:armour|evasion rating|energy shield|armour and evasion|armour and energy shield|evasion and energy shield|armour, evasion and energy shield|block chance)$/.test(t) ||
       /^# to (?:armour|evasion rating|maximum energy shield)$/.test(t)
   }
+  if (itemClassLower === 'sceptres') {
+    return /^(?:#% increased spirit|# to spirit)$/.test(t)
+  }
   return false
+}
+
+function tagMatchesItemClass(tag: string, itemClassLower: string): boolean {
+  if (tag === 'charm') return itemClassLower === 'charms'
+  if (tag === 'flask') return itemClassLower.includes('flask')
+  if (tag === 'jewel') return itemClassLower.includes('jewel')
+  if (tag === 'armour') return ARMOUR_LOCAL_CLASSES.has(itemClassLower)
+  if (tag === 'weapons') return WEAPON_LOCAL_CLASSES.has(itemClassLower) || CASTER_WEAPON_CLASSES.has(itemClassLower)
+  if (tag === 'jewellery') return JEWELLERY_CLASSES.has(itemClassLower)
+  if (tag === 'gold piles') return itemClassLower === 'waystones' || itemClassLower === 'tablet' || itemClassLower === 'tablets' || itemClassLower === 'precursor tablets'
+  return false
+}
+
+function matchWildcardEntries(
+  candidates: WildcardEntry[] | undefined,
+  numbers: number[],
+): { entries: IndexedEntry[]; rolledNumbers: number[] } | undefined {
+  if (!candidates?.length) return undefined
+  const matched = candidates.filter(candidate =>
+    candidate.slots.length === numbers.length &&
+    candidate.slots.every((slot, i) => slot === null || Math.abs(numbers[i] - slot) < 1e-6),
+  )
+  if (!matched.length) return undefined
+  const firstSlots = matched[0].slots
+  return {
+    entries: matched.map(m => m.entry),
+    rolledNumbers: numbers.filter((_, i) => firstSlots[i] === null),
+  }
+}
+
+function matchEntriesForSkeleton(
+  index: StatIndex,
+  skeleton: string,
+  numbers: number[],
+  itemClassLower: string,
+  observedPool?: string,
+): { entries: IndexedEntry[]; rolledNumbers: number[] } | undefined {
+  const plural = canonicalizePluralUnits(skeleton)
+
+  const taggedSpecific = [...(index.tagged.get(skeleton) ?? []), ...(plural !== skeleton ? index.tagged.get(plural) ?? [] : [])]
+    .filter(t => tagMatchesItemClass(t.tag, itemClassLower))
+  if (taggedSpecific.length) {
+    return { entries: [...new Set(taggedSpecific.map(t => t.entry))], rolledNumbers: numbers }
+  }
+
+  const exact = index.exact.get(skeleton)
+  const wild = matchWildcardEntries(index.wildcard.get(skeleton), numbers)
+  const targetPool = observedPool ?? 'e'
+  if (
+    wild &&
+    wild.rolledNumbers.length === 0 &&
+    wild.entries.some(e => e.mask.includes(targetPool)) &&
+    (!exact?.length || !exact.some(e => e.mask.includes(targetPool)))
+  ) {
+    return wild
+  }
+  if (exact?.length) return { entries: exact, rolledNumbers: numbers }
+  if (wild) return wild
+
+  if (plural !== skeleton) {
+    const pExact = index.exact.get(plural) ?? index.pluralExact.get(plural)
+    if (pExact?.length) return { entries: pExact, rolledNumbers: numbers }
+    const pWild = matchWildcardEntries(index.wildcard.get(plural) ?? index.pluralWildcard.get(plural), numbers)
+    if (pWild) return pWild
+  } else {
+    const pExact = index.pluralExact.get(plural)
+    if (pExact?.length) return { entries: pExact, rolledNumbers: numbers }
+    const pWild = matchWildcardEntries(index.pluralWildcard.get(plural), numbers)
+    if (pWild) return pWild
+  }
+
+  const fallbackTagged = [...(index.tagged.get(skeleton) ?? []), ...(plural !== skeleton ? index.tagged.get(plural) ?? [] : [])]
+    .filter(t => t.tag === 'global' || t.tag === 'gold piles')
+  if (fallbackTagged.length) {
+    return { entries: [...new Set(fallbackTagged.map(t => t.entry))], rolledNumbers: numbers }
+  }
+  return undefined
 }
 
 function lookupLineEntries(
   cleanedText: string,
   itemClassLower: string,
+  observedPool?: string,
 ): {
   entries: IndexedEntry[]
   rolled?: number
@@ -385,37 +613,87 @@ function lookupLineEntries(
   negated?: boolean
 } | undefined {
   const index = getStatIndex()
-  const { skeleton, numbers, isRange } = extractNumbersAndSkeleton(cleanedText)
-  let entries = index.get(skeleton)
+  let active = extractNumbersAndSkeleton(cleanedText)
+  let hit = matchEntriesForSkeleton(index, active.skeleton, active.numbers, itemClassLower, observedPool)
   let negated = false
 
-  if (!entries) {
-    // Handle `reduced` <-> `increased` and `less` <-> `more` polarity variants.
-    const flipped = skeleton
+  const tryPolarity = (extracted: typeof active) => {
+    // Handle `reduced` <-> `increased` and `less` <-> `more` polarity variants bidirectionally.
+    const toPositive = extracted.skeleton
       .replace(/\breduced\b/g, 'increased')
       .replace(/\bless\b/g, 'more')
-    if (flipped !== skeleton) {
-      entries = index.get(flipped)
-      if (entries) negated = true
+    if (toPositive !== extracted.skeleton) {
+      const m = matchEntriesForSkeleton(index, toPositive, extracted.numbers, itemClassLower, observedPool)
+      if (m) return m
+    }
+    const toNegative = extracted.skeleton
+      .replace(/\bincreased\b/g, 'reduced')
+      .replace(/\bmore\b/g, 'less')
+    if (toNegative !== extracted.skeleton) {
+      return matchEntriesForSkeleton(index, toNegative, extracted.numbers, itemClassLower, observedPool)
+    }
+    return undefined
+  }
+
+  if (!hit) {
+    const polar = tryPolarity(active)
+    if (polar) {
+      hit = polar
+      negated = true
     }
   }
-  if (!entries?.length) return undefined
+  if (!hit && /\b(?:an|a)\s+additional\b/i.test(cleanedText)) {
+    // PoE2 copies singular count 1 as "an additional ..." for `# additional` templates.
+    const alt = extractNumbersAndSkeleton(cleanedText.replace(/\b(?:an|a)\s+additional\b/gi, '1 additional'))
+    const altHit = matchEntriesForSkeleton(index, alt.skeleton, alt.numbers, itemClassLower, observedPool)
+    if (altHit) {
+      active = alt
+      hit = altHit
+    } else {
+      const altPolar = tryPolarity(alt)
+      if (altPolar) {
+        active = alt
+        hit = altPolar
+        negated = true
+      }
+    }
+  }
+  if (!hit && (itemClassLower === 'waystones' || itemClassLower.includes('tablet'))) {
+    const waystoneAliases = [
+      cleanedText.replace(/\bin this area\b/gi, 'in Map'),
+      cleanedText.replace(/^Area has (\d+(?:\.\d+)?% increased Pack Size)$/i, '$1 in Map'),
+      cleanedText.replace(/^Players are (\d+(?:\.\d+)?% Delirious)$/i, 'Players in Area are $1'),
+    ]
+    for (const aliasText of waystoneAliases) {
+      if (aliasText === cleanedText) continue
+      const alias = extractNumbersAndSkeleton(aliasText)
+      const aliasHit = matchEntriesForSkeleton(index, alias.skeleton, alias.numbers, itemClassLower, observedPool)
+      if (aliasHit) {
+        active = alias
+        hit = aliasHit
+        break
+      }
+    }
+  }
+  if (!hit?.entries.length) return undefined
 
-  const preferLocal = isLocalRollForClass(entries[0].template, itemClassLower, 0)
-  const localMatches = entries.filter(e => e.local === 1)
-  const globalMatches = entries.filter(e => e.local === 0)
+  const preferLocal = isLocalRollForClass(hit.entries[0].template, itemClassLower, 0)
+  const localMatches = hit.entries.filter(e => e.local === 1)
+  const globalMatches = hit.entries.filter(e => e.local === 0)
   const chosen = preferLocal && localMatches.length ? localMatches : globalMatches.length ? globalMatches : localMatches
 
+  const effectiveIsRange = active.isRange || /# to #/i.test(chosen[0].template)
+  const nums = hit.rolledNumbers
   let rolled: number | undefined
-  if (isRange && numbers.length >= 2) {
-    rolled = Math.round(((numbers[0] + numbers[1]) / 2) * 10) / 10
-  } else if (numbers.length >= 1) {
-    rolled = numbers.length === 1 ? numbers[0] : Math.round((numbers.reduce((a, b) => a + b, 0) / numbers.length) * 10) / 10
+  if (effectiveIsRange && nums.length >= 2) {
+    rolled = Math.round(((nums[0] + nums[1]) / 2) * 10) / 10
+  } else if (nums.length >= 1) {
+    rolled = nums.length === 1 ? nums[0] : Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10
   }
   if (negated && rolled !== undefined) rolled = -rolled
 
-  const unit: '%' | '' = skeleton.includes('#%') || /\bpercentage points\b/i.test(skeleton) ? '%' : ''
-  return { entries: chosen, rolled, isRange, unit, negated }
+  const unit: '%' | '' = active.skeleton.includes('#%') || /\bpercentage points\b/i.test(active.skeleton) ? '%' : ''
+  return { entries: chosen, rolled, isRange: effectiveIsRange, unit, negated }
 }
 
 /**
@@ -428,10 +706,19 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
   const itemClassLower = item.itemClass.toLowerCase()
   const isRelic = itemClassLower === 'relics'
   const sourceCounts = new Map<string, number>()
-  const modifierLines = item.modifierGroups.length ? item.modifierGroups.flatMap(group => group.lines) : item.modifiers
-  for (const raw of modifierLines) {
-    for (const stat of additiveModifierStats(cleanCopiedModText(raw))) {
-      sourceCounts.set(stat, (sourceCounts.get(stat) ?? 0) + 1)
+  const groups = item.modifierGroups.length ? item.modifierGroups
+    : item.modifiers.map(raw => ({ kind: 'explicit', lines: [raw] }))
+  const modifierLines = groups.flatMap(group => group.lines)
+  const gearSources = new Map<string, number>()
+  const nonCraftedSources = new Set<string>()
+  for (const group of groups) {
+    for (const raw of group.lines) {
+      for (const stat of additiveModifierStats(cleanCopiedModText(raw))) {
+        sourceCounts.set(stat, (sourceCounts.get(stat) ?? 0) + 1)
+        if (group.kind === 'rune' || group.kind === 'socketed') continue
+        gearSources.set(stat, (gearSources.get(stat) ?? 0) + 1)
+        if (group.kind !== 'crafted') nonCraftedSources.add(stat)
+      }
     }
   }
 
@@ -441,8 +728,16 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       existing.originObserved = existing.originObserved && stat.originObserved
       if (existing.rolled !== undefined && stat.rolled !== undefined) {
         existing.rolled = Math.round((existing.rolled + stat.rolled) * 10) / 10
-        existing.label = `${existing.label.split(' (+')[0]} (+combined ${existing.rolled}${existing.unit})`
+        const baseRaw = existing.rawText.split(' + ')[0]
+        const prefixPlus = existing.rolled > 0 && /^\+/.test(baseRaw) ? '+' : ''
+        const cleanBase = existing.label.replace(/\s*\((?:\+combined|combined)[^)]*\)$/i, '')
+        const updatedRoll = /^[+-]?\d+(?:\.\d+)?%?/.test(cleanBase)
+          ? cleanBase.replace(/^[+-]?\d+(?:\.\d+)?%?/, `${prefixPlus}${existing.rolled}${existing.unit}`)
+          : `${cleanBase} (${prefixPlus}${existing.rolled}${existing.unit} combined)`
+        existing.label = updatedRoll.includes('combined') ? updatedRoll : `${updatedRoll} (combined)`
         existing.rawText = `${existing.rawText} + ${stat.rawText}`
+        existing.tier = undefined
+        existing.modName = undefined
         if (existing.tierRange && stat.tierRange) {
           existing.tierRange = [
             Math.round((existing.tierRange[0] + stat.tierRange[0]) * 10) / 10,
@@ -459,24 +754,40 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     results.push(stat)
   }
 
-  const addTotal = (key: string, id: string, label: string, rolled: number, unit: '%' | '', priority: number) => {
+  const addTotal = (key: string, id: string, label: string, rolled: number, unit: '%' | '', priority: number, subtotal = false) => {
     if (!VERIFIED_PSEUDO_IDS.has(id)) return
     const ids = [id]
     addResult({
       key, ids, exactIds: [], comparableIds: ids, matchMode: 'effect', comparableSupported: false,
       pool: 'pseudo', label, rawText: `${rolled}${unit} ${label}`, rolled, unit, priority,
       isPseudo: true, isLocal: false, isDamageRange: false,
+      ...(subtotal ? { conditional: true, limitationNote: 'Subtotal excludes other conditional or unverified sources' } : {}),
       statCategory: key.startsWith('pseudo:empty-') ? 'discrete' : classifyStatCategory(label, rolled, unit, true, false),
     })
   }
 
   // Aggregate rows use copied totals, independently of their individual modifier rows.
   if (item.rarity !== 'Unique' && !item.flags.includes('Unidentified')) {
+    // EE2 v1.0.104 enables the verified affix-count pseudo on eight-mod
+    // Waystones. An advanced affix header, not a printed modifier line,
+    // is evidence of one counted affix.
+    if (item.rarity === 'Rare' && item.itemClass.toLowerCase() === 'waystones') {
+      const affixes = new Set(item.modifierGroups.flatMap(group =>
+        group.affix && group.name && (group.kind === 'explicit' || group.kind === 'fractured')
+          ? [JSON.stringify([group.affix, group.name])] : []))
+      if (affixes.size === 8 || affixes.size === 9) {
+        addTotal('pseudo:map-affix-count', 'pseudo.pseudo_number_of_affix_mods', 'Waystone Modifiers', affixes.size, '', 100)
+      }
+    }
     const known = (stat: string) => item.uncertainStats.has(stat) ? 0 : item.stats[stat] ?? 0
     const chaosRes = known('Chaos Resistance')
-    const eleCount = ELEMENTS.filter(element => known(element + ' Resistance') > 0).length
-    if (item.totalElementalResistance && item.totalElementalResistance >= 20 && eleCount >= 2) {
-      addTotal('pseudo:ele-res', 'pseudo.pseudo_total_elemental_resistance', 'Total Elemental Resistance', item.totalElementalResistance, '%', 91)
+    // Match the reference comparison even for one small positive elemental roll.
+    // A removable rune alone shouldn't constrain a gear search automatically.
+    const elementalTotal = item.totalElementalResistance ?? 0
+    if (elementalTotal > 0 && ELEMENTS.some(el => gearSources.has(el + ' Resistance'))) {
+      addTotal('pseudo:ele-res', 'pseudo.pseudo_total_elemental_resistance', 'Total Elemental Resistance', elementalTotal, '%', 91)
+      const floor = Math.min(...ELEMENTS.map(el => known(el + ' Resistance')))
+      if (floor > 0) addTotal('pseudo:all-ele-floor', 'pseudo.pseudo_total_all_elemental_resistances', 'Minimum of Fire, Cold and Lightning Resistances', floor, '%', 84)
     }
     if (chaosRes > 0 && item.totalElementalResistance && item.totalElementalResistance > 0) {
       addTotal('pseudo:total-res', 'pseudo.pseudo_total_resistance', 'Total All Resistance (incl. Chaos)', item.totalElementalResistance + chaosRes, '%', 83)
@@ -489,13 +800,24 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       addTotal('pseudo:attributes', 'pseudo.pseudo_total_attributes', 'Total Attributes', totalAttr, '', 75)
     }
 
-    if (known('Strength') > 0) {
-      // Trade's pseudo sums flat Life and Strength. Socket-dependent Life uses its own Trade stat.
-      addTotal('pseudo:total-life', 'pseudo.pseudo_total_life', 'Total Max Life (incl. Str)', (item.stats['Maximum Life'] ?? 0) + known('Strength') * 2, '', 78)
+    // The reference only constructs these pseudos when the flat source is
+    // present; Strength or Intelligence alone is not a qualifying affix.
+    const flatLife = item.stats['Maximum Life'] ?? 0
+    if (flatLife > 0 && !item.uncertainStats.has('Strength')) {
+      const subtotal = item.uncertainStats.has('Maximum Life')
+      addTotal('pseudo:total-life', 'pseudo.pseudo_total_life',
+        subtotal ? 'Max Life Subtotal (incl. Str)' : 'Total Max Life (incl. Str)',
+        flatLife + known('Strength') * 2, '', 78, subtotal)
+    }
+    if (known('Maximum Mana') > 0 && !item.uncertainStats.has('Intelligence')) {
+      addTotal('pseudo:total-mana', 'pseudo.pseudo_total_mana', 'Total Max Mana (incl. Int)', known('Maximum Mana') + known('Intelligence') * 2, '', 74)
     }
 
     for (const total of SINGLE_TOTALS) {
-      if ((sourceCounts.get(total.stat) ?? 0) >= 2 && !item.uncertainStats.has(total.stat)) {
+      const count = sourceCounts.get(total.stat) ?? 0
+      const singleChaos = total.stat === 'Chaos Resistance' && nonCraftedSources.has(total.stat)
+      if ((count >= 2 || singleChaos) && known(total.stat) > 0 &&
+        (!(total.stat.endsWith('Resistance') || total.stat === 'Movement Speed') || gearSources.has(total.stat))) {
         addTotal(total.key, total.id, 'Total ' + total.stat, known(total.stat), total.unit, 89)
       }
     }
@@ -508,6 +830,20 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       }
       if (suffixes < maxPerSide) {
         addTotal('pseudo:empty-suffix', 'pseudo.pseudo_number_of_empty_suffix_mods', 'Empty Suffix Slots', maxPerSide - suffixes, '', 51)
+      }
+      const totalEmpty = Math.max(0, maxPerSide - prefixes) + Math.max(0, maxPerSide - suffixes)
+      if (totalEmpty > 0) {
+        addTotal('pseudo:empty-affix', 'pseudo.pseudo_number_of_empty_affix_mods', 'Empty Affix Slots', totalEmpty, '', 50)
+      }
+    }
+  }
+
+  if (!item.flags.includes('Unidentified') && itemClassLower.includes('tablet')) {
+    for (const raw of modifierLines) {
+      const uses = cleanCopiedModText(raw).match(/^(\d+)\s+uses?\s+remaining$/i)
+      if (uses) {
+        addTotal('pseudo:uses-remaining', 'pseudo.pseudo_number_of_uses_remaining', 'Uses Remaining', Number(uses[1]), '', 76)
+        break
       }
     }
   }
@@ -530,7 +866,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       !item.uncertainStats.has(total.stat) && sourceCounts.get(total.stat) === 1 && hit.rolled === item.stats[total.stat] &&
       VERIFIED_PSEUDO_IDS.has(total.id))
     const exactOnlyNote = pool === 'rune' ? 'Rune modifier — exact match only'
-      : conditional ? 'Conditional / socket-dependent — exact match only'
+      : /\bsocket(?:s|ed)?\b/i.test(first.template) ? 'Conditional / socket-dependent — exact match only'
       : !INHERENT_POOL_CODES.includes(poolCode) ? `Trade indexes this in the ${pool} pool`
       : undefined
     const comparableIds = exactOnlyNote ? exactIds : pseudoTotal ? [pseudoTotal.id] : [...new Set(
@@ -554,6 +890,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       comparableSupported,
       ...(!comparableSupported ? { limitationNote: exactOnlyNote ?? `Trade only indexes this as ${pool}` } : {}),
       pool,
+      conditional,
       originObserved: OBSERVED_POOL_CODES[kind] === poolCode,
       label: shortStatLabel(rawText) + (isLocal ? ' (Local)' : ''),
       rawText,
@@ -563,6 +900,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       isPseudo: false,
       isLocal,
       isDamageRange: hit.isRange,
+      ...(hit.negated ? { negated: true } : {}),
       statCategory: classifyStatCategory(rawText, hit.rolled, hit.unit, false, hit.isRange),
       ...(meta?.affix ? { affix: meta.affix } : {}),
       ...(meta?.tier ? { tier: meta.tier } : {}),
@@ -572,30 +910,77 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     return true
   }
 
+  const index = getStatIndex()
+  const tryAdjacentMultiline = (groups: Item['modifierGroups'], idx: number) => {
+    const first = groups[idx]
+    if (first.lines.length !== 1) return undefined
+    const cleanedFirst = cleanCopiedModText(first.lines[0])
+    if (!cleanedFirst) return undefined
+    const firstSkel = extractNumbersAndSkeleton(cleanedFirst).skeleton
+    if (!index.multilineFirstLines.has(firstSkel) && !index.multilineFirstLines.has(canonicalizePluralUnits(firstSkel))) {
+      return undefined
+    }
+    const maxSpan = Math.min(4, groups.length - idx)
+    for (let span = maxSpan; span >= 2; span--) {
+      const slice = groups.slice(idx, idx + span)
+      if (slice.some(g => g.lines.length !== 1 || g.kind !== first.kind)) continue
+      const cleaned = slice.map(g => cleanCopiedModText(g.lines[0])).filter(Boolean)
+      if (cleaned.length !== span) continue
+      const joined = cleaned.join('\n')
+      const hit = lookupLineEntries(joined, itemClassLower, OBSERVED_POOL_CODES[first.kind])
+      if (hit && resolvePoolAndEntries(hit.entries, first.kind, isRelic)) {
+        const joinedRaw = slice.map(g => g.lines[0].trim()).filter(Boolean).join('\n')
+        return { span, joinedRaw, joined, hit }
+      }
+    }
+    return undefined
+  }
+
   if (item.modifierGroups.length) {
-    for (const group of item.modifierGroups) {
+    for (let gIdx = 0; gIdx < item.modifierGroups.length; gIdx++) {
+      const group = item.modifierGroups[gIdx]
       const cleanedLines = group.lines.map(cleanCopiedModText).filter(Boolean)
       if (!cleanedLines.length) continue
       if (cleanedLines.length > 1) {
         const joinedRaw = group.lines.map(l => l.trim()).filter(Boolean).join('\n')
         const joined = cleanedLines.join('\n')
-        const multi = lookupLineEntries(joined, itemClassLower)
+        const multi = lookupLineEntries(joined, itemClassLower, OBSERVED_POOL_CODES[group.kind])
         if (multi && pushMatched(joinedRaw, joined, group.kind, multi, group)) continue
+      } else {
+        const adj = tryAdjacentMultiline(item.modifierGroups, gIdx)
+        if (adj && pushMatched(adj.joinedRaw, adj.joined, group.kind, adj.hit, group)) {
+          gIdx += adj.span - 1
+          continue
+        }
       }
       for (let i = 0; i < group.lines.length; i++) {
         const original = group.lines[i]
         const line = cleanCopiedModText(original)
-        if (!line || /^\(.*\)$/.test(line) || /^Place into|^Right click|^Note:/i.test(line)) continue
-        const single = lookupLineEntries(line, itemClassLower)
+        if (!line || /^\(.*\)$/.test(line) || /^Place into|^Right click|^Note:/i.test(line) || isFlaskOrCharmHeaderLine(line, itemClassLower)) continue
+        const single = lookupLineEntries(line, itemClassLower, OBSERVED_POOL_CODES[group.kind])
         if (single) pushMatched(original, line, group.kind, single, group)
       }
     }
   } else {
     for (const raw of item.modifiers) {
       const cleaned = cleanCopiedModText(raw)
-      if (!cleaned || /^\(.*\)$/.test(cleaned)) continue
+      if (!cleaned || /^\(.*\)$/.test(cleaned) || isFlaskOrCharmHeaderLine(cleaned, itemClassLower)) continue
       const single = lookupLineEntries(cleaned, itemClassLower)
       if (single) pushMatched(raw, cleaned, 'unknown', single)
+    }
+  }
+
+  if (item.rarity !== 'Unique' && !item.flags.includes('Unidentified')) {
+    // These are pinned Trade2 global IDs. Local armour ES uses a different ID
+    // (stat_4052037485) and never contributes to the global aggregate.
+    for (const [key, suffix, id, label, unit] of [
+      ['pseudo:total-global-es', 'stat_3489782002', 'pseudo.pseudo_total_energy_shield', 'Total Maximum Energy Shield', ''],
+      ['pseudo:increased-global-es', 'stat_2482852589', 'pseudo.pseudo_increased_energy_shield', 'Total Increased Maximum Energy Shield', '%'],
+    ] as const) {
+      const contributors = results.filter(s => !s.isLocal && !s.conditional && s.rolled !== undefined &&
+        s.exactIds.some(exact => exact.endsWith('.' + suffix)))
+      const total = contributors.reduce((sum, stat) => sum + (stat.rolled ?? 0), 0)
+      if (total > 0) addTotal(key, id, label, total, unit, 55)
     }
   }
 
@@ -605,18 +990,41 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
 /** Returns cleaned non-reminder modifier lines from an item that did not map to any GGG Trade2 stat. */
 export function collectUnmatchedModifiers(item: Item): string[] {
   const itemClassLower = item.itemClass.toLowerCase()
+  const index = getStatIndex()
   const hasMatch = (line: string, kind: ModifierKind) => {
-    const hit = lookupLineEntries(line, itemClassLower)
+    const hit = lookupLineEntries(line, itemClassLower, OBSERVED_POOL_CODES[kind])
     return hit && resolvePoolAndEntries(hit.entries, kind, itemClassLower === 'relics')
   }
   const unmatched: string[] = []
   if (item.modifierGroups.length) {
-    for (const group of item.modifierGroups) {
+    for (let gIdx = 0; gIdx < item.modifierGroups.length; gIdx++) {
+      const group = item.modifierGroups[gIdx]
       const cleanedLines = group.lines.map(cleanCopiedModText).filter(Boolean)
       if (!cleanedLines.length) continue
       if (cleanedLines.length > 1 && hasMatch(cleanedLines.join('\n'), group.kind)) continue
+      if (cleanedLines.length === 1) {
+        const firstSkel = extractNumbersAndSkeleton(cleanedLines[0]).skeleton
+        if (index.multilineFirstLines.has(firstSkel) || index.multilineFirstLines.has(canonicalizePluralUnits(firstSkel))) {
+          const maxSpan = Math.min(4, item.modifierGroups.length - gIdx)
+          let matchedSpan = 0
+          for (let span = maxSpan; span >= 2; span--) {
+            const slice = item.modifierGroups.slice(gIdx, gIdx + span)
+            if (slice.some(g => g.lines.length !== 1 || g.kind !== group.kind)) continue
+            const joined = slice.map(g => cleanCopiedModText(g.lines[0])).filter(Boolean).join('\n')
+            if (hasMatch(joined, group.kind)) {
+              matchedSpan = span
+              break
+            }
+          }
+          if (matchedSpan > 0) {
+            gIdx += matchedSpan - 1
+            continue
+          }
+        }
+      }
       for (const line of cleanedLines) {
-        if (/^\(.*\)$/.test(line) || /^Place into|^Right click|^Note:/i.test(line)) continue
+        if (/^\(.*\)$/.test(line) || /^Place into|^Right click|^Note:/i.test(line) || isFlaskOrCharmHeaderLine(line, itemClassLower)) continue
+        if (itemClassLower.includes('tablet') && VERIFIED_PSEUDO_IDS.has('pseudo.pseudo_number_of_uses_remaining') && /^\d+\s+uses?\s+remaining$/i.test(line)) continue
         if (!hasMatch(line, group.kind)) {
           unmatched.push(OBSERVED_POOL_CODES[group.kind] && group.kind !== 'explicit' ? `${line} (${group.kind})` : line)
         }
@@ -625,7 +1033,8 @@ export function collectUnmatchedModifiers(item: Item): string[] {
   } else {
     for (const raw of item.modifiers) {
       const cleaned = cleanCopiedModText(raw)
-      if (!cleaned || /^\(.*\)$/.test(cleaned)) continue
+      if (!cleaned || /^\(.*\)$/.test(cleaned) || isFlaskOrCharmHeaderLine(cleaned, itemClassLower)) continue
+      if (itemClassLower.includes('tablet') && VERIFIED_PSEUDO_IDS.has('pseudo.pseudo_number_of_uses_remaining') && /^\d+\s+uses?\s+remaining$/i.test(cleaned)) continue
       if (!hasMatch(cleaned, 'unknown')) unmatched.push(cleaned)
     }
   }

@@ -164,7 +164,7 @@ function pobFileSyncCard(updateCurrent: boolean) {
 function libraryForms(selected: boolean) {
   if (pobView.newBuild) {
     return '<form class="pob-entry" id="pob-new-form"><div><label class="field" for="pob-new-class">Class</label>' +
-      '<select id="pob-new-class" name="class">' + ['Witch', 'Sorceress', 'Ranger', 'Huntress', 'Monk', 'Mercenary', 'Warrior', 'Druid']
+      '<select id="pob-new-class" name="class">' + ['Witch', 'Sorceress', 'Ranger', 'Huntress', 'Monk', 'Mercenary', 'Warrior', 'Druid', 'Shadow', 'Duelist']
         .map(name => option(name, name, pobView.creation.class)).join('') + '</select></div><div><label class="field" for="pob-new-level">Level</label>' +
       '<input id="pob-new-level" name="level" type="number" min="1" max="100" value="' + e(pobView.creation.level) +
       '" required></div><div><label class="field" for="pob-new-name">Build name</label>' +
@@ -250,7 +250,7 @@ function characterPanel(report: PlannerReport, character: PlannerCharacter) {
 function workstationBar(report: PlannerReport) {
   const selected = preferences.characters.find(row => row.id === preferences.character)
   const meta = planner.meta?.id === preferences.character ? planner.meta : planner.metas.find(row => row.id === preferences.character)
-  const dirty = Boolean(meta?.dirty)
+  const dirty = Boolean(meta?.dirty) || (notesState.build === preferences.character && notesDirty())
   const linkedSource = sourceLabel(meta?.source)
   const syncedTime = formatSyncTime(meta?.synced_at)
   const syncNotice = planner.syncNotice?.buildId === preferences.character ? planner.syncNotice : undefined
@@ -286,29 +286,37 @@ function workstationBar(report: PlannerReport) {
     (dirty ? '<button type="button" class="button planner-diff-btn" data-action="planner-compare-open-draft"' + busy +
       ' title="Compare your current draft against the last saved build">' + icon('compare', 14) + 'Compare draft</button>' : '') +
     '</div>' +
-    '<div class="planner-bar-actions">' +
-    '<button type="button" class="button planner-icon-button" data-action="pob-undo" aria-label="Undo" title="' + e(undo ? 'Undo ' + undo + ' (Ctrl+Z)' : 'Nothing to undo') + '"' +
-    (undo && !busy ? '' : ' disabled') + '>' + icon('undo', 16) + '</button>' +
-    '<button type="button" class="button planner-icon-button" data-action="pob-redo" aria-label="Redo" title="' + e(redo ? 'Redo ' + redo + ' (Ctrl+Shift+Z)' : 'Nothing to redo') + '"' +
-    (redo && !busy ? '' : ' disabled') + '>' + icon('redo', 16) + '</button>' +
-    button('Discard', '', 'pob-discard', dirty, 'Return to the last save') +
+    '<div class="planner-bar-actions" role="group" aria-label="Build actions">' +
     button('Save', 'check', 'pob-save', dirty, 'Save this build (Ctrl+S)', true) +
-    (meta?.source ? button('Re-sync', 'refresh', 'pob-resync', true, linkedSource + (syncedTime ? ' · Last synced ' + syncedTime : ''), dirty ? false : 'accent') : '') +
-    '<button type="button" class="button' + (pobView.library ? ' is-active' : '') + '" data-action="pob-library:import" aria-expanded="' + pobView.library + '" title="Sync character or import a build"' + busy + '>' +
-    icon('import', 15) + (meta?.source ? 'Import' : 'Sync') + '</button>' +
-    '<details class="planner-menu"><summary class="button" title="Library, sharing and export">' + icon('build', 15) + 'Build<span class="planner-menu-caret">' + icon('chevron', 12) + '</span></summary>' +
-    '<div class="planner-menu-list">' +
-    item('New build', 'plus', 'pob-library:new') + item('Sync or import build', 'refresh', 'pob-library:import') +
-    (meta?.source ? item('Re-sync linked character', 'refresh', 'pob-resync') : '') +
-    item('Keyboard shortcuts  ?', 'keyboard', 'planner-shortcuts') +
-    item('Copy share code', 'copy', 'pob-share') + item('Export XML', 'import', 'pob-export') + item('Duplicate', 'copy', 'pob-duplicate') +
-    '<button type="button" data-action="pob-editor"' + (pobView.editorBusy ? ' disabled' : '') + '>' + icon('external', 15) + 'Full PoB2 editor</button>' +
-    (selected ? '<form id="pob-rename-form" class="planner-menu-rename"><label class="field" for="pob-rename-name">Rename</label><div>' +
-      '<input id="pob-rename-name" name="name" maxlength="80" required value="' + e(selected.name) + '">' +
-      '<button type="submit" class="button"' + disabled() + '>Rename</button></div></form>' +
-      '<button type="button" class="is-danger" data-action="pob-delete">' + icon('trash', 15) + 'Delete build</button>' : '') +
+    '<button type="button" class="button planner-icon-button" data-action="pob-undo" aria-label="Undo" aria-keyshortcuts="Control+Z" title="' + e(undo ? 'Undo ' + undo + ' (Ctrl+Z)' : 'Nothing to undo') + '"' +
+    (undo && !busy ? '' : ' disabled') + '>' + icon('undo', 16) + '</button>' +
+    '<button type="button" class="button planner-icon-button" data-action="pob-redo" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z" title="' + e(redo ? 'Redo ' + redo + ' (Ctrl+Shift+Z)' : 'Nothing to redo') + '"' +
+    (redo && !busy ? '' : ' disabled') + '>' + icon('redo', 16) + '</button>' +
+    '<details class="planner-menu planner-build-options"><summary class="button" data-focus-key="pob-build-options" title="Build management, sharing and settings">' +
+    icon('build', 15) + 'Build options<span class="planner-menu-caret">' + icon('chevron', 12) + '</span></summary>' +
+    '<div class="planner-menu-list"><div class="planner-menu-group" role="group" aria-labelledby="planner-options-library">' +
+    '<span id="planner-options-library" class="planner-menu-label">Library</span>' +
+    item('New build', 'plus', 'pob-library:new', !busy) + item('Sync or import build', 'refresh', 'pob-library:import', !busy) +
+    (meta?.source ? '<button type="button" data-action="pob-resync" title="' + e(linkedSource + (syncedTime ? ' · Last synced ' + syncedTime : '')) + '"' + busy + '>' +
+      icon('refresh', 15) + 'Re-sync linked character</button>' : '') +
+    (selected ? '<form id="pob-rename-form" class="planner-menu-rename"><label class="field" for="pob-rename-name">Build name</label><div>' +
+      '<input id="pob-rename-name" name="name" maxlength="80" required value="' + e(selected.name) + '"' + busy + '>' +
+      '<button type="submit" class="button"' + busy + '>Rename</button></div></form>' : '') +
+    '</div><div class="planner-menu-group" role="group" aria-labelledby="planner-options-share">' +
+    '<span id="planner-options-share" class="planner-menu-label">Share and edit</span>' +
+    item('Copy share code', 'copy', 'pob-share', !busy) + item('Export XML', 'import', 'pob-export', !busy) +
+    item('Duplicate build', 'copy', 'pob-duplicate', !busy) +
+    item('Full PoB2 editor', 'external', 'pob-editor', !busy && !pobView.editorBusy) +
+    item('Keyboard shortcuts', 'keyboard', 'planner-shortcuts') + '</div>' +
+    (dirty || selected ? '<div class="planner-menu-group planner-menu-danger" role="group" aria-labelledby="planner-options-reset">' +
+      '<span id="planner-options-reset" class="planner-menu-label">Discard or delete</span>' +
+      (dirty ? '<button type="button" class="is-danger" data-action="pob-discard" title="Return to the last save"' + busy + '>' +
+        icon('undo', 15) + 'Discard draft changes</button>' : '') +
+      (selected ? '<button type="button" class="is-danger" data-action="pob-delete"' + busy + '>' +
+        icon('trash', 15) + 'Delete build</button>' : '') + '</div>' : '') +
     '</div></details>' +
-    '<button type="button" class="button" data-action="planner-display" aria-expanded="' + planner.display + '" title="Display settings" aria-label="Display settings">' + icon('settings', 15) + '</button>' +
+    '<button type="button" class="button planner-icon-button" data-action="planner-display" aria-expanded="' + planner.display +
+    '"' + (planner.display ? ' aria-controls="planner-display-panel"' : '') + ' title="Display settings" aria-label="Display settings">' + icon('settings', 15) + '</button>' +
     '</div></header>' +
     '<p id="pob-editor-status" class="fine sr-only" role="status">' + e(pobView.editorStatus) + '</p>' +
     (pobView.newBuild || pobView.library ? '<div class="planner-bar-forms">' + libraryForms(true) + '</div>' : '') +
@@ -337,7 +345,7 @@ function displaySettings() {
   const select = (id: string, label: string, rows: readonly (readonly string[])[], current: string) =>
     '<div><label class="field" for="' + id + '">' + e(label) + '</label><select id="' + id + '">' +
     rows.map(row => option(row[0], row[1], current)).join('') + '</select></div>'
-  return '<section class="pob-card planner-display" aria-label="Display settings"><div class="pob-card-head"><h3>Display</h3>' +
+  return '<section class="pob-card planner-display" id="planner-display-panel" aria-label="Display settings"><div class="pob-card-head"><h3>Display</h3>' +
     action('Close', 'planner-display', 'close') + '</div><div class="planner-display-grid">' +
     select('planner-number-format', 'Number format', numberFormats, plannerSettings.numberFormat) +
     select('planner-text-size', 'Text size', textSizes, plannerSettings.textSize) +
@@ -376,7 +384,10 @@ function historyPanel(report: PlannerReport) {
       (version.life ? ' · ' + e(fmt(version.life)) + ' Life' : '') +
       (version.es ? ' · ' + e(fmt(version.es)) + ' ES' : '') +
       (version.ehp ? ' · ' + e(fmt(version.ehp)) + ' EHP' : '') + '</small></div>' +
-      '<div class="actions">' + action('Compare', 'pob-version-compare:' + version.id, 'compare') + action('Restore', 'pob-version-restore:' + version.id, 'refresh') + action('Delete', 'pob-version-delete:' + version.id, 'close') +
+      '<div class="actions" role="group" aria-label="' + e('Actions for ' + version.label) + '">' +
+      [['Compare', 'compare', 'compare'], ['Restore', 'restore', 'refresh'], ['Delete version', 'delete', 'trash']].map(([label, intent, glyph]) =>
+        '<button type="button" class="button' + (intent === 'delete' ? ' is-danger' : '') +
+        '" data-action="pob-version-' + intent + ':' + e(version.id) + '"' + disabled() + '>' + icon(glyph, 15) + e(label) + '</button>').join('') +
       '</div></li>').join('') + '</ul>' : '<p class="muted">A version keeps a copy of the build as it is now, including unsaved changes.</p>') + '</section>'
 }
 
@@ -395,7 +406,7 @@ function primaryDps(stats: Record<string, number>) {
 function overviewGem(name: string, gem?: PobGem, showName = false) {
   const query = gem?.resolved === false
     ? { name } : gem ? { group: gem.group, index: gem.index } : { name }
-  return '<span class="pob-overview-gem" tabindex="0" aria-label="' + e(name) + '" data-gem-tip="' + e(gemTipAttr(query)) + '">' +
+  return '<span class="pob-overview-gem" role="img" tabindex="0" aria-label="' + e(name) + '" data-gem-tip="' + e(gemTipAttr(query)) + '">' +
     gemVisual(name, Boolean(gem?.support), 'sm', { lineage: gem?.lineage, color: gem?.color }) +
     (showName ? '<span>' + e(name) + '</span>' : '') + '</span>'
 }
@@ -646,7 +657,7 @@ function overviewDamageCard(report: PobReport) {
       '<select id="overview-main-skill" class="pob-overview-skill-select"' + disabled() + '>' +
       report.skill_groups.map(group => {
         const label = (group.label && group.label !== group.name ? group.label + ' (' + group.name + ')' : group.name) +
-          (group.slot ? ' · ' + (group.slot.includes('Swap') ? 'Set II' : 'Set I') : '')
+          (group.slot ? ' · ' + (group.slot.includes('Set 3') ? 'Set III' : group.slot.includes('Swap') ? 'Set II' : 'Set I') : '')
         return option(group.id, label, activeGroup?.id ?? '')
       }).join('') + '</select>'
     : '<strong>' + e(activeGroup ? activeGroup.name : 'No active skill yet') + '</strong>'
@@ -1214,7 +1225,7 @@ function reportContent(report: PobReport) {
     case 'config': return isPlannerReport(report) ? plannerConfigTab(report, intel.characterBusy) : configuration(report)
     case 'calculations': return isPlannerReport(report) ? plannerCalcsTab(intel.characterBusy) : calculations(report)
     case 'history': return isPlannerReport(report) ? historyPanel(report) : overviewPanel(report)
-    case 'notes': return isPlannerReport(report) ? plannerNotesTab(intel.characterBusy) : overviewPanel(report)
+    case 'notes': return isPlannerReport(report) ? plannerNotesTab(intel.characterBusy, report, preferences.character) : overviewPanel(report)
     case 'compare': return isPlannerReport(report) ? plannerCompareTab(report, compareView()) : overviewPanel(report)
     default: return overviewPanel(report)
   }
@@ -1284,8 +1295,8 @@ function libraryRecoveryHtml() {
 }
 
 const libraryClassIcons: Record<string, string> = {
-  Druid: 'map', Huntress: 'crosshair', Mercenary: 'crosshair', Monk: 'bolt',
-  Ranger: 'target', Sorceress: 'bolt', Warrior: 'sword', Witch: 'book',
+  Druid: 'map', Duelist: 'sword', Huntress: 'crosshair', Mercenary: 'crosshair', Monk: 'bolt',
+  Ranger: 'target', Shadow: 'crosshair', Sorceress: 'bolt', Warrior: 'sword', Witch: 'book',
 }
 
 function libraryBuildIdentity(meta: PlannerMeta | undefined, report: PlannerReport | undefined) {

@@ -2,7 +2,26 @@ import '@fontsource-variable/figtree'
 import '@fontsource/cinzel/500.css'
 import '@fontsource/cinzel/600.css'
 import './styles.css'
+import './controls.css'
+import './price-desk.css'
+import './drop-compare.css'
+import './ui-readability.css'
+import './hud.css'
 import { observePoeTermColors } from './poe-terms'
+import { formatRunTime } from './map-runs'
+
+if (!customElements.get('lumina-timer')) customElements.define('lumina-timer', class extends HTMLElement {
+  private interval?: number
+  connectedCallback() {
+    const start = Number(this.dataset.start)
+    const tick = () => {
+      if (!document.hidden) this.textContent = formatRunTime(Date.now() - start)
+    }
+    tick()
+    this.interval = window.setInterval(tick, 1000)
+  }
+  disconnectedCallback() { window.clearInterval(this.interval) }
+})
 
 function showError(error: unknown) {
   const message = document.createElement('p')

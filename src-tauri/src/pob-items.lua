@@ -24,7 +24,8 @@ local function anointable(item)
 end
 
 local function jewel_radius(item)
-    local radius = item and item.jewelRadiusIndex and data.jewelRadius[item.jewelRadiusIndex]
+    local idx = item and (build.spec and build.spec.GetJewelRadiusIndex and build.spec:GetJewelRadiusIndex(item) or item.jewelRadiusIndex)
+    local radius = idx and data.jewelRadius[idx]
     if not radius then return nil end
     local scale = data.gameConstants["PassiveTreeJewelDistanceMultiplier"] or 1
     return {inner = (radius.inner or 0) * scale, outer = (radius.outer or 0) * scale, label = radius.label}
@@ -107,7 +108,8 @@ local function report(result)
     result.items = stash()
     result.jewels = jewels()
     result.toggles = toggles()
-    result.weapon_set = tab.activeItemSet.useSecondWeaponSet and 2 or 1
+    result.weapon_set = tonumber(tab.activeItemSet.weaponSet) or (tab.activeItemSet.useSecondWeaponSet and 2 or 1)
+    result.weapon_set_count = tab.GetWeaponSetCount and tab:GetWeaponSetCount() or 2
     -- Slots that can hold an item now, for the equip menu (active weapon set, allocated sockets).
     local slots = {}
     for _, slot in ipairs(tab.orderedSlots) do
@@ -128,7 +130,10 @@ end
 -- Clears a second weapon slot that no longer fits its first weapon, as upstream EquipItemInSet does.
 local function settle_offhand(slotName)
     local tab = items_tab()
-    local other = slotName == "Weapon 1" and "Weapon 2" or slotName == "Weapon 1 Swap" and "Weapon 2 Swap" or nil
+    local other = slotName == "Weapon 1" and "Weapon 2"
+        or slotName == "Weapon 1 Swap" and "Weapon 2 Swap"
+        or slotName == "Weapon 1 Set 3" and "Weapon 2 Set 3"
+        or nil
     local slot = other and tab.slots[other]
     local held = slot and tab.items[slot.selItemId or 0]
     if held and not tab:IsItemValidForSlot(held, other, tab.activeItemSet) then slot:SetSelItemId(0) end
@@ -169,12 +174,14 @@ local function revalidate(item)
     end
 end
 
-local function set_weapon_set(second)
+local function set_weapon_set(want)
     local tab = items_tab()
-    if tab.activeItemSet.useSecondWeaponSet == second then return end
-    tab.activeItemSet.useSecondWeaponSet = second
+    local count = tab.GetWeaponSetCount and tab:GetWeaponSetCount() or 2
+    if want < 1 or want > count then error("Scenario: choose an available weapon set") end
+    local leave = tonumber(tab.activeItemSet.weaponSet) or (tab.activeItemSet.useSecondWeaponSet and 2 or 1)
+    if leave == want then return end
+    tab.activeItemSet.weaponSet = want
     -- Upstream also moves the main skill to a group of the new weapon set when it used the old one.
-    local want, leave = second and 2 or 1, second and 1 or 2
     local groups = build.skillsTab.socketGroupList
     local main = groups[build.mainSocketGroup]
     if main and main.slot and tab.slots[main.slot] and tab.slots[main.slot].weaponSet == leave then
@@ -268,8 +275,9 @@ local function mutate(change)
         tab:DeleteItem(item_of(change.id), true)
         tab:PopulateSlots()
     elseif change.kind == "weapon_set" then
-        if change.set ~= 1 and change.set ~= 2 then error("Scenario: choose weapon set I or II") end
-        set_weapon_set(change.set == 2)
+        local want = tonumber(change.set)
+        if want ~= 1 and want ~= 2 and want ~= 3 then error("Scenario: choose weapon set I, II, or III") end
+        set_weapon_set(want)
     elseif change.kind == "flask" then
         local slot = slot_named(change.slot)
         if not (slot.controls and slot.controls.activate) then error("Scenario: only flasks and charms can be switched") end
@@ -294,10 +302,15 @@ local catalysts = {"Flesh", "Neural", "Carapace", "Uul-Netol's", "Xoph's", "Tul'
 local catalystNames = {"Life", "Mana", "Defence", "Physical", "Fire", "Cold", "Lightning", "Chaos", "Attack", "Caster",
     "Speed", "Attribute", "Minion"}
 
+local function resolve_base(name)
+    if type(name) ~= "string" then return nil end
+    return data.itemBases[name] or (data.getItemBase and data.getItemBase(name)) or nil
+end
+
 local function base_entry(name)
-    local base = type(name) == "string" and data.itemBases[name]
+    local base = resolve_base(name)
     if not base or base.hidden then error("Scenario: choose an item base") end
-    return {name = name, base = base}
+    return {name = base.name or name, base = base}
 end
 
 local function item_bases()
@@ -494,8 +507,8 @@ local function unique_list()
                 if line ~= "" then rows[#rows + 1] = line end
                 if #rows >= 2 then break end
             end
-            if rows[2] and data.itemBases[rows[2]] then
-                local base = data.itemBases[rows[2]]
+            local base = rows[2] and resolve_base(rows[2]) or nil
+            if base then
                 local level = raw:match("Requires Level (%d+)")
                 uniqueIndex[#uniqueIndex + 1] = {id = kind .. ":" .. index, name = rows[1], base = rows[2],
                     type = base.type .. (base.subType and (" " .. base.subType) or ""), level = tonumber(level),
@@ -579,19 +592,9 @@ local function rank_anoints(request)
             end
         end
     end
-    local calcsMod = calcs.calcs
-    local fullCalc, baseOutput, env, cachedPlayerDB, cachedEnemyDB, cachedMinionDB
+    local useFull = statName == "FullDPS"
     local skipEHP = statName ~= "TotalEHP"
-    if statName == "FullDPS" then
-        fullCalc, baseOutput = calcs:GetMiscCalculator()
-    else
-        env, cachedPlayerDB, cachedEnemyDB, cachedMinionDB = calcsMod.initEnv(build, "CALCULATOR")
-        calcsMod.perform(env, skipEHP)
-        baseOutput = env.player.output
-        env.modDB.parent = cachedPlayerDB
-        env.enemyDB.parent = cachedEnemyDB
-        if cachedMinionDB and env.minion then env.minion.modDB.parent = cachedMinionDB end
-    end
+    local fullCalc, baseOutput = calcs:GetMiscCalculator()
     local baseVal = evalSelection and data.powerStatList.GetFromOutput(baseOutput, evalSelection) or 0
 
     local granted = calcs.mainEnv and calcs.mainEnv.grantedPassives or {}
@@ -599,32 +602,15 @@ local function rank_anoints(request)
     local rows, byModKey = {}, {}
     for index, entry in ipairs(list) do
         local node = build.spec.tree.nodes[entry.id]
-        local active = node and not not (node.alloc or granted[entry.id]) or false
+        local specNode = build.spec.nodes[entry.id]
+        local active = not not ((specNode and specNode.alloc) or granted[entry.id])
         local delta = 0
         local modKey = node and node.modKey
         if node and not active and evalSelection and modKey and modKey ~= "" then
             local hit = byModKey[modKey]
             if hit == nil then
                 local evalNode = node.allocMode ~= nil and node or setmetatable({allocMode = 0}, {__index = node})
-                local output
-                if fullCalc then
-                    output = fullCalc({addNodes = {[evalNode] = true}}, true, {fullDPSOnly = true})
-                else
-                    wipeTable(env.modDB.mods)
-                    wipeTable(env.modDB.conditions)
-                    wipeTable(env.modDB.multipliers)
-                    wipeTable(env.enemyDB.mods)
-                    wipeTable(env.enemyDB.conditions)
-                    wipeTable(env.enemyDB.multipliers)
-                    if cachedMinionDB and env.minion then
-                        wipeTable(env.minion.modDB.mods)
-                        wipeTable(env.minion.modDB.conditions)
-                        wipeTable(env.minion.modDB.multipliers)
-                    end
-                    env.modDB:AddList(calcsMod.buildModListForNodeList(env, {evalNode}))
-                    calcsMod.perform(env, skipEHP)
-                    output = env.player.output
-                end
+                local output = fullCalc({addNodes = {[evalNode] = true}}, useFull, useFull and {fullDPSOnly = true} or nil, skipEHP)
                 hit = calcs:CalculatePowerStat(evalSelection, output, baseOutput) or 0
                 if hit ~= hit or math.abs(hit) == math.huge then hit = 0 end
                 byModKey[modKey] = hit
@@ -792,7 +778,7 @@ end
 local function craft_from_item(request)
     local item = item_of(request.id)
     local baseName = item.baseName
-    local base = type(baseName) == "string" and data.itemBases[baseName] or nil
+    local base = item.base or resolve_base(baseName)
     if not base or base.hidden then
         error("Scenario: that item base cannot be crafted")
     end

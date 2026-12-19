@@ -588,22 +588,34 @@ pub async fn planner_new(
     let root = root(&window)?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
-        pob_session::open(
-            Loaded {
-                id: String::new(),
-                draft: String::new(),
-                base: String::new(),
-            },
-            Some(json!({"class": class, "level": level})),
-        )?;
-        let saved = pob_session::request(json!({"cmd": "save"}))?;
-        let xml = saved
-            .get("xml")
-            .and_then(Value::as_str)
-            .ok_or("PoB2 did not export this build.")?;
-        let xml = pob::xml_text(xml)?;
-        let meta = create(&root, &name, &xml, None)?;
-        open_build(&root, &meta.id)
+        if list_metas(&root)?.len() >= MAX_BUILDS {
+            return Err(format!(
+                "The library holds {MAX_BUILDS} builds. Delete one first."
+            ));
+        }
+        let previous = pob_session::loaded();
+        let outcome = (|| -> Result<Opened, String> {
+            pob_session::open(
+                Loaded {
+                    id: String::new(),
+                    draft: String::new(),
+                    base: String::new(),
+                },
+                Some(json!({"class": class, "level": level})),
+            )?;
+            let saved = pob_session::request(json!({"cmd": "save"}))?;
+            let xml = saved
+                .get("xml")
+                .and_then(Value::as_str)
+                .ok_or("PoB2 did not export this build.")?;
+            let xml = pob::xml_text(xml)?;
+            let meta = create(&root, &name, &xml, None)?;
+            open_build(&root, &meta.id)
+        })();
+        if outcome.is_err() {
+            pob_session::restore_loaded(previous);
+        }
+        outcome
     })
     .await
 }
@@ -1229,6 +1241,7 @@ pub async fn planner_query(
             | "report"
             | "item_bases"
             | "craft"
+            | "craft_from_item"
             | "uniques"
             | "unique"
             | "anoints"
@@ -1250,7 +1263,7 @@ pub async fn planner_query(
     {
         return Err("The planner query is too large.".into());
     }
-    blocking(move || pob_session::edit(&id, query).map(|(value, _)| strip_xml(value))).await
+    blocking(move || pob_session::query(&id, query).map(strip_xml)).await
 }
 
 fn finalize_save_on_disk(
@@ -1285,9 +1298,9 @@ pub async fn planner_save(window: WebviewWindow, id: String) -> Result<Meta, Str
             .filter(|loaded| loaded.id == id)
             .ok_or("Open this build in the planner first.")?;
         let xml = pob::xml_text(&loaded.draft)?;
-        let (report, _) = pob_session::edit(&id, json!({"cmd": "report", "full": false}))?;
+        let report = pob_session::query(&id, json!({"cmd": "report", "full": false}))?;
         finalize_save_on_disk(&dir, &mut meta, &xml, &report)?;
-        let _ = pob_session::edit(&id, json!({"cmd": "mark_saved"}));
+        let _ = pob_session::query(&id, json!({"cmd": "mark_saved"}));
         loaded.base = xml.clone();
         loaded.draft = xml;
         pob_session::set_loaded(Some(loaded));
@@ -1351,8 +1364,8 @@ pub async fn planner_version(
                 let (xml, summary) = match pob_session::loaded().filter(|loaded| loaded.id == id) {
                     Some(loaded) => {
                         let mut summary = meta.clone();
-                        if let Ok((report, _)) =
-                            pob_session::edit(&id, json!({"cmd": "report", "full": false}))
+                        if let Ok(report) =
+                            pob_session::query(&id, json!({"cmd": "report", "full": false}))
                         {
                             summarize(&mut summary, &report);
                         }
@@ -1519,7 +1532,7 @@ fn recover_meta_at(root: &Path, id: &str, name: Option<&str>) -> Result<Meta, St
         }
     }
     let (class, ascendancy, level) = peek_pob2_xml(&dir.join("current.xml")).unwrap_or_default();
-    let fallback_name = if !ascendancy.is_empty() {
+    let fallback_name = if !ascendancy.is_empty() && ascendancy != "None" {
         ascendancy.clone()
     } else if !class.is_empty() {
         class.clone()
@@ -1969,5 +1982,13 @@ mod tests {
         let mut fake_meta = after_quarantine.clone();
         assert!(finalize_save_on_disk(&build_dir, &mut fake_meta, xml, &json!({})).is_err());
         fs::remove_dir_all(build_dir.join("draft.xml")).unwrap();
+
+        // 5. Unascended recovered build uses class name instead of "None".
+        let unascended_xml = "<PathOfBuilding2><Build level=\"12\" className=\"Ranger\" ascendClassName=\"None\"/></PathOfBuilding2>";
+        let unascended_meta = create(&lib_root, "Unascended", unascended_xml, None).unwrap();
+        let unascended_dir = folder(&lib_root, &unascended_meta.id).unwrap();
+        fs::remove_file(unascended_dir.join("meta.json")).unwrap();
+        let recovered_unascended = recover_meta_at(&lib_root, &unascended_meta.id, None).unwrap();
+        assert_eq!(recovered_unascended.name, "Ranger");
     }
 }

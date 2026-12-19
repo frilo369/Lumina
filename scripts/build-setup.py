@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import tomllib
 import zlib
@@ -226,6 +227,7 @@ def main():
         version, tauri = config()
         output = (options.output or OUTPUT_DIR / f"Lumina_{version}_x64-setup.exe").resolve()
         build(options.skip_app_build)
+        subprocess.run([sys.executable, "scripts/audit-data.py"], cwd=ROOT, check=True)
         check_binary_version(APP, version)
         check_binary_version(STUB, version)
         files = files_for_bundle(tauri["bundle"]["resources"])

@@ -1,0 +1,15 @@
+# Lumina Economy market board
+
+Lumina’s desktop Market tab uses an original native-dashboard layout. Design research drew on [poe.ninja’s official PoE2 Economy announcement](https://poe.ninja/posts/poe2-economy-and-rise-of-the-abyssal) and [its Unique Items overview](https://poe.ninja/posts/poe2-unique-items). No poe.ninja code, page images, brand assets, or undocumented requests are used.
+
+- **Market board:** Browse the local category catalog or search across groups, start on poe.ninja Exchange by default, switch sources explicitly, change the board denomination without changing the default valuation currency, and select column headings to sort. Items with no observation show No quote. Missing quote-currency conversions show the original source value, clearly labeled and not used as the selected denomination. When needed, the board links to the proxy settings. Item Price Check stays in its own sidebar destination. The Pinned group uses the existing HUD pins; saved market watch tools remain available.
+- **Item detail:** Select a row to see its source-tagged observation, price history or saved provider movement, a source-preserving copy action, and a route to comparison charts. The converter, stack pricing, bulk bag, saved snapshots, and Item Price Check remain separate tools.
+- **Data bases:** Completed GGG rows use finished hours and directed item/denomination pairs. Missing hours remain gaps. poe.ninja Exchange observations use the documented configured proxy and carry the provider’s sample series and primary-volume units. Stash listing prices and listing counts are not completed volume; equipment levels appear only when documented data provides a level. No derived equipment DPS is fabricated.
+- **Same-league scope:** Board values and copies are tied to the selected league and source. Unavailable values are not filled from another league. The pre-existing Converter & item tools drawer may show a clearly labeled historical fallback; its copy or conversion action still requires an actual matching-league rate.
+- **Refresh and input:** GGG refresh remains available independently. Without a configured economy proxy, compatible previously saved poe.ninja estimates can be viewed, but no implicit direct request is made. Type to filter, Arrow Down to visit the first row, Enter to select, or Escape to clear the search. Compact windows retain the category/source controls above the board.
+
+The dedicated Edge fixture is `scripts/check-economy-board.py`, run against local Vite. It seeds completed-hour GGG, saved Exchange, and saved stash observations and blocks outside network traffic. The standard dashboard and HUD layout fixtures still cover the separate tools.
+
+## Category coverage
+
+The market picker keeps all 15 documented PoE 2 exchange groups and all nine stash groups discoverable even without a saved observation. Saved group counts reflect only the selected league; an empty group is not evidence that the item does not exist. Currency details surface the highest-volume counterpart reported by the same provider overview, separate from the displayed price and the official completed-hour data.

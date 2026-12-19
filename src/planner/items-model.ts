@@ -5,6 +5,7 @@ import type {
 import type { EconomySnapshot } from '../intelligence'
 import type { MarketHistory } from '../market'
 import { lookupCurrencyValuation } from '../market-valuation'
+import { resistCap } from '../pob-diagnostics'
 
 export type StashFilter = 'all' | 'equipped' | 'unused' | 'fits'
 export type StashSort = 'slot' | 'name' | 'rarity' | 'type'
@@ -88,8 +89,12 @@ export const dollSlots = ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Glov
 export const dollTraySlots = ['Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3']
 export const dollStageSlots = [...dollSlots, 'Ring 3', ...dollTraySlots]
 
+export function stripWeaponSetSlotSuffix(slot: string) {
+  return slot.replace(/ (?:Swap|Set 3)$/, '')
+}
+
 export function slotRank(slot: string) {
-  const index = dollSlots.indexOf(slot.replace(/ Swap$/, ''))
+  const index = dollSlots.indexOf(stripWeaponSetSlotSuffix(slot))
   if (index >= 0) return index
   if (/^Flask/.test(slot)) return 20 + Number(slot.match(/\d+/)?.[0] ?? 0)
   if (/^Charm/.test(slot)) return 30 + Number(slot.match(/\d+/)?.[0] ?? 0)
@@ -151,7 +156,9 @@ const offhandTypes = new Set(['Shield', 'Buckler', 'Quiver', 'Focus'])
 export function defaultSelectedItemId(report: PlannerReport): number {
   const bySlot = new Map(report.item_slots.map(s => [s.name, s.item]))
   for (const name of dollStageSlots) {
-    const slotName = (name === 'Weapon 1' || name === 'Weapon 2') && report.weapon_set === 2 ? name + ' Swap' : name
+    const slotName = (name === 'Weapon 1' || name === 'Weapon 2')
+      ? (report.weapon_set === 2 ? name + ' Swap' : report.weapon_set === 3 ? name + ' Set 3' : name)
+      : name
     const id = bySlot.get(slotName) ?? bySlot.get(name)
     if (id) return id
   }
@@ -162,7 +169,7 @@ export function defaultSelectedItemId(report: PlannerReport): number {
 /** Summarizes equipped gear coverage, resistance caps, and attribute shortfalls for the active build. */
 export function summarizeGearReadiness(report: PlannerReport) {
   const stageSet = new Set(dollStageSlots)
-  const coreSlots = report.item_slots.filter(row => stageSet.has(row.name.replace(/ Swap$/, '')))
+  const coreSlots = report.item_slots.filter(row => stageSet.has(stripWeaponSetSlotSuffix(row.name)))
   const emptyCoreSlots = coreSlots.filter(row => !row.item).map(row => row.name)
   const totalCore = coreSlots.length
   const equippedCore = totalCore - emptyCoreSlots.length
@@ -176,8 +183,7 @@ export function summarizeGearReadiness(report: PlannerReport) {
     const raw = report.stats[key]
     const known = Number.isFinite(raw)
     const value = known ? Math.round(raw) : undefined
-    const rawCap = report.calculations?.[key + 'Max']
-    const cap = Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap) : 75
+    const cap = Math.round(resistCap(k => report.stats[k] ?? report.calculations?.[k], key.replace(/Resist$/, '')))
     const overRaw = report.stats[key + 'OverCap'] ?? report.calculations?.[key + 'OverCap']
     const over = Number.isFinite(overRaw) ? Math.round(overRaw) : value !== undefined ? Math.max(0, value - cap) : 0
     const status: 'capped' | 'close' | 'low' | 'unknown' = value === undefined
@@ -237,7 +243,7 @@ export function affixCounts(info: Pick<ItemInfo, 'rarity' | 'lines'> | undefined
 
 /** Maps a paper-doll slot name to the best matching PoB2 craft item type. */
 export function defaultCraftTypeForSlot(slot: string, types: ItemBases['types']): string {
-  const clean = slot.replace(/ Swap$/, '').trim()
+  const clean = stripWeaponSetSlotSuffix(slot).trim()
   const find = (re: RegExp) => types.find(t => re.test(t.type))?.type
   if (clean === 'Weapon 1') return find(/^Bow$/i) ?? find(new RegExp([...weaponTypes].join('|'), 'i')) ?? types[0]?.type ?? ''
   if (clean === 'Weapon 2') return find(/^Quiver$/i) ?? find(/^Shield$/i) ?? find(/^Focus$/i) ?? find(/^Buckler$/i) ?? types[0]?.type ?? ''
@@ -276,7 +282,7 @@ export function uniqueCategoryForType(rawType: string): UniqueCategoryFilter {
 
 /** Whether an item could go in a slot; PoB2 makes the final check when it is equipped. */
 export function fitsSlot(item: Pick<PlannerItem, 'type' | 'sub'>, slot: string) {
-  const base = slot.replace(/ Swap$/, '')
+  const base = stripWeaponSetSlotSuffix(slot)
   if (/^Jewel /.test(base)) return item.type === 'Jewel' && item.sub !== 'Charm'
   if (/^Charm /.test(base)) return item.type === 'Charm' || item.sub === 'Charm'
   if (/^Flask /.test(base)) return item.type === 'Flask'

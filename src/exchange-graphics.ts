@@ -10,7 +10,8 @@ import { action, e, empty, icon } from './ui'
 
 export const graphicsColors = ['#f0cd7e', '#5cc2ff', '#ff7070', '#52d68a', '#c084fc', '#fb923c']
 export const graphicsCategories = [
-  'All', 'Currency', 'Essences', 'Ritual', 'Breach', 'Abyss', 'Delirium', 'Fragments', 'Runes', 'Soul Cores', 'Uniques',
+  'All', 'Currency', 'Essences', 'Ritual', 'Breach', 'Abyss', 'Delirium',
+  'Fragments', 'Runes', 'Soul Cores', 'Expedition', 'Idols', 'Gems', 'Verisium', 'Uniques',
 ] as const
 export const graphicsOptions = [
   ['smooth', 'Smooth'], ['showArea', 'Area'], ['showAverage', 'Avg'], ['showPoints', 'Points'], ['showGrid', 'Grid'],
@@ -41,7 +42,7 @@ export interface ExchangeGraphicsState {
 
 export function createExchangeGraphics(quoteCurrency: TradeCurrency): ExchangeGraphicsState {
   return {
-    series: ['Divine Orb'], hidden: new Set(), quoteCurrency, scale: 'value',
+    series: [quoteCurrency === 'Divine Orb' ? 'Exalted Orb' : 'Divine Orb'], hidden: new Set(), quoteCurrency, scale: 'value',
     windowDays: 7, hourlyWindow: 'all', source: 'auto', smooth: true, showArea: true,
     showAverage: false, showPoints: true, showGrid: true, query: '', category: 'All', pickerLimit: graphicsPickerPageSize,
   }
@@ -247,10 +248,15 @@ export function graphicsTopMovers(
   settings: ExchangeGraphicsState, market: MarketHistory | undefined, snapshots: EconomySnapshot[], league: string,
 ) {
   const context = marketContext(market, snapshots, league)
+  const isThinNoise = (name: string) => {
+    const val = context.ninja(name)
+    return Boolean(val && val.listings != null && val.listings < 5 && (val.volume == null || val.volume < 5))
+  }
   return marketItemCandidates('', market, snapshots, league).filter(candidate => candidate.priced)
     .map(({ name }) => graphicsSeries(name, 0, settings, context))
     .filter(series => series.stats && Number.isFinite(series.stats.changePct) && Math.abs(series.stats.changePct) >= 0.5)
-    .sort((a, b) => Math.abs(b.stats!.changePct) - Math.abs(a.stats!.changePct) || a.name.localeCompare(b.name))
+    .sort((a, b) => Number(isThinNoise(a.name)) - Number(isThinNoise(b.name)) ||
+      Math.abs(b.stats!.changePct) - Math.abs(a.stats!.changePct) || a.name.localeCompare(b.name))
     .slice(0, graphicsCompareLimit).map(series => series.name)
 }
 
@@ -278,6 +284,8 @@ function chartPath(points: ChartPoint[], smooth: boolean, cadence: number) {
   }, [])
 }
 
+let chartDateAxis: Intl.DateTimeFormat | undefined
+let chartTimeAxis: Intl.DateTimeFormat | undefined
 export function renderGraphicsChartSvg(series: GraphicsSeries[], settings: ExchangeGraphicsState): string {
   const shown = series.filter(row => !row.hidden && row.stats && row.points.length > 1)
   if (!shown.length) return ''
@@ -306,10 +314,10 @@ export function renderGraphicsChartSvg(series: GraphicsSeries[], settings: Excha
     return (settings.showGrid ? '<path class="gfx-gridline" d="M' + plot.left + ' ' + yy + 'H' + plot.right + '"/>' : '') +
       '<text x="' + (plot.left - 10) + '" y="' + (yy + 4) + '" text-anchor="end">' + e(label) + '</text>'
   }).join('')
-  const approximate = shown.every(row => row.sourceKind === 'poe.ninja')
-  const timeAxis = new Intl.DateTimeFormat(undefined, end - start >= 4 * day ?
-    { month: 'short', day: 'numeric', timeZone: 'UTC' } : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })
-  const dateAxis = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const approximate = shown.some(row => row.sourceKind === 'poe.ninja')
+  const dateAxis = chartDateAxis ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const timeAxis = end - start >= 4 * day ? dateAxis :
+    (chartTimeAxis ??= new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }))
   const multipleDates = end - start < 4 * day && dateAxis.format(start) !== dateAxis.format(end)
   const xTicks = Array.from({ length: 5 }, (_, i) => {
     const t = start + (end - start) * i / 4
@@ -337,14 +345,15 @@ export function renderGraphicsChartSvg(series: GraphicsSeries[], settings: Excha
       (point.t - (all[i - 1]?.t ?? -Infinity) > row.cadence * 1.1 && (all[i + 1]?.t ?? Infinity) - point.t > row.cadence * 1.1))
     return area + (settings.showAverage
       ? '<path class="gfx-average" stroke="' + line.color + '" d="M' + plot.left + ' ' + yy + 'H' + plot.right + '"/>' : '') +
-      '<path class="gfx-curve" stroke="' + line.color + '" d="' + segments.map(segment => segment.join(' ')).join(' ') + '"/>' +
+      '<path class="gfx-curve' + (row.sourceKind === 'poe.ninja' ? ' is-estimate' : '') + '"' +
+      (row.sourceKind === 'poe.ninja' ? ' stroke-dasharray="6 4"' : '') + ' stroke="' + line.color + '" d="' + segments.map(segment => segment.join(' ')).join(' ') + '"/>' +
       markers.map(point => '<circle class="gfx-point" cx="' + point.x + '" cy="' + point.y + '" r="3.5" fill="' + line.color + '"/>').join('')
   }).join('')
   return '<svg id="gfx-chart" class="gfx-chart" viewBox="0 0 920 380" tabindex="0" role="img" ' +
     'aria-label="Currency history. Use the left and right arrow keys to inspect observations." data-chart-points="' + e(JSON.stringify(data)) + '">' +
     gradients + '<g class="gfx-axes">' + yTicks + xTicks + '<path class="gfx-axis" d="M' + plot.left + ' ' + plot.top +
     'V' + plot.bottom + 'H' + plot.right + '"/>' + zero + '</g>' + paths +
-    '<text class="gfx-axis-note" x="' + plot.left + '" y="377">' + (approximate ? 'Approximate sample times · UTC' : 'UTC') + '</text>' +
+    '<text class="gfx-axis-note" x="' + plot.left + '" y="377">' + (approximate ? 'UTC | Estimates use approximate positions' : 'Completed-hour UTC') + '</text>' +
     '<g class="gfx-hover-layer" aria-hidden="true"></g><rect class="gfx-hit-area" x="' + plot.left + '" y="' + plot.top +
     '" width="' + (plot.right - plot.left) + '" height="' + (plot.bottom - plot.top) + '" fill="transparent"/></svg>'
 }
@@ -364,12 +373,13 @@ function toolbar(settings: ExchangeGraphicsState) {
     ? graphicsHours.map(key => [key, key === 'all' ? 'All' : key + 'h'] as const)
     : [['1', '24h'], ['3', '3d'], ['7', '7d']] as const
   return '<div class="panel gfx-toolbar" data-no-poe-terms>' +
-    optionGroup('In', 'quote', TRADE_CURRENCIES.map(currency => [currency, shortCurrency(currency)]), settings.quoteCurrency) +
+    optionGroup('Source', 'source', graphicsSources, settings.source) +
+    optionGroup('Quote', 'quote', TRADE_CURRENCIES.map(currency => [currency, shortCurrency(currency)]), settings.quoteCurrency) +
     optionGroup('Scale', 'scale', graphicsScales, settings.scale) +
     optionGroup('Range', 'window', ranges, settings.source === 'ggg' ? settings.hourlyWindow : String(settings.windowDays)) +
-    optionGroup('Source', 'source', graphicsSources, settings.source) +
-    '<div class="gfx-options" role="group" aria-label="Chart style"><span>Style</span>' +
-    graphicsOptions.map(([key, label]) => chip('opt', key, label, settings[key])).join('') + '</div></div>'
+    '<details class="gfx-styles" data-details-key="gfx-chart-style"><summary>Chart style</summary>' +
+    '<div class="gfx-options" role="group" aria-label="Chart style">' +
+    graphicsOptions.map(([key, label]) => chip('opt', key, label, settings[key])).join('') + '</div></details></div>'
 }
 
 function swatch(color: string) {
@@ -381,7 +391,7 @@ function delta(pct: number | undefined) {
   return '<span class="gfx-delta' + tone + '">' + e(signedPercent(pct)) + '</span>'
 }
 
-function comparedCurrencies(series: GraphicsSeries[], settings: ExchangeGraphicsState, context: GraphicsMarketContext) {
+function comparedCurrencies(series: GraphicsSeries[], settings: ExchangeGraphicsState) {
   return '<section class="panel gfx-compared" aria-label="Compared currencies"><h2>Compared <span>' + series.length + '/' +
     graphicsCompareLimit + '</span></h2><div class="gfx-presets" data-no-poe-terms>' +
     action('Divine + Chaos + Annul', 'gfx-preset:trio') + action('Top Movers', 'gfx-preset:movers') +
@@ -390,11 +400,12 @@ function comparedCurrencies(series: GraphicsSeries[], settings: ExchangeGraphics
     (series.length ? series.map(row => {
       const name = e(row.name)
       const target = e(encodeURIComponent(row.name))
-      const rate = row.stats?.current ?? latestGraphicsRate(row.name, settings, context)
+      const rate = row.stats?.current
       const rateLabel = rate === undefined ? row.provenance : formatTriRate(rate) + ' ' + shortCurrency(settings.quoteCurrency)
       return '<div class="gfx-compared-row' + (row.hidden ? ' is-hidden' : '') + '">' + swatch(row.color) +
         '<div class="gfx-currency" data-no-poe-terms>' + currencyLabel(row.name, true) + '<small title="' + e(row.provenance) + '">' +
-        e(rateLabel) + '</small></div>' +
+        e(rateLabel) + '</small>' +
+        (row.stats ? '<small class="gfx-series-source">' + e(row.provenance) + '</small>' : '') + '</div>' +
         delta(row.stats?.changePct) + '<button type="button" class="icon-button gfx-vis" data-action="gfx-toggle-vis:' + target +
         '" aria-pressed="' + !row.hidden + '" aria-label="Show ' + name + '" title="' + (row.hidden ? 'Show' : 'Hide') + ' ' + name + '">' +
         icon('pulse', 15) + '</button><button type="button" class="icon-button" data-action="gfx-remove:' + target +
@@ -404,6 +415,7 @@ function comparedCurrencies(series: GraphicsSeries[], settings: ExchangeGraphics
 
 const categoryAliases: Record<string, string> = {
   'abyssal bones': 'abyss', 'catalysts': 'breach', 'liquid emotions': 'delirium', 'omens': 'ritual',
+  'uncut gems': 'gems', 'lineage gems': 'gems', 'lineage support gems': 'gems',
   'other currencies': 'currency', 'currency exchange': 'currency',
 }
 
@@ -414,10 +426,17 @@ function latestGraphicsRate(name: string, settings: ExchangeGraphicsState, conte
   if (ninja !== undefined || settings.source === 'ninja') return ninja
   const direct = context.history(name, quote).at(-1)
   if (direct) return direct.rate
-  const left = context.history(name, 'Exalted Orb').at(-1)
-  const right = left && context.history('Exalted Orb', quote).findLast(row => row.hour === left.hour)
-  const bridged = left && right ? left.rate * right.rate : undefined
-  return bridged !== undefined && positive(bridged) ? bridged : undefined
+  const rightByHour = new Map(context.history('Exalted Orb', quote).map(row => [row.hour, row.rate]))
+  const leftHistory = context.history(name, 'Exalted Orb')
+  for (let i = leftHistory.length - 1; i >= 0; i--) {
+    const left = leftHistory[i]
+    const rightRate = rightByHour.get(left.hour)
+    if (rightRate !== undefined) {
+      const bridged = left.rate * rightRate
+      if (positive(bridged)) return bridged
+    }
+  }
+  return undefined
 }
 
 export function graphicsPickerRows(
@@ -451,7 +470,7 @@ function statsStrip(series: GraphicsSeries[], quote: TradeCurrency) {
   if (!series.length) return ''
   const summaryRate = (a: number, b: number, divider: string) =>
     e(formatTriRate(a) + divider + formatTriRate(b))
-  return '<div class="panel gfx-stats" data-scroll-key="gfx-stats"><table>' +
+  return '<div class="panel gfx-stats" data-scroll-key="gfx-stats" role="region" aria-label="Current chart statistics" tabindex="0"><table>' +
     '<caption class="sr-only">Period statistics in ' + e(quote) + '</caption><thead><tr><th scope="col">Currency</th>' +
     '<th scope="col">Start → Now</th><th scope="col">Low / High</th><th scope="col">Net %</th><th scope="col">Spread %</th></tr></thead><tbody>' +
     series.map(row => '<tr' + (row.hidden ? ' class="is-hidden"' : '') + '><th scope="row" title="' + e(row.provenance) +
@@ -465,20 +484,32 @@ function statsStrip(series: GraphicsSeries[], quote: TradeCurrency) {
 function stageContent(series: GraphicsSeries[], settings: ExchangeGraphicsState, league: string, busy: boolean) {
   const shown = series.filter(row => !row.hidden && row.stats)
   if (shown.length) {
-    const sources = new Set(shown.map(row => row.sourceKind === 'ggg' ? 'GGG completed hours' : 'poe.ninja estimates'))
-    const provenance = [league, [...sources].join(' + '), shown.reduce((n, row) => n + row.points.length, 0) + ' samples'].filter(Boolean)
-    return '<div class="gfx-stage-caption"><span class="pill is-muted">' + e(provenance.join(' · ')) + '</span></div>' +
+    const official = shown.some(row => row.sourceKind === 'ggg')
+    const estimates = shown.some(row => row.sourceKind === 'poe.ninja')
+    const count = shown.reduce((n, row) => n + row.points.length, 0)
+    const legend = [official ? '<span>GGG completed hours</span>' : '',
+      estimates ? '<span class="is-estimate">poe.ninja estimates</span>' : ''].join('')
+    return '<div class="gfx-stage-caption"><div class="gfx-stage-legend">' + legend +
+      '<small>' + e(league) + (league ? ' / ' : '') + count + ' plotted observations</small></div>' +
+      (estimates ? '<p class="fine">Dashed lines are provider estimates placed approximately on the time axis, not completed trades.</p>' : '') + '</div>' +
       '<div class="gfx-plot">' + renderGraphicsChartSvg(series, settings) + '</div>' +
       '<div id="gfx-tooltip" class="gfx-tooltip" role="tooltip" hidden></div><span id="gfx-announcement" class="sr-only" aria-live="polite"></span>'
   }
-  const quoteOnly = series.some(row => !row.hidden && currencyKey(row.name) === currencyKey(settings.quoteCurrency))
+  const visible = series.filter(row => !row.hidden)
+  const quoteOnly = visible.length > 0 && visible.every(row => currencyKey(row.name) === currencyKey(settings.quoteCurrency))
   const hidden = series.length > 0 && series.every(row => row.hidden)
-  const title = hidden ? 'All currencies are hidden' : series.length ? 'No chart history in this range' : 'Choose a currency to chart'
-  const detail = hidden ? 'Show a currency in Compared to bring its series back.' :
-    quoteOnly ? 'Select a different quote currency to chart this pair, or add another currency.' :
-      'Charts need at least two samples from the selected league. Refresh live rates or try another range or source.'
-  return empty('pulse', title, detail, '<button type="button" id="gfx-refresh-empty" class="button primary" data-action="gfx-refresh"' +
-    (busy ? ' aria-disabled="true"' : '') + '>' + icon('refresh', 16) + (busy ? 'Refreshing…' : 'Refresh live rates') + '</button>')
+  const title = hidden ? 'All chart series are hidden' : quoteOnly ? 'A currency cannot be quoted in itself' :
+    series.length ? 'No comparable history in this range' : 'Choose an item to chart'
+  const detail = hidden ? 'Show a series from the Compared list to bring it back.' :
+    quoteOnly ? 'Change the quote currency or compare a different item.' :
+    !series.length ? 'Use the search or a preset to add your first item.' :
+    settings.source === 'ninja' ? 'This league and quote need two matching provider estimates. If none are saved, configure the Economy proxy in Settings or switch to GGG.' :
+    'This league and quote need at least two comparable observations. Try a wider range, switch source, or refresh.'
+  const refresh = series.length && !hidden && !quoteOnly
+    ? '<button type="button" id="gfx-refresh-empty" class="button" data-action="gfx-refresh"' +
+      (busy ? ' aria-disabled="true"' : '') + '>' + icon('refresh', 16) + (busy ? 'Refreshing.' : 'Refresh observations') + '</button>' : ''
+  return empty('pulse', title, detail, refresh)
+
 }
 
 export function exchangeGraphicsTab(
@@ -488,7 +519,7 @@ export function exchangeGraphicsTab(
   const context = marketContext(market, snapshots, league)
   const series = settings.series.slice(0, graphicsCompareLimit).map((name, index) => graphicsSeries(name, index, settings, context))
   return '<div class="gfx-workspace" role="tabpanel" aria-labelledby="exchange-tab-graphics">' +
-    '<div class="gfx-sidebar">' + comparedCurrencies(series, settings, context) +
+    '<div class="gfx-sidebar">' + comparedCurrencies(series, settings) +
     '<section class="panel gfx-picker" aria-label="Add currency to chart"><h2>Add Currency to Chart</h2>' +
     '<div class="search-field">' + icon('search', 16) + '<input id="gfx-search" type="search" value="' + e(settings.query) +
     '" placeholder="Find a currency…" aria-label="Find a currency to compare"></div>' +
@@ -514,7 +545,7 @@ function chartInteraction(svg: SVGSVGElement) {
   const layer = svg.querySelector<SVGGElement>('.gfx-hover-layer')
   if (!stage || !tooltip || !layer || !svg.dataset.chartPoints) return
   const data: ChartData = JSON.parse(svg.dataset.chartPoints)
-  const samples = [...new Map(data.lines.flatMap(line => line.points.map(point => [point.t, point] as const))).values()]
+  const samples = [...new Map(data.lines.flatMap(line => line.points.map(point => [point.t + '|' + point.label, point] as const))).values()]
     .sort((a, b) => a.t - b.t)
   if (!samples.length) return
   const interaction = { data, samples, index: -1, tooltip, stage, layer }
@@ -540,15 +571,18 @@ function inspectPoint(svg: SVGSVGElement, index: number, clientX: number, client
   if (interaction.index !== index || tooltip.hidden) {
     interaction.index = index
     const selected = samples[index]
-    const readings = data.lines.map(line => ({ line, point: line.points[nearest(line.points, selected.t, 't')] }))
+    const readings = data.lines.map(line => {
+      const point = line.points[nearest(line.points, selected.t, 't')]
+      return { line, point: point.t === selected.t && point.label === selected.label ? point : undefined }
+    })
     const heading = selected.label
     layer.innerHTML = '<path class="gfx-crosshair" d="M' + selected.x + ' ' + plot.top + 'V' + plot.bottom + '"/>' +
-      readings.map(({ line, point }) => '<circle class="gfx-focus-point" cx="' + point.x + '" cy="' + point.y +
-        '" r="5.5" fill="' + line.color + '"/>').join('')
+      readings.flatMap(({ line, point }) => point ? ['<circle class="gfx-focus-point" cx="' + point.x + '" cy="' + point.y +
+        '" r="5.5" fill="' + line.color + '"/>'] : []).join('')
     tooltip.innerHTML = '<strong>' + e(heading) + '</strong>' + readings.map(({ line, point }) =>
-      '<div class="gfx-tip-row"><span>' + swatch(line.color) + e(line.name) + '</span><b>' +
-      e(formatTriRate(point.rawValue) + ' ' + shortCurrency(data.quote)) + '</b>' + delta(point.pctChange) +
-      '<small>' + e((point.label === heading ? '' : point.label + ' · ') + line.provenance) + '</small></div>').join('')
+      '<div class="gfx-tip-row"><span>' + swatch(line.color) + e(line.name) + '</span>' +
+      (point ? '<b>' + e(formatTriRate(point.rawValue) + ' ' + shortCurrency(data.quote)) + '</b>' + delta(point.pctChange) +
+        '<small>' + e(line.provenance) + '</small>' : '<small>No matching sample at this position</small>') + '</div>').join('')
     tooltip.hidden = false
   }
   if (keyboard) {

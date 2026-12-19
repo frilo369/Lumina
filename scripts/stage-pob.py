@@ -9,16 +9,23 @@ from zipfile import ZipFile
 
 from pob_pin import VERSION
 
-REVISION = "473b801a0c64ab8d735f92077334e49134c4c8c5"
-DIGEST = "c89c336ff1bc92714acd9a86a80cefc9fc01e3605a41c60b108de0ba349a9a17"
-SIZE = 402527869
+REVISION = "9a094f80853e72e5ca4a71530363dd5ea478dcb0"
+DIGEST = "0135b252ed4ed7de47c514ab2c07fe0e81f9eb3d1304204e70f01a5e1984a9f1"
+SIZE = 427998741
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "src-tauri" / "resources" / "pob2"
 SOURCE = "https://codeload.github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/zip/" + REVISION
 # The portable editor includes a patched LuaJIT. Lower the pinned source's
 # additional syntax for the headless worker's stock LuaJIT.
 COMPOUND_ASSIGNMENTS = {
-    "src/Classes/Item.lua": {"disabledRuneLines[strippedModLine] -= 1": 1},
+    "src/Classes/Item.lua": {
+        "disabledRuneLines[strippedModLine] -= 1": 1,
+        "score += implicitKeys[implicitMatchKey(line)] and 1 or -1": 1,
+        "score += 1": 1,
+        "score -= 1": 1,
+        "score += value == (base.req[attribute] or 0) and 1 or -1": 1,
+        "score += m_abs((weaponData[stat] or 0) - value) < 0.01 and 1 or -1": 1,
+    },
     "src/Classes/CompareBuySimilar.lua": {
         'url ..= "/" .. encodedLeague': 1,
         'url ..= "/" .. tradeHelpers.B64GzipEncode(queryJson)': 1,
@@ -33,6 +40,10 @@ COMPOUND_ASSIGNMENTS = {
         "depth += 1": 1, "depth -= 1": 1, "closeBrace += 1": 1, "line += 1": 2, "lastLine += 1": 1,
     },
     "src/Modules/CalcSetup.lua": {"limit.count += count": 1},
+    "src/Modules/CalcTriggers.lua": {
+        "events += chance * (keepExcessEnergy and eventsToMax or m_ceil(eventsToMax - 1e-9))": 1,
+        "averageCost += chance * (maxEnergy - refund)": 1,
+    },
     "src/Modules/ItemTools.lua": {"implicitIndex += 1": 1},
     "src/Modules/Main.lua": {"count += 1": 1},
     "src/Export/Scripts/uModsToText.lua": {'prefix ..= "{desecrated}"': 1},
@@ -49,10 +60,15 @@ LUA_COMPATIBILITY = {
             '\t\t\t\t\t\t\tgoto skip_mod\n\t\t\t\t\t\tend\n\t\t\t\t\t\t-- Modifiers',
         '\t\t\t\t\tend\n\t\t\t\tend\n\t\t\tend\n\t\tend\n\tend\n\n\tfor _, runeName':
             '\t\t\t\t\t\t::skip_mod::\n\t\t\t\t\tend\n\t\t\t\tend\n\t\t\t\t::skip_magnitude::\n\t\t\tend\n\t\tend\n\tend\n\n\tfor _, runeName',
+        "local baseTypeId = self.baseTypeIds?.[index]": "local baseTypeId = self.baseTypeIds and self.baseTypeIds[index]",
+        "data.itemBases[baseTypeId]?.name": "(data.itemBases[baseTypeId] and data.itemBases[baseTypeId].name)",
     },
     "src/Modules/CalcOffence.lua": {
         "|_, key| -> skillCfg.skillCond[key] or cfg.skillCond[key]":
             "function(_, key) return skillCfg.skillCond[key] or cfg.skillCond[key] end",
+    },
+    "src/Classes/PassiveTreeView.lua": {
+        "hoverNode?.name": "(hoverNode and hoverNode.name)",
     },
     "src/Classes/GemTooltip.lua": {
         "displayInstance.gemData?.gemType": "(displayInstance.gemData and displayInstance.gemData.gemType)",
@@ -72,7 +88,7 @@ LUA_COMPATIBILITY = {
             '\t\tend\n\t\t::skip_skill_group::\n\tend\n\treturn out\nend\n\n-- additional_text',
     },
 }
-STAGE_ID = REVISION + ":stock-luajit-5"
+STAGE_ID = REVISION + ":stock-luajit-6"
 
 
 def download(archive):

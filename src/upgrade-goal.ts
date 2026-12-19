@@ -395,7 +395,8 @@ export function evaluateBuildTargets(
         reason: 'Unavailable in PoB2 report',
       }
     }
-    const actual = Math.abs(rawVal - Math.round(rawVal)) < 0.05 ? Math.round(rawVal) : Number(rawVal.toFixed(1))
+    const normalized = meta.buildStatKey === 'EffectiveMovementSpeedMod' ? (rawVal - 1) * 100 : rawVal
+    const actual = Math.abs(normalized - Math.round(normalized)) < 0.05 ? Math.round(normalized) : Number(normalized.toFixed(1))
     return {
       key: tgt.key,
       label: meta.label,
@@ -403,7 +404,7 @@ export function evaluateBuildTargets(
       unit: meta.unit,
       target: tgt.min,
       actual,
-      status: rawVal >= tgt.min - 1e-6 ? 'met' : 'missed',
+      status: normalized >= tgt.min - 1e-6 ? 'met' : 'missed',
     }
   })
 }

@@ -13,7 +13,7 @@ export const treeState = {
   restoreInspectorFocus: false,
   /** Attribute chosen for PoE2 attribute nodes: 1 Strength, 2 Dexterity, 3 Intelligence. */
   attribute: 1 as 1 | 2 | 3,
-  allocMode: 0 as 0 | 1 | 2,
+  allocMode: 0 as 0 | 1 | 2 | 3,
   sigma: false,
   fullscreen: false,
   heat: false,

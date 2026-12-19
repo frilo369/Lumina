@@ -1,10 +1,10 @@
 import { fmt, signedFmt } from './planner/settings'
 import { isComparableGear, suggestedPobSlot, type Item } from './items'
-import { categories, convert, intel, isStale, preferences, priceLookup, type CatalogEntry, type CatalogResult, type EconomySnapshot, type PobReport, type Quote } from './intelligence'
+import { categories, convert, intel, isStale, preferences, priceLookup, type CatalogResult, type EconomySnapshot, type PobReport, type Quote } from './intelligence'
 import { action, amount, e, empty, icon, panelTitle, referenceAction } from './ui'
 import { desktop } from './native'
 import { marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
-import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from './references'
+import { ninjaReference, poe2dbItemReference } from './references'
 import { currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
 import { directoryName } from './currency-directory'
 import { view } from './state'
@@ -55,13 +55,6 @@ function triBreakdownMarkup(quote: Quote, snapshot: EconomySnapshot, quantity = 
   const spark = sparklineSvg(quote.trend, 92, 24)
   return '<div class="pill-row tri-inline-strip" aria-label="Tri-currency breakdown">' + pills +
     (spark ? '<span class="tri-inline-spark">' + spark + '</span>' : '') + '</div>'
-}
-
-export function catalogEntryDetails(entry: CatalogEntry) {
-  return '<section class="catalog-detail"><div class="panel-title">' + icon('journal') + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div>' +
-    '<p class="muted">' + e(entry.category) + '</p><ul class="mod-list">' + entry.facts.map(row => '<li>' + e(row) + '</li>').join('') + '</ul>' +
-    '<div class="actions">' + referenceAction(entry.kind === 'affix' ? 'PoE2DB modifiers' : 'PoE2DB reference', poe2dbCatalogReference(entry)) +
-    action('Back to results', 'catalog-back', 'arrow') + '</div></section>'
 }
 
 function affixRows(result: CatalogResult) {

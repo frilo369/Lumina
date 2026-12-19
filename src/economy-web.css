@@ -1,0 +1,41 @@
+.shell:has(.poe-ninja-workspace) {
+  grid-template-rows: minmax(0, 1fr);
+}
+.shell:has(.poe-ninja-workspace) > .shell-footer {
+  display: none;
+}
+.shell:has(.poe-ninja-workspace) .surface {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.shell:has(.poe-ninja-workspace) .topbar {
+  display: none;
+}
+.shell main#main:has(> .poe-ninja-workspace),
+.shell main#main:has(> .poe-ninja-workspace) .economy-web-slot {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  gap: 0;
+  scrollbar-gutter: auto;
+  overflow: hidden;
+}
+.poe-ninja-workspace { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.economy-web-slot { align-items: center; justify-content: center; }
+.poe-ninja-navigation { display: grid; padding-inline-start: 12px; gap: 2px; }
+.shell.is-rail-collapsed .poe-ninja-navigation { padding-inline-start: 0; }
+.poe-ninja-navigation .nav-button { min-height: 30px; }
+#economy-web-fallback { margin: 8px; }
+@media (max-width: 700px) {
+  .shell:has(.poe-ninja-workspace) .topbar:has(.shell-mobile-menu) {
+    display: grid;
+    grid-template-columns: 36px minmax(0,1fr);
+  }
+  .shell:has(.poe-ninja-workspace) .topbar-right { display: none; }
+}

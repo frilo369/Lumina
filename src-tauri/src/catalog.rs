@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::LazyLock,
 };
-use tauri::{async_runtime::spawn_blocking, path::BaseDirectory, Manager, WebviewWindow};
+use tauri::{async_runtime::spawn_blocking, path::BaseDirectory, AppHandle, Manager, Webview};
 
 static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:\.\d+)?").unwrap());
 static COPY_RANGES: LazyLock<Regex> =
@@ -151,17 +151,17 @@ fn open(path: PathBuf) -> Result<Connection, String> {
     let version: i32 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|_| UNAVAILABLE)?;
-    if version != 5 {
+    if version != 6 {
         return Err("This game catalog needs a compatible Lumina version.".into());
     }
     Ok(db)
 }
 
 async fn read<T: Send + 'static>(
-    window: WebviewWindow,
+    app: AppHandle,
     operation: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
 ) -> Result<T, String> {
-    let path = window
+    let path = app
         .path()
         .resolve("resources/catalog.sqlite3", BaseDirectory::Resource)
         .map_err(|_| UNAVAILABLE)?;
@@ -176,9 +176,15 @@ async fn read<T: Send + 'static>(
 fn search_words(query: &str) -> String {
     query
         .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| word.chars().count() >= 2)
+        .filter(|word| word.chars().count() >= 2 || word.parse::<u32>().is_ok())
         .take(7)
-        .map(|word| format!("\"{word}\"*"))
+        .map(|word| {
+            if word.parse::<u32>().is_ok() {
+                format!("\"{word}\"")
+            } else {
+                format!("\"{word}\"*")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -193,7 +199,7 @@ fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
          JOIN entry e ON e.id=search.id WHERE search MATCH ?1
          AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
          AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
-         ORDER BY (e.name = ?2) DESC, bm25(search,0,9,2,1),e.id LIMIT 12",
+         ORDER BY (e.name = ?2 COLLATE NOCASE) DESC, bm25(search,0,9,2,1),e.id LIMIT 12",
     )?;
     let results = statement.query_map(params![words, query.trim()], entry)?;
     results.collect()
@@ -237,7 +243,7 @@ fn browse(db: &Connection, query: &str, kind: &str, offset: u32) -> rusqlite::Re
             WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)
             AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
             AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
-            ORDER BY (e.name=?3) DESC, bm25(search,0,9,2,1),e.name,e.id LIMIT 24 OFFSET ?4")?;
+            ORDER BY (e.name=?3 COLLATE NOCASE) DESC, bm25(search,0,9,2,1),e.name,e.id LIMIT 24 OFFSET ?4")?;
         let rows = list
             .query_map(params![words, kind, query.trim(), offset], entry)?
             .collect::<rusqlite::Result<_>>()?;
@@ -283,12 +289,13 @@ fn pool_rows(db: &Connection, id: &str, level: u16, side: &str) -> rusqlite::Res
 
 #[tauri::command]
 pub async fn catalog_browse(
-    window: WebviewWindow,
+    webview: Webview,
     query: String,
     kind: String,
     offset: u32,
 ) -> Result<CatalogPage, String> {
-    if window.label() != "main"
+    if webview.label() != "main"
+        || webview.window().label() != "main"
         || query.len() > 512
         || offset > 30_000
         || !matches!(
@@ -302,23 +309,28 @@ pub async fn catalog_browse(
                 | "area"
                 | "boss"
                 | "class"
+                | "atlas"
                 | "ascendancy"
                 | "mechanic"
         )
     {
         return Err("Choose a valid catalog query.".into());
     }
-    read(window, move |db| browse(db, &query, &kind, offset)).await
+    read(webview.app_handle().clone(), move |db| {
+        browse(db, &query, &kind, offset)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn catalog_pool(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     level: u16,
     side: String,
 ) -> Result<Vec<PoolRow>, String> {
-    if window.label() != "main"
+    if webview.label() != "main"
+        || webview.window().label() != "main"
         || id.len() > 350
         || !id.starts_with("base:")
         || !(1..=100).contains(&level)
@@ -326,11 +338,14 @@ pub async fn catalog_pool(
     {
         return Err("Choose an equipment base, item level, and affix type.".into());
     }
-    read(window, move |db| pool_rows(db, &id, level, &side)).await
+    read(webview.app_handle().clone(), move |db| {
+        pool_rows(db, &id, level, &side)
+    })
+    .await
 }
 
-pub async fn exchange_names(window: WebviewWindow) -> Result<HashMap<String, String>, String> {
-    read(window, |db| {
+pub async fn exchange_names(app: AppHandle) -> Result<HashMap<String, String>, String> {
+    read(app, |db| {
         let mut query =
             db.prepare("SELECT id,name FROM entry WHERE kind IN ('base','currency','gem')")?;
         let rows = query.query_map([], |row| {
@@ -640,13 +655,17 @@ fn inspect(db: &Connection, input: Inspection) -> rusqlite::Result<InspectionRes
 }
 
 #[tauri::command]
-pub async fn catalog_info(window: WebviewWindow) -> Result<Info, String> {
-    read(window, info).await
+pub async fn catalog_info(webview: Webview) -> Result<Info, String> {
+    if !matches!(webview.label(), "main" | "overlay") || webview.window().label() != webview.label()
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    read(webview.app_handle().clone(), info).await
 }
 
 #[tauri::command]
-pub async fn catalog_live_patch(window: WebviewWindow) -> Result<String, String> {
-    if window.label() != "main" {
+pub async fn catalog_live_patch(webview: Webview) -> Result<String, String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Check dataset versions from Settings.".into());
     }
     let client = reqwest::Client::builder()
@@ -692,18 +711,22 @@ pub async fn catalog_live_patch(window: WebviewWindow) -> Result<String, String>
 }
 
 #[tauri::command]
-pub async fn catalog_search(window: WebviewWindow, query: String) -> Result<Vec<Entry>, String> {
-    if window.label() != "main" || query.len() > 256 {
+pub async fn catalog_search(webview: Webview, query: String) -> Result<Vec<Entry>, String> {
+    if webview.label() != "main" || webview.window().label() != "main" || query.len() > 256 {
         return Ok(Vec::new());
     }
-    read(window, move |db| search(db, &query)).await
+    read(webview.app_handle().clone(), move |db| search(db, &query)).await
 }
 
 #[tauri::command]
 pub async fn catalog_inspect(
-    window: WebviewWindow,
+    webview: Webview,
     input: Inspection,
 ) -> Result<InspectionResult, String> {
+    if !matches!(webview.label(), "main" | "overlay") || webview.window().label() != webview.label()
+    {
+        return Err(UNAVAILABLE.into());
+    }
     if input.base.as_ref().is_some_and(|name| name.len() > 180)
         || input.rarity.len() > 30
         || input.modifiers.len() > 60
@@ -720,12 +743,47 @@ pub async fn catalog_inspect(
     {
         return Err("The item exceeds the game catalog’s lookup limits.".into());
     }
-    read(window, move |db| inspect(db, input)).await
+    read(webview.app_handle().clone(), move |db| inspect(db, input)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_craft_copy_affix_requires_an_observed_roll_in_range() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        let inspect_roll = |roll: u8| {
+            inspect(
+                &db,
+                Inspection {
+                    base: Some("Sapphire Ring".into()),
+                    level: Some(80),
+                    rarity: "Rare".into(),
+                    standard_equipment: true,
+                    modifiers: vec![Modifier {
+                        kind: "explicit".into(),
+                        affix: Some("prefix".into()),
+                        name: Some("Frosted".into()),
+                        tier: Some(8),
+                        lines: vec![format!("Adds 1 to {roll} Cold damage to Attacks")],
+                    }],
+                },
+            )
+            .unwrap()
+        };
+        let exact = inspect_roll(3);
+        assert_eq!(exact.base.as_ref().unwrap().name, "Sapphire Ring");
+        assert_eq!(exact.modifiers[0].state, "matched");
+        assert_eq!(exact.modifiers[0].candidates.len(), 1);
+        let affix = &exact.modifiers[0].candidates[0];
+        assert_eq!(affix.name, "Frosted");
+        assert_eq!(affix.kind, "prefix");
+        assert_eq!(affix.lines, ["Adds 1 to (2-3) Cold damage to Attacks"]);
+        assert!(!affix.essence_only);
+        assert_eq!(inspect_roll(99).modifiers[0].state, "unmatched");
+    }
 
     #[test]
     fn browses_player_facing_kinds_first_and_puts_punctuation_last_within_each_kind() {
@@ -824,6 +882,33 @@ mod tests {
     }
 
     #[test]
+    fn release_catalog_covers_new_areas_atlas_gems_and_equipment() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        let pin: serde_json::Value =
+            serde_json::from_str(include_str!("../../scripts/catalog-source.json")).unwrap();
+        assert_eq!(info(&db).unwrap().patch, pin["patch"]);
+        for (kind, name, fact) in [
+            (
+                "area",
+                "Square of the Saviour",
+                "Connections · Noble Terraces",
+            ),
+            ("area", "Nexus of Nightmare", "Boss · The Beast"),
+            ("gem", "Infusion", "Supports Persistent Buff Skills"),
+            ("base", "Golden Blade", "Physical damage · "),
+            ("currency", "Crimson Copper", "Stack size · 20"),
+        ] {
+            let page = browse(&db, name, kind, 0).unwrap();
+            let first = page.rows.first().unwrap();
+            assert_eq!(first.name, name);
+            assert!(first.facts.iter().any(|line| line.starts_with(fact)));
+        }
+        assert!(browse(&db, "", "atlas", 0).unwrap().total > 200);
+        assert_eq!(search_words("Act 6"), "\"Act\"* \"6\"");
+    }
+
+    #[test]
     fn opens_patch_catalog_and_matches_an_advanced_copy() {
         let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
             .unwrap();
@@ -844,6 +929,11 @@ mod tests {
             .to_ascii_lowercase()
             .starts_with("[unused")
             && !entry.category.starts_with("Heist")));
+        assert_eq!(search(&db, "divine orb").unwrap()[0].name, "Divine Orb");
+        assert_eq!(
+            browse(&db, "DIVINE ORB", "currency", 0).unwrap().rows[0].name,
+            "Divine Orb"
+        );
         assert!(search(&db, "Divine Orb")
             .unwrap()
             .iter()

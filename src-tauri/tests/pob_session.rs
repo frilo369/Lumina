@@ -712,7 +712,7 @@ fn calcs_sections_modes_and_breakdowns_leave_the_build_unchanged() {
 fn notes_apply_save_with_the_build_and_undo() {
     let mut session = Session::start();
     session.call(json!({"cmd": "open", "xml": RANGER_XML}));
-    let text = "^xB97123Fire^7 first\n\tthen cold";
+    let text = "\n\t^xB97123Fire^7 first\n\tthen cold & <lightning>  ";
     let applied = session.call(json!({"cmd": "apply", "label": "Edit notes",
         "ops": [{"kind": "notes", "text": format!("{text}\r\n\u{7}")}]}));
     assert_eq!(applied["clean"], false);
@@ -732,6 +732,16 @@ fn notes_apply_save_with_the_build_and_undo() {
             .trim(),
         ""
     );
+    session.call(json!({"cmd": "redo"}));
+    assert_eq!(
+        session.call(json!({"cmd": "notes"}))["text"],
+        format!("{text}\n")
+    );
+    session.call(json!({"cmd": "open", "xml": xml}));
+    assert_eq!(
+        session.call(json!({"cmd": "notes"}))["text"],
+        format!("{text}\n")
+    );
 }
 
 fn refusal(session: &mut Session, request: Value) -> String {
@@ -748,8 +758,8 @@ fn level_mode_class_and_loadouts_follow_pob2() {
     let mut session = Session::start();
     let opened = session.call(json!({"cmd": "open", "xml": RANGER_XML}));
     assert_eq!(opened["character"]["auto"], false);
-    assert_eq!(opened["character"]["loadouts"], json!(["Default"]));
-    assert_eq!(opened["character"]["loadout"], "Default");
+    assert_eq!(opened["character"]["loadouts"], json!(["[0_5] Default"]));
+    assert_eq!(opened["character"]["loadout"], "[0_5] Default");
     assert_eq!(opened["character"]["classes"].as_array().unwrap().len(), 8);
 
     // Auto level follows the points spent, as PoB2's level button does.
@@ -790,6 +800,12 @@ fn level_mode_class_and_loadouts_follow_pob2() {
         .any(|id| id == 56651));
     session.call(json!({"cmd": "undo"}));
 
+    // Open a 1_0 build for loadout management (old-tree builds prefix loadouts with [0_5]).
+    let fresh = session.call(json!({"cmd": "open", "creation": {"class": "Ranger", "level": 30}}));
+    assert_eq!(fresh["character"]["loadouts"], json!(["Default"]));
+    assert_eq!(fresh["character"]["loadout"], "Default");
+    assert_eq!(fresh["character"]["classes"].as_array().unwrap().len(), 10);
+
     // Copying the only loadout names the shared sets, so both loadouts stay listed.
     let copied = session.call(json!({"cmd": "apply", "label": "c",
         "ops": [{"kind": "loadout", "action": "copy", "from": "Default", "name": "Mapping"}]}));
@@ -815,7 +831,7 @@ fn level_mode_class_and_loadouts_follow_pob2() {
         "ops": [{"kind": "loadout", "action": "delete", "name": "Default", "next": "Endgame"}]}));
     assert_eq!(deleted["character"]["loadouts"], json!(["Endgame"]));
     assert_eq!(deleted["character"]["loadout"], "Endgame");
-    assert_eq!(deleted["allocated"], spent["allocated"]);
+    assert_eq!(deleted["allocated"], fresh["allocated"]);
     assert_eq!(
         refusal(
             &mut session,
@@ -1915,5 +1931,199 @@ fn skill_buffs_never_stack_mutually_exclusive_or_impossible_conditions() {
     assert!(
         ci_direstrike["delta"].as_f64().unwrap().abs() < 1e-6,
         "Blocked LowLife buff should give zero fake DPS: {ci_direstrike}"
+    );
+}
+
+#[test]
+fn poe2_1_0_classes_and_third_weapon_set() {
+    let mut session = Session::start();
+    let shadow = session.call(json!({
+        "cmd": "open",
+        "creation": {"class": "Shadow", "level": 30},
+        "full": true
+    }));
+    assert_eq!(shadow["engine"], "0.25.0");
+    assert_eq!(shadow["tree"], "1_0");
+    assert_eq!(shadow["class"], "Shadow");
+
+    let duelist = session.call(json!({
+        "cmd": "apply",
+        "label": "Switch to Duelist",
+        "full": true,
+        "ops": [{"kind": "class", "class": "Duelist"}]
+    }));
+    assert_eq!(duelist["class"], "Duelist");
+    let asc_names: Vec<&str> = duelist["ascendancies"]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert!(asc_names.contains(&"Master at Arms"), "{asc_names:?}");
+    assert!(asc_names.contains(&"Knight"), "{asc_names:?}");
+
+    let third_unlocked = session.call(json!({
+        "cmd": "apply",
+        "label": "Unlock third weapon set",
+        "full": true,
+        "ops": [{"kind": "settings", "changes": [{"key": "customMods", "value": "Gain an additional Weapon Set"}]}]
+    }));
+    assert_eq!(third_unlocked["weapon_set_count"], 3);
+    assert_eq!(third_unlocked["points"]["weapon_set_count"], 3);
+
+    let set3 = session.call(json!({
+        "cmd": "apply",
+        "label": "Weapon Set III",
+        "ops": [{"kind": "weapon_set", "set": 3}]
+    }));
+    assert_eq!(set3["weapon_set"], 3);
+
+    let candidate_node = third_unlocked["tree_nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| {
+            n["reachable"] == true
+                && n["allocated"] != true
+                && n["ascendancy"].is_null()
+                && n["kind"].as_str() != Some("Keystone")
+                && n["kind"].as_str() != Some("Socket")
+        })
+        .and_then(|n| n["id"].as_str())
+        .and_then(|s| s.parse::<u64>().ok())
+        .expect("reachable passive for Weapon Set III");
+
+    let alloc3 = session.call(json!({
+        "cmd": "apply",
+        "label": "Allocate Weapon Set III passive",
+        "full": true,
+        "ops": [{"kind": "passive", "node": candidate_node, "allocate": true, "alloc_mode": 3}]
+    }));
+    assert!(
+        alloc3["points"]["weapon_set_3"].as_u64().unwrap() >= 1,
+        "expected >= 1 Weapon Set III point allocated, got {}",
+        alloc3["points"]
+    );
+    let candidate_id = candidate_node.to_string();
+    let node_row = alloc3["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"].as_str() == Some(candidate_id.as_str()))
+        .expect("allocated node in report");
+    assert_eq!(node_row["alloc_mode"], 3);
+
+    let undone = session.call(json!({"cmd": "undo"}));
+    assert_eq!(undone["points"]["weapon_set_3"], 0);
+}
+
+#[test]
+fn full_audit_planner_backend_regressions() {
+    let mut session = Session::start();
+    let opened = session.call(json!({"cmd": "open", "xml": RANGER_XML}));
+
+    // 1. rank_anoints with TotalEHP keeps base gear/passives (positive base, not stripped)
+    //    and marks any passive-tree-allocated anointable notable as allocated = true.
+    let ehp_base = opened["stats"]["TotalEHP"].as_f64().unwrap();
+    assert!(ehp_base > 0.0);
+    let anoint_list = session.call(json!({"cmd": "anoints"}));
+    let first_unalloc_notable =
+        anoint_list["anoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|entry| {
+                let id = entry["id"].as_u64()?;
+                let s = id.to_string();
+                let node = opened["tree_nodes"]
+                    .as_array()?
+                    .iter()
+                    .find(|n| n["id"].as_str() == Some(s.as_str()))?;
+                (node["allocated"] != true && node["reachable"] == true).then_some(id)
+            });
+    if let Some(notable_id) = first_unalloc_notable {
+        session.call(json!({
+            "cmd": "apply",
+            "label": "Allocate anointable notable",
+            "ops": [{"kind": "passive", "node": notable_id, "allocate": true}]
+        }));
+        let ranked = session.call(json!({"cmd": "rank_anoints", "metric": "TotalEHP"}));
+        assert!((ranked["base"].as_f64().unwrap() - ehp_base).abs() < ehp_base);
+        let row = ranked["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"].as_u64() == Some(notable_id))
+            .expect("notable row");
+        assert_eq!(row["allocated"], true);
+        session.call(json!({"cmd": "undo"}));
+    }
+
+    // 2. Switching allocMode on an already-allocated Weapon Set I passive to Set II when disconnected is rejected.
+    let fresh = session
+        .call(json!({"cmd": "open", "creation": {"class": "Ranger", "level": 30}, "full": true}));
+    let start_reachable = fresh["tree_nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| {
+            n["reachable"] == true && n["allocated"] != true && n["kind"].as_str() != Some("Socket")
+        })
+        .and_then(|n| n["id"].as_str()?.parse::<u64>().ok())
+        .expect("reachable node");
+    let after_set1 = session.call(json!({
+        "cmd": "apply",
+        "label": "Alloc Set I",
+        "full": true,
+        "ops": [{"kind": "passive", "node": start_reachable, "allocate": true, "alloc_mode": 1}]
+    }));
+    let second_node = after_set1["tree_nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| {
+            n["reachable"] == true && n["allocated"] != true && n["kind"].as_str() != Some("Socket")
+        })
+        .and_then(|n| n["id"].as_str()?.parse::<u64>().ok())
+        .expect("second reachable node");
+    session.call(json!({
+        "cmd": "apply",
+        "label": "Alloc second Set I",
+        "ops": [{"kind": "passive", "node": second_node, "allocate": true, "alloc_mode": 1}]
+    }));
+    let err = refusal(
+        &mut session,
+        json!({
+            "cmd": "apply",
+            "label": "Disconnect switch",
+            "ops": [{"kind": "passive", "node": second_node, "allocate": true, "alloc_mode": 2}]
+        }),
+    );
+    assert!(err.contains("disconnect"), "unexpected error: {err}");
+
+    // 3. gear_comparison normalizes Weapon 1 Swap to Weapon 1 for pre_equip_shortfalls.
+    let set2_xml = RANGER_XML
+        .replace(r#"<ItemSet id="1">"#, r#"<ItemSet id="1" weaponSet="2">"#)
+        .replace(
+            r#"<Slot name="Weapon 1" itemId="1" active="true"/>"#,
+            r#"<Slot name="Weapon 1 Swap" itemId="1" active="true"/>"#,
+        );
+    let high_req_bow = "Item Class: Bows
+Rarity: Rare
+Viper Reach
+Cultist Bow
+--------
+Item Level: 34
+--------
++25 to Dexterity
+40% increased Physical Damage";
+    let swap_cmp = one_shot_with(json!({
+        "xml": set2_xml,
+        "slot": "Weapon 1 Swap",
+        "item": high_req_bow,
+    }));
+    assert_eq!(
+        swap_cmp["pre_equip_shortfalls"]["Dex"], 15,
+        "expected Dex shortfall on Weapon 1 Swap: {swap_cmp}"
     );
 }

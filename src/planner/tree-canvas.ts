@@ -36,12 +36,18 @@ let activeTree: {
   zoom: (factor: number) => void
   sync: (nextReport: PlannerReport, busy: boolean) => void
 } | undefined
+let loadingTree: {
+  host: HTMLElement
+  buildId: string
+  treeVersion: string
+  report: PlannerReport
+} | undefined
 /** A node to select once the tree next mounts (for example from Overview or Calcs). */
 let pendingFocus: number | undefined
 /** Hover previews per report and node, so moving back over a node is instant. */
 const previews = new WeakMap<PlannerReport, Map<string, PlannerPreview | { error: string }>>()
-const setColors = ['#dfc28a', '#f0a44b', '#5bb8f5'] as const
-const setNames = ['Normal', 'Weapon Set I', 'Weapon Set II'] as const
+const setColors = ['#dfc28a', '#f0a44b', '#5bb8f5', '#40a0ff'] as const
+const setNames = ['Normal', 'Weapon Set I', 'Weapon Set II', 'Weapon Set III'] as const
 const heatColors = [
   ['#fff1ae', '#f9b53e', '#ee701b', '#a83f08'],
   ['#c7fff0', '#4be7b2', '#09aa96', '#057782'],
@@ -140,7 +146,7 @@ function heatReadout(row: NodePowerRow) {
 
 function tooltipHtml(node: TreeNode, state: PobNode | undefined, preview: PlannerPreview | { error: string } | undefined, context: {
   allocated: boolean; reachable: boolean; other: boolean; busy: boolean; report: PlannerReport
-  heat?: NodePowerRow; instantPoints: number; switchMode?: 0 | 1 | 2
+  heat?: NodePowerRow; instantPoints: number; switchMode?: 0 | 1 | 2 | 3
 }) {
   const jewel = node.kind === 'Socket' ? context.report.jewels.find(row => row.node === node.id) : undefined
   const item = jewelDetails(jewel, context.report)
@@ -191,7 +197,11 @@ function treePointsHtml(report: PlannerReport) {
           : ' · ' + (points.available - points.used) + ' left')
       : '') +
     (points.ascendancy_max ? ' · Asc. <b>' + points.ascendancy + '</b> / ' + points.ascendancy_max : '') +
-    (points.weapon_set_max ? ' · I <b>' + points.weapon_set_1 + '</b> / II <b>' + points.weapon_set_2 + '</b> of ' + points.weapon_set_max : '')
+    (points.weapon_set_max
+      ? ' · I <b>' + points.weapon_set_1 + '</b> / II <b>' + points.weapon_set_2 + '</b>' +
+        ((points.weapon_set_count ?? 2) >= 3 || (points.weapon_set_3 ?? 0) > 0 ? ' / III <b>' + (points.weapon_set_3 ?? 0) + '</b>' : '') +
+        ' of ' + points.weapon_set_max
+      : '')
 }
 
 function treeSigmaHtml(report: PlannerReport) {
@@ -219,8 +229,13 @@ function specBar(report: PlannerReport, busy: boolean) {
     '</div></details></div>'
 }
 
-function treeModeButtons() {
-  return ['Normal', 'Set I', 'Set II'].map((label, mode) =>
+function hasThreeWeaponSets(report: PlannerReport) {
+  return (report.points.weapon_set_count ?? 2) >= 3 || (report.points.weapon_set_3 ?? 0) > 0
+}
+
+function treeModeButtons(report: PlannerReport) {
+  const labels = hasThreeWeaponSets(report) ? ['Normal', 'Set I', 'Set II', 'Set III'] : ['Normal', 'Set I', 'Set II']
+  return labels.map((label, mode) =>
     '<button type="button" class="is-set-' + mode + '" data-action="planner-tree-mode:' + mode + '" aria-pressed="' +
     (treeState.allocMode === mode) + '" title="' + setNames[mode] + ' allocation">' + label + '</button>').join('')
 }
@@ -256,6 +271,7 @@ function heatbarStatus(report: PlannerReport, busy: boolean) {
 
 /** Toolbar, canvas host and side panels for the Passive tree tab. */
 export function plannerTreeTab(report: PlannerReport, busy: boolean) {
+  if (!hasThreeWeaponSets(report) && treeState.allocMode === 3) treeState.allocMode = 0
   return '<div class="planner-tree-shell' + (treeState.fullscreen ? ' is-fullscreen' : '') + '">' +
     '<div class="planner-tree-tools" role="toolbar" aria-label="Passive tree tools">' + specBar(report, busy) +
     '<div class="planner-tree-search-wrap">' +
@@ -265,8 +281,8 @@ export function plannerTreeTab(report: PlannerReport, busy: boolean) {
     '<div class="planner-tree-attr" role="group" aria-label="Attribute nodes allocate as">' + attributeNames.map((name, index) =>
       '<button type="button" data-action="planner-tree-attr:' + (index + 1) + '" aria-pressed="' + (treeState.attribute === index + 1) + '" title="Attribute nodes allocate as ' + name + ' (' + (index + 1) + ')">' +
       name.slice(0, 3) + '</button>').join('') + '</div>' +
-    '<div id="planner-tree-modes" class="planner-tree-segment planner-tree-modes" role="group" aria-label="Passive allocation mode" data-no-poe-terms' +
-      (report.points.weapon_set_max > 0 ? '' : ' hidden') + '>' + treeModeButtons() + '</div>' +
+    '<div id="planner-tree-modes" class="planner-tree-segment planner-tree-modes" role="group" aria-label="Passive allocation mode" data-no-poe-terms data-ws-count="' +
+      (hasThreeWeaponSets(report) ? 3 : 2) + '"' + (report.points.weapon_set_max > 0 ? '' : ' hidden') + '>' + treeModeButtons(report) + '</div>' +
     '<button type="button" class="button" data-action="planner-tree-sigma" aria-pressed="' + treeState.sigma + '" title="Sum of allocated modifiers (S)">Σ Stats</button>' +
     '<button type="button" class="button" data-action="planner-tree-heat" aria-pressed="' + treeState.heat + '"' +
       (!treeState.heat && power.report !== report && busy && !power.measuring ? ' disabled' : '') +
@@ -374,7 +390,7 @@ interface PreparedNode {
   jewelFrame?: PreparedFrame
   effectCoords?: [number, number]
   heat?: [number, number, number]
-  allocMode?: 0 | 1 | 2
+  allocMode?: 0 | 1 | 2 | 3
   granted?: boolean
   attrLetter: string
   label?: string
@@ -390,6 +406,7 @@ function prepFrame(name: string | undefined, half: number): PreparedFrame | unde
 export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
   mounted?.abort()
   activeTree = undefined
+  loadingTree = undefined
   redraw = centreOn = undefined
   const host = document.getElementById('planner-tree')
   const canvas = host?.querySelector('canvas')
@@ -400,25 +417,29 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
   mounted = controller
   const { signal } = controller
   const buildId = hooks.buildId()
+  loadingTree = { host, buildId, treeVersion: report.tree, report }
   preloadTreeArt()
   loadGeometry(buildId, report.tree).then(data => {
     if (signal.aborted) return
+    const latestReport = loadingTree?.host === host ? loadingTree.report : report
+    if (loadingTree?.host === host) loadingTree = undefined
     host.querySelector('.planner-tree-loading')?.remove()
-    start(data)
+    start(data, latestReport)
   }).catch(error => {
+    if (loadingTree?.host === host) loadingTree = undefined
     if (signal.aborted) return
     const loading = host.querySelector('.planner-tree-loading')
     if (loading) loading.textContent = 'The passive tree could not be loaded: ' + (error instanceof Error ? error.message : String(error))
   })
 
-  function start(data: TreeGeometry) {
+  function start(data: TreeGeometry, initialReport: PlannerReport) {
     const { byId, grid, arcs } = indexOf(data)
     const ctx = canvas!.getContext('2d', { alpha: false }) ?? canvas!.getContext('2d')
     if (!ctx) return
     const colors = palette(host!)
     const flat = plannerSettings.performance
 
-    let currentReport = report
+    let currentReport = initialReport
     let allocated = new Set<number>()
     let states = nodeStates(currentReport)
     let asc = visibleAscendancies(currentReport)
@@ -442,7 +463,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     let iconNodesDim: PreparedNode[] = []
     let frameNodesNormal: PreparedNode[] = []
     let frameNodesDim: PreparedNode[] = []
-    let staticBuckets: Record<'base' | 'ascBase' | 'dim' | 'taken' | 'ascTaken' | 'set1' | 'set2', Path2D>
+    let staticBuckets: Record<'base' | 'ascBase' | 'dim' | 'taken' | 'ascTaken' | 'set1' | 'set2' | 'set3', Path2D>
 
     const addEdge = (path: Path2D, a: TreeNode, b: TreeNode) => {
       const arc = arcs.get(Math.min(a.id, b.id) + ':' + Math.max(a.id, b.id))
@@ -562,6 +583,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
         ascTaken: new Path2D(),
         set1: new Path2D(),
         set2: new Path2D(),
+        set3: new Path2D(),
       }
       for (const p of prepared) {
         const node = p.node
@@ -576,7 +598,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
           const mode = modeA || modeB
           const ascLine = Boolean(node.ascendancy)
           const bucket = a && b && sameSet
-            ? staticBuckets[mode === 1 ? 'set1' : mode === 2 ? 'set2' : ascLine ? 'ascTaken' : 'taken']
+            ? staticBuckets[mode === 1 ? 'set1' : mode === 2 ? 'set2' : mode === 3 ? 'set3' : ascLine ? 'ascTaken' : 'taken']
             : p.otherAsc
               ? staticBuckets.dim
               : ascLine
@@ -628,7 +650,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     let hover: TreeNode | undefined
     let hoverPath = new Set<number>()
     let hoverRefund = false
-    let hoverMode: 0 | 1 | 2 = 0
+    let hoverMode: 0 | 1 | 2 | 3 = 0
     let pulse: { id: number; until: number } | undefined
     let width = 0
     let height = 0
@@ -823,8 +845,8 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
       stroke(staticBuckets.ascTaken, '#9c8551', 22, 2)
       stroke(staticBuckets.taken, '#fff2cc', 9, 0.9)
       stroke(staticBuckets.ascTaken, '#e8dcb8', 8, 0.8)
-      for (const mode of [1, 2] as const) {
-        const path = mode === 1 ? staticBuckets.set1 : staticBuckets.set2
+      for (const mode of [1, 2, 3] as const) {
+        const path = mode === 1 ? staticBuckets.set1 : mode === 2 ? staticBuckets.set2 : staticBuckets.set3
         if (!flat) stroke(path, mix(setColors[mode], 0.24), 42, 4.5)
         stroke(path, setColors[mode], 24, 2.2)
       }
@@ -1110,7 +1132,10 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
       return best
     }
 
-    const brushMode = (node: TreeNode) => currentReport.points.weapon_set_max > 0 && weaponSetEligible(node) ? treeState.allocMode : 0
+    const brushMode = (node: TreeNode) => {
+      const mode = !hasThreeWeaponSets(currentReport) && treeState.allocMode === 3 ? 0 : treeState.allocMode
+      return currentReport.points.weapon_set_max > 0 && weaponSetEligible(node) ? mode : 0
+    }
     const changesMode = (node: TreeNode) => allocated.has(node.id) && weaponSetEligible(node) &&
       currentReport.points.weapon_set_max > 0 && (states.get(node.id)?.alloc_mode ?? 0) !== brushMode(node)
 
@@ -1328,7 +1353,8 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
         r: () => { treeState.rings = !treeState.rings; document.querySelector('[data-action="planner-tree-rings"]')?.setAttribute('aria-pressed', String(treeState.rings)); layer.valid = false },
         '1': () => setAttribute(1), '2': () => setAttribute(2), '3': () => setAttribute(3),
       }
-      const run = keys[event.key]
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+      const run = keys[key]
       if (!run) return
       event.preventDefault()
       run()
@@ -1355,6 +1381,31 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     const inspectorBox = document.getElementById('planner-tree-inspector')
     const liveBox = document.getElementById('planner-tree-live')
     const shell = host!.closest('.planner-tree-shell')!
+
+    inspectorBox?.addEventListener('click', event => {
+      const btn = (event.target as Element | null)?.closest('button')
+      if (!btn) return
+      if (btn.id === 'planner-node-action') {
+        const node = treeState.selectedNode !== undefined ? byId.get(treeState.selectedNode) : undefined
+        if (node) {
+          treeState.restoreInspectorFocus = true
+          activate(node, false)
+        }
+      } else if (btn.id === 'planner-node-close') {
+        treeState.selectedNode = undefined
+        renderInspector()
+        schedule()
+        search?.focus({ preventScroll: true })
+      }
+    }, { signal })
+
+    resultsBox?.addEventListener('click', event => {
+      const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('[role="option"]')
+      if (!btn) return
+      const id = Number(btn.dataset.nodeId)
+      const node = byId.get(id)
+      if (node) selectNode(node, true)
+    }, { signal })
 
     function updatePressed(action: string, value: boolean | string | number) {
       shell.querySelectorAll<HTMLButtonElement>('[data-action="' + action + '"], [data-action^="' + action + ':"]').forEach(button =>
@@ -1442,16 +1493,6 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
           (busyNow || !info.eligible ? ' disabled' : '') + '>' + e(info.actionLabel) + '</button>' +
           (jewel ? '<button type="button" class="button" data-action="planner-tree-jewel:' + jewel.id + '">Inspect in Gear</button>' : '') +
         '</div>'
-      inspectorBox.querySelector('#planner-node-action')?.addEventListener('click', () => {
-        treeState.restoreInspectorFocus = true
-        activate(node, false)
-      }, { signal })
-      inspectorBox.querySelector('#planner-node-close')?.addEventListener('click', () => {
-        treeState.selectedNode = undefined
-        renderInspector()
-        schedule()
-        search?.focus({ preventScroll: true })
-      }, { signal })
       if (moveFocus) {
         const target = (info.eligible ? document.getElementById('planner-node-action') : document.getElementById('planner-node-title')) as HTMLElement | null
         target?.focus({ preventScroll: true })
@@ -1506,13 +1547,6 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
           (firstLine ? '<span class="planner-tree-opt-line">' + e(firstLine) + '</span>' : '') + '</span>' +
           '<span class="verdict-tag ' + info.tone + '">' + e(info.badge) + '</span></button>'
       }).join('') + (matches.length > shownMatches.length ? '<p class="fine">Showing first ' + shownMatches.length + ' of ' + matches.length + ' matches. Refine search to narrow.</p>' : '')
-      resultsBox.querySelectorAll<HTMLButtonElement>('[role="option"]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const id = Number(btn.dataset.nodeId)
-          const node = byId.get(id)
-          if (node) selectNode(node, true)
-        }, { signal })
-      })
     }
 
     const updateCount = () => {
@@ -1608,13 +1642,13 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     let lastQuick = treeState.quickFilter
     let lastBrush = treeState.allocMode
     let lastAttr = treeState.attribute
-    let lastSpecSig = specSigFor(report)
-    let lastDrawerRows = power.report === report ? power.rows : undefined
+    let lastSpecSig = specSigFor(initialReport)
+    let lastDrawerRows = power.report === initialReport ? power.rows : undefined
     activeTree = {
       host: host!,
       canvas: canvas!,
       buildId,
-      treeVersion: report.tree,
+      treeVersion: initialReport.tree,
       zoom: zoomAt,
       sync(nextReport, busy) {
         const reportChanged = nextReport !== currentReport
@@ -1639,7 +1673,15 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
           const pointsEl = document.querySelector('.planner-tree-points')
           if (pointsEl) pointsEl.innerHTML = treePointsHtml(nextReport)
           const modes = document.getElementById('planner-tree-modes')
-          if (modes) modes.hidden = nextReport.points.weapon_set_max <= 0
+          const wsCount = hasThreeWeaponSets(nextReport) ? '3' : '2'
+          if (wsCount !== '3' && treeState.allocMode === 3) treeState.allocMode = 0
+          if (modes) {
+            modes.hidden = nextReport.points.weapon_set_max <= 0
+            if (modes.dataset.wsCount !== wsCount) {
+              modes.dataset.wsCount = wsCount
+              modes.innerHTML = treeModeButtons(nextReport)
+            }
+          }
           const specEl = document.getElementById('planner-spec') as HTMLSelectElement | null
           const nextSpecSig = specSigFor(nextReport)
           if (specEl && nextSpecSig !== lastSpecSig) {
@@ -1737,6 +1779,7 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
     const stopArt = onArtLoaded(invalidateLayer)
     signal.addEventListener('abort', () => {
       if (activeTree?.host === host) activeTree = undefined
+      if (loadingTree?.host === host) loadingTree = undefined
       observer.disconnect()
       stopArt()
       previewTimers.forEach(timer => clearTimeout(timer))
@@ -1755,6 +1798,10 @@ export function mountPlannerTree(report: PlannerReport, hooks: TreeHooks) {
 
 /** Updates an already-mounted passive tree in place with zero canvas teardown or flicker. */
 export function syncPlannerTree(report: PlannerReport, buildId: string, busy: boolean) {
+  if (loadingTree && loadingTree.host.isConnected && loadingTree.buildId === buildId && loadingTree.treeVersion === report.tree) {
+    loadingTree.report = report
+    return true
+  }
   if (!activeTree || !activeTree.host.isConnected || !activeTree.canvas.isConnected) return false
   if (activeTree.buildId !== buildId || activeTree.treeVersion !== report.tree) return false
   activeTree.sync(report, busy)

@@ -15,7 +15,7 @@ from exiledata import archive_bytes
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "scripts" / "catalog-source.json"
 TARGET = ROOT / "src-tauri" / "resources" / "catalog.sqlite3"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 LINK = re.compile(r"\[([^][|]+)(?:\|([^][]+))?\]")
 RANGE = re.compile(r"\((-?\d+(?:\.\d+)?)[-–](-?\d+(?:\.\d+)?)\)")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -108,11 +108,22 @@ def build(db, source, pin):
         item_class = item["item_class"]
         if item.get("release_state") != "released" or item_class in SKIP_CLASSES or "Skill Gem" in item_class:
             continue
+        # 1.0 quest copies use the same name as stackable trade materials.
+        if ident.startswith("Metadata/Items/Currency/Conquerors") and ident.endswith("Quest"):
+            continue
         category = classes.get(item_class, {}).get("name") or item_class
         props = item.get("properties", {})
         implicit = strings(item.get("implicit_text", []))
         facts = fields(item, ("drop_level",)) + fields(item.get("requirements", {}), ("level", "strength", "dexterity", "intelligence"))
-        facts += fields(props, ("armour", "evasion", "evasion_rating", "energy_shield", "physical_damage", "critical_strike_chance", "attack_time", "socket_limit", "stack_size", "description", "directions"))
+        facts += fields(props, ("armour", "evasion", "evasion_rating", "energy_shield", "socket_limit", "stack_size", "description", "directions"))
+        for damage in ("physical", "fire", "cold", "lightning", "chaos"):
+            low, high = (props.get(f"{damage}_damage_{end}") for end in ("min", "max"))
+            if low is not None and high is not None:
+                facts.append(f"{damage.title()} damage · {low}–{high}")
+        if props.get("attack_time"):
+            facts.append(f"Attacks per second · {1000 / props['attack_time']:.2f}")
+        if props.get("critical_strike_chance"):
+            facts.append(f"Critical strike chance · {props['critical_strike_chance'] / 100:g}%")
         facts += ["Implicit · " + text for text in implicit]
         augment = augments.get(ident)
         if augment:
@@ -132,18 +143,24 @@ def build(db, source, pin):
     for ident, unique in rows("unique_details").items():
         name = unique.get("name")
         if name:
-            entry("unique", ident, name, unique.get("item_class") or "Unique", fields(unique, ("origin",)))
+            entry("unique", ident, name, unique.get("item_class") or "Unique", fields(unique, ("origin", "flavour_text")))
     skills = rows("skills")
     for ident, gem in rows("skill_gems").items():
         base = gem.get("base_item", {})
         if base.get("release_state") != "released":
             continue
         category = {"active": "Skill gem", "support": "Support gem", "meta": "Meta gem"}.get(gem.get("gem_type"), "Gem")
-        facts = fields(gem, ("max_level",))
+        facts = strings(gem.get("support_text")) + fields(gem, ("max_level",))
+        if gem.get("tags"):
+            facts.append("Tags · " + ", ".join(label(tag) for tag in gem["tags"]))
         for skill_id in gem.get("grants_skills", []):
             skill = skills.get(skill_id, {})
             facts += strings(skill.get("active_skill", {}).get("description", ""))
-            facts += fields(skill, ("cast_time",))
+            if skill.get("cast_time") and "spell" in gem.get("tags", []) and not skill.get("is_support"):
+                facts.append(f"Cast time · {skill['cast_time'] / 1000:g} s")
+            restrictions = skill.get("active_skill", {}).get("weapon_restrictions", [])
+            if restrictions:
+                facts.append("Weapons · " + ", ".join(classes.get(key, {}).get("name") or key for key in restrictions))
         for level in ("1", "5", "10", "15", "20"):
             req = fields(gem.get("requirements", {}).get(level, {}), ("level", "strength", "dexterity", "intelligence"))
             if req:
@@ -158,7 +175,8 @@ def build(db, source, pin):
             entry("ascendancy", ident, item.get("name"), "Ascendancy", [character_names.get(item.get("character"), "")])
     monsters = rows("monsters")
     boss_areas = {}
-    for ident, area in rows("world_areas").items():
+    world = rows("world_areas")
+    for ident, area in world.items():
         if not area.get("area_level") or not area.get("name") or area["name"] == "NULL":
             continue
         bosses = []
@@ -170,11 +188,21 @@ def build(db, source, pin):
             bosses.append(name)
             boss_areas.setdefault(monster_id, set()).add(area["name"])
         facts = fields(area, ("act", "area_level")) + ["Waypoint"] * bool(area.get("has_waypoint"))
-        entry("area", ident, area["name"], "Area", facts + ["Boss · " + name for name in bosses])
+        adjacent = {world[key]["name"] for key in area.get("connections", []) if key in world
+                    and world[key].get("name") and not world[key]["name"].startswith(("[", "NULL"))}
+        facts += ["Boss · " + name for name in dict.fromkeys(bosses)]
+        if adjacent:
+            facts.append("Connections · " + ", ".join(sorted(adjacent)))
+        entry("area", ident, area["name"], "Area", facts)
     for ident, areas in boss_areas.items():
         entry("boss", ident, monsters[ident]["name"], "Boss", ["Area · " + name for name in sorted(areas)])
     for ident, keyword in rows("keywords").items():
         entry("mechanic", ident, plain(keyword.get("term") or ""), "Mechanic", strings(keyword.get("definition")))
+    for ident, node in rows("passive_skill_trees/Atlas")["passives"].items():
+        if not node.get("stat_text") or node.get("is_icon_only"):
+            continue
+        kind = "Atlas notable" if node.get("is_notable") else "Atlas passive"
+        entry("atlas", ident, node.get("name"), kind, strings(node["stat_text"]))
     tree = rows("passive_skill_trees/Default")
     nodes = tree.get("passives", {})
     for ident, node in nodes.items():

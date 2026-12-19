@@ -51,9 +51,29 @@ impl ZoneUpdate {
 #[derive(Clone, Serialize, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum LogEvent {
-    Zone { name: String, at: u64 },
-    Level { level: u8, at: u64 },
-    Death { at: u64 },
+    Zone {
+        name: String,
+        at: u64,
+    },
+    Level {
+        level: u8,
+        at: u64,
+    },
+    Death {
+        at: u64,
+    },
+    RewardSignal {
+        signal: RewardSignal,
+        points: u8,
+        at: u64,
+    },
+}
+
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum RewardSignal {
+    PassivePoints,
+    WeaponSetPoints,
 }
 
 #[derive(Clone, Serialize)]
@@ -76,7 +96,11 @@ fn parse_line(line: &str, at: u64) -> Option<LogEvent> {
         .strip_prefix("[SCENE] Set Source [")
         .and_then(|value| value.strip_suffix(']'))
     {
-        if !zone.is_empty() && zone.chars().count() < 120 && !zone.chars().any(char::is_control) {
+        if !zone.is_empty()
+            && !zone.eq_ignore_ascii_case("(unknown)")
+            && zone.chars().count() < 120
+            && !zone.chars().any(char::is_control)
+        {
             return Some(LogEvent::Zone {
                 name: zone.into(),
                 at,
@@ -84,8 +108,36 @@ fn parse_line(line: &str, at: u64) -> Option<LogEvent> {
         }
     }
     let system = message.strip_prefix(": ")?;
+    // Measured PoE2 1.0 messages: these report a grant, not a character, quest,
+    // or reward item. Keep them as review evidence; never mark a checklist.
+    let signal = match system {
+        "You have received 2 Passive Skill Points." => Some(RewardSignal::PassivePoints),
+        "You have received 2 Weapon Set Passive Skill Points." => {
+            Some(RewardSignal::WeaponSetPoints)
+        }
+        _ => None,
+    };
+    if let Some(signal) = signal {
+        return parse_stamp(line).map(|_| LogEvent::RewardSignal {
+            signal,
+            points: 2,
+            at,
+        });
+    }
+
     if let Some((name, level)) = system.rsplit_once(" is now level ") {
-        if is_character(name) {
+        let char_name = name
+            .strip_suffix(')')
+            .and_then(|rest| rest.rsplit_once(" ("))
+            .filter(|(_, class)| {
+                !class.is_empty()
+                    && class.len() <= 40
+                    && class
+                        .chars()
+                        .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '\''))
+            })
+            .map_or(name, |(char_name, _)| char_name);
+        if is_character(char_name) {
             let level = level.trim_end_matches('.').parse::<u8>().ok()?;
             if (1..=100).contains(&level) {
                 return Some(LogEvent::Level { level, at });
@@ -110,7 +162,11 @@ struct LogStatus {
 }
 
 fn parse_stamp(line: &str) -> Option<LogStamp> {
-    let prefix = line.split_once("[INFO Client ")?.0.trim_start();
+    let prefix = line
+        .split_once("[INFO Client ")?
+        .0
+        .trim_start_matches('\u{FEFF}')
+        .trim_start();
     let bytes = prefix.as_bytes();
     if bytes.len() < 19
         || !bytes[..19].is_ascii()
@@ -853,6 +909,51 @@ pub async fn detect_client_log(window: WebviewWindow) -> Result<Vec<DetectedLog>
 #[cfg(test)]
 mod tests {
     #[test]
+    fn accepts_only_exact_timestamped_reward_evidence() {
+        let prefix = "2026/12/14 12:34:56 144 87bd [INFO Client 9] : ";
+        assert_eq!(
+            parse_line(
+                &format!("{prefix}You have received 2 Passive Skill Points."),
+                17
+            ),
+            Some(LogEvent::RewardSignal {
+                signal: RewardSignal::PassivePoints,
+                points: 2,
+                at: 17
+            })
+        );
+        assert_eq!(
+            parse_line(
+                &format!("{prefix}You have received 2 Weapon Set Passive Skill Points."),
+                18
+            ),
+            Some(LogEvent::RewardSignal {
+                signal: RewardSignal::WeaponSetPoints,
+                points: 2,
+                at: 18
+            })
+        );
+        for text in [
+            "#Spoof: You have received 2 Passive Skill Points.",
+            "OtherCharacter has received 2 Passive Skill Points.",
+            "You have received an Atlas Skill Point.",
+            "You have received 2 Passive Skill Points",
+            "You have received 1 Passive Skill Points.",
+            "You have received 2 Passive Skill Points. Extra",
+            "You have entered Clearfell.",
+        ] {
+            assert_eq!(parse_line(&format!("{prefix}{text}"), 17), None);
+        }
+        assert_eq!(
+            parse_line(
+                "[INFO Client 9] : You have received 2 Passive Skill Points.",
+                17
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn timestamp_rejects_utf8_crossing_the_end_of_seconds() {
         assert!(super::parse_stamp("2026/12/07 12:34:5é [INFO Client 1]").is_none());
     }
@@ -1113,5 +1214,36 @@ mod tests {
         assert!(next_status(&mut tail, 7, "watching", "Watching".into()).is_some());
         tail.reset_stream();
         assert!(next_status(&mut tail, 7, "watching", "Watching".into()).is_none());
+    }
+
+    #[test]
+    fn full_audit_logs_regressions_class_levelup_bom_and_unknown_scene() {
+        assert_eq!(
+            parse_line(
+                "2026/12/15 10:00:00 100 [INFO Client 1] : ColdBuild (Ranger) is now level 15",
+                1
+            ),
+            Some(LogEvent::Level { level: 15, at: 1 })
+        );
+        assert_eq!(
+            parse_line(
+                "2026/12/15 10:00:00 100 [INFO Client 1] : ColdBuild (Witch Hunter) is now level 60",
+                2
+            ),
+            Some(LogEvent::Level { level: 60, at: 2 })
+        );
+        assert_eq!(
+            parse_line(
+                "2026/12/15 10:00:00 100 [INFO Client 1] [SCENE] Set Source [(unknown)]",
+                3
+            ),
+            None
+        );
+        assert_eq!(
+            parse_stamp(
+                "\u{FEFF}2026/12/15 10:00:00 100 [INFO Client 1] [SCENE] Set Source [Clearfell]"
+            ),
+            Some((2026, 12, 15, 10, 0, 0))
+        );
     }
 }

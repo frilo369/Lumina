@@ -102,7 +102,7 @@ export function opLabel(op: PlannerOp, report?: PobReport) {
     case 'add_item': return (op.slot ? 'Equip new item · ' + op.slot : 'Add item to stash')
     case 'edit_item': return 'Edit ' + itemName(op.id)
     case 'delete_item': return 'Delete ' + itemName(op.id)
-    case 'weapon_set': return 'Weapon set ' + (op.set === 2 ? 'II' : 'I')
+    case 'weapon_set': return 'Weapon set ' + (op.set === 3 ? 'III' : op.set === 2 ? 'II' : 'I')
     case 'flask': return (op.active ? 'Use ' : 'Stop using ') + op.slot
     case 'anoint': return 'Anoint ' + itemName(op.id)
     case 'socket_runes': return 'Runes · ' + itemName(op.id)

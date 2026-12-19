@@ -147,7 +147,7 @@
   padding: var(--space-4);
   border: 1px solid var(--edge);
   border-radius: var(--card-radius);
-  background: linear-gradient(165deg, #181411, var(--ink) 84%);
+  background: linear-gradient(165deg, var(--surface), var(--ink) 84%);
   box-shadow: inset 0 1px 0 #edd29912;
 }
 .tri-card-head {
@@ -206,7 +206,7 @@
 .tri-rate-tile.is-selectable:is(:hover, :focus-visible) .tri-set-hint { visibility: visible; }
 .tri-rate-tile.is-primary {
   border-color: var(--gold);
-  background: linear-gradient(155deg, #271e13, #15120f 76%);
+  background: linear-gradient(155deg, #271e13, var(--surface) 76%);
   box-shadow: 0 3px 14px #0006, inset 0 1px 0 #edd29924;
 }
 .tri-rate-value {
@@ -254,7 +254,7 @@
   #database-pool-form { grid-template-columns: minmax(0, 1fr); }
 }
 .db-facts-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 0; border-top: 1px solid var(--edge); }
-.db-facts-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 2px; border-bottom: 1px solid #241e17; font-size: 13px; line-height: 1.4; }
+.db-facts-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--raised); font-size: 13px; line-height: 1.4; }
 .db-facts-list li:last-child { border-bottom: 0; }
 .db-fact-label { color: var(--muted); flex: none; }
 .db-fact-value { color: var(--ivory); font-weight: 550; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -272,7 +272,18 @@
 }
 .shell .exchange-tab-row { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
 .shell .exchange-tab-row .sub-tabs { margin: 0; }
-.shell .exchange-commands { justify-content: flex-end; }
+.shell .exchange-commands { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.shell .exchange-league-select {
+  min-height: 36px;
+  max-width: 210px;
+  padding: 5px 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--ivory);
+}
 .shell .exchange-warning { margin: 0; overflow-wrap: anywhere; }
 .shell .exchange-tab-content { min-width: 0; }
 .shell .exchange-tab-content > :is(.panel, .callout):first-child { margin-top: 0; }

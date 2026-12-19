@@ -1,0 +1,76 @@
+/* Focused Atlas, Crafting and Database tools. No HUD or planner overrides. */
+.shell :is(.atlas-workspace, .craft-workspace, .database-workspace) .secondary-disclosure {
+  margin-block-start: 10px;
+  border-block-start: 1px solid var(--edge);
+}
+.shell .secondary-disclosure > summary {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  padding: 9px 0;
+  min-block-size: 36px;
+  cursor: pointer;
+}
+.shell .secondary-disclosure > summary:focus-visible,
+.shell .secondary-page-jump:focus-visible {
+  outline: 2px solid var(--aqua);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.shell .secondary-disclosure > summary:hover,
+.shell .secondary-page-jump { color: var(--gold-light); }
+.shell .secondary-disclosure > .actions { margin-block-end: 4px; }
+.shell .secondary-helper { margin: 5px 0 0; }
+.shell .secondary-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-start: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  text-underline-offset: 3px;
+}
+.shell #atlas-map-check { scroll-margin-block-start: 12px; }
+.shell .atlas-workspace #atlas-clear-wrap:empty { display: none; }
+.shell .atlas-workspace #atlas-risk-result:not(:empty) { margin-block-start: 12px; }
+.shell .database-workspace .database-search-tools { align-items: end; }
+.shell .craft-workspace .secondary-start-form { margin: 0 0 4px; }
+.shell .craft-workspace .secondary-start-form .craft-add-row { align-items: end; }
+.shell .craft-workspace .secondary-disclosure > .field:first-of-type { margin-block-start: 0; }
+@media (max-width: 540px) {
+  .shell .database-workspace .database-search-tools { grid-template-columns: minmax(0, 1fr) auto; }
+  .shell .database-workspace .database-search-tools > :first-child { grid-column: 1 / -1; }
+  .shell .atlas-workspace .atlas-top p { max-inline-size: 37ch; }
+}
+
+.shell :is(.atlas-workspace, .craft-workspace, .database-workspace) :is(.button, .chip, .icon-button) {
+  min-block-size: 34px;
+}
+.shell .craft-workspace .craft-materials .icon-button {
+  min-inline-size: 34px;
+}
+.shell .database-workspace #database-source {
+  margin-block: 8px;
+}
+@media (pointer: coarse) {
+  .shell :is(.atlas-workspace, .craft-workspace, .database-workspace) :is(.button, .chip, .icon-button) {
+    min-block-size: 40px;
+  }
+  .shell .craft-workspace .craft-materials .icon-button { min-inline-size: 40px; }
+}
+.shell .atlas-stash-builder > p { margin-block: 0 8px; }
+.shell .atlas-stash-builder form, .shell .atlas-stash-fields { display: grid; gap: 10px; }
+.shell .atlas-stash-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.shell .atlas-stash-builder label { display: grid; gap: 4px; min-width: 0; }
+.shell .atlas-stash-builder label input, .shell .atlas-stash-builder textarea, .shell .atlas-stash-builder select { width: 100%; min-width: 0; }
+.shell .atlas-stash-builder .fine { margin-block: 6px; }
+.shell .atlas-stash-output { margin-block-start: 8px; overflow-wrap: anywhere; }
+.shell .atlas-stash-preview { display: grid; list-style: none; gap: 6px; padding: 0; }
+.shell .atlas-stash-preview li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; border-bottom: 1px solid var(--edge); padding-block: 6px; }
+.shell .atlas-stash-preview small { flex-basis: 100%; }
+@container (max-width: 450px) {
+  .shell .atlas-stash-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .shell .atlas-stash-fields { grid-template-columns: minmax(0, 1fr); }
+}

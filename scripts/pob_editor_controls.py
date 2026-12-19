@@ -201,12 +201,260 @@ def comparison(source):
 
 
 def skills(source):
-    return source.replace("self.controls.groupLabel:SetText(socketGroup.label)",
-                          'self.controls.groupLabel:SetText(socketGroup.label or "")')
+    source = source.replace("self.controls.groupLabel:SetText(socketGroup.label)",
+                            'self.controls.groupLabel:SetText(socketGroup.label or "")').replace(
+        '"^7Gem name:"', '"^7Gem name (Ctrl+F / type to search):"')
+    # SetText resets the caret and undo buffer. Don't clear a live search or
+    # reinitialize an unchanged empty row on each draw.
+    for field, value in [("nameSpec", '""'), ("level", '""'), ("quality", '""'), ("count", '"1"')]:
+        original = f"\t\t\tslot.{field}:SetText({1 if field == 'count' else value})"
+        updated = (f'\t\t\tif not slot.{field}.hasFocus and slot.{field}.buf ~= {value} then\n'
+                   f'\t\t\t\tslot.{field}:SetText({value})\n\t\t\tend')
+        if source.count(original) != 1:
+            raise ValueError("Unexpected Skills blank slot: " + field)
+        source = source.replace(original, updated)
+
+    old = "\tself:ProcessControlsInput(inputEvents, viewPort)"
+    new = """    -- Focus an existing editor or the next empty slot without selecting a gem.
+    for _, event in ipairs(inputEvents) do
+        if event.type == "KeyDown" and event.key == "f" and IsKeyDown("CTRL") and self.displayGroup then
+            local candidate
+            local count = #self.displayGroup.gemList
+            for i = count + 1, 1, -1 do
+                local slot = self.gemSlots[i] and self.gemSlots[i].nameSpec
+                if slot and slot:IsShown() and slot:IsEnabled() then
+                    candidate = candidate or slot
+                    if slot == self.selControl then candidate = slot; break end
+                end
+            end
+            if candidate then
+                self:SelectControl(candidate)
+                candidate:SelectAll()
+                event.type = "Handled"
+            end
+        end
+    end
+\tself:ProcessControlsInput(inputEvents, viewPort)"""
+    if source.count(old) != 1:
+        raise ValueError("Unexpected Skills input entry")
+    source = source.replace(old, new)
+
+    # SetList measures every label for dropdown width. Keep the current list
+    # until the visible titles or their order actually change.
+    old = """\tlocal newSetList = { }
+\tfor index, skillSetId in ipairs(self.skillSetOrderList) do
+\t\tlocal skillSet = self.skillSets[skillSetId]
+\t\tt_insert(newSetList, skillSet.title or "Default")
+\t\tif skillSetId == self.activeSkillSetId then
+\t\t\tself.controls.setSelect.selIndex = index
+\t\tend
+\tend
+\tself.controls.setSelect:SetList(newSetList)"""
+    new = """    local selector = self.controls.setSelect
+    local order = self.skillSetOrderList
+    local changed = #selector.list ~= #order
+    for index, skillSetId in ipairs(order) do
+        local title = self.skillSets[skillSetId].title or "Default"
+        changed = changed or selector.list[index] ~= title
+        if skillSetId == self.activeSkillSetId then selector.selIndex = index end
+    end
+    if changed then
+        local names = {}
+        for index, skillSetId in ipairs(order) do names[index] = self.skillSets[skillSetId].title or "Default" end
+        selector:SetList(names)
+    end"""
+    if source.count(old) != 1:
+        raise ValueError("Unexpected Skills set selector")
+    return source.replace(old, new)
 
 
 def items(source):
-    return source.replace('"Create custom..."', '"Custom item..."')
+    source = source.replace('"Create custom..."', '"Custom item..."')
+    old = """{ selectorsXOffset, 32, 310, 20 }, "Trade for these items" """
+    old = old.rstrip()
+    if source.count(old) != 1:
+        raise ValueError("Unexpected item toolbar")
+    source = source.replace(old, '{ selectorsXOffset, 32, 152, 20 }, "Trade for these items"')
+    anchor = "\n\t-- Runes that fit Martial Artist slots"
+    added = """
+    self.controls.luminaCopyEquipped = new("ButtonControl"):ButtonControl(
+        { "LEFT", self.controls.priceDisplayItem, "RIGHT" }, { 6, 0, 152, 20 }, "Send equipped base...", function()
+            self:OpenLuminaEquippedCopyPopup()
+        end)
+    self.controls.luminaCopyEquipped.tooltipText = "Send an equipped base to Lumina Price Check without copying item rolls."
+    self.controls.luminaCopySwap = new("ButtonControl"):ButtonControl(
+        { "TOPLEFT", self, "TOPLEFT" }, { selectorsXOffset, 54, 310, 20 }, "Send swap results to Price Check", function()
+            self:CopyLuminaSwapResults()
+        end)
+    self.controls.luminaCopySwap.shown = function() return self.luminaSwapItem and self.displayItem == self.luminaSwapItem end
+    self.controls.luminaCopySwap.tooltipText = "Compare this pasted item without equipping it. Copies Life, Energy Shield, resistances, and PoB2 Full DPS."
+
+"""
+    if source.count(anchor) != 1:
+        raise ValueError("Unexpected item slot setup")
+    source = source.replace(anchor, added + anchor)
+    capture = "\t\tself:SetDisplayItem(newItem)\n\tend\nend\n\nfunction ItemsTabClass:SelectDisplayItemVariant"
+    if source.count(capture) != 1:
+        raise ValueError("Unexpected pasted item preview")
+    source = source.replace(capture, r"""        self:SetDisplayItem(newItem)
+        if #itemRaw <= 16384 and itemRaw:match("^%s*Item Class:") then
+            self.luminaSwapItem, self.luminaSwapSource, self.luminaSwapRaw = newItem, itemRaw, newItem.raw
+        end
+    end
+end
+
+function ItemsTabClass:SelectDisplayItemVariant""")
+    return source + r"""
+-- Read only the fixed local handoff file. Never paste, equip, save, or overwrite an open preview.
+function ItemsTabClass:ConsumeLuminaPricePreview()
+    if self.displayItem or main.popups[1] then return end
+    local now = GetTime()
+    if self.luminaNextPricePreview and self.luminaNextPricePreview > now then return end
+    self.luminaNextPricePreview = now + 750
+    local path = "../.lumina-price-preview"
+    local handle = io.open(path, "rb")
+    if not handle then return end
+    local payload = handle:read(16500)
+    handle:close()
+    if not os.remove(path) then return end
+    local stamp, ticket, raw = (payload or ""):match("^(%d+) ([%d%-]+)\n(.+)$")
+    stamp = tonumber(stamp)
+    local seconds = os.time()
+    if not stamp or seconds < stamp or seconds - stamp > 120 or #raw > 16384
+        or not raw:match("^Item Class: [^\r\n]+\r?\nRarity: ") then return end
+    local ok = pcall(function() self:CreateDisplayItemFromRaw(raw, true) end)
+    if ok and self.displayItem then
+        self.luminaSwapTicket, self.luminaTicketItem = ticket, self.displayItem
+        self.controls.luminaCopySwap.label = "Send swap results to Price Check"
+        self.build.viewMode = "ITEMS"
+    end
+end
+
+local function publishLuminaResult(path, payload, ticket)
+    local staged = path .. ".tmp"
+    local file = io.open(staged, "wb")
+    if not file then return false end
+    local written = file:write(tostring(os.time()), ticket and (" " .. ticket) or "", "\n", payload)
+    local closed = file:close()
+    if written and closed then
+        os.remove(path)
+        if os.rename(staged, path) then return true end
+    end
+    os.remove(staged)
+    return false
+end
+
+function ItemsTabClass:CopyLuminaSwapResults()
+    local source, item = self.luminaSwapSource, self.displayItem
+    if not source or not item or item ~= self.luminaSwapItem or item.raw ~= self.luminaSwapRaw then
+        main:OpenMessagePopup("Swap results", "Paste the original game item again before comparing.")
+        return
+    end
+    local function stat(value)
+        if type(value) ~= "number" or value ~= value or value < 0 or value > 1e9 then return nil end
+        return tostring(math.floor(value + 0.5))
+    end
+    local function fields(output, includeDps)
+        local life, es = stat(output.Life), stat(output.EnergyShield)
+        if not life or not es then return nil end
+        local values = {life, es}
+        for _, kind in ipairs({"Fire", "Cold", "Lightning", "Chaos"}) do
+            local effective, missing, spare = output[kind.."Resist"], output["Missing"..kind.."Resist"], output[kind.."ResistOverCap"]
+            if type(effective) ~= "number" or effective ~= effective or math.abs(effective) >= 1e8 then return nil end
+            if not stat(missing) or not stat(spare) or missing >= 1e8 or spare >= 1e8 then return nil end
+            values[#values+1] = tostring(math.floor(effective + 0.5))
+            values[#values+1] = tostring(math.floor(effective + missing + 0.5))
+            values[#values+1] = stat(spare)
+        end
+        local dps = includeDps and output.FullDPS
+        -- Send tenths as digits, without locale or scientific notation.
+        values[#values+1] = type(dps) == "number" and dps == dps and dps >= 0 and dps < 1e12
+            and string.format("%.0f", math.floor(dps * 10 + 0.5)) or "-"
+        return table.concat(values, "\t")
+    end
+    local run, baseline = self.build.calcsTab:GetMiscCalculator()
+    local includeDps = type(baseline.SkillDPS) == 'table' and #baseline.SkillDPS > 0
+    local before = fields(baseline, includeDps)
+    if not before then
+        main:OpenMessagePopup("Swap results", "PoB2 could not calculate the defensive stats for this build.")
+        return
+    end
+    local rows = {}
+    for _, slot in ipairs(self.orderedSlots) do
+        local name = slot.slotName
+        if slot:IsShown() and not slot.parentSlot and not slot.nodeId and #name <= 36
+            and name:match("^[%w ()%-]+$") and self:IsItemValidForSlot(item, name) then
+            local after = run({ repSlotName = name, repItem = item })
+            local values = fields(after, includeDps)
+            if values then rows[#rows+1] = name .. "\t" .. values end
+        end
+    end
+    if #rows == 0 then
+        main:OpenMessagePopup("Swap results", "No compatible visible equipment slot could be compared.")
+        return
+    end
+    local hex = source:gsub(".", function(c) return string.format("%02x", string.byte(c)) end)
+    local ticket = item == self.luminaTicketItem and self.luminaSwapTicket or nil
+    local function contextName(value, fallback)
+        if type(value) ~= "string" or #value > 320 or value:find("%c") or not value:find("%S") then value = fallback end
+        return (value:gsub(".", function(c) return string.format("%02x", string.byte(c)) end))
+    end
+    local itemSet = self.itemSets[self.activeItemSetId]
+    local context = contextName(self.build.buildName, "Unnamed build") .. "\t" .. contextName(itemSet and itemSet.title, "Default")
+    local result = table.concat({"Lumina PoB2 swap v4", hex, context, before, table.concat(rows, "\n")}, "\n")
+    if publishLuminaResult("../.lumina-swap-result", result, ticket) then
+        self.controls.luminaCopySwap.label = "Swap results sent"
+        if not ticket then
+            main:OpenMessagePopup("Swap results ready", "Choose Import swap results above Build Planner to view them in Price Check.")
+        end
+    else
+        main:OpenMessagePopup("Swap results", "Could not deliver the local results. Try sending them again.")
+    end
+end
+
+-- This exports only the explicitly selected base, not an item roll or build.
+function ItemsTabClass:OpenLuminaEquippedCopyPopup()
+    local choices, labels = {}, {}
+    for _, slot in ipairs(self.orderedSlots) do
+        local item = self.items[slot.selItemId]
+        local base = item and item.baseName
+        if item and slot:IsShown() and not slot.parentSlot and not slot.nodeId and item.base and not item.unreleased
+            and (item.rarity == "NORMAL" or item.rarity == "MAGIC" or item.rarity == "RARE")
+            and base and #base <= 80 and not base:find("[%c:{}]")
+            and #(data.itemBasesByName[base] or {}) == 1 then
+            choices[#choices+1] = { slot = slot, id = slot.selItemId, item = item, base = base }
+            labels[#labels+1] = slot.slotName .. ": " .. base
+        end
+    end
+    if #choices == 0 then
+        main:OpenMessagePopup("Send equipped base", "No supported equipped base in this item set.")
+        return
+    end
+    local controls = {}
+    controls.note = new("LabelControl"):LabelControl(nil, { 0, 22, 0, 16 }, "Sends the base only, not the item's rolls.")
+    controls.slot = new("DropDownControl"):DropDownControl(nil, { 0, 48, 360, 20 }, labels)
+    controls.copy = new("ButtonControl"):ButtonControl(nil, { -66, 80, 120, 22 }, "Send base", function()
+        local chosen = choices[controls.slot.selIndex]
+        if not chosen or not chosen.slot:IsShown() or chosen.slot.selItemId ~= chosen.id
+            or self.items[chosen.id] ~= chosen.item or chosen.item.baseName ~= chosen.base then
+            main:ClosePopup()
+            main:OpenMessagePopup("Send equipped base", "That slot changed. Reopen the picker and select it again.")
+            return
+        end
+        local sent = publishLuminaResult("../.lumina-equipped-base", "Lumina PoB2 base: " .. chosen.base)
+        main:ClosePopup()
+        if sent then
+            main:OpenMessagePopup("Base sent", "Choose Compare equipped base above Build Planner to see it in Price Check.")
+        else
+            main:OpenMessagePopup("Send equipped base", "Could not deliver the local base. Try again.")
+        end
+    end)
+    controls.cancel = new("ButtonControl"):ButtonControl(nil, { 66, 80, 120, 22 }, "Cancel", function()
+        main:ClosePopup()
+    end)
+    main:OpenPopup(420, 126, "Send equipped base for Price Check", controls, "copy", "slot", "cancel")
+end
+"""
 
 
 def styled_controls(read):

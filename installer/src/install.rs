@@ -17,7 +17,7 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
 };
-use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+use winreg::{enums::HKEY_CURRENT_USER, transaction::Transaction, RegKey};
 
 const APP_KEY: &str = r"Software\FrYiLo\Lumina";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\com.frilo.lumina";
@@ -334,7 +334,6 @@ fn run_install(
                 path,
             );
         })?;
-        staging.commit();
         progress.update(
             3,
             96,
@@ -342,10 +341,16 @@ fn run_install(
             meta.uncompressed_bytes,
             "Creating Windows shortcuts and app entry",
         );
-        if !setup.args.no_registry {
-            register(&dir, meta)?;
+        let finalize = shortcuts::sync(&dir, options.start_menu, options.desktop, || {
+            if !setup.args.no_registry {
+                register(&dir, meta)?;
+            }
+            Ok::<_, String>(())
+        });
+        if let Err(error) = finalize {
+            return Err(staging.rollback(error));
         }
-        shortcuts::sync(&dir, options.start_menu, options.desktop)?;
+        staging.commit();
         progress.update(
             3,
             100,
@@ -408,20 +413,19 @@ fn run_uninstall(
         0,
         "Removing Windows shortcuts and app entry",
     );
-    let cleanup = (|| {
-        shortcuts::sync(&dir, false, false)?;
-        if options.remove_data {
-            win::remove_user_data()?;
-        }
+    let cleanup = shortcuts::sync(&dir, false, false, || {
         if !setup.args.no_registry {
             clear_registry(&dir)?;
         }
         Ok::<_, String>(())
-    })();
+    });
     if let Err(error) = cleanup {
         return Err(staging.rollback(error));
     }
     staging.commit();
+    if options.remove_data {
+        win::remove_user_data()?;
+    }
     drop(_lock);
     if !delete_self {
         let _ = fs::remove_dir(&dir);
@@ -604,6 +608,12 @@ fn registered_version(dir: &Path) -> Option<String> {
         })
 }
 
+fn registry_update(change: impl FnOnce(&Transaction) -> io::Result<()>) -> io::Result<()> {
+    let transaction = Transaction::new()?;
+    change(&transaction)?;
+    transaction.commit()
+}
+
 fn register(dir: &Path, meta: &PayloadMeta) -> Result<(), String> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let directory = dir.to_string_lossy().into_owned();
@@ -611,8 +621,8 @@ fn register(dir: &Path, meta: &PayloadMeta) -> Result<(), String> {
     let uninstaller = format!("\"{}\" --uninstall", dir.join(UNINSTALLER).display());
     let quiet = format!("{uninstaller} --silent");
     let estimated = (meta.uncompressed_bytes.div_ceil(1024)).min(u64::from(u32::MAX)) as u32;
-    let written = (|| -> io::Result<()> {
-        let (key, _) = user.create_subkey(UNINSTALL_KEY)?;
+    let written = registry_update(|transaction| {
+        let (key, _) = user.create_subkey_transacted(UNINSTALL_KEY, transaction)?;
         for (name, value) in [
             ("DisplayName", &meta.product_name),
             ("DisplayVersion", &meta.version),
@@ -631,16 +641,22 @@ fn register(dir: &Path, meta: &PayloadMeta) -> Result<(), String> {
         ] {
             key.set_value(name, &value)?;
         }
-        let (key, _) = user.create_subkey(APP_KEY)?;
+        let (key, _) = user.create_subkey_transacted(APP_KEY, transaction)?;
         key.set_value("InstallDir", &directory)?;
         key.set_value("Version", &meta.version)?;
-        delete_registry_entry(&user, LEGACY_KEY, "InstallLocation", dir)
-    })();
+        delete_registry_entry(&user, LEGACY_KEY, "InstallLocation", dir, transaction)
+    });
     written.map_err(|err| format!("Could not register Lumina in Windows: {err}"))
 }
 
-fn delete_registry_entry(user: &RegKey, name: &str, location: &str, dir: &Path) -> io::Result<()> {
-    let key = match user.open_subkey(name) {
+fn delete_registry_entry(
+    user: &RegKey,
+    name: &str,
+    location: &str,
+    dir: &Path,
+    transaction: &Transaction,
+) -> io::Result<()> {
+    let key = match user.open_subkey_transacted(name, transaction) {
         Ok(key) => key,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err),
@@ -649,16 +665,54 @@ fn delete_registry_entry(user: &RegKey, name: &str, location: &str, dir: &Path) 
         .is_some_and(|registered| win::same_location(&registered, dir))
     {
         drop(key);
-        user.delete_subkey_all(name)?;
+        user.delete_subkey_transacted(name, transaction)?;
     }
     Ok(())
 }
 
 fn clear_registry(dir: &Path) -> Result<(), String> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
-    for (key, location, _) in registry_entries() {
-        delete_registry_entry(&user, key, location, dir)
-            .map_err(|err| format!("Could not remove Lumina’s Windows app entry: {err}"))?;
-    }
+    registry_update(|transaction| {
+        for (key, location, _) in registry_entries() {
+            delete_registry_entry(&user, key, location, dir, transaction)?;
+        }
+        Ok(())
+    })
+    .map_err(|err| format!("Could not remove Lumina’s Windows app entry: {err}"))
+}
+
+#[cfg(test)]
+#[test]
+fn registry_failure_keeps_previous_version_and_location() -> io::Result<()> {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let name = format!(
+        r"Software\LuminaSetupTest-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = std::env::temp_dir();
+    registry_update(|tx| {
+        let (key, _) = user.create_subkey_transacted(&name, tx)?;
+        key.set_value("Version", &"previous")?;
+        key.set_value("InstallDir", &dir.to_string_lossy().into_owned())
+    })?;
+    let failed = registry_update(|tx| {
+        let (key, _) = user.create_subkey_transacted(&name, tx)?;
+        key.set_value("Version", &"new")?;
+        drop(key);
+        delete_registry_entry(&user, &name, "InstallDir", &dir, tx)?;
+        Err(io::Error::other("simulated failure"))
+    });
+    let version = user.open_subkey(&name)?.get_value::<String, _>("Version");
+    registry_update(|tx| delete_registry_entry(&user, &name, "InstallDir", &dir, tx))?;
+    assert_eq!(failed.unwrap_err().to_string(), "simulated failure");
+    assert_eq!(version?, "previous");
+    assert_eq!(
+        user.open_subkey(&name).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
     Ok(())
 }

@@ -11,16 +11,17 @@ import { askingPriceBar, buyVsCraftPanel, orphanedGoalsBanner, resolveWorkbenchD
 import { normalizeItemRaw, workbenchBuild } from '../workbench-build'
 import type { CraftResult, ItemInfo, PlannerItem, PlannerPreview, PlannerReport } from './api'
 import { gearVisual } from './gear-art'
+import { configQuickControls } from './config-model'
 import {
   CRAFT_MOD_TAGS, affixCounts, anointMatches, anointRecipeCost, craftState, defaultSelectedItemId, dollStageSlots,
   filterSeriesChoices, findTier, firstFittingSlot, fitsSlot, formatCraftRoll, itemsCache, itemsState,
-  poolAlternativesForSlot, rankedAnointMatches, rarityTone, seriesChoices, stashRows, summarizeGearReadiness,
+  poolAlternativesForSlot, rankedAnointMatches, rarityTone, seriesChoices, stashRows, stripWeaponSetSlotSuffix, summarizeGearReadiness,
   tierLabel, uniqueMatches, withItemClass, type StashFilter, type StashSort, type UniqueCategoryFilter,
 } from './items-model'
 import { fmt } from './settings'
 
 const off = (busy: boolean) => busy ? ' disabled' : ''
-const slotArea = (slot: string) => slot.toLowerCase().replace(/ swap$/, '').replace(/[^a-z0-9]+/g, '')
+const slotArea = (slot: string) => stripWeaponSetSlotSuffix(slot).toLowerCase().replace(/[^a-z0-9]+/g, '')
 const dollShortLabels: Record<string, string> = { 'Charm 1': 'C1', 'Charm 2': 'C2', 'Charm 3': 'C3' }
 
 function itemById(report: PlannerReport, id: number | undefined) {
@@ -69,9 +70,12 @@ function toolbar(report: PlannerReport, busy: boolean) {
     ? '<label class="planner-items-set"><span>Gear set</span><select id="planner-gearset"' + off(busy) + '>' +
       sets.choices.map(row => '<option value="' + row.id + '"' + (row.id === sets.active ? ' selected' : '') + '>' + e(row.name) + '</option>').join('') +
       '</select></label>' : ''
-  const weapon = '<div class="quick-chips" role="group" aria-label="Weapon set">' + ([1, 2] as const).map(set =>
+  const count = (report.weapon_set_count ?? 2) >= 3 || report.weapon_set === 3 ? 3 : 2
+  const wSets = count === 3 ? ([1, 2, 3] as const) : ([1, 2] as const)
+  const romans = { 1: 'I', 2: 'II', 3: 'III' } as const
+  const weapon = '<div class="quick-chips" role="group" aria-label="Weapon set">' + wSets.map(set =>
     '<button type="button" data-action="planner-weapon-set:' + set + '" aria-pressed="' + (report.weapon_set === set) + '"' + off(busy) + '>Weapon set ' +
-    (set === 1 ? 'I' : 'II') + '</button>').join('') + '</div>'
+    romans[set] + '</button>').join('') + '</div>'
   const view = '<div class="quick-chips" role="group" aria-label="Equipment view">' +
     '<button type="button" data-action="planner-items-view:doll" aria-pressed="' + (itemsState.view === 'doll') + '">Paper doll</button>' +
     '<button type="button" data-action="planner-items-view:list" aria-pressed="' + (itemsState.view === 'list') + '">List</button></div>'
@@ -114,17 +118,20 @@ function dollCell(report: PlannerReport, slot: string, label: string, busy: bool
 
 function weaponSetHeader(report: PlannerReport, side: 'left' | 'right', busy: boolean) {
   const area = side === 'left' ? 'wset1' : 'wset2'
+  const count = (report.weapon_set_count ?? 2) >= 3 || report.weapon_set === 3 ? 3 : 2
+  const wSets = count === 3 ? ([1, 2, 3] as const) : ([1, 2] as const)
+  const romans = { 1: 'I', 2: 'II', 3: 'III' } as const
   return '<div class="planner-doll-wset area-' + area + '" style="grid-area:' + area + '" role="group" aria-label="Weapon set">' +
-    ([1, 2] as const).map(set =>
+    wSets.map(set =>
       '<button type="button" class="planner-wset-btn" data-action="planner-weapon-set:' + set +
-      '" aria-pressed="' + (report.weapon_set === set) + '" title="Switch to Weapon Set ' + (set === 1 ? 'I' : 'II') + '"' + off(busy) + '>' +
-      (set === 1 ? 'I' : 'II') + '</button>',
+      '" aria-pressed="' + (report.weapon_set === set) + '" title="Switch to Weapon Set ' + romans[set] + '"' + off(busy) + '>' +
+      romans[set] + '</button>',
     ).join('') + '</div>'
 }
 
 export function dollCaption(report: PlannerReport, buildId: string) {
   const item = itemById(report, itemsState.selected)
-  const slot = (itemsState.pasteSlot || itemsState.slot || item?.slots[0] || '').replace(/ Swap$/, '')
+  const slot = stripWeaponSetSlotSuffix(itemsState.pasteSlot || itemsState.slot || item?.slots[0] || '')
   const goal = buildId && slot ? findUpgradeGoal(upgradeGoalsStore.list, buildId, report.character?.loadout, slot) : undefined
   if (item) {
     const tone = rarityTone(item.rarity)
@@ -161,12 +168,12 @@ function slotCard(report: PlannerReport, slot: string, label: string, busy: bool
 
 function equipped(report: PlannerReport, busy: boolean, buildId: string) {
   const slots = report.item_slots.filter(row => !/^Jewel /.test(row.name))
-  const doll = slots.filter(row => dollStageSlots.includes(row.name.replace(/ Swap$/, '')))
+  const doll = slots.filter(row => dollStageSlots.includes(stripWeaponSetSlotSuffix(row.name)))
   const rest = slots.filter(row => !doll.includes(row))
-  const swap = report.weapon_set === 2 ? ' (II)' : ''
-  const label = (name: string) => name.replace(/ Swap$/, '') + (/^Weapon/.test(name) ? swap : '')
+  const swap = report.weapon_set === 3 ? ' (III)' : report.weapon_set === 2 ? ' (II)' : ''
+  const label = (name: string) => stripWeaponSetSlotSuffix(name) + (/^Weapon/.test(name) ? swap : '')
   const loadout = report.character?.loadout
-  const hasGoalFor = (slot: string) => Boolean(buildId && findUpgradeGoal(upgradeGoalsStore.list, buildId, loadout, slot.replace(/ Swap$/, '')))
+  const hasGoalFor = (slot: string) => Boolean(buildId && findUpgradeGoal(upgradeGoalsStore.list, buildId, loadout, stripWeaponSetSlotSuffix(slot)))
 
   const dollHtml = itemsState.view === 'doll'
     ? '<div class="planner-doll-stage"><div class="planner-doll">' +
@@ -191,7 +198,7 @@ function stash(report: PlannerReport) {
     ['all', 'All'],
     ['equipped', 'Equipped'],
     ['unused', 'Unused'],
-    ...(targetSlot ? [['fits', 'Fits ' + targetSlot.replace(/ Swap$/, '')] as [StashFilter, string]] : []),
+    ...(targetSlot ? [['fits', 'Fits ' + stripWeaponSetSlotSuffix(targetSlot)] as [StashFilter, string]] : []),
   ]
   const sorts: [StashSort, string][] = [['slot', 'Slot'], ['name', 'Name'], ['rarity', 'Rarity'], ['type', 'Type']]
   return '<section class="planner-stash"><h3 class="planner-items-head">Build item pool <small>' + report.items.length + '</small></h3>' +
@@ -315,6 +322,24 @@ function formatSwapVal(value: number | undefined, stat: SwapStatDef) {
   return e(fmt(num, stat.digits) + (stat.unit ?? ''))
 }
 
+function swapConditions(report: PlannerReport) {
+  const config = configQuickControls(report.settings)
+  const boss = config.boss?.choices.find(choice => choice.value === config.boss?.active)?.label
+  const activeSkill = report.skill_groups.find(group => group.id === report.main_group)
+  const conditionNames = config.toggles.filter(row => row.active).map(row =>
+    row.key.endsWith('Charges') ? row.label + ' charges' : row.label)
+  const choices = [
+    activeSkill ? ['Main skill', activeSkill.label || activeSkill.name] : undefined,
+    ['Weapon set', String(report.weapon_set)],
+    boss ? ['Enemy', boss] : undefined,
+    conditionNames.length ? ['Enabled conditions', conditionNames.join(', ')] : undefined,
+  ]
+  return '<details class="planner-swap-context" data-details-key="planner-swap-context"><summary>PoB2 calculation setup</summary>' +
+    '<dl class="planner-swap-pair">' + choices.flatMap(pair => pair ? ['<div><dt>' +
+      e(pair[0]) + '</dt><dd>' + e(pair[1]) + '</dd></div>'] : []).join('') + '</dl>' +
+    '<p class="fine">Both sides use the active build setup. Results describe the whole swap; they do not isolate an individual modifier.</p></details>'
+}
+
 function renderPreviewDiff(
   report: PlannerReport,
   slot: string,
@@ -322,13 +347,26 @@ function renderPreviewDiff(
   failed: string | undefined,
   kind: 'swap' | 'impact' = 'swap',
   readonlyNote = 'Read-only preview — your build is unchanged until you click Apply (Equip).',
+  candidate?: string,
 ) {
   if (failed) return '<p class="planner-swap-note is-down" role="status">' + e(failed) + '</p>'
   if (!preview) return '<p class="fine" role="status">Previewing with PoB2 (read-only)…</p>'
   const after = preview.stats ?? {}
-  const before = preview.comparison_base ?? report.stats
+  // Only the calculator's same-pass baseline is comparable to its replacement.
+  const before = preview.comparison_base ?? {}
+  const equippedSlot = report.item_slots.find(row => row.name === slot)
+  const equipped = equippedSlot
+    ? equippedSlot.item ? itemById(report, equippedSlot.item)?.name ?? 'Equipped item' : 'Empty slot'
+    : 'Current slot contents unavailable'
+  const replacement = kind === 'impact' ? 'Empty slot' : candidate ?? 'Candidate item'
+  const pair = '<dl class="planner-swap-pair" aria-label="Compared items"><div><dt>Current</dt><dd>' + e(equipped) +
+    '</dd></div><div><dt>' + (kind === 'impact' ? 'If removed' : 'Candidate') + '</dt><dd>' + e(replacement) + '</dd></div></dl>'
   let upCount = 0
   let downCount = 0
+  let compared = 0
+  let unknown = 0
+  let gain = ""
+  let loss = ""
   const rows = swapKeys.flatMap(stat => {
     const rawA = before[stat.key]
     const rawB = after[stat.key]
@@ -336,11 +374,13 @@ function renderPreviewDiff(
     const hasB = Number.isFinite(rawB)
     if (!hasA && !hasB) return []
     if (hasA !== hasB) {
+      unknown++
       return ['<tr class="is-unavail-row"><th scope="row">' + e(stat.label) + '</th>' +
         '<td class="num">' + formatSwapVal(rawA, stat) + '</td>' +
         '<td class="num">' + formatSwapVal(rawB, stat) + '</td>' +
         '<td class="num"><span class="is-unavail">Unavailable</span></td></tr>']
     }
+    compared++
     const a = stat.percentMod ? (rawA - 1) * 100 : rawA
     const b = stat.percentMod ? (rawB - 1) * 100 : rawB
     const threshold = stat.digits ? 0.05 : 0.5
@@ -352,6 +392,9 @@ function renderPreviewDiff(
     const absStr = fmt(Math.abs(delta), stat.digits)
     const sign = delta > 0 ? '+' : '−'
     const fullUnit = stat.percentagePoints ? ' percentage points' : (stat.unit ?? '')
+    const highlight = stat.label + ' ' + sign + absStr + (stat.percentagePoints ? ' pp' : fullUnit)
+    if (better && !gain) gain = highlight
+    if (!better && !loss) loss = highlight
     const glyph = better ? '▲ ' : '▼ '
     const unitHtml = stat.percentagePoints
       ? '<span aria-hidden="true"> pp</span><span class="sr-only">' + e(fullUnit) + '</span>'
@@ -369,8 +412,8 @@ function renderPreviewDiff(
   const tone = shortfalls.length ? 'is-danger' : upCount && downCount ? 'is-warn' : downCount ? 'is-danger' : upCount ? 'is-good' : 'is-info'
   const badgeGlyph = shortfalls.length ? '■ ' : upCount && downCount ? '◆ ' : downCount ? '▼ ' : upCount ? '▲ ' : '● '
   const badgeWord = kind === 'impact'
-    ? (downCount ? 'Contributes' : 'Zero loss')
-    : (shortfalls.length ? 'Blocked' : upCount && downCount ? 'Trade-off' : downCount ? 'Downgrade' : upCount ? 'Upgrade' : 'Even')
+    ? (!compared ? 'Unverified' : downCount ? 'Loss shown' : 'No loss shown')
+    : (shortfalls.length ? 'Blocked' : !compared ? 'Unverified' : upCount && downCount ? 'Trade-off' : downCount ? 'Loss shown' : upCount ? 'Gain shown' : 'No change shown')
   const heading = kind === 'impact' ? 'Impact if removed from ' + slot : 'Preview if equipped in ' + slot
   const summaryText = shortfalls.length
     ? 'Attribute shortfall before equipping'
@@ -379,19 +422,28 @@ function renderPreviewDiff(
       : upCount
         ? upCount + ' stat' + (upCount === 1 ? '' : 's') + ' improved'
         : downCount
-          ? downCount + ' stat' + (downCount === 1 ? '' : 's') + ' lower'
-          : 'No headline change'
+          ? downCount + ' stat' + (downCount === 1 ? '' : 's') + ' worsened'
+          : !compared ? 'No verified stat comparison' : 'No measured headline change'
+  const highlights = [gain ? 'Gain: ' + gain : '', loss ? 'Loss: ' + loss : ''].filter(Boolean)
+  const coverage = !compared
+    ? 'PoB2 did not return comparable before and after values. Missing values are not zero.'
+    : unknown ? unknown + ' stat' + (unknown === 1 ? ' is' : 's are') + ' missing one side and left out of the summary.' : ''
+
   return '<div class="planner-swap" role="status" aria-label="Read-only preview for ' + e(slot) + '">' +
     '<div class="planner-swap-head"><div><span class="verdict-tag ' + tone + '"><span aria-hidden="true">' + badgeGlyph + '</span>' + badgeWord + '</span>' +
     '<h4>' + e(heading) + '</h4></div>' +
     '<small class="planner-swap-summary">' + e(summaryText) + '</small></div>' +
+    pair + (highlights.length ? '<p class="fine"><strong>Highlights:</strong> ' + highlights.map(e).join(' / ') + '</p>' : '') +
     '<p class="fine planner-swap-readonly">' + e(readonlyNote) + '</p>' +
+    (coverage ? '<p class="fine planner-swap-note">' + e(coverage) + '</p>' : '') +
+    swapConditions(report) +
     (short ? '<div class="pill-row mt-xs">' + short + '</div>' : '') +
     (rows.length
       ? '<div class="planner-swap-scroll" data-scroll-key="planner-swap-scroll"><table class="planner-swap-table"><thead><tr>' +
-        '<th scope="col">Stat</th><th scope="col" class="num" aria-label="Equipped">Now</th><th scope="col" class="num" aria-label="Preview">New</th><th scope="col" class="num">Change</th>' +
+        '<th scope="col">Stat</th><th scope="col" class="num">Current</th><th scope="col" class="num">' +
+        (kind === 'impact' ? 'If removed' : 'Candidate') + '</th><th scope="col" class="num">Change</th>' +
         '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>'
-      : '<p class="fine">No change to the headline stats.</p>') +
+      : (compared ? '<p class="fine">No change to the headline stats at the displayed precision.</p>' : '')) +
     (preview.unsupported?.length ? '<p class="fine">PoB2 does not calculate: ' + preview.unsupported.map(e).join('; ') + '</p>' : '') + '</div>'
 }
 
@@ -401,7 +453,8 @@ export function swapSummary(report: PlannerReport) {
   const note = swap.kind === 'impact'
     ? 'Read-only check — shows what removing this item from ' + swap.slot + ' changes.'
     : 'Read-only preview — your build is unchanged until you click Apply (Equip).'
-  return renderPreviewDiff(report, swap.slot, swap.preview, swap.failed, swap.kind ?? 'swap', note)
+  return renderPreviewDiff(report, swap.slot, swap.preview, swap.failed, swap.kind ?? 'swap', note,
+    itemById(report, swap.id)?.name)
 }
 
 function draftSwapSummary(report: PlannerReport, key: string) {
@@ -414,6 +467,7 @@ function draftSwapSummary(report: PlannerReport, key: string) {
     draft.failed,
     'swap',
     'Read-only preview — build stays unchanged until you click Add to build.',
+    draft.title,
   )
 }
 
@@ -426,7 +480,7 @@ function runesBox(report: PlannerReport, item: PlannerItem, info: ItemInfo | und
   const runes = data?.runes ?? info?.runes ?? []
   const filled = runes.filter(Boolean).length
   const pips = Array.from({ length: limit + 1 }, (_, n) =>
-    '<button type="button" data-action="planner-rune-sockets:' + n + '" aria-pressed="' + (sockets === n) + '"' + off(busy) + '>' + n + 'S</button>',
+    '<button type="button" data-action="planner-rune-sockets:' + n + '" aria-pressed="' + (sockets === n) + '"' + off(busy || (sockets > 0 && !data)) + '>' + n + 'S</button>',
   ).join('')
 
   let slotsHtml = ''
@@ -531,7 +585,7 @@ export function anointRows(report: PlannerReport | undefined, busy: boolean) {
 
 function goalInlineCard(report: PlannerReport, buildId: string, slot: string, itemRaw = '') {
   if (!buildId || !slot) return ''
-  const cleanSlot = slot.replace(/ Swap$/, '')
+  const cleanSlot = stripWeaponSetSlotSuffix(slot)
   const goal = findUpgradeGoal(upgradeGoalsStore.list, buildId, report.character?.loadout, cleanSlot)
   const parsed = safeItem(itemRaw || state.inspected)
   const ctx = resolveWorkbenchDecisionContext(parsed, cleanSlot)
@@ -555,7 +609,7 @@ function poolSwapStrip(report: PlannerReport, slot: string, excludeId: number | 
   if (!alts.length) return ''
   const encodedSlot = encodeURIComponent(slot)
   return '<div class="planner-pool-swap" aria-label="Items in build pool fitting ' + e(slot) + '">' +
-    '<div class="planner-pool-swap-head"><strong>Swap from build pool</strong><small>' + alts.length + ' fitting ' + e(slot.replace(/ Swap$/, '')) + '</small></div>' +
+    '<div class="planner-pool-swap-head"><strong>Swap from build pool</strong><small>' + alts.length + ' fitting ' + e(stripWeaponSetSlotSuffix(slot)) + '</small></div>' +
     '<ul class="planner-pool-swap-list">' + alts.slice(0, 6).map(alt =>
       '<li class="planner-pool-swap-row rarity-' + rarityTone(alt.rarity) + '">' +
         '<button type="button" class="planner-pool-swap-item" data-action="planner-item-select:' + alt.id + '" title="Inspect ' + e(alt.name) + '">' +
@@ -577,12 +631,12 @@ function inspector(report: PlannerReport, busy: boolean, buildId: string) {
     const poolHtml = emptySlot ? poolSwapStrip(report, emptySlot, undefined, busy) : ''
     return '<div class="planner-items-empty">' +
       (emptySlot
-        ? '<h3>' + e(emptySlot.replace(/ Swap$/, '')) + ' · Empty slot</h3>' +
+        ? '<h3>' + e(stripWeaponSetSlotSuffix(emptySlot)) + ' · Empty slot</h3>' +
           '<p class="muted">' + (poolHtml ? 'Equip an item from your build pool below, or craft/paste a new one.' : 'This slot is empty. Craft a new item, pick a Unique, or paste copied gear.') + '</p>'
         : '<p class="muted">Choose an equipped slot or item to inspect modifiers, affix tiers, and PoB2 swap impact.</p>') +
       poolHtml +
       '<div class="actions controls">' +
-      '<button type="button" class="button primary pob-btn-compact" data-action="planner-items-panel:craft">' + icon('plus', 13) + (emptySlot ? 'Craft for ' + e(emptySlot.replace(/ Swap$/, '')) : 'Craft item') + '</button>' +
+      '<button type="button" class="button primary pob-btn-compact" data-action="planner-items-panel:craft">' + icon('plus', 13) + (emptySlot ? 'Craft for ' + e(stripWeaponSetSlotSuffix(emptySlot)) : 'Craft item') + '</button>' +
       '<button type="button" class="button pob-btn-compact" data-action="planner-items-panel:unique">' + icon('star', 13) + 'Uniques</button>' +
       '<button type="button" class="button pob-btn-compact" data-action="planner-items-panel:paste">' + icon('copy', 13) + 'Paste item</button></div>' +
       '<p class="fine">Tier tags (P1 is a prefix of the best tier) are inferred from PoB2’s mod data.</p></div>'
@@ -623,7 +677,8 @@ function inspector(report: PlannerReport, busy: boolean, buildId: string) {
   }
   const requirement = reqParts.length ? '<p class="fine planner-req-row">Requires ' + reqParts.join(' · ') + '</p>' : ''
 
-  const targetSlot = itemsState.slot || item.slots[0] || ''
+  const fits = report.item_slots.filter(row => fitsSlot(item, row.name))
+  const targetSlot = fits.some(row => row.name === itemsState.slot) ? itemsState.slot : fits[0]?.name ?? ''
   const alreadyEquipped = Boolean(targetSlot && item.slots.includes(targetSlot))
   const unequip = item.slots.map(slot => '<button type="button" class="button pob-btn-compact" data-action="planner-item-unequip:' + encodeURIComponent(slot) + '"' + off(busy) + '>' +
     icon('close', 13) + 'Unequip ' + e(slot) + '</button>').join('')
@@ -733,7 +788,7 @@ function uniquePanel(report: PlannerReport, busy: boolean) {
   const chosenEntry = chosen && itemsCache.uniques?.find(row => row.id === chosen.id)
   const targetSlot = activeTargetSlot()
   const categories: [UniqueCategoryFilter, string][] = [
-    ...(targetSlot ? [['slot', 'Fits ' + targetSlot.replace(/ Swap$/, '')] as [UniqueCategoryFilter, string]] : []),
+    ...(targetSlot ? [['slot', 'Fits ' + stripWeaponSetSlotSuffix(targetSlot)] as [UniqueCategoryFilter, string]] : []),
     ['all', 'All'],
     ['weapon', 'Weapons'],
     ['offhand', 'Offhand'],
@@ -888,7 +943,7 @@ function craftPanel(report: PlannerReport, busy: boolean) {
     ' title="Craft and add to your build item pool so you can swap it into any fitting slot">' + icon('plus', 14) + 'Craft</button>' +
     (fitSlot
       ? '<button type="button" class="button pob-btn-compact" data-action="planner-craft-equip:' + encodeURIComponent(fitSlot) + '"' + off(actionsDisabled) +
-        ' title="Craft and equip directly into ' + e(fitSlot) + '">' + icon('check', 13) + 'Craft &amp; Equip (' + e(fitSlot.replace(/ Swap$/, '')) + ')</button>' +
+        ' title="Craft and equip directly into ' + e(fitSlot) + '">' + icon('check', 13) + 'Craft &amp; Equip (' + e(stripWeaponSetSlotSuffix(fitSlot)) + ')</button>' +
         '<button type="button" class="button pob-btn-compact" data-action="planner-craft-preview:' + encodeURIComponent(fitSlot) + '"' + off(actionsDisabled) +
         ' title="Preview PoB2 stats if equipped in ' + e(fitSlot) + '">' + icon('pulse', 13) + 'Preview</button>'
       : '') +

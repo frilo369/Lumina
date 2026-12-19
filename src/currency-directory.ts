@@ -1,12 +1,12 @@
 import { currencyGroups, currencyKey, currencyPatch } from './currency-catalog'
 import { currencyLabel } from './currency-view'
 import { budgetCurrencies } from './craft-budget'
-import { marketIdByName, pairHistory } from './market'
+import { marketIdByName, orderedMarketLeagues, pairHistory } from './market'
 import { desktop, native } from './native'
 import { view } from './state'
 import { action, amount, dateHour, e, referenceAction } from './ui'
 
-const newCores = 'New Soul Cores · 0.5.5'
+const newCores = 'Trial Soul Cores'
 const added = new Set([
   ...'Abundance Automation Malediction Munitions Quaking Radiance Rallying Rippling Severing Snares Squalls Targeting Thundering'
     .split(' ').map(effect => "Jiquani's Soul Core of " + effect),
@@ -41,7 +41,8 @@ function options() {
 }
 
 function leaguePicker() {
-  const leagues = [...new Set(view.market?.markets.map(row => row.league))].sort()
+  const baseLeagues = orderedMarketLeagues(view.market?.markets ?? [])
+  const leagues = view.league && !baseLeagues.includes(view.league) ? [view.league, ...baseLeagues] : baseLeagues
   return leagues.length ? '<label>League<select id="directory-league">' + leagues.map(name =>
     '<option' + (name === view.league ? ' selected' : '') + '>' + e(name) + '</option>').join('') + '</select></label>' : ''
 }
@@ -73,7 +74,7 @@ function details() {
     '<label>Item count<input id="directory-quantity" type="number" min="1" step="1" value="' + e(directory.quantity) + '"></label></div>' +
     '<div id="directory-value" aria-live="polite">' + stackValue() + '</div><div class="actions controls">' +
     action('Tri-currency lookup', 'economy-lookup-open:' + encodeURIComponent(name), 'market') +
-    action('Use in Crafting Bench', 'directory-craft', 'flask') + action('Find in Game Database', 'database-find:' + encodeURIComponent(name), 'search') + '</div>'
+    action('Use in Lumina Craft', 'directory-craft', 'flask') + action('Find in Game Database', 'database-find:' + encodeURIComponent(name), 'search') + '</div>'
 }
 
 const facts = new Map<string, string[]>()
@@ -115,20 +116,22 @@ export function currencyDirectory() {
     '</select></label><label>Search by name<input id="directory-query" type="search" maxlength="100" value="' + e(directory.query) +
     '"></label></div><label class="field" for="directory-item">Matching items</label><select id="directory-item" data-scroll-key="directory-item" size="10">' + list +
     '</select></section><section id="directory-details" class="panel" data-scroll-key="directory-details">' + details() + '</section></div>' +
-    '<section class="panel mt directory-patch-notes"><h2>Currency changes in 0.5.5</h2><div><h3>Trial of Chaos</h3>' +
-    '<p>Compare the socket effects of the 17 new Soul Cores before committing one to gear. Completed trials now reward currency and Soul Cores.</p><div class="actions controls">' +
-    action('Browse new Soul Cores', 'directory-feature:cores', 'search') + referenceAction('0.5.5 notes', patchNotes + '4000864') +
-    '</div></div><div><h3>Expedition</h3><p>Farrow can use Verisium from Expedition stash tabs after the 0.5.5c fix. ' +
-    'Patch 0.5.5h fixed lost Runeforging unlocks on certain Hardcore and solo self-found migrations outside Runes of Aldur.</p><div class="actions controls">' +
-    action('Browse Expedition materials', 'directory-feature:expedition', 'search') + referenceAction('0.5.5c notes', patchNotes + '4006357') +
-    referenceAction('0.5.5h notes', patchNotes + '4016665') + '</div></div><div><h3>Ritual</h3>' +
-    '<p>Forbidden Rites can award Sacred Blooms, which add the Viridian Wildwood to a cluster of Atlas maps. Patch 0.5.5c corrected repeated cost changes to deferred rewards when rerolling Favours within one area.</p><div class="actions controls">' +
+    '<section class="panel mt directory-patch-notes"><h2>Currency changes in 1.0 · Conquerors of Wraeclast</h2><div><h3>Conquerors of Wraeclast</h3>' +
+    '<p>Compare the 22 new Conquerors materials, Bloodvials, Signets, and Fracturing crafting items added in 1.0 before investing in Stronghold raids.</p><div class="actions controls">' +
+    action('Browse Conquerors materials', 'directory-feature:conquerors', 'search') + referenceAction('1.0.0 notes', patchNotes + '4023062') +
+    '</div></div><div><h3>Trial of Chaos &amp; Expedition</h3><p>Compare socket effects of Trial Soul Cores and Expedition materials before committing them to gear.</p><div class="actions controls">' +
+    action('Browse Trial Soul Cores', 'directory-feature:cores', 'search') +
+    action('Browse Expedition materials', 'directory-feature:expedition', 'search') + '</div></div><div><h3>Ritual</h3>' +
+    '<p>Browse Ritual Omens and endgame Ritual items alongside completed-hour Exchange pairs for your selected league.</p><div class="actions controls">' +
     action('View Sacred Bloom', 'exchange-find:Sacred%20Bloom', 'search') +
-    action('Browse Ritual items', 'directory-feature:ritual', 'search') + referenceAction('0.5.5c Ritual fix', patchNotes + '4006357') + '</div></div></section>'
+    action('Browse Ritual items', 'directory-feature:ritual', 'search') + '</div></div></section>'
 }
 
 export function selectCurrencyGroup(feature: string) {
-  directory.group = feature === 'cores' ? newCores : feature === 'expedition' ? 'Expedition' : 'Ritual'
+  directory.group = feature === 'conquerors' ? 'Conquerors'
+    : feature === 'cores' ? newCores
+    : feature === 'expedition' ? 'Expedition'
+    : 'Ritual'
   directory.query = ''
   directory.selected = ''
 }

@@ -1,3 +1,10 @@
+import { craftOfExileInventoryLink } from '../src/craft-inventory'
+import { applyCatalogRolls, catalogRollBounds } from '../src/craft-roll-preview'
+import { decodeSavedCraftPlanImport, savedCraftPlanMaterials, savedCraftPlanText } from '../src/craft-preview-plans'
+import { craftBudgetSimulatorSeed, evaluateCraftBudget, type CraftBudget } from '../src/craft-budget'
+import { decodeCraftInventoryImport } from '../src/craft-inventory'
+import { previewLootHighlight } from '../src/loot-highlight'
+import { poe2dbItemReference } from '../src/references'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -468,15 +475,15 @@ Item Level: 83
   const search = buildSmartTradeSearch(gloves, 'Forbidden Rites')
   assert.match(search.url, /^https:\/\/www\.pathofexile\.com\/trade2\/search\/poe2\/Forbidden%20Rites\?q=/)
   const decoded = JSON.parse(decodeURIComponent(search.url.split('?q=')[1]))
-  assert.equal(decoded.query.status.option, 'available')
+  assert.equal(decoded.query.status.option, 'securable')
   assert.equal(decoded.query.filters.type_filters.filters.category.option, 'armour.gloves')
   assert.deepEqual(decoded.query.filters.equipment_filters.filters.es, { min: 95, max: 121 })
   const groups: { filters: { id: string; value: { min: number; max?: number } }[] }[] = decoded.query.stats
   const statFilters = groups.flatMap(group => group.filters)
   assert.deepEqual(statFilters.find(f => f.id === 'explicit.stat_1202301673')?.value, { min: 2 })
-  assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_fire_resistance')?.value, { min: 21, max: 29 })
-  assert.deepEqual(statFilters.find(f => f.id === 'explicit.stat_3299347043')?.value, { min: 70, max: 92 })
-  assert.match(search.summary, /Fire Resistance: 21%–29%/)
+  assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_elemental_resistance')?.value, { min: 21, max: 29 })
+  assert.deepEqual(statFilters.find(f => f.id === 'pseudo.pseudo_total_life')?.value, { min: 70, max: 92 })
+  assert.match(search.summary, /Total Elemental Resistance: 21%–29%/)
 
 })
 
@@ -703,4 +710,249 @@ test('itemStatHighlights surfaces Waystone Tier, Item Rarity, Waystone Drop, Pac
     { label: 'Pack Size', value: '+18%', glyph: 'pulse' },
     { label: 'Revives', value: '2', glyph: 'shield' },
   ])
+})
+
+test('parseItem extracts catalyst quality and Waystone header properties out of modifiers', () => {
+  const breachRing = parseItem([
+    'Item Class: Rings', 'Rarity: Rare', 'Storm Finger', 'Breach Ring', '--------',
+    'Quality (Attack Modifiers): +50% (augmented)', '--------',
+    'Requirements:', 'Level: 64', '--------', 'Item Level: 82', '--------',
+    'Adds 12 to 24 Physical Damage to Attacks',
+    '+120 to maximum Life',
+  ].join('\n'))
+  assert.equal(breachRing.properties.Quality, '+50% (augmented)')
+  assert.ok(!breachRing.modifiers.some(line => /^Quality/i.test(line)))
+
+  const waystone = parseItem([
+    'Item Class: Waystones', 'Rarity: Rare', 'Foul Crag', 'Waystone (Tier 15)', '--------',
+    'Waystone Tier: 15',
+    'Revives Available: 2',
+    'Monster Pack Size: +32% (augmented)',
+    'Item Rarity: +85% (augmented)',
+    'Item Quantity: +15% (augmented)',
+    'Waystone Drop Chance: +240% (augmented)',
+    '--------',
+    '100% increased Effect of Waystone Modifiers',
+  ].join('\n'))
+  assert.equal(waystone.properties['Item Rarity'], '+85% (augmented)')
+  assert.equal(waystone.properties['Item Quantity'], '+15% (augmented)')
+  assert.equal(waystone.properties['Monster Pack Size'], '+32% (augmented)')
+  assert.equal(waystone.properties['Waystone Drop Chance'], '+240% (augmented)')
+  assert.equal(waystone.properties['Revives Available'], '2')
+  assert.deepEqual(waystone.modifiers, ['100% increased Effect of Waystone Modifiers'])
+
+  const barya = parseItem([
+    'Item Class: Trial Coins', 'Rarity: Currency', 'Djinn Barya', '--------',
+    'Area Level: 80', 'Number of Trials: 4', '--------',
+    'Travel to the Trial of the Sekhemas by using this item at the Relic Altar.',
+  ].join('\n'))
+  assert.equal(barya.properties['Area Level'], '80')
+  assert.equal(barya.properties['Number of Trials'], '4')
+  assert.ok(!barya.modifiers.some(line => /^(?:Area Level|Number of Trials)/i.test(line)))
+})
+
+test('Full audit item regressions: unmet requirements, elemental weapon DPS, Twice Corrupted, Spirit %, Set III slots, Sanctified groups, and equipGap', async () => {
+  const { itemCard, itemStatHighlights } = await import('../src/item-card')
+  const { isCorruptedItem } = await import('../src/items')
+
+  const unmetItem = parseItem([
+    'Item Class: Boots', 'Rarity: Rare', 'Gale Tread', 'Wrapped Sandals', '--------',
+    'Requires: Level 72 (unmet), 115 (unmet) Str, 60 (augmented) (unmet) Dex', '--------',
+    '+30 to maximum Life',
+  ].join('\n'))
+  assert.deepEqual(unmetItem.requirements, { Level: 72, Strength: 115, Dexterity: 60 })
+
+  const eleBow = parseItem([
+    'Item Class: Bows', 'Rarity: Rare', 'Storm Arc', 'Gemini Bow', '--------',
+    'Physical Damage: 50-100',
+    'Fire Damage: 20-40',
+    'Cold Damage: 10-30',
+    'Elemental Damage: 15-25 (lightning)',
+    'Attacks per Second: 1.50', '--------',
+    '+20% to Fire Resistance',
+  ].join('\n'))
+  assert.equal(eleBow.physicalDps, 112.5)
+  assert.equal(eleBow.elementalDps, 105)
+  assert.equal(eleBow.weaponDps, 217.5)
+  assert.ok(!eleBow.modifiers.some(m => /^(?:Fire|Cold|Lightning) Damage:/i.test(m)))
+
+  const doubleCorrupt = parseItem([
+    'Item Class: Rings', 'Rarity: Rare', 'Blood Loop', 'Ruby Ring', '--------',
+    '{ Prefix Modifier "Vigorous" (Tier: 1) }', '+80 to maximum Life (sanctified)',
+    '14% increased Attack Speed (explicit)', '--------',
+    'Twice Corrupted',
+  ].join('\n'))
+  assert.ok(doubleCorrupt.flags.includes('Twice Corrupted'))
+  assert.ok(isCorruptedItem(doubleCorrupt))
+  assert.ok(!doubleCorrupt.modifiers.includes('Twice Corrupted'))
+  assert.equal(doubleCorrupt.modifierGroups[0].kind, 'sanctified')
+  assert.equal(doubleCorrupt.modifierGroups[0].affix, 'prefix')
+  assert.equal(doubleCorrupt.modifierGroups[0].tier, 1)
+  assert.ok(itemStatHighlights(doubleCorrupt).some(h => h.label === 'Attack Speed' && h.value === '+14%'))
+  assert.match(itemCard(doubleCorrupt, false, true), /is-danger">Twice Corrupted</)
+
+  const sceptre = parseItem([
+    'Item Class: Sceptres', 'Rarity: Rare', 'Soul Rod', 'Rattling Sceptre', '--------',
+    'Spirit: 150 (augmented)', '--------',
+    '50% increased Spirit',
+  ].join('\n'))
+  assert.equal(sceptre.stats.Spirit, 150)
+  assert.ok(!sceptre.uncertainStats.has('Spirit'))
+
+  assert.equal(suggestedPobSlot(parseItem(SAMPLE_ITEM.replace('Boots', 'Rings')), ['Ring 3']), 'Ring 3')
+  assert.equal(suggestedPobSlot(parseItem(SAMPLE_ITEM.replace('Boots', 'Shields')), ['Weapon 1 Set 3', 'Weapon 2 Set 3']), 'Weapon 2 Set 3')
+  assert.equal(suggestedPobSlot(parseItem(SAMPLE_ITEM.replace('Boots', 'Bows')), ['Weapon 1 Set 3', 'Weapon 2 Set 3']), 'Weapon 1 Set 3')
+
+  const equippedBoots = parseItem([
+    'Item Class: Boots', 'Rarity: Rare', 'Old Walk', 'Wrapped Sandals', '--------',
+    'Requirements:', 'Str: 20', '--------',
+    '+20 to Strength',
+  ].join('\n'))
+  const uncertainBoots = parseItem([
+    'Item Class: Boots', 'Rarity: Rare', 'New Walk', 'Wrapped Sandals', '--------',
+    'Requirements:', 'Str: 80', '--------',
+    '+10% increased Attributes',
+  ].join('\n'))
+  const checks = checkUpgrade(uncertainBoots, equippedBoots, { Strength: { current: 70, minimum: 60 } })
+  const strCheck = checks.find(c => c.key === 'Strength')!
+  assert.equal(strCheck.equipGap, 30)
+  assert.equal(strCheck.after, undefined)
+})
+
+test('loot highlight preview is additive, exact and shows unknown sample data honestly', () => {
+  const text = 'Item Class: Boots\nRarity: Rare\nBramble Pace\nWrapped Sandals\n--------\nItem Level: 74'
+  const input = { itemClass: 'Boots', rarity: 'Rare', level: '70', style: 'jade', text }
+  const built = previewLootHighlight(input)
+  assert.equal(built.sample?.verdict, 'Highlighted')
+  assert.match(built.rule ?? '', /^Show$/m)
+  assert.match(built.rule ?? '', /Class == "Boots"\n    Rarity == Rare\n    ItemLevel >= 70/)
+  assert.doesNotMatch(built.rule ?? '', /^(Hide|Import|Continue)\b/m)
+  assert.equal(previewLootHighlight({ ...input, level: '75' }).sample?.verdict, 'Unchanged')
+  assert.equal(previewLootHighlight({ ...input, text: text.split('\n--------')[0] }).sample?.verdict, 'Not enough item data')
+  assert.equal(previewLootHighlight({ ...input, itemClass: 'Boots"\nHide' }).rule, undefined)
+  assert.equal(previewLootHighlight({ ...input, itemClass: '', rarity: '', level: '' }).rule, undefined)
+  assert.equal(previewLootHighlight({ ...input, text: text + '\n' + text }).sample, undefined)
+})
+
+test('PoE2DB lookup uses item names for copied gems and currency, not plated names for Waystones', () => {
+  assert.equal(poe2dbItemReference({ itemClass: 'Skill Gems', name: 'Ice Shot', rarity: 'Gem', flags: [] }), 'https://poe2db.tw/us/Ice_Shot')
+  assert.equal(poe2dbItemReference({ itemClass: 'Stackable Currency', name: 'Divine Orb', rarity: 'Currency', flags: [] }), 'https://poe2db.tw/us/Divine_Orb')
+  assert.equal(poe2dbItemReference({ itemClass: 'Waystones', name: 'Example', base: 'Waystone (Tier 15)', rarity: 'Rare', flags: [] }), 'https://poe2db.tw/us/Waystones')
+  assert.equal(poe2dbItemReference({ itemClass: 'Helmets', name: 'Felt Cap', base: 'Felt Cap', rarity: 'Unique', flags: ['Unidentified'] }), 'https://poe2db.tw/us/Felt_Cap')
+})
+
+test('craft inventory import checks equal copies, malformed structures and bundle version before write', () => {
+  const raw = 'Item Class: Rings\nRarity: Normal\nRuby Ring\n--------\nItem Level: 75'
+  const bundle = (items: unknown, version = 1) => JSON.stringify({ kind: 'lumina-craft-inventory', version, items })
+  assert.deepEqual(decodeCraftInventoryImport(bundle([{ raw, note: 'Base for resists' }, { raw: raw.replaceAll('\n', '\r\n'), note: 'Duplicate' }])), [{ raw, note: 'Base for resists' }])
+  assert.throws(() => decodeCraftInventoryImport(bundle([{ raw }], 2)))
+  assert.throws(() => decodeCraftInventoryImport(bundle([{ raw } , { raw: 'untrusted' }])))
+  assert.throws(() => decodeCraftInventoryImport(bundle([{ raw: raw + '\n' + raw }])))
+  assert.throws(() => decodeCraftInventoryImport(bundle([{ raw, note: 'two\nlines' }])))
+  assert.throws(() => decodeCraftInventoryImport(bundle(Array(31).fill({ raw }))))
+})
+
+test('craft Simulator handoff transfers fully priced materials, never a starting base cost or partial total', () => {
+  const plan: CraftBudget = { name:'Ring plan', currency:'Chaos Orb', league:'Standard', attempts:3, hitChance:25,
+    baseCost:{amount:100,currency:'Chaos Orb'}, materials:[{name:'Regal Orb',count:2,price:{amount:5,currency:'Chaos Orb'}}] }
+  const seed = craftBudgetSimulatorSeed(plan, evaluateCraftBudget(plan))
+  assert.equal(seed?.attemptCost, 10)
+  assert.equal(seed?.attempts, 3)
+  assert.equal(seed?.probabilityPercent, 25)
+  assert.match(seed?.source ?? '', /materials only/)
+  const partial = { ...plan, materials: [...plan.materials, {name:'Exalted Orb',count:1}] }
+  assert.equal(craftBudgetSimulatorSeed(partial, evaluateCraftBudget(partial)), undefined)
+  assert.equal(craftBudgetSimulatorSeed({...plan, attempts:10001}, evaluateCraftBudget(plan)), undefined)
+})
+
+test('saved emulator plans remain hypothetical and derive only observed path material counts', () => {
+  const a = { operation:'transmute', affix:'Frosted', side:'prefix', lines:['Adds (1-2) Cold Damage'] }
+  const plan = { id:'11111111-1111-1111-1111-111111111111',base:'Sapphire Ring',itemLevel:35,steps:[a, { ...a, operation:'annul' }, a] }
+  const wrap = (plans: unknown, version = 1) => JSON.stringify({ kind:'lumina-craft-preview-plans',version,plans })
+  const [imported] = decodeSavedCraftPlanImport(wrap([plan]))
+  assert.deepEqual(savedCraftPlanMaterials(imported), [{name:'Orb of Transmutation',count:2},{name:'Orb of Annulment',count:1}])
+  assert.match(savedCraftPlanText(imported), /hypothetical preview, not an observed item/)
+  const starting = {rarity:'Rare',raw:'private original envelope',modifiers:[{affix:'Frosted',side:'prefix',lines:['Adds 1 to 3 Cold Damage']}]}
+  const [observedPlan] = decodeSavedCraftPlanImport(wrap([{...plan,starting}]))
+  assert.deepEqual(observedPlan.starting,{rarity:'Rare',modifiers:starting.modifiers})
+  assert.match(savedCraftPlanText(observedPlan),/Copied starting state: Rare/)
+  assert.doesNotMatch(savedCraftPlanText(observedPlan),/private original envelope/)
+  assert.deepEqual(savedCraftPlanMaterials(observedPlan),savedCraftPlanMaterials(imported))
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,starting:{rarity:'Magic',modifiers:[...starting.modifiers,...starting.modifiers]}}])),/starting state exceeds/i)
+
+  assert.throws(() => decodeSavedCraftPlanImport(wrap([plan, plan])))
+  assert.throws(() => decodeSavedCraftPlanImport(wrap([{ ...plan, steps:[{ ...a, operation:'chaos-invented' }] }])))
+  assert.throws(() => decodeSavedCraftPlanImport(wrap([{ ...plan, itemLevel:0 }])))
+  assert.throws(() => decodeSavedCraftPlanImport(wrap([plan], 2)))
+  const [chaos] = decodeSavedCraftPlanImport(wrap([{ ...plan, steps:[{ ...a, operation:'chaos', removed:'Heated' }] }]))
+  assert.match(savedCraftPlanText(chaos), /Chaos Orb: Replace Heated with Frosted/)
+  const [advanced] = decodeSavedCraftPlanImport(wrap([{...plan,itemLevel:70,steps:[
+    {...a,operation:'perfectTransmute'},{...a,operation:'perfectChaos',removed:'Heated'},
+  ]}]))
+  assert.deepEqual(savedCraftPlanMaterials(advanced), [{name:'Perfect Orb of Transmutation',count:1},{name:'Perfect Chaos Orb',count:1}])
+  assert.match(savedCraftPlanText(advanced), /Perfect Chaos Orb: Replace Heated with Frosted/)
+  const [lockPlan] = decodeSavedCraftPlanImport(wrap([{...plan,steps:[{...a,operation:'fracture'}]}]))
+  assert.deepEqual(savedCraftPlanMaterials(lockPlan), [{name:'Fracturing Orb',count:1}])
+  assert.match(savedCraftPlanText(lockPlan), /Fracturing Orb: Lock Frosted/)
+  const [greaterAnnul] = decodeSavedCraftPlanImport(wrap([{...plan,steps:[
+    {...a,operation:'annul',actionOmen:'greater',secondRemoval:'Heated'},
+  ]}]))
+  assert.deepEqual(savedCraftPlanMaterials(greaterAnnul), [{name:'Orb of Annulment',count:1},{name:'Omen of Greater Annulment',count:1}])
+  assert.match(savedCraftPlanText(greaterAnnul), /Remove Frosted and Heated/)
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,steps:[{...a,operation:'annul',actionOmen:'greater'}]}])),/second removal/)
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,steps:[{...a,operation:'exalt',actionOmen:'greater',secondRemoval:'Heated'}]}])),/action Omen/)
+  const doubleExalt = {...a,operation:'exalt',actionOmen:'greater',additionalAffixes:[{affix:'Heated',side:'suffix',lines:['Fire']}]}
+  const [greaterExalt] = decodeSavedCraftPlanImport(wrap([{...plan,steps:[doubleExalt]}]))
+  assert.deepEqual(savedCraftPlanMaterials(greaterExalt), [{name:'Exalted Orb',count:1},{name:'Omen of Greater Exaltation',count:1}])
+  assert.match(savedCraftPlanText(greaterExalt), /Add Frosted \/ Heated/)
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,steps:[{...doubleExalt,additionalAffixes:[]}]}])),/two selected affixes/)
+
+
+
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,steps:[{...a,operation:'perfectTransmute'}]}])),/higher item level/)
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,itemLevel:70,steps:[{...a,operation:'perfectChaos'}]}])),/malformed step/)
+
+  assert.deepEqual(savedCraftPlanMaterials(chaos), [{name:'Chaos Orb',count:1}])
+  assert.throws(() => decodeSavedCraftPlanImport(wrap([{ ...plan, steps:[{ ...a, operation:'chaos' }] }])))
+  const [alchemy] = decodeSavedCraftPlanImport(wrap([{ ...plan, whyValues: ['Frosted: 3 hypothetical'], steps:[{
+    ...a, operation:'alchemy',
+    additionalAffixes:[{ ...a, affix:'Charged', side:'suffix' },{ ...a, affix:'Heated', side:'suffix' },{ ...a,affix:'Sharp' }],
+  }] }]))
+  assert.deepEqual(savedCraftPlanMaterials(alchemy), [{name:'Orb of Alchemy',count:1}])
+  assert.match(savedCraftPlanText(alchemy), /Frosted \/ Charged \/ Heated \/ Sharp/)
+  assert.match(savedCraftPlanText(alchemy), /Manually selected hypothetical values/)
+  const omenStep = { ...alchemy.steps[0], alchemyOmen:'prefix',
+    additionalAffixes:alchemy.steps[0].additionalAffixes!.map((mod, index)=>({...mod,side:index === 0 ? 'suffix' : 'prefix'})) }
+  const [withOmen] = decodeSavedCraftPlanImport(wrap([{ ...alchemy, steps:[omenStep] }]))
+  assert.equal(withOmen.steps[0].alchemyOmen,'prefix')
+  assert.deepEqual(savedCraftPlanMaterials(withOmen), [{name:'Orb of Alchemy',count:1},{name:'Omen of Sinistral Alchemy',count:1}])
+  assert.match(savedCraftPlanText(withOmen), /Orb of Alchemy \+ Omen of Sinistral Alchemy/)
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...alchemy,steps:[{...omenStep,alchemyOmen:'suffix'}]}])),/affix split/)
+  assert.throws(()=>decodeSavedCraftPlanImport(wrap([{...plan,steps:[{...a,alchemyOmen:'prefix'}]}])),/Alchemy Omen/)
+
+  assert.throws(() => decodeSavedCraftPlanImport(wrap([{ ...plan, steps:[{ ...a, operation:'alchemy' }] }])))
+
+
+})
+
+test('manual crafting values preserve fixed numbers, enforce printed ranges and leave unsupported text unchanged', () => {
+  const line = 'Adds 1 to (2-3) Cold damage to Attacks'
+  assert.deepEqual(catalogRollBounds(line), [{ min:2, max:3, raw:'(2-3)' }])
+  assert.equal(applyCatalogRolls(line,[3]),'Adds 1 to 3 Cold damage to Attacks')
+  assert.equal(applyCatalogRolls(line,[4]),undefined)
+  assert.equal(applyCatalogRolls(line,[2.5]),undefined)
+  assert.equal(applyCatalogRolls('Adds (1-3) to (4-6) damage',[undefined,5]),'Adds (1-3) to 5 damage')
+  assert.equal(applyCatalogRolls('Requires level (15)',[]),'Requires level (15)')
+  assert.deepEqual(catalogRollBounds('(50-20)% Resistance'),[])
+})
+
+test('Craft of Exile handoff uses the documented PoE2 import URL for one bounded observed item', () => {
+  const raw = 'Item Class: Rings\nRarity: Rare\nExample & Ring\nSapphire Ring\n--------\nItem Level: 40'
+  const url = new URL(craftOfExileInventoryLink(raw)!)
+  assert.equal(url.origin, 'https://beta.craftofexile.com')
+  assert.deepEqual([...url.searchParams.keys()], ['game','eimport'])
+  assert.equal(url.searchParams.get('game'), 'poe2')
+  assert.equal(url.searchParams.get('eimport'), raw)
+  assert.equal(craftOfExileInventoryLink(raw + '\n' + '%'.repeat(4000)), undefined)
+  assert.throws(() => craftOfExileInventoryLink(raw + '\n' + raw))
 })

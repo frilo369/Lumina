@@ -17,8 +17,9 @@ export interface Valuation {
 
 export interface JournalEntry {
   at: number
-  kind: 'zone' | 'level' | 'death' | 'map' | 'note' | 'loot' | 'expense'
+  kind: 'zone' | 'level' | 'death' | 'map' | 'map-end' | 'note' | 'loot' | 'expense'
   text: string
+  timed?: true
   value?: Valuation
 }
 export const MAX_SESSION_ENTRIES = 1000
@@ -129,9 +130,20 @@ export function archiveSession(archive: Session[], finished: Session) {
   }
   return { archive: next, dropped }
 }
+export function beginSession(saved: AppState, name: string, first?: JournalEntry) {
+  if (saved.session && !saved.session.finishedAt) return
+  const { archive, dropped } = saved.session ? archiveSession(saved.journalArchive, saved.session)
+    : { archive: saved.journalArchive, dropped: 0 }
+  saved.journalArchive = archive
+  saved.session = { name: name.trim().slice(0, 80) || 'Mapping session', startedAt: first?.at ?? Date.now(), entries: first ? [first] : [] }
+  return { dropped }
+}
+
 export interface AppState {
   inspected: string
   inspectOnPaste: boolean
+  ninjaOnCurrencyCopy: boolean
+  priceCheckOnGameCopy: boolean
   keepRecentItems: boolean
   gear: GearBaseline[]
   comparisonSlots: Partial<Record<string, BaselineSlot>>
@@ -278,6 +290,8 @@ function savedSession(value: unknown): Session | undefined {
     const text = boundedText(row.text, 280)
     const kind = row.kind
     if (!text || !timestamp(row.at)) return []
+    if (kind === 'map' && row.timed === true) return [{ at: row.at, kind, text, timed: true }]
+    if (kind === 'map-end') return [{ at: row.at, kind, text }]
     if (kind === 'zone' || kind === 'level' || kind === 'death' || kind === 'map' || kind === 'note') return [{ at: row.at, kind, text }]
     const value = object(row.value)
     const league = boundedText(value.league, 80)
@@ -340,6 +354,8 @@ export function decodeState(raw: string | null): AppState {
     gear, comparisonSlots, campaigns, campaignId,
     inspected: boundedText(saved.inspected, 65536) ?? initial.inspected,
     inspectOnPaste: saved.inspectOnPaste !== false,
+    ninjaOnCurrencyCopy: saved.ninjaOnCurrencyCopy !== false,
+    priceCheckOnGameCopy: saved.priceCheckOnGameCopy !== false,
     keepRecentItems: saved.keepRecentItems !== false,
     shortcut: boundedText(saved.shortcut, 35) ?? initial.shortcut,
     economyShortcut: boundedText(saved.economyShortcut, 35) ?? initial.economyShortcut,
@@ -370,6 +386,7 @@ export function saveStateSnapshot(next: AppState) {
 export function replaceState(next: AppState, persistStorage = true) {
   state.inspected = next.inspected
   state.inspectOnPaste = next.inspectOnPaste
+  // Clipboard watching is opted into locally, not enabled by importing a backup.
   state.keepRecentItems = next.keepRecentItems
   state.gear = next.gear
   state.comparisonSlots = next.comparisonSlots
@@ -390,6 +407,8 @@ export function replaceState(next: AppState, persistStorage = true) {
   view.gearEditor = undefined
   view.archiveIndex = -1
   view.journalFilter = 'all'
+  view.journalQuery = ''
+  view.journalLimit = 75
   if (persistStorage) saveState()
 }
 
@@ -450,7 +469,9 @@ export const view = {
   riskChecked: false,
   buildFilter: '',
   archiveIndex: -1,
-  journalFilter: 'all' as 'all' | 'maps' | 'deaths' | 'valued' | 'log' | 'notes',
+  journalQuery: '',
+  journalLimit: 75,
+  journalFilter: 'all' as 'all' | 'runs' | 'maps' | 'deaths' | 'valued' | 'log' | 'notes',
   logWatching: false,
   logStatus: 'idle' as LogStatusKind,
   logStatusNote: '',

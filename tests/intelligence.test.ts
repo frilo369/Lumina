@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { currencyAtlas, currencyGroups, currencySprite } from '../src/currency-catalog'
-import { currencyNames, marketIdByName, marketPairKey, pairHistory, parseMarketWatch, type MarketHistory } from '../src/market'
+import { currencyNames, marketIdByName, marketPairKey, orderedMarketLeagues, pairHistory, parseMarketWatch, preferredMarketLeague, type MarketHistory } from '../src/market'
 import { budgetPrices, craftOddsEstimate, decodeCraftBudget, decodeCraftLibrary, updateMaterial } from '../src/craft-budget'
 import { decodeBackup, encodeBackup } from '../src/backup'
 import { pobDiagnostics } from '../src/pob-diagnostics'
@@ -9,24 +9,27 @@ import { parseItem, SAMPLE_ITEM } from '../src/items'
 import { decodeState, appendSessionEntries, archiveSession, journalRetentionText, sessionPaceMetrics, MAX_SESSION_ENTRIES, state, view, type Session } from '../src/state'
 import { guides } from '../src/guide'
 import { atlasRoutes } from '../src/atlas'
-import { catalogInput, convert, decodePreferences, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, replacePreferences, togglePinnedCurrency, type EconomySnapshot } from '../src/intelligence'
+import { catalogInput, convert, decodePreferences, intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, replacePreferences, togglePinnedCurrency, type EconomySnapshot } from '../src/intelligence'
 import {
   TRADE_CURRENCIES,
   convertBetweenCurrencies,
   evaluateBulkBag,
   formatTriRate,
   isTradeCurrency,
+  lookupCurrencyCardValuation,
   lookupCurrencyValuation,
   marketMovers,
   marketSignal,
   priceHistoryChartSvg,
   priceHistoryRange,
+  resolveNinjaCategory,
   searchAllMarketItems,
   sparklineSvg,
 } from '../src/market-valuation'
 import { ninjaReference, poe2dbCatalogReference, poe2dbItemReference } from '../src/references'
-import { activeCraft, clearCraftMaterials, openQuickCraftBudget, quickAddCraftMaterial, replaceCraftLibrary } from '../src/craft-view'
-import { exchange } from '../src/exchange-view'
+import { overlayValueCopyText } from '../src/overlay'
+import { activeCraft, clearCraftMaterials, craftLibrary, craftPage, openLinkedCraftBudget, openQuickCraftBudget, quickAddCraftMaterial, removeCraftMaterial, replaceCraftLibrary } from '../src/craft-view'
+import { economyLookup, economyLookupCard, exchange } from '../src/exchange-view'
 import { itemPriceCheckTab } from '../src/item-price-check'
 import { buyVsCraftPanel } from '../src/workbench-decision'
 import { directory, stackValue } from '../src/currency-directory'
@@ -55,7 +58,7 @@ test('the bundled atlas covers each listed currency group and exchange label', (
   assert.equal(currencySprite('Wrapped Sandals'), undefined)
 })
 
-test('prices copied 0.5.5 currencies in their observed provider categories', () => {
+test('routes copied currencies to provider categories even before league prices populate', () => {
   const cases = [
     ['Liquid Verisium', 'Verisium'],
     ['Runic Alloy', 'Verisium'],
@@ -214,7 +217,8 @@ test('opens the intended website and uses the provider’s verified detail slug'
   assert.equal(ninjaReference('Forbidden Rites', 'UniqueAccessories', { details_id: 'headhunter-heavy-belt' }).url,
     'https://poe.ninja/poe2/economy/forbiddenrites/unique-accessories/headhunter-heavy-belt')
   assert.equal(ninjaReference('HC Forbidden Rites', 'Currency', { details_id: '../builds' }).url, 'https://poe.ninja/poe2/economy/forbiddenriteshc/currency')
-  assert.equal(ninjaReference('Forbidden Rites', 'Breach', { details_id: 'carapace-catalyst' }).url, 'https://poe.ninja/poe2/economy')
+  assert.equal(ninjaReference('Conquerors of Wraeclast', 'Breach', { details_id: 'neural-catalyst' }).url,
+    'https://poe.ninja/poe2/economy/conquerorsofwraeclast/breach-catalyst/neural-catalyst')
   assert.equal(ninjaReference('Future league', 'Currency', { details_id: 'divine-orb' }).url, 'https://poe.ninja/poe2/economy')
 })
 
@@ -873,6 +877,28 @@ test('convertBetweenCurrencies uses strictly observed same-league rates with inv
   assert.equal(convertBetweenCurrencies('', 'Exalted Orb', 1, market, [currencySnap], 'Trade'), undefined)
 })
 
+test('a fresh direct conversion wins over an older estimate, with a stale fallback when necessary', () => {
+  const now = Date.now()
+  const hour = Math.floor(now / 3600000) * 3600 - 3600
+  const old: EconomySnapshot = {
+    league: 'Trade', category: 'Currency', primary: 'exalted', primary_name: 'Exalted Orb',
+    observed_at: now - 5 * 3600000, valid_until: now - 1000,
+    quotes: [{ id: 'vaal', name: 'Vaal Orb', price: 4, trend: [] }, { id: 'regal', name: 'Regal Orb', price: 2, trend: [] }],
+  }
+  const market: MarketHistory = {
+    observed_at: hour, missing_hours: 0, saved: false, warning: null,
+    names: { vaal: 'Vaal Orb', regal: 'Regal Orb' },
+    markets: [{ hour, league: 'Trade', from: 'vaal', to: 'regal', from_volume: 10, to_volume: 30 }],
+  }
+  const convert = (m: MarketHistory | null) => convertBetweenCurrencies('Vaal Orb', 'Regal Orb', 5, m, [old], 'Trade')
+  assert.equal(convert(null)?.total, 10)
+  assert.equal(convert(null)?.stale, true)
+  assert.equal(convert(market)?.total, 15)
+  assert.equal(convert(market)?.source, 'exchange')
+  assert.equal(convert(market)?.stale, false)
+  assert.equal(convert({ ...market, markets: market.markets.map(row => ({ ...row, league: 'Other League' })) })?.total, 10)
+})
+
 test('priceHistoryRange and priceHistoryChartSvg slice observed tail windows cleanly without extrapolating', () => {
   // Base value = 100, currentRate at lastPct (+12%) = 112 -> values: [100, 104, 98, 106, 108, 110, 112]
   const trend: (number | null)[] = [0, 4, -2, 6, 8, 10, 12]
@@ -947,10 +973,11 @@ test('quickAddCraftMaterial adds and increments materials in the active budget',
   }
 })
 
-test('exchange sub-tabs expose Item Price Check, ids, roving tabindex, and valid tab ARIA', () => {
+test('Exchange tabs omit standalone Price Check and retain roving tabindex and valid tab ARIA', () => {
   const exHtml = exchange()
   assert.match(exHtml, /id="exchange-tab-rates"[^>]*aria-selected="true"[^>]*tabindex="0"/)
-  assert.match(exHtml, /id="exchange-tab-price-check"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
+  assert.doesNotMatch(exHtml, /id="exchange-tab-price-check"|>Item Price Check<\/span>/)
+  assert.match(exHtml, /value="ninja-exchange" selected/)
   assert.match(exHtml, /id="exchange-tab-official"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
   assert.match(exHtml, /id="exchange-tab-directory"[^>]*aria-selected="false"[^>]*tabindex="-1"/)
   assert.doesNotMatch(exHtml, /role="tab"[^>]*aria-pressed=/)
@@ -961,7 +988,8 @@ test('exchange sub-tabs expose Item Price Check, ids, roving tabindex, and valid
   view.exchangeTab = 'price-check'
   try {
     const pcExchangeHtml = exchange()
-    assert.match(pcExchangeHtml, /id="exchange-tab-price-check"[^>]*aria-selected="true"[^>]*tabindex="0"/)
+    assert.match(pcExchangeHtml, /<h1>Item Price Check<\/h1>/)
+    assert.doesNotMatch(pcExchangeHtml, /aria-label="Exchange sections"/)
     assert.match(pcExchangeHtml, /class="button accent"[^>]*data-action="trade"/)
     assert.match(pcExchangeHtml, /Manual overlay baselines &amp; guardrails/)
     state.inspected = ''
@@ -1012,7 +1040,7 @@ test('exchange sub-tabs expose Item Price Check, ids, roving tabindex, and valid
     assert.match(dbHtml, /class="db-facts-list"/)
     assert.match(dbHtml, /<span class="db-fact-label">Drop level<\/span><span class="db-fact-value">28<\/span>/)
     assert.match(dbHtml, /<span class="db-fact-plain">Plain note<\/span>/)
-    assert.match(dbHtml, /<button type="submit" class="button accent">[^]*?Load pool/)
+    assert.match(dbHtml, /<button id="database-pool-submit" type="submit"[^>]*>[^]*?<span>Load modifiers<\/span>/)
   } finally {
     database.entry = prevEntry
   }
@@ -1065,4 +1093,229 @@ test('replacePreferences keeps autoPriceCheck and openQuickCraftBudget preserves
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
     else delete (globalThis as { localStorage?: unknown }).localStorage
   }
+})
+
+test('Exchange ranks active challenge league Conquerors of Wraeclast over private, Standard, and Early Access leagues', () => {
+  const hour = 1_797_253_200
+  const market: MarketHistory = {
+    markets: [
+      { hour, league: 'Conflonquerors (PL89210)', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 1, to_volume: 100 },
+      { hour, league: 'Early Access', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 5, to_volume: 500 },
+      { hour, league: 'Standard', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 2, to_volume: 220 },
+      { hour, league: 'HC Conquerors of Wraeclast', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 4, to_volume: 420 },
+      { hour, league: 'Conquerors of Wraeclast', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 10, to_volume: 1500 },
+    ],
+    observed_at: hour * 1000,
+    missing_hours: 0,
+    saved: false,
+    warning: null,
+  }
+  assert.deepEqual(orderedMarketLeagues(market.markets), [
+    'Conquerors of Wraeclast',
+    'HC Conquerors of Wraeclast',
+    'Standard',
+    'Early Access',
+    'Conflonquerors (PL89210)',
+  ])
+  assert.equal(preferredMarketLeague(market.markets), 'Conquerors of Wraeclast')
+
+  const divVal = lookupCurrencyValuation('Divine Orb', market, [])
+  assert.equal(divVal.league, 'Conquerors of Wraeclast')
+  assert.equal(divVal.rates['Exalted Orb'], 150)
+
+  const prevMarket = view.market
+  const prevTab = view.exchangeTab
+  const prevLeague = view.league
+  const prevPrefs = { ...preferences }
+  try {
+    view.market = market
+    view.exchangeTab = 'live'
+    preferences.league = 'Conquerors of Wraeclast'
+    view.league = 'Conquerors of Wraeclast'
+    const liveHtml = exchange()
+    assert.match(liveHtml, /id="exchange-league-select"/)
+    assert.match(liveHtml, /data-action="exchange-refresh-all"/)
+    assert.match(liveHtml, /<option value="Conquerors of Wraeclast" selected>Conquerors of Wraeclast<\/option>/)
+
+    view.exchangeTab = 'official'
+    const officialHtml = exchange()
+    assert.match(officialHtml, /<select id="league"><option selected>Conquerors of Wraeclast<\/option><option>HC Conquerors of Wraeclast<\/option><option>Standard<\/option>/)
+  } finally {
+    view.market = prevMarket
+    view.exchangeTab = prevTab
+    view.league = prevLeague
+    replacePreferences(prevPrefs, false)
+  }
+
+  const validHour = 1_797_253_200
+  const fallbackMarket: MarketHistory = {
+    markets: [
+      { hour: validHour, league: 'Early Access', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 5, to_volume: 500 },
+      { hour: validHour, league: 'Private (PL89210)', from: 'CurrencyCorrupt', to: 'CurrencyAddModToRare', from_volume: 1, to_volume: 999 },
+      { hour: validHour, league: 'Conquerors of Wraeclast', from: 'CurrencyCorrupt', to: 'CurrencyAddModToRare', from_volume: 10, to_volume: 30 },
+    ],
+    observed_at: validHour * 1000,
+    missing_hours: 0,
+    saved: false,
+    warning: null,
+  }
+  // Card fallback skips (PL...) private leagues and picks Conquerors of Wraeclast over Early Access
+  assert.equal(lookupCurrencyValuation('Vaal Orb', fallbackMarket, [], 'Standard').source, 'none')
+  const vaalCard = lookupCurrencyCardValuation('Vaal Orb', fallbackMarket, [], 'Standard')
+  assert.equal(vaalCard.league, 'Conquerors of Wraeclast')
+
+  // overlayValueCopyText prefers Conquerors of Wraeclast over leading Early Access rows
+  const copiedText = overlayValueCopyText('Vaal Orb', 2, { market: fallbackMarket, snapshots: [] }, 'Exalted Orb')
+  assert.match(copiedText ?? '', /2 × Vaal Orb ≈ 6 Exalted.*Conquerors of Wraeclast/)
+
+  // marketMovers deprioritizes thin 1-listing noise spikes below active liquid items
+  const nowObs = Date.now() - 60_000
+  const noisySnap: EconomySnapshot = {
+    league: 'Conquerors of Wraeclast',
+    category: 'Currency',
+    primary: 'exalted',
+    primary_name: 'Exalted Orb',
+    observed_at: nowObs,
+    valid_until: nowObs + 300_000,
+    quotes: [
+      { id: 'thin', name: 'Fracturing Orb', price: 90, volume: 2, listings: 1, trend: [0, 500] },
+      { id: 'liquid', name: 'Divine Orb', price: 150, volume: 800, listings: 60, trend: [0, 25] },
+    ],
+  }
+  const movers = marketMovers(null, [noisySnap], 'Conquerors of Wraeclast', 2)
+  assert.deepEqual(movers.gainers.map(g => g.name), ['Divine Orb', 'Fracturing Orb'])
+})
+
+test('resolveNinjaCategory, Exchange converter pins, stale all-category refresh, and Crafting league ordering', t => {
+  assert.equal(resolveNinjaCategory({ category: 'Ritual' }), 'Ritual')
+  assert.equal(resolveNinjaCategory({ category: 'Omens' }), 'Ritual')
+  assert.equal(resolveNinjaCategory({ category: 'Soul Cores' }), 'SoulCores')
+  assert.equal(resolveNinjaCategory({ category: 'Uncut Gems' }), 'UncutGems')
+  assert.equal(resolveNinjaCategory({ category: 'Liquid emotions' }), 'Delirium')
+  assert.equal(resolveNinjaCategory({ category: 'Verisium' }), 'Verisium')
+  assert.equal(resolveNinjaCategory({ category: 'Essences' }), 'Essences')
+  assert.equal(resolveNinjaCategory({ category: 'Conquerors' }), undefined)
+
+  const hour = Math.floor((Date.now() - 4 * 3_600_000) / 3_600_000) * 3600
+  const prevMarket = view.market
+  const prevLeague = view.league
+  const prevEconomy = intel.economy
+  const prevOverlaySnaps = intel.overlaySnapshots
+  const prevPrefs = { ...preferences, pinnedCurrencies: [...preferences.pinnedCurrencies], watch: [...preferences.watch] }
+  const prevLookup = { ...economyLookup }
+  const prevLibrary = { activeId: craftLibrary.activeId, budgets: craftLibrary.budgets.map(b => ({ ...b })) }
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const store = new Map<string, string>()
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, String(value)) },
+      removeItem: (key: string) => { store.delete(key) },
+    },
+  })
+  t.after(() => {
+    view.market = prevMarket
+    view.league = prevLeague
+    intel.economy = prevEconomy
+    intel.overlaySnapshots = prevOverlaySnaps
+    replacePreferences(prevPrefs, false)
+    Object.assign(economyLookup, prevLookup)
+    replaceCraftLibrary(prevLibrary, false)
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  })
+
+  preferences.league = 'Conquerors of Wraeclast'
+  preferences.pinnedCurrencies = ['Vaal Orb']
+  view.league = 'Conquerors of Wraeclast'
+
+  // Stale poe.ninja snapshot uses exchange-refresh-all and includes pinned currencies in converter choices
+  view.market = undefined
+  intel.overlaySnapshots = []
+  intel.economy = {
+    league: 'Conquerors of Wraeclast',
+    category: 'Delirium',
+    primary: 'exalted',
+    primary_name: 'Exalted Orb',
+    observed_at: Date.now() - 3 * 3_600_000,
+    valid_until: Date.now() - 60_000,
+    quotes: [{ id: 'fear', name: 'Concentrated Liquid Fear', price: 18, trend: [] }],
+  }
+  economyLookup.selected = 'Concentrated Liquid Fear'
+  const staleHtml = economyLookupCard()
+  assert.match(staleHtml, /data-action="exchange-refresh-all"[^>]*>.*Stale — Refresh rates/)
+  assert.match(staleHtml, /<select id="economy-conv-from">[\s\S]*?<option value="Vaal Orb">Vaal Orb<\/option>/)
+  assert.match(staleHtml, /<select id="economy-conv-to">[\s\S]*?<option value="Vaal Orb">Vaal Orb<\/option>/)
+
+  // Exchange-sourced Omen maps its catalog category (Ritual) to poe.ninja's /omens section
+  intel.economy = undefined
+  view.market = {
+    names: { 'omen-whittling': 'Omen of Whittling' },
+    markets: [
+      { hour, league: 'Standard', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 2, to_volume: 200 },
+      { hour, league: 'HC Conquerors of Wraeclast', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 1, to_volume: 120 },
+      { hour, league: 'Conquerors of Wraeclast', from: 'omen-whittling', to: 'CurrencyAddModToRare', from_volume: 1, to_volume: 400 },
+    ],
+    observed_at: hour * 1000,
+    missing_hours: 0,
+    saved: false,
+    warning: null,
+  }
+  economyLookup.selected = 'Omen of Whittling'
+  const omenHtml = economyLookupCard()
+  assert.match(omenHtml, /https%3A%2F%2Fpoe\.ninja%2Fpoe2%2Feconomy%2Fconquerorsofwraeclast%2Fomens/)
+
+  // Crafting Bench ranks Conquerors of Wraeclast first and seeds empty quick budgets
+  replaceCraftLibrary(decodeCraftLibrary(JSON.stringify({
+    activeId: 'b1',
+    budgets: [{ id: 'b1', name: 'New craft', league: '', currency: 'Exalted Orb', attempts: 1, materials: [] }],
+  })))
+  openQuickCraftBudget('Omen of Whittling', undefined, 'Conquerors of Wraeclast')
+  assert.equal(activeCraft().league, 'Conquerors of Wraeclast')
+  const craftHtml = craftPage()
+  assert.match(craftHtml, /<select name="league"><option value="">Manual pricing only<\/option><option selected>Conquerors of Wraeclast<\/option><option>HC Conquerors of Wraeclast<\/option><option>Standard<\/option>/)
+})
+
+test('Full audit intelligence regressions: comma Stack Size, openLinkedCraftBudget isolation, and chart trailing-null / gap segments', () => {
+  assert.equal(itemQuantity({ properties: { 'Stack Size': '1,250/5,000' } }), 1250)
+
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const store = new Map<string, string>()
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+      clear: () => store.clear(),
+    },
+  })
+  try {
+    replaceCraftLibrary(decodeCraftLibrary(JSON.stringify({
+      activeId: 'unlinked-1',
+      budgets: [{ id: 'unlinked-1', name: 'Manual unlinked', league: 'Standard', currency: 'Exalted Orb', attempts: 1, materials: [] }],
+    })))
+    const linked = openLinkedCraftBudget({
+      name: 'New linked',
+      league: 'Standard',
+      currency: 'Exalted Orb',
+      link: {},
+    })
+    assert.notEqual(linked.id, 'unlinked-1')
+    assert.equal(craftLibrary.budgets[0].link, undefined)
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  }
+
+  // Trailing null prevents anchoring currentRate to an older historical point
+  const trailingNull = priceHistoryRange([0, 10, null], 100, 7)
+  assert.deepEqual(trailingNull, { low: 0, high: 10, isValue: false })
+
+  // Gap inside trend splits into two polyline segments rather than interpolating across null
+  const gappedSvg = priceHistoryChartSvg([0, 5, null, 10, 15], 115, 420, 84, 7)
+  assert.equal(gappedSvg.match(/<polyline /g)?.length, 2)
+  const gappedSpark = sparklineSvg([0, 5, null, 10, 15])
+  assert.equal(gappedSpark.match(/<polyline /g)?.length, 2)
 })

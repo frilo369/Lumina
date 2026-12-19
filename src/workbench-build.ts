@@ -632,15 +632,13 @@ export async function runWorkbenchPreview(
         workbenchBuild.errorKey = key
       }
     } finally {
-      if (serial === workbenchBuild.serial) {
-        workbenchBuild.busy = false
-        workbenchBuild.pendingKey = ''
-      }
       const next = workbenchBuild.queued
       workbenchBuild.queued = undefined
       if (next) {
         void next()
       } else {
+        workbenchBuild.busy = false
+        if (serial === workbenchBuild.serial) workbenchBuild.pendingKey = ''
         onUpdate()
       }
     }

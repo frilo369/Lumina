@@ -31,7 +31,7 @@ struct MarketSession {
     cache: Option<Cache>,
     names: Option<HashMap<String, String>>,
     blocked: Option<(Instant, String)>,
-    end_of_stream: Option<(u64, u64)>,
+    end_of_stream: Option<(u64, u64, Instant)>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -320,7 +320,7 @@ async fn load_once(
     window: &WebviewWindow,
 ) -> Result<(), String> {
     if session.names.is_none() {
-        session.names = Some(crate::catalog::exchange_names(window.clone()).await?);
+        session.names = Some(crate::catalog::exchange_names(window.app_handle().clone()).await?);
     }
     if session.cache.is_none() {
         let path = path.to_owned();
@@ -396,7 +396,11 @@ pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, 
         for hour in pending {
             if session
                 .end_of_stream
-                .is_some_and(|(seen_boundary, end)| seen_boundary == boundary && hour >= end)
+                .is_some_and(|(seen_boundary, end, seen_at)| {
+                    seen_boundary == boundary
+                        && hour >= end
+                        && seen_at.elapsed() < Duration::from_secs(180)
+                })
             {
                 continue;
             }
@@ -443,7 +447,7 @@ pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, 
 
             match digest(response).await {
                 Ok(data) if data.next_change_id == hour && data.markets.is_empty() => {
-                    session.end_of_stream = Some((boundary, hour));
+                    session.end_of_stream = Some((boundary, hour, Instant::now()));
                 }
                 Ok(data) if data.next_change_id == hour + HOUR => {
                     let mut rows: Vec<_> = data
@@ -512,6 +516,69 @@ pub async fn exchange_history(window: WebviewWindow) -> Result<ExchangeHistory, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "One completed public PoE2 Exchange hour. Use scripts/check-live-prices.ps1"]
+    fn live_price_fixture() -> Result<(), String> {
+        tauri::async_runtime::block_on(async {
+            let hour = (SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                / HOUR
+                - 2)
+                * HOUR;
+            let response = Client::builder()
+                .user_agent(concat!(
+                    "Lumina/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (contact: https://github.com/frilo369)"
+                ))
+                .timeout(Duration::from_secs(12))
+                .build()
+                .unwrap()
+                .get(format!(
+                    "https://web.poecdn.com/api/currency-exchange/poe2/{hour}"
+                ))
+                .send()
+                .await
+                .map_err(|_| "GGG Exchange unavailable")?;
+            if !response.status().is_success() {
+                return Err(format!("GGG Exchange returned {}", response.status()));
+            }
+            let data = digest(response).await?;
+            if data.next_change_id != hour + HOUR {
+                return Err("Exchange hour not published yet".into());
+            }
+            let names = HashMap::from([
+                ("CurrencyModValues".into(), "Divine Orb".to_string()),
+                ("CurrencyAddModToRare".into(), "Exalted Orb".to_string()),
+                ("CurrencyRerollRare".into(), "Chaos Orb".to_string()),
+                ("CurrencyUpgradeToRare".into(), "Orb of Alchemy".to_string()),
+            ]);
+            let count = data.markets.len();
+            let mut verified = Vec::new();
+            for row in data
+                .markets
+                .into_iter()
+                .filter_map(|r| r.supported(hour, &names))
+            {
+                if row.league == "Conquerors of Wraeclast" {
+                    println!(
+                        "Exchange hour {} Conquerors of Wraeclast {} {} / {} {} from {count} markets",
+                        row.hour, row.from_volume, names[&row.from], row.to_volume, names[&row.to]
+                    );
+                    verified.push(row);
+                }
+            }
+            let market = serde_json::json!({"markets":verified,"names":names,"observed_at":(hour+HOUR)*1000,"saved":false,"missing_hours":0,"warning":null});
+            println!("LUMINA_MARKET {market}");
+            if verified.is_empty() {
+                return Err("No matching exchange pairs".into());
+            }
+            Ok(())
+        })
+    }
 
     #[test]
     fn honors_retry_after_and_exhausted_ggg_windows() {

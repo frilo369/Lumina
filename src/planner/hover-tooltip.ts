@@ -162,7 +162,7 @@ export function plannerItemTooltipText(item: Pick<PlannerItem, 'name' | 'base' |
 export function equippedItemTooltipText(item: PobGear): string {
   const name = item.name || item.base
   const rarity = item.rarity || 'Normal'
-  const type = item.slot.replace(/ \d+(?: Swap)?$/, '')
+  const type = item.slot.replace(/ \d+(?: (?:Swap|Set 3))?$/, '')
   const text = item.text || ['Rarity: ' + rarity, name, item.base, item.corrupted ? 'Corrupted' : ''].join('\n')
   return plannerItemTooltipText({ name, rarity, type, text, base: item.base })
 }

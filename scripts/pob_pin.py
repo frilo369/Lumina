@@ -1,5 +1,7 @@
 """The portable editor and passive tree artwork use the same PoB2 release."""
 
-VERSION = "0.24.0"
-PORTABLE_SHA = "21cc9027d50ecdbca77bf6ff317aa9fc00f4f31ad49de81c39fb970ad207857a"
-PORTABLE_SIZE = 395083403
+from pathlib import Path
+
+VERSION = "0.25.0"
+PORTABLE_SHA = Path(__file__).with_name("pob-portable.sha256").read_text(encoding="ascii").strip()
+PORTABLE_SIZE = 420499210

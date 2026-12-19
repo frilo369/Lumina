@@ -4,7 +4,7 @@ import type { ActiveReplacePreview, GemPowerResult, GemPowerRow, IncompatibleSup
 export type GemFilter = 'all' | 'lineage' | 'normal' | 'legacy' | 'utility'
 export type GemColorFilter = 'all' | '1' | '2' | '3'
 export type GemSort = 'gain' | 'name'
-export type SkillGroupFilter = 'all' | 'enabled' | 'dps' | 'set1' | 'set2'
+export type SkillGroupFilter = 'all' | 'enabled' | 'dps' | 'set1' | 'set2' | 'set3'
 export type ActiveGemFilter = 'all' | 'str' | 'dex' | 'int' | 'spirit'
 
 export const supportColorFilters: [GemColorFilter, string][] = [
@@ -91,12 +91,14 @@ export function rankRequestKey(report: PlannerReport, group: number, metric: str
 }
 
 export function collectEquippedBuffKeys(report: PlannerReport) {
-  const enabledGroups = new Set(report.skill_groups.filter(group => group.enabled).map(group => group.id))
+  const enabledGroups = new Set(
+    report.skill_groups.filter(group => group.enabled && group.slot_enabled !== false).map(group => group.id),
+  )
   const keys = new Set<string>()
   let total = 0
   let active = 0
   for (const gem of report.gems) {
-    if (!gem.enabled || !enabledGroups.has(gem.group) || !gem.buff_keys?.length) continue
+    if (!gem.enabled || !enabledGroups.has(gem.group) || !gem.buff_keys?.length || gem.buff_blocked) continue
     total++
     if (gem.buff_active) active++
     for (const key of gem.buff_keys) keys.add(key)
@@ -153,6 +155,13 @@ export function clearSkillsTransientState() {
   skillsState.pickerReturnFocusKey = ''
   skillsState.rankSerial++
   skillsState.activePicker = undefined
+  skillsState.addOpen = false
+  skillsState.activeQuery = ''
+  skillsState.activeGem = ''
+  skillsState.groupFilter = 'all'
+  skillsState.groupQuery = ''
+  skillsState.jumpIndex = 0
+  skillsState.collapsed.clear()
   Object.assign(gemRank, {
     report: undefined,
     group: 0,
@@ -456,6 +465,7 @@ export function percentChange(delta: number, base: number) {
 export function weaponSet(group: Pick<PobSkillGroup, 'slot' | 'weapon_set'>) {
   if (group.weapon_set !== undefined) return group.weapon_set
   if (!group.slot) return 0
+  if (/^Weapon \d Set 3$/.test(group.slot)) return 3
   if (/^Weapon \d Swap$/.test(group.slot)) return 2
   if (/^Weapon \d$/.test(group.slot)) return 1
   return 0
@@ -485,8 +495,9 @@ export function filterSkillGroups(
   return groups.filter(group => {
     if (filter === 'enabled' && !group.enabled) return false
     if (filter === 'dps' && !group.full_dps) return false
-    if (filter === 'set1' && weaponSet(group) === 2) return false
-    if (filter === 'set2' && weaponSet(group) === 1) return false
+    if (filter === 'set1') { const s = weaponSet(group); if (s !== 0 && s !== 1) return false }
+    if (filter === 'set2') { const s = weaponSet(group); if (s !== 0 && s !== 2) return false }
+    if (filter === 'set3') { const s = weaponSet(group); if (s !== 0 && s !== 3) return false }
     if (!tokens.length) return true
     const groupGems = gems.filter(g => g.group === group.id)
     const hay = [
