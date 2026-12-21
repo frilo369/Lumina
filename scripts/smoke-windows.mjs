@@ -1055,6 +1055,62 @@ async function checkQuickSearch(cdp) {
   console.log('PASS: Keyboard search, offline record preview, guides, saved baselines, budgets and builds')
 }
 
+// The retired tabs have no controls to click. Exercise the active price desk
+// and inspect normalized data through a real, in-memory Settings export.
+async function checkCurrentUpgrade(cdp, pass, legacy) {
+  const click = selector => cdp.eval(`document.querySelector(${JSON.stringify(selector)}).click()`)
+  await click('.sidebar [data-action="open-item-price-check"]')
+  await waitFor(() => cdp.eval('document.querySelector("main h1")?.textContent.trim() === "Item Price Check"'), 'open Item Price Check')
+  assert.equal(await cdp.eval('document.querySelectorAll(".sidebar [data-nav=atlas],.sidebar [data-nav=journal],.sidebar [data-nav=exchange]").length'), 0)
+  await click('[data-nav=settings]')
+  await click('[data-action="settings-tab:backup"]')
+  const saved = await cdp.eval(`(async () => {
+    const original = HTMLAnchorElement.prototype.click
+    const create = URL.createObjectURL
+    let payload
+    try {
+      URL.createObjectURL = blob => { payload = blob.text(); return create.call(URL, blob) }
+      HTMLAnchorElement.prototype.click = () => {}
+      document.querySelector('[data-action="backup-export"]').click()
+      return JSON.parse(await payload)
+    } finally {
+      URL.createObjectURL = create
+      HTMLAnchorElement.prototype.click = original
+    }
+  })()`)
+  const {state, craftLibrary, intelligence, exchangeWatch} = saved
+  assert.equal(state.gear.length, 2)
+  assert.match(state.gear[0].text, /Ash Walk/)
+  assert.equal(state.gear[1].slot, 2)
+  assert.equal(state.gear[1].thresholds['Cold Resistance'].minimum, 75)
+  assert.deepEqual(state.campaigns.map(c => [c.name, c.checked, c.atlas]), [
+    ['LegacyWitch', ['clearfell','crowbell'], ['fortress-0','ritual-0']],
+    ['SecondChar', ['king'], ['delirium-0']],
+  ])
+  assert.equal(state.session.entries.length, 1000)
+  assert.equal(state.session.dropped, 4)
+  assert.equal(state.journalArchive[0].name, 'Old Archived Run')
+  assert.equal(craftLibrary.budgets.find(b => b.name === 'Boots Craft')?.materials[0].name, 'Divine Orb')
+  assert.equal(exchangeWatch.length, 1)
+  assert.equal(intelligence.watch[0].name, 'Divine Orb')
+  assert.equal(state.inspectOnPaste, false)
+  assert.equal(state.priceCheckOnGameCopy, pass === 1)
+  assert.equal(intelligence.autoPriceCheck, pass === 1)
+  const builds = await cdp.eval(`window.__TAURI_INTERNALS__.invoke('planner_list', {legacy:${JSON.stringify(legacy)}})`)
+  assert.deepEqual(builds.map(b => b.name).sort(), ['Saved Variant', 'Saved Witch'])
+  const witch = builds.find(b => b.name === 'Saved Witch')
+  const opened = await cdp.eval(`window.__TAURI_INTERNALS__.invoke('planner_open', {id:${JSON.stringify(witch.id)}})`)
+  assert.equal(opened.meta.life, 392)
+  await click('[data-action="settings-tab:overlay"]')
+  if (pass === 1) {
+    await click('#price-check-on-game-copy')
+    await click('#auto-price-check')
+  }
+  assert.equal(await cdp.eval('document.querySelector("#price-check-on-game-copy").checked'), false)
+  assert.equal(await cdp.eval('document.querySelector("#auto-price-check").checked'), false)
+  console.log(`PASS: Price desk, settings, migrated builds and archived data (restart ${pass}/2)`)
+}
+
 async function runUpgradeAndCorruptWalkthrough() {
   const upDir = path.join(scratchRoot, 'upgrade')
   const webviewDir = path.join(upDir, 'webview2')
@@ -1142,6 +1198,13 @@ async function runUpgradeAndCorruptWalkthrough() {
     const app = await launchLumina({ webviewDir, dataDir })
     try {
       // Gear slots & thresholds
+      if (!await app.cdp.eval('!!document.querySelector("[data-nav=exchange]")')) {
+        await checkCurrentUpgrade(app.cdp, pass, [{ id: witchId, name: 'Saved Witch' }, { id: variantId, name: 'Saved Variant' }])
+        await app.cdp.eval(`document.querySelector('[data-action="quit"]').click()`)
+        assert.equal(await waitExit(app.proc, 10000), 0)
+        app.cdp.close()
+        continue
+      }
       const stateCheck = await app.cdp.eval(`(() => {
         const s = JSON.parse(localStorage.getItem('lumina.v1'));
         return {

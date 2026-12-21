@@ -1,10 +1,12 @@
+import { listingTextRule, splitListingFilters, type ListingFilter } from './listing-text'
 import { isCorruptedItem, type Item } from './items'
+import priceBases from './price-bases.json'
 import { itemQuantity } from './intelligence'
 import { countAffixes } from './modifiers'
 import { requirementMeta, type UpgradeGoal } from './upgrade-goal'
 import type { BudgetCurrency } from './craft-budget'
 import { exactAnointmentTradeId } from './price-anointment'
-import { TRARTHAN_AMMO_LOCK_ID, collectUnmatchedModifiers, coveredByTotal, matchItemModifiers, tradeStatScope, type MatchedTradeStat, type PriceStatCategory, type TradeStatMatch } from './trade-stats'
+import { TRARTHAN_AMMO_LOCK_ID, collectUnmatchedModifiers, coveredByTotal, matchItemModifiers, observedTradeTotals, tradeStatScope, type MatchedTradeStat, type PriceStatCategory, type TradeStatMatch } from './trade-stats'
 
 export type SmartRangeKind = 'resist' | 'flat' | 'percent' | 'move' | 'level' | 'defense' | 'added'
 export type TradeTolerance = 'tight' | 'fair' | 'wide'
@@ -127,10 +129,10 @@ const TRADE_CATEGORIES: Record<string, string> = {
 
 function parseFirstNumber(raw?: string): number | undefined {
   if (!raw) return undefined
-  const match = raw.match(/((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/)
+  const match = raw.trim().match(/^\+?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?=%|\s|$)/)
   if (!match) return undefined
   const num = Number(match[1].replace(/,/g, ''))
-  return Number.isFinite(num) && num > 0 ? num : undefined
+  return Number.isFinite(num) && num > 0 && num <= Number.MAX_SAFE_INTEGER ? num : undefined
 }
 
 
@@ -280,7 +282,7 @@ function extractSmartStats(item: Item, tolerance: TradeTolerance = 'fair'): Smar
 
 export function extractTradeCandidates(item: Item, tolerance: TradeTolerance = 'fair'): TradeCandidates {
   const category = TRADE_CATEGORIES[item.itemClass.toLowerCase()]
-  const base = item.base?.trim() || inferMagicItemBase(item.name, category)
+  const base = tradeBase(item, category)
   const itemClassLower = item.itemClass.toLowerCase()
   const isAreaLevelItem = itemClassLower === 'trial coins' || itemClassLower === 'inscribed ultimatum' || itemClassLower === 'expedition logbooks'
   const isUnique = item.rarity === 'Unique' && !item.flags.includes('Unidentified')
@@ -506,7 +508,14 @@ function weaponDpsFilters(item: Item, category?: string) {
   if (elemental > 0) rows.push({
     key: 'edps', label: 'Elemental DPS', rolled: Math.round(elemental), enabled: elemental / total >= 0.15,
   })
-  return rows
+  // Trade compares a quality-adjusted target, but the listing drawer compares
+  // actual equipment against the copy at its current quality.
+  return rows.map(row => {
+    const copiedRoll = Math.round((row.key === 'edps' ? 0 : item.physicalDps ?? 0) +
+      (row.key === 'pdps' ? 0 : elemental))
+    return copiedRoll === row.rolled ? row : { ...row, copiedRoll,
+      conditionNote: qualityComparison(item).comparisonQuality + '% quality comparison (copied: ' + copiedRoll + ')' }
+  })
 }
 
 export function buildSmartTradeSearch(item: Item, league = '', options: SmartTradeOptions = {}): SmartTradeSearch {
@@ -516,6 +525,12 @@ export function buildSmartTradeSearch(item: Item, league = '', options: SmartTra
     : 'https://www.pathofexile.com/trade2/search/poe2/Standard'
 
   const tolerance: TradeTolerance = options.tolerance ?? 'fair'
+  if (item.flags.includes('Unidentified') && /^(Rare|Magic)$/.test(item.rarity)) {
+    const draft = buildPriceCheckDraft(item, league, tolerance)
+    const compiled = compilePriceCheckQuery({ ...draft, matchBase: options.matchBase ?? draft.matchBase,
+      corrupted: options.corrupted ?? draft.corrupted })
+    return { url: compiled.fallbackUrl, summary: compiled.summary, filterCount: compiled.activeFilterCount, query: compiled.payload }
+  }
   const candidates = extractTradeCandidates(item, tolerance)
   const queryObj: Record<string, unknown> = {
     status: { option: 'securable' },
@@ -827,7 +842,7 @@ export function buildUpgradeGoalTradeSearch(goal: Pick<UpgradeGoal, 'slot' | 'bu
 export type TradeStatusOption = 'available' | 'securable' | 'online' | 'any'
 export type TradePriceCurrencyOption = '' | 'exalted' | 'chaos' | 'divine'
 
-export const TRADE_LISTED_OPTIONS = ['', '1day', '3days', '1week', '2weeks', '1month', '2months'] as const
+export const TRADE_LISTED_OPTIONS = ['', '1hour', '3hours', '12hours', '1day', '3days', '1week', '2weeks', '1month', '2months'] as const
 export const TRADE_RARITY_OPTIONS = ['default', 'normal', 'magic', 'rare', 'nonunique', 'unique'] as const
 export interface TradeAdvancedOptions {
   listed?: typeof TRADE_LISTED_OPTIONS[number]
@@ -933,7 +948,11 @@ export interface PriceCheckDraft {
   collapseByAccount: boolean
   properties: PricePropertyFilter[]
   stats: PriceStatFilter[]
+  /** Stable section membership while players edit the selected rows. */
+  suggestedStats?: string[]
+  listingFilters?: ListingFilter[]
   unmatchedModifiers: string[]
+  unindexedSkills?: string[]
   hasTierRanges: boolean
   prefixCount?: number
   suffixCount?: number
@@ -945,6 +964,7 @@ export interface CompiledPriceCheckQuery {
   activeFilterCount: number
   estimatedComplexity: number
   compactedStatKeys: string[]
+  conditions: string[]
   summary: string
 }
 
@@ -1166,6 +1186,19 @@ function shouldFilterUniqueSockets(item: Item, observed: number): boolean {
   return isCorruptedItem(item) || (normal !== undefined && observed > normal)
 }
 
+function tradeBase(item: Item, category: string | undefined) {
+  if (item.base?.trim()) return item.base.trim()
+  if (item.rarity !== 'Magic') return undefined
+  const itemClass = item.itemClass.toLowerCase()
+  const name = ' ' + item.name + ' '
+  if (Object.hasOwn(priceBases, itemClass)) {
+    const matches = priceBases[itemClass as keyof typeof priceBases].filter(base => name.includes(' ' + base + ' '))
+    // Longest first. A shorter embedded base is fine, two distinct bases aren't.
+    if (matches.length) return matches.every(base => (' ' + matches[0] + ' ').includes(' ' + base + ' ')) ? matches[0] : undefined
+  }
+  return inferMagicItemBase(item.name, category)
+}
+
 function inferMagicItemBase(name: string, category: string | undefined): string | undefined {
   if (category === 'map.tablet') {
     const match = /\b(?:(Abyss|Breach|Delirium|Expedition|Irradiated|Overseer|Ritual|Temple)\s+)?(?:(Precursor)\s+)?Tablet\b/i.exec(name)
@@ -1201,6 +1234,59 @@ const CURRENCY_LIKE_CLASSES = new Set([
   'essences', 'essence', 'catalysts',
 ])
 
+// Select only supported effects from the matched dictionary. Raw text never
+// creates a Trade ID. Priority breaks ties within a family, not between slots.
+function classDefaults(category: string, rows: MatchedTradeStat[], properties: PricePropertyFilter[],
+  core: (row: MatchedTradeStat) => boolean, duplicates: Set<string>) {
+  const selected = new Set<string>()
+  const eligible = rows.filter(s => s.ids.length && !s.isLocal && !s.conditional && !duplicates.has(s.key) &&
+    Number.isFinite(s.rolled) && s.rolled! > 0 && !s.isPseudo &&
+    ['explicit', 'fractured', 'desecrated'].includes(s.pool))
+  const pick = (test: (s: MatchedTradeStat) => boolean) => {
+    const row = eligible.find(test)
+    if (row) selected.add(row.key)
+  }
+  const text = (pattern: RegExp) => pick(row => pattern.test(row.rawText))
+  const extraProjectile = /\badditional (?:arrows?|projectiles?|bolts?)\b/i
+  const damage = /\bdamage to attacks\b|increased (?:elemental damage with attacks|attack speed|cast speed|spell damage|projectile damage)\b/i
+  if (PHYSICAL_DPS_WEAPONS.has(category)) {
+    // Local attack speed and damage already contribute to DPS.
+    if (!properties.some(p => p.enabled && ['dps', 'pdps', 'edps'].includes(p.key))) return selected
+    text(extraProjectile)
+    if (!selected.size) pick(isSkillLevelStat)
+    return selected
+  }
+  if (category === 'armour.quiver' || category.startsWith('weapon.')) {
+    pick(isSkillLevelStat)
+    if (category === 'armour.quiver') text(extraProjectile)
+    if (selected.size < 2) text(category === 'weapon.sceptre'
+      ? /\b(?:minions deal|allies in your presence deal)\b/i : damage)
+    if (selected.size < 2) text(/\b(?:critical hit chance|critical damage bonus|as extra \w+ damage|increased (?:fire|lightning|cold|chaos) damage)\b/i)
+    if (!selected.size) text(/^\+\d+ to maximum Mana$/i)
+    return selected
+  }
+  for (const row of rows) if (core(row)) selected.add(row.key)
+  if (category === 'accessory.belt') {
+    const slots = rows.find(s => s.ids.length && !s.conditional && !s.isLocal && (s.rolled ?? 0) >= 2 &&
+      /^Has \d+ Charm Slots?$/i.test(s.rawText))
+    if (slots) selected.add(slots.key)
+  } else if (category !== 'armour.boots') {
+    pick(isSkillLevelStat)
+    if (selected.size < 3 && !properties.some(p => p.key === 'spirit' && p.enabled) &&
+        rows.filter(s => /\bto Spirit\b/i.test(s.rawText)).length === 1) {
+      text(/^\+?\d+ to Spirit(?: \((?:fractured|desecrated)\))?$/i)
+    }
+    if (/^armour\.(?:shield|crestshield|towershield|targe|buckler)$/.test(category)) {
+      text(/\bmaximum (?:fire|cold|lightning|chaos|elemental) resistances?\b/i)
+    }
+  }
+  if (selected.size < 2 && ['accessory.ring', 'accessory.amulet', 'armour.gloves', 'armour.focus'].includes(category)) {
+    text(damage)
+  }
+  if (!selected.size) text(/^\d+% increased Rarity of Items found$/i)
+  return selected
+}
+
 export function buildPriceCheckDraft(
   item: Item,
   league = 'Standard',
@@ -1209,7 +1295,7 @@ export function buildPriceCheckDraft(
   useReferenceDefaults = true,
 ): PriceCheckDraft {
   const category = TRADE_CATEGORIES[item.itemClass.toLowerCase()]
-  const base = item.base?.trim() || inferMagicItemBase(item.name, category)
+  const base = tradeBase(item, category)
   const itemClassLower = item.itemClass.toLowerCase()
   const isAreaLevelItem = itemClassLower === 'trial coins' || itemClassLower === 'inscribed ultimatum' || itemClassLower === 'expedition logbooks'
   const corrupted = isCorruptedItem(item)
@@ -1320,13 +1406,13 @@ export function buildPriceCheckDraft(
     if (!isUnique) {
       for (const row of copiedDefenceFilters(item, category)) {
         const b = computeSmartBounds({ rolled: row.rolled, tolerance, boundMode, propKind: 'defense' })
-        addProp({ ...row, group: 'equipment_filters', unit: '', enabled: row.key !== 'ward', ...b })
+        addProp({ ...row, group: 'equipment_filters', unit: '', enabled: !unidentified && row.key !== 'ward', ...b })
       }
       const spirit = parseFirstNumber(item.properties.Spirit)
       if (spirit && spirit > 0) {
         const b = computeSmartBounds({ rolled: Math.round(spirit), tolerance, boundMode, propKind: 'defense' })
         addProp({ key: 'spirit', group: 'equipment_filters', label: 'Spirit', rolled: Math.round(spirit),
-          unit: '', enabled: category?.startsWith('weapon.') || spirit >= 30, ...b })
+          unit: '', enabled: !unidentified && (category?.startsWith('weapon.') || spirit >= 30), ...b })
       }
       const block = parseFirstNumber(item.properties['Block Chance'])
       if (block && block > 0) {
@@ -1361,9 +1447,15 @@ export function buildPriceCheckDraft(
 
   const isUltimatum = itemClassLower === 'inscribed ultimatum'
   const rawStats = (!unidentified && (mode !== 'currency' || isUltimatum) && mode !== 'gem') ? matchItemModifiers(item) : []
-  const unmatchedModifiers = (!unidentified && (mode !== 'currency' || isUltimatum) && mode !== 'gem') ? collectUnmatchedModifiers(item) : []
+  const unmatched = (!unidentified && (mode !== 'currency' || isUltimatum) && mode !== 'gem') ? collectUnmatchedModifiers(item) : []
+  // Unlevelled base skills do not use Trade's Level # skill filters. Keep the
+  // observed skill visible without adding a requirement that empties the search.
+  const unindexedSkills = unmatched.filter(line =>
+    /^Grants Skill: (?:Parry|Raise Shield|Spear Throw)(?: \(implicit\))?$/i.test(line))
+  const { filters: listingFilters, unmatched: unmatchedModifiers } = splitListingFilters(unmatched.filter(line => !unindexedSkills.includes(line)))
   if (!unidentified && category === 'accessory.belt') {
-    const charmSlots = parseFirstNumber(item.properties['Charm Slots'])
+    const slotText = item.properties['Charm Slots'] ?? ''
+    const charmSlots = /^[1-3](?:\s+\(augmented\))?$/i.test(slotText) ? Number(slotText[0]) : undefined
     if (charmSlots && !rawStats.some(s => /\bcharm slots?\b/i.test(s.rawText))) {
       rawStats.push({
         key: 'implicit:implicit.stat_1416292992',
@@ -1389,10 +1481,8 @@ export function buildPriceCheckDraft(
   const totalKeys = defaultTotalKeys(rawStats)
 
   const isTablet = category === 'map.tablet'
-  // EE2's relaxed gear comparison selects dependable totals, not a quota
-  // of the highest-scoring unrelated affixes. The Smart action remains opt-in.
-  const useReferenceGearDefaults = useReferenceDefaults && mode === 'equipment' &&
-    /^(Rare|Magic)$/.test(item.rarity) && /^(armour|accessory)\./.test(category ?? '') && category !== 'armour.quiver'
+  const useClassDefaults = useReferenceDefaults && mode === 'equipment' &&
+    /^(Rare|Magic)$/.test(item.rarity) && /^(armour|accessory|weapon)\./.test(category ?? '')
   const referenceGearStat = (s: MatchedTradeStat) =>
     !s.isLocal && !s.conditional && (s.rolled ?? 0) > 0 && s.ids.length > 0 && s.pool !== 'rune' &&
     (['pseudo:ele-res', 'pseudo:chaos-res', 'pseudo:total-life', 'pseudo:movement-speed'].includes(s.key) ||
@@ -1419,7 +1509,8 @@ export function buildPriceCheckDraft(
     const [lo, hi] = s.tierRange ?? [0, 0]
     const quality = hi > lo && s.rolled !== undefined && lo >= 0
       ? Math.max(-4, Math.min(4, 8 * ((s.rolled - lo) / (hi - lo) - 0.5))) : 0
-    const context = category === 'armour.boots' && s.statCategory === 'movement' ? 10
+    const context = isTablet && /quantity of items found/i.test(s.rawText) ? 12
+      : category === 'armour.boots' && s.statCategory === 'movement' ? 10
       : weapon && isSkillLevelStat(s) ? 8 : 0
     const minor = s.rolled !== undefined && s.rolled > 0 && (
       (s.statCategory === 'flat_life_mana' && s.rolled < 20) ||
@@ -1430,6 +1521,15 @@ export function buildPriceCheckDraft(
   rawStats.sort((a, b) => scores.get(b.key)! - scores.get(a.key)!)
   const duplicateFamilyKeys = duplicateSameFamilyKeys(rawStats, baseEligible)
 
+  // A named unique already has a precise identity. Add at most one explicit
+  // variable roll, only with an observed bracket and a supported effect.
+  const uniqueRoll = mode === 'unique' && useReferenceDefaults ? rawStats.find(s =>
+    s.pool === 'explicit' && !s.isLocal && !s.conditional && s.ids.length && s.tierRange &&
+    s.rolled !== undefined && s.rolled > 0 && s.tierRange[0] >= 0 &&
+    s.tierRange[0] < s.tierRange[1] && s.rolled >= s.tierRange[0] && s.rolled <= s.tierRange[1] &&
+    s.priority >= 78) : undefined
+  const defaults = useClassDefaults && category
+    ? classDefaults(category, rawStats, properties, referenceGearStat, duplicateFamilyKeys) : undefined
   let autoEnabledCount = 0
   // Defensive property rows are a group; adding the second displayed defence
   // should not push useful modifier rows out of the existing comparison.
@@ -1440,16 +1540,27 @@ export function buildPriceCheckDraft(
   const isCasterWeapon = category === 'weapon.wand' || category === 'weapon.staff' || category === 'weapon.sceptre'
   const maxAutoStats = mode === 'equipment' ? (category?.startsWith('weapon.') && !isCasterWeapon ? 0 : Math.max(2, 4 - otherAutoProperties - Number(primaryDefence)))
     : mode === 'jewel' ? 3 : mode === 'flask' || isTablet ? 2 : 0
+  const tabletUses = isTablet && rawStats.some(s => s.key === 'pseudo:uses-remaining')
   const stats: PriceStatFilter[] = rawStats.map(s => {
+    if (isTablet && s.key === 'pseudo:uses-remaining') {
+      return { ...s, statCategory: 'discrete', enabled: true, min: s.rolled }
+    }
     if (s.key === 'pseudo:map-affix-count' && waystoneTier) {
       return { ...s, statCategory: 'discrete', enabled: true, min: s.rolled }
     }
-    const eligible = baseEligible(s) && !duplicateFamilyKeys.has(s.key)
+    const recovery = mode === 'flask' && /^\d+% reduced Charges per use$/i.test(s.rawText)
+    const relevant = category === 'sanctum.relic' ? s.pool === 'sanctum'
+      : isTablet ? s.pool !== 'implicit' && /\b(?:maps?|area|breach|ritual|expedition|delirium|abyss)\b/i.test(s.rawText)
+      : mode === 'flask' ? /\b(?:charges|recovery|recovered|duration)\b/i.test(s.rawText) : true
+    const eligible = baseEligible(s) && !duplicateFamilyKeys.has(s.key) && relevant &&
+      (recovery || (!s.conditional && (s.rolled === undefined || s.rolled > 0)))
 
     let enabled = false
-    if (useReferenceGearDefaults) {
-      enabled = referenceGearStat(s) && !isOptionalCraftedChaos(s)
-    } else if (eligible && autoEnabledCount < maxAutoStats && (scores.get(s.key)! >= 60 || (!autoEnabledCount && !weapon))) {
+    if (mode === 'unique') {
+      enabled = s === uniqueRoll
+    } else if (defaults) {
+      enabled = defaults.has(s.key)
+    } else if (eligible && autoEnabledCount < (tabletUses ? 1 : maxAutoStats) && (scores.get(s.key)! >= 60 || (!autoEnabledCount && !weapon))) {
       enabled = true
       autoEnabledCount += 1
     }
@@ -1463,7 +1574,7 @@ export function buildPriceCheckDraft(
     })
     return {
       ...s,
-      enabled,
+      enabled: enabled && !s.presenceOnly,
       ...bounds,
     }
   })
@@ -1497,11 +1608,14 @@ export function buildPriceCheckDraft(
     ...(unidentified ? { unidentified, unidentifiedTier: item.unidentifiedTier } : {}),
     ...(item.flags.includes('Mirrored') ? { isMirrored: true } : {}),
     ...(item.flags.includes('Sanctified') ? { isSanctified: true } : {}),
-    matchBase: mode === 'unique' || mode === 'gem' || mode === 'currency' || (Boolean(base) && (mode === 'flask' || isTablet || isAreaLevelItem || (category === 'weapon.crossbow' && isTrarthanCannon(item)) || (mode === 'equipment' && item.rarity === 'Normal'))),
+    matchBase: mode === 'unique' || mode === 'gem' || mode === 'currency' || (Boolean(base) && (unidentified || mode === 'flask' || category === 'sanctum.relic' || isTablet || isAreaLevelItem || (category === 'weapon.crossbow' && isTrarthanCannon(item)) || (mode === 'equipment' && item.rarity === 'Normal'))),
     collapseByAccount: true,
     properties,
     stats,
+    suggestedStats: stats.filter(s => s.enabled).map(s => s.key),
+    ...(listingFilters.length ? { listingFilters } : {}),
     unmatchedModifiers,
+    ...(unindexedSkills.length ? { unindexedSkills } : {}),
     hasTierRanges,
     ...(hasAffixMetadata ? { prefixCount: prefixes, suffixCount: suffixes } : {}),
   }
@@ -1526,7 +1640,8 @@ function recomputeDraftBounds(draft: PriceCheckDraft, tolerance: PriceTolerance,
     tolerance,
     boundMode,
     properties: draft.properties.map(prop => {
-      if (prop.edited) return boundMode === 'min-only' && !prop.fixedBounds ? { ...prop, max: undefined } : prop
+      if (prop.edited) return boundMode === 'min-only' && draft.boundMode !== boundMode && prop.min !== undefined && !prop.fixedBounds
+        ? { ...prop, max: undefined } : prop
       if (prop.fixedBounds) return { ...prop, min: prop.fixedBounds.min, max: prop.fixedBounds.max }
       const bounds = gemComparableBounds(draft, prop, tolerance) ??
         computeSmartBounds({ rolled: prop.rolled, tolerance, boundMode, propKind: propBoundKind(prop) })
@@ -1534,8 +1649,9 @@ function recomputeDraftBounds(draft: PriceCheckDraft, tolerance: PriceTolerance,
       return { ...prop, min: bounds.min, max: bounds.max }
     }),
     stats: draft.stats.map(stat => {
-      if (stat.edited) return boundMode === 'min-only' ? { ...stat, max: undefined } : stat
-      if (stat.key === 'pseudo:map-affix-count') return { ...stat, min: stat.rolled, max: undefined }
+      if (stat.edited) return boundMode === 'min-only' && draft.boundMode !== boundMode && stat.min !== undefined
+        ? { ...stat, max: undefined } : stat
+      if (stat.key === 'pseudo:map-affix-count' || stat.key === 'pseudo:uses-remaining') return { ...stat, min: stat.rolled, max: undefined }
       const bounds = computeSmartBounds({
         rolled: stat.rolled,
         tolerance,
@@ -1562,6 +1678,12 @@ export function updatePriceCheckCheckbox(
   key: string,
   enabled: boolean,
 ): PriceCheckDraft {
+  const local = kind === 'stat' && /^(local|local-roll):(\d+)$/.exec(key)
+  if (local && draft.listingFilters) {
+    const field = local[1] === 'local' ? 'enabled' : 'exact'
+    return { ...draft, broadened: undefined, listingFilters: draft.listingFilters.map((f, i) =>
+      i === Number(local[2]) ? { ...f, [field]: enabled } : f) }
+  }
   return {
     ...draft,
     broadened: undefined,
@@ -1676,8 +1798,13 @@ export function applyPriceCheckDraftControl(
       if (exactModifiers) {
         for (const total of draft.stats.filter(s => s.enabled && s.isPseudo && !s.edited)) {
           const keys = new Set([total.key])
-          const contributors = draft.stats.filter(s => !s.isPseudo && coveredByTotal(s, keys))
+          const contributors = draft.stats.filter(s => {
+            if (s.isPseudo || s.conditional) return false
+            return coveredByTotal(s, keys) || observedTradeTotals(s.rawText.split(' + ')).has(total.key)
+          })
           if (!contributors.length || contributors.some(s => !s.exactIds.length)) continue
+          const observed = observedTradeTotals(contributors.flatMap(s => s.rawText.split(' + ')))
+          if (total.conditional || total.rolled === undefined || observed.get(total.key) !== total.rolled) continue
           expandedTotals[total.key] = contributors.filter(s => !s.enabled).map(s => s.key)
           switches.set(total.key, false)
           for (const row of contributors) switches.set(row.key, true)
@@ -1725,6 +1852,7 @@ export function applyPriceCheckDraftControl(
       return {
         draft: {
           ...draft,
+          listingFilters: draft.listingFilters?.map(f => ({ ...f, enabled: false })),
           properties: draft.properties.map(p => ({ ...p, enabled: false })),
           stats: draft.stats.map(s => ({ ...s, enabled: false })),
         },
@@ -1801,6 +1929,7 @@ export function applyPriceCheckDraftControl(
       return {
         draft: {
           ...rebuilt,
+          listingFilters: draft.listingFilters,
           status: draft.status,
           currency: draft.currency,
           priceMin: draft.priceMin, priceMax: draft.priceMax,
@@ -1961,17 +2090,19 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
   const summaryLines: string[] = [draft.itemName + (draft.itemBase && draft.itemBase !== draft.itemName ? ' (' + draft.itemBase + ')' : '')]
 
   if (draft.broadened) summaryLines.push(draft.broadened)
+  for (const skill of draft.unindexedSkills ?? []) summaryLines.push(skill + ' (no level, not filtered)')
   const sellerStatus = { available: 'Buyout + online', securable: 'Instant buyout', online: 'Online', any: 'Any seller' }
-  summaryLines.push([cleanLeague, sellerStatus[draft.status], draft.collapseByAccount ? 'One per seller' : 'All listings'].join(' · '))
+  const local = listingTextRule(draft.listingFilters, draft.stats)
+  summaryLines.push([cleanLeague, sellerStatus[draft.status], draft.collapseByAccount && !local ? 'One per seller' : 'All listings'].join(' · '))
   if (draft.unidentified && draft.rarity === 'Unique') {
     if (draft.itemBase) queryObj.type = draft.itemBase
     typeFilters.rarity = { option: 'unique' }
     miscFilters.identified = { option: 'false' }
-    summaryLines.push('Unidentified Unique')
+    summaryLines.push('Unique base: ' + draft.itemBase)
   } else if (draft.mode === 'unique') {
     queryObj.name = draft.itemName
     summaryLines.push('Rarity: Unique')
-    if (draft.foilObserved) summaryLines.push('Foil observed; no foil-only filter')
+    if (draft.foilObserved && !draft.tradeOptions?.foilOnly) summaryLines.push('Foil observed; no foil-only filter')
     if (draft.matchBase && draft.itemBase) {
       queryObj.type = draft.itemBase
       summaryLines.push('Base: ' + draft.itemBase)
@@ -2007,12 +2138,13 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
 
   if (draft.unidentified && draft.rarity !== 'Unique') {
     miscFilters.identified = { option: 'false' }
+    if (draft.rarity === 'Rare' || draft.rarity === 'Magic') typeFilters.rarity = { option: draft.rarity.toLowerCase() }
   }
   if (draft.unidentified && draft.unidentifiedTier && draft.unidentifiedTier >= 5) {
     miscFilters.unidentified_tier = { min: draft.unidentifiedTier }
-    summaryLines.push('Unidentified tier: ' + draft.unidentifiedTier + '+')
   }
   const advanced = draft.tradeOptions
+  const conditionStart = summaryLines.length
   let advancedCount = 0
   if (advanced) {
     const { listed, rarity, foilOnly, identified, includeUltimatumHint } = advanced
@@ -2065,6 +2197,20 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
     summaryLines.push('Unrevealed modifiers: ' + unrevealed + '+')
   }
 
+  if (local) summaryLines.push('Listing text · ' + local.description)
+  const conditions = summaryLines.slice(conditionStart)
+  if (draft.unidentified && draft.rarity !== 'Unique' && (!advanced?.rarity || advanced.rarity === 'default') && typeFilters.rarity) {
+    conditions.push('Rarity: ' + draft.rarity)
+    summaryLines.push('Rarity: ' + draft.rarity)
+  }
+  if (miscFilters.identified && (!advanced?.identified || advanced.identified === 'default')) {
+    conditions.push('Unidentified')
+    summaryLines.push('Identified: No')
+  }
+  if (miscFilters.unidentified_tier) {
+    conditions.push('Unidentified tier ' + draft.unidentifiedTier + '+')
+    summaryLines.push('Unidentified tier: ' + draft.unidentifiedTier + '+')
+  }
   const corruption = cutGemCorruptionFilters(draft)
   Object.assign(miscFilters, corruption)
   if (corruption.corrupted) summaryLines.push('Corrupted: ' + (corruption.corrupted.option === 'true' ? 'Yes' : 'No'))
@@ -2102,8 +2248,8 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
   for (const stat of draft.stats) {
     if (!stat.enabled || !stat.ids.length) continue
     const val: Record<string, number> = {}
-    const hasMin = typeof stat.min === 'number' && Number.isFinite(stat.min)
-    const hasMax = typeof stat.max === 'number' && Number.isFinite(stat.max)
+    const hasMin = !stat.presenceOnly && typeof stat.min === 'number' && Number.isFinite(stat.min)
+    const hasMax = !stat.presenceOnly && typeof stat.max === 'number' && Number.isFinite(stat.max)
     if (hasMin && hasMax && stat.min! > stat.max!) {
       val.min = stat.max!
       val.max = stat.min!
@@ -2128,7 +2274,7 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
     })
   }
 
-  if (draft.collapseByAccount) tradeFilters.collapse = { option: 'true' }
+  if (draft.collapseByAccount && !local) tradeFilters.collapse = { option: 'true' }
   if (draft.currency) {
     const { priceMin: min, priceMax: max } = draft
     const validMin = min !== undefined && Number.isFinite(min) && min > 0 ? min : undefined
@@ -2190,9 +2336,10 @@ export function compilePriceCheckQuery(draft: PriceCheckDraft): CompiledPriceChe
   return {
     payload,
     fallbackUrl,
-    activeFilterCount: activeProps + activeStats.length + advancedCount + identityGroups.length + (draft.currency ? 1 : 0) + (baseIsOptional && draft.matchBase ? 1 : 0) + (draft.corrupted !== 'any' ? 1 : 0),
+    activeFilterCount: (draft.listingFilters?.filter(f => f.enabled).length ?? 0) + activeProps + activeStats.length + advancedCount + identityGroups.length + (draft.currency ? 1 : 0) + (baseIsOptional && draft.matchBase ? 1 : 0) + (draft.corrupted !== 'any' ? 1 : 0),
     estimatedComplexity,
     compactedStatKeys,
+    conditions,
     summary: summaryLines.join('\n'),
   }
 }

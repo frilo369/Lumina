@@ -960,7 +960,8 @@ pub fn hotkey(app: &AppHandle) {
             }
         }
         let text = raw_clip.filter(|text| {
-            text.len() <= MAX_ITEM_BYTES && text.trim_start().starts_with("Item Class:")
+            text.len() <= MAX_ITEM_BYTES
+                && (text.trim_start().starts_with("Item Class:") || classless_gem_copy(text))
         });
         let ui = app.clone();
         if app
@@ -1205,7 +1206,20 @@ fn copied_currency_shape(text: &str) -> bool {
             .is_some_and(|name| !name.trim().is_empty() && name.len() <= 160)
 }
 
+fn classless_gem_copy(text: &str) -> bool {
+    let mut lines = text.trim_start().lines();
+    lines.next() == Some("Rarity: Gem")
+        && lines
+            .next()
+            .is_some_and(|name| !name.trim().is_empty() && name.len() <= 300 && !name.contains(':'))
+        && lines.next() == Some("--------")
+        && lines.next().is_some_and(|line| !line.trim().is_empty())
+}
+
 fn copied_price_item_shape(text: &str) -> bool {
+    if text.len() <= MAX_ITEM_BYTES && classless_gem_copy(text) {
+        return true;
+    }
     let mut lines = text.lines();
     text.len() <= MAX_ITEM_BYTES
         && lines
@@ -1230,6 +1244,13 @@ fn copied_price_item_shape(text: &str) -> bool {
 
 #[test]
 fn copied_price_items_are_distinct_from_currency_and_chat_text() {
+    assert!(copied_price_item_shape(
+        "Rarity: Gem\r\nMirage Archer\r\n--------\r\nLevel: 19"
+    ));
+    assert!(!copied_price_item_shape("Rarity: Gem\nMirage Archer"));
+    assert!(!copied_price_item_shape(
+        "Rarity: Gem\n\n--------\nLevel: 19"
+    ));
     assert!(copied_price_item_shape(
         "Item Class: Rings\nRarity: Rare\nAsh Grasp\nRuby Ring"
     ));

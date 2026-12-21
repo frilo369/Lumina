@@ -2,9 +2,9 @@ import { currencyMark, priceHtml } from './currency-view'
 import { snapshotTime } from './item-insight-lines'
 import { canVisitSeller, formatCompactPrice, type PriceCheckAnalysis } from './price-check'
 import type { PriceCheckViewModel } from './price-check-view'
-import { analyzeDesk, draftProblem, newDesk, pinnedEstimateDelta, propertyDeltas, sampleLabels, sellerCount, separatedRanges } from './price-desk'
+import { analyzeDesk, draftProblem, modifierTotalDeltas, newDesk, pinnedEstimateDelta, propertyDeltas, sampleLabels, sellerCount, separatedRanges } from './price-desk'
 import type { TradeListing } from './native'
-import type { PriceCheckDraft } from './trade-search'
+import { compilePriceCheckQuery, type PriceCheckDraft } from './trade-search'
 import { e, icon } from './ui'
 
 function tool(id: string, label: string, tip: string, on?: boolean, prefix: 'ov-pc' | 'wb-pc' = 'ov-pc') {
@@ -24,7 +24,7 @@ export function priceInputs(draft: PriceCheckDraft, prefix: 'ov-pc' | 'wb-pc' = 
 }
 
 export function listingComparison(draft: PriceCheckDraft, row: TradeListing, includeExclude = true, prefix: 'ov-pc' | 'wb-pc' = 'ov-pc') {
-  const delta = propertyDeltas(draft, row)
+  const delta = [...modifierTotalDeltas(draft, row), ...propertyDeltas(draft, row)]
   return (delta.length ? '<div class="desk-delta"><small>Compared with your item</small>' + delta.map(d => {
     const cls = d.delta > 0 ? 'is-up' : d.delta < 0 ? 'is-down' : 'is-even'
     const signText = d.delta > 0 ? `+${d.delta}${d.unit}` : d.delta < 0 ? `−${Math.abs(d.delta)}${d.unit}` : '='
@@ -36,8 +36,8 @@ export function listingComparison(draft: PriceCheckDraft, row: TradeListing, inc
 export function deskIntro(vm: PriceCheckViewModel, showPreview = true) {
   const { draft } = vm
   const rows = [
-    ...draft.properties.filter(p => p.enabled && (Number.isFinite(p.min) || Number.isFinite(p.max))),
     ...draft.stats.filter(s => s.enabled && s.ids.length),
+    ...draft.properties.filter(p => p.enabled && (Number.isFinite(p.min) || Number.isFinite(p.max))),
   ]
   const fmtBound = (min: number | undefined, max: number | undefined, unit: string) => {
     const validMin = min !== undefined && Number.isFinite(min) ? min : undefined
@@ -64,15 +64,25 @@ export function deskIntro(vm: PriceCheckViewModel, showPreview = true) {
     : ''
   const rowsHtml = buyoutRow + rows.map(row => '<div class="desk-recipe"><span>' + e(row.label) + '</span><b>' +
     e(fmtBound(row.min, row.max, row.unit)) + '</b></div>').join('')
-  const criteria = rows.length ? rows.length + (rows.length === 1 ? ' modifier' : ' modifiers') : 'No modifier requirements'
-  return '<div class="desk-intro"><h3>Listing preview</h3><p>Check what similar items are listed for on PoE2 Trade.</p>' +
-    '<div class="desk-recipe"><strong>' + e(draft.matchBase ? draft.itemBase || draft.itemName : draft.category ? draft.itemClass : draft.itemName) +
-    '</strong><small>' + e(draft.league) + ' · ' + e(criteria) + '</small></div>' +
-    (rowsHtml && showPreview ? '<details class="pc-disclosure desk-recipe-details" data-details-key="' + vm.prefix +
-      '-search-preview"><summary><span>Search preview</span></summary><div class="pc-disclosure-body">' + rowsHtml + '</div></details>' : '') +
-    (draft.unmatchedModifiers.length ? '<p class="desk-alert">' + draft.unmatchedModifiers.length + ' copied modifiers have no Trade filter.</p>' : '') +
+  const { payload, activeFilterCount, conditions } = compilePriceCheckQuery(draft)
+  const query = payload.query as { type?: string; name?: string }
+  const identity = query.name || query.type || draft.itemClass
+  const seller = { securable: 'Instant buyout', available: 'Buyout or online', online: 'Online', any: 'Any seller' }[draft.status]
+  const scope = [draft.league, seller, draft.corrupted === 'yes' ? 'Corrupted' : draft.corrupted === 'no' ? 'Uncorrupted' : '']
+  const count = activeFilterCount + (activeFilterCount === 1 ? ' filter' : ' filters')
+  const missing = draft.unmatchedModifiers.length
+  const issue = draftProblem(draft)
+  return '<div class="desk-intro">' +
+    '<div class="desk-preview-head">' + icon('search', 20) + '<h3>Search preview</h3><b>' + count + '</b></div>' +
+    '<div class="desk-target"><strong>' + e(identity) + '</strong><span>' + e(scope.filter(Boolean).join(' · ')) + '</span></div>' +
+    (conditions.length ? '<div class="desk-conditions">' + e(conditions.join(' · ')) + '</div>' : '') +
+    (showPreview && rowsHtml ? '<div class="desk-requirements">' + rowsHtml + '</div>' : '') +
+    (issue ? '<p class="desk-alert">' + e(issue) + '</p>' : '') +
+    (missing ? '<p class="desk-alert">' + missing + (missing === 1 ? ' copied modifier has' : ' copied modifiers have') + ' no matching Trade filter.</p>' : '') +
+    (!rows.length && !draft.listingFilters?.some(f => f.enabled) && !query.name && !query.type ? '<p class="desk-alert">Class comparison only. Select a roll or base to narrow the search.</p>' : '') +
+    '<p>Search Trade to see seller asking prices and compare individual listings.</p>' +
     (!vm.filtersOpen && vm.desktop && vm.prefix !== 'ov-pc' ? '<button type="button" class="button primary pc-mini-btn" data-action="' + vm.prefix +
-      '-run">' + icon('search', 12) + 'Search Trade</button>' : '') + '</div>'
+      '-run">' + icon('search', 16) + 'Search Trade</button>' : '') + '</div>'
 
 }
 
@@ -185,9 +195,9 @@ export function deskSummary(vm: PriceCheckViewModel, a: PriceCheckAnalysis) {
     a.rawFallback ? 'Using the currency with the most comparable asks. Mixed units need matching exchange rates.' : '',
     a.conversionObservedAt ? 'Rates from ' + (a.conversionSource === 'exchange' ? 'GGG Exchange' : a.conversionSource === 'mixed' ? 'GGG Exchange and poe.ninja' : 'poe.ninja') +
       ' · ' + snapshotTime(a.conversionObservedAt) + (a.conversionStale ? ' · stale' : '') : '',
-    'Floor is the lowest included ask. The middle half spans the 25th to 75th percentiles. Only the cheapest fetched listings are sampled. Asking prices can differ from completed sales.',
+    'Lowest ask is the cheapest listing included in the median. The middle half spans the 25th to 75th percentiles. Only the cheapest fetched listings are sampled. Asking prices can differ from completed sales.',
   ].filter(Boolean)
-  const buyoutCount = desk.sample === 'all' ? result.listings.filter(r => r.instant_buyout).length : 0
+  const buyoutCount = desk.sample === 'all' && !a.localNote ? result.listings.filter(r => r.instant_buyout).length : 0
   const buyoutMeta = desk.sample === 'all' && buyoutCount > 0 && buyoutCount < result.listings.length
     ? ' · ' + buyoutCount + ' buyout'
     : ''
@@ -197,31 +207,34 @@ export function deskSummary(vm: PriceCheckViewModel, a: PriceCheckAnalysis) {
     : ''
   const quoteNotes = [priceHtml(a.secondaryNote ?? ''), money(stackNote)].filter(Boolean).join(' · ')
   return '<div class="desk-summary" data-no-poe-terms>' +
+    '<div class="desk-pending"' + (vm.dirty ? '' : ' hidden') + '>Results use the last submitted filters. Search again to apply edits.</div>' +
+    (a.localNote ? '<div class="desk-alert">' + e(a.localNote) + '</div>' : '') +
     (resultDraft.broadened ? '<div class="match-note">' + e(resultDraft.broadened) + '</div>' : '') +
-    '<div class="desk-title"><span>Sample median</span><small class="' + (warning ? 'desk-alert' : '') + '">' +
+    '<div class="desk-title"><span>Median asking price</span><small class="' + (warning ? 'desk-alert' : '') + '">' +
     e(warning || (sellers ? sellers + ' sellers' : 'Asking prices')) + '</small></div>' +
     '<div class="desk-quote"><strong>' + money(median) + '</strong>' +
     (quoteNotes ? '<small>' + quoteNotes + '</small>' : '') +
     (!desk.pin && a.median !== undefined ? tool('pin', 'Pin estimate', 'Compare against the next check for this item', undefined, p) : '') + '</div>' +
     retainedSampleLabel(a) +
-    '<div class="desk-metrics"><span>Floor<b>' + money(value(a.floor)) + '</b></span><span>Middle 50%<b>' +
+    '<div class="desk-metrics"><span>Lowest ask<b>' + money(value(a.floor)) + '</b></span><span>Middle 50%<b>' +
     money(a.low !== undefined && a.high !== undefined && a.low !== a.high ? formatCompactPrice(a.low) + '–' + value(a.high) : value(a.low)) +
-    '</b></span><span>Included<b>' + a.sampleCount + ' / ' + result.listings.length + '</b></span></div>' +
-    '<div class="desk-meta">' + e(result.league) + ' · ' + count + ' matches · ' + (result.cached ? 'Cached ' : '') + e(snapshotTime(result.fetched_at)) + e(buyoutMeta) + '</div>' +
+    '</b></span><span>Asks used<b>' + a.sampleCount + ' / ' + (a.localNote ? a.fetchedCount : result.listings.length) + '</b></span></div>' +
+    '<div class="desk-meta">' + e(result.league) + ' · ' + count + (a.localNote ? ' Trade candidates · ' : ' matches · ') + (result.cached ? 'Cached ' : '') + e(snapshotTime(result.fetched_at)) + e(buyoutMeta) + '</div>' +
     compareSamples(vm, a) + sellerComparison(a, p) + pinStrip(vm.resultDraft ?? vm.draft, desk, a, p) +
-    '<details class="pc-disclosure" data-details-key="' + p + '-result-options"><summary><span>Result options</span><small>Sample, sort &amp; currency</small></summary>' +
+    '<div class="desk-disclosures"><details class="pc-disclosure" data-details-key="' + p + '-result-options">' +
+    '<summary><span>Result options</span></summary>' +
     '<div class="pc-disclosure-body desk-result-options">' + sampleSortControls(desk, p) + unitLowControls(desk, p) + '</div></details>' +
-    '<details class="desk-notes" data-details-key="desk-notes"><summary>How this was calculated' +
-    (a.outlierCount ? ' · ' + a.outlierCount + ' low' : '') + (a.unconvertibleCount ? ' · ' + a.unconvertibleCount + ' unconverted' : '') +
-    '</summary>' + notes.map(n => '<p>' + e(n!) + '</p>').join('') + '</details></div>' +
+    '<details class="pc-disclosure desk-notes" data-details-key="desk-notes"><summary><span>Calculation</span>' +
+    (a.sampleCount < a.fetchedCount ? '<small>' + (a.fetchedCount - a.sampleCount) + ' excluded</small>' : '') +
+    '</summary>' + notes.map(n => '<p>' + e(n!) + '</p>').join('') + '</details></div></div>' +
     excludedStrip(desk, p)
 }
 
 export function tradeFeedback(problem: string, alerts: string, result: PriceCheckViewModel['result']) {
   const hint = result?.listings.some(canVisitSeller)
-    ? 'House icon opens Trade. Choose Secure Item there to travel.'
+    ? 'Open a listing to compare rolls. The house opens Trade for travel.'
     : result?.listings.length ? 'Select a listing to compare its modifiers. Only instant buyouts support travel.'
-      : 'Select filters and type your limits, then run Price Check.'
+      : 'Check a row to include it. Edit Min or Max to adjust the range.'
   // The editor and results start at the same coordinates whether feedback is present or not.
   return '<div class="pc-feedback" role="region" aria-label="Trade status" tabindex="0">' +
     '<div class="desk-validation" role="alert">' + e(problem) + '</div>' + alerts +

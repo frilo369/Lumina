@@ -1,0 +1,1526 @@
+{
+  "# additional rooms are revealed on the trial map": [
+    "stat_386901949",
+    "An additional Room is revealed on the Trial Map",
+    "relic-presence",
+    1
+  ],
+  "#% chance for attack hits to apply incision": [
+    "stat_300723956",
+    "Attack Hits apply Incision",
+    "presence",
+    1
+  ],
+  "#% chance to blind chilled enemies on hit": [
+    "stat_3450276548",
+    "Blind Chilled enemies on Hit",
+    "presence",
+    1
+  ],
+  "#% chance to grant volatility on critical hit": [
+    "stat_2931872063",
+    "Gain Volatility on Critical Hit",
+    "presence",
+    1
+  ],
+  "#% chance to purify on killing blow": [
+    "stat_824444452",
+    "Purifies on Killing Blow",
+    "implicit-presence",
+    1
+  ],
+  "#% increased chance for abyssal monsters to have abyssal modifiers": [
+    "stat_2789248444",
+    "#% increased chance for Abyssal monsters in Map to have Abyssal Modifiers",
+    "area",
+    1
+  ],
+  "#% increased chance of azmeri spirits": [
+    "stat_3815617979",
+    "Map has #% increased chance to contain Azmeri Spirits",
+    "area",
+    1
+  ],
+  "#% increased chance of essences": [
+    "stat_1825943485",
+    "Map has #% increased chance to contain Essences",
+    "area",
+    1
+  ],
+  "#% increased chance of rogue exiles": [
+    "stat_1352729973",
+    "Map has #% increased chance to contain Rogue Exiles",
+    "area",
+    1
+  ],
+  "#% increased chance of shrines": [
+    "stat_689816330",
+    "Map has #% increased chance to contain Shrines",
+    "area",
+    1
+  ],
+  "#% increased chance of strongboxes": [
+    "stat_4279535856",
+    "Map has #% increased chance to contain Strongboxes",
+    "area",
+    1
+  ],
+  "#% increased chance of summoning circles": [
+    "stat_267210597",
+    "Map has #% increased chance to contain a Summoning Circle",
+    "area",
+    1
+  ],
+  "#% increased chance to find desecrated currency": [
+    "stat_1710200734",
+    "#% increased chance for Desecrated Currency from Abysses in Map",
+    "area",
+    1
+  ],
+  "#% increased chance vaal beacons summon additional monsters": [
+    "stat_632698321",
+    "#% increased chance Vaal Beacons summon additional Monsters in Map",
+    "area",
+    1
+  ],
+  "#% increased charges per use. -1% to this value when used": [
+    "stat_388617051",
+    "#% increased Charges per use",
+    "gear",
+    1
+  ],
+  "#% increased effect of remnants in your maps": [
+    "stat_3078574625",
+    "#% increased Effect of Remnants in Area",
+    "area",
+    1
+  ],
+  "#% increased effectiveness of monsters in your maps": [
+    "stat_2065500219",
+    "Monsters have #% increased Effectiveness",
+    "area",
+    1
+  ],
+  "#% increased effectiveness of rare breach monsters": [
+    "stat_2895378479",
+    "#% increased Effectiveness of Rare Breach Monsters in Map",
+    "area",
+    1
+  ],
+  "#% increased fracturing mirrors manifested within delirium fog": [
+    "stat_551040294",
+    "Delirium Fog in Map spawns #% increased Fracturing Mirrors",
+    "area",
+    1
+  ],
+  "#% increased magic monsters": [
+    "stat_3873704640",
+    "Map has #% increased Magic Monsters",
+    "area",
+    1
+  ],
+  "#% increased number of monster packs in your maps": [
+    "stat_2624927319",
+    "#% increased number of Monster Packs",
+    "area",
+    1
+  ],
+  "#% increased number of rare expedition monsters": [
+    "stat_2694800111",
+    "#% increased number of Rare Expedition Monsters in Map",
+    "area",
+    1
+  ],
+  "#% increased number of runic monster markers": [
+    "stat_1640965354",
+    "Map contains #% increased number of Runic Monster Markers",
+    "area",
+    1
+  ],
+  "#% increased pack size": [
+    "stat_2017682521",
+    "#% increased Pack Size in Map",
+    "area",
+    1
+  ],
+  "#% increased quantity of artifacts dropped by monsters in your maps": [
+    "stat_4219583418",
+    "#% increased quantity of Expedition Artifacts dropped by Monsters in Map",
+    "area",
+    1
+  ],
+  "#% increased quantity of breach splinters dropped by breach monsters in your maps": [
+    "stat_624534143",
+    "#% increased Quantity of Breach Splinters dropped by Breach Monsters in Map",
+    "area",
+    1
+  ],
+  "#% increased quantity of hiveblood found": [
+    "stat_2778285247",
+    "#% increased Quantity of Hiveblood found in Map",
+    "area",
+    1
+  ],
+  "#% increased quantity of items found": [
+    "stat_2390685262",
+    "#% increased Quantity of Items found in Map",
+    "area",
+    1
+  ],
+  "#% increased quantity of waystones found": [
+    "stat_2777224821",
+    "#% increased Quantity of Waystones found in Map",
+    "area",
+    1
+  ],
+  "#% increased quantity of wombgifts found": [
+    "stat_472809816",
+    "#% increased Quantity of Wombgifts found in Map",
+    "area",
+    1
+  ],
+  "#% increased rare monsters": [
+    "stat_3793155082",
+    "Map has #% increased number of Rare Monsters",
+    "area",
+    1
+  ],
+  "#% increased stack size of simulacrum splinters found in your maps": [
+    "stat_3836551197",
+    "#% increased Stack size of Simulacrum Splinters found in Map",
+    "area",
+    1
+  ],
+  "#% of damage blocked is recouped as mana": [
+    "stat_2875218423",
+    "Damage Blocked is Recouped as Mana",
+    "presence",
+    1
+  ],
+  "#% of your current energy shield is added to your armour for\ndetermining your physical damage reduction from armour": [
+    "stat_3322550838",
+    "Your current Energy Shield is added to your Armour for\ndetermining your Physical Damage Reduction from Armour",
+    "presence",
+    1
+  ],
+  "#% reduced attack speed while a rare or unique is in your presence": [
+    "stat_314741699",
+    "#% increased Attack Speed while a Rare or Unique Enemy is in your Presence",
+    "gear",
+    -1
+  ],
+  "#% reduced chance for abyssal monsters in map to have abyssal modifiers": [
+    "stat_2789248444",
+    "#% increased chance for Abyssal monsters in Map to have Abyssal Modifiers",
+    "area",
+    -1
+  ],
+  "#% reduced chance for abyssal monsters to have abyssal modifiers": [
+    "stat_2789248444",
+    "#% increased chance for Abyssal monsters in Map to have Abyssal Modifiers",
+    "area",
+    -1
+  ],
+  "#% reduced chance for desecrated currency from abysses in map": [
+    "stat_1710200734",
+    "#% increased chance for Desecrated Currency from Abysses in Map",
+    "area",
+    -1
+  ],
+  "#% reduced chance of azmeri spirits": [
+    "stat_3815617979",
+    "Map has #% increased chance to contain Azmeri Spirits",
+    "area",
+    -1
+  ],
+  "#% reduced chance of essences": [
+    "stat_1825943485",
+    "Map has #% increased chance to contain Essences",
+    "area",
+    -1
+  ],
+  "#% reduced chance of rogue exiles": [
+    "stat_1352729973",
+    "Map has #% increased chance to contain Rogue Exiles",
+    "area",
+    -1
+  ],
+  "#% reduced chance of shrines": [
+    "stat_689816330",
+    "Map has #% increased chance to contain Shrines",
+    "area",
+    -1
+  ],
+  "#% reduced chance of strongboxes": [
+    "stat_4279535856",
+    "Map has #% increased chance to contain Strongboxes",
+    "area",
+    -1
+  ],
+  "#% reduced chance of summoning circles": [
+    "stat_267210597",
+    "Map has #% increased chance to contain a Summoning Circle",
+    "area",
+    -1
+  ],
+  "#% reduced chance to find desecrated currency": [
+    "stat_1710200734",
+    "#% increased chance for Desecrated Currency from Abysses in Map",
+    "area",
+    -1
+  ],
+  "#% reduced chance vaal beacons summon additional monsters": [
+    "stat_632698321",
+    "#% increased chance Vaal Beacons summon additional Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced charges per use": [
+    "stat_388617051",
+    "#% increased Charges per use",
+    "gear",
+    -1
+  ],
+  "#% reduced charges per use. -1% to this value when used": [
+    "stat_388617051",
+    "#% increased Charges per use",
+    "gear",
+    -1
+  ],
+  "#% reduced effect of expedition remnants in map": [
+    "stat_3078574625",
+    "#% increased Effect of Remnants in Area",
+    "area",
+    -1
+  ],
+  "#% reduced effect of remnants in area": [
+    "stat_3078574625",
+    "#% increased Effect of Remnants in Area",
+    "area",
+    -1
+  ],
+  "#% reduced effect of remnants in your maps": [
+    "stat_3078574625",
+    "#% increased Effect of Remnants in Area",
+    "area",
+    -1
+  ],
+  "#% reduced effectiveness of rare breach monsters": [
+    "stat_2895378479",
+    "#% increased Effectiveness of Rare Breach Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced effectiveness of rare breach monsters in map": [
+    "stat_2895378479",
+    "#% increased Effectiveness of Rare Breach Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced fracturing mirrors manifested within delirium fog": [
+    "stat_551040294",
+    "Delirium Fog in Map spawns #% increased Fracturing Mirrors",
+    "area",
+    -1
+  ],
+  "#% reduced magnitude of imaples inflicted with spells": [
+    "stat_4259875040",
+    "#% increased Magnitude of Impales inflicted with Spells",
+    "gear",
+    -1
+  ],
+  "#% reduced number of monster packs": [
+    "stat_2624927319",
+    "#% increased number of Monster Packs",
+    "area",
+    -1
+  ],
+  "#% reduced number of monster packs in your maps": [
+    "stat_2624927319",
+    "#% increased number of Monster Packs",
+    "area",
+    -1
+  ],
+  "#% reduced number of rare expedition monsters": [
+    "stat_2694800111",
+    "#% increased number of Rare Expedition Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced number of rare expedition monsters in area": [
+    "stat_2694800111",
+    "#% increased number of Rare Expedition Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced number of rare expedition monsters in map": [
+    "stat_2694800111",
+    "#% increased number of Rare Expedition Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced number of runic monster markers": [
+    "stat_1640965354",
+    "Map contains #% increased number of Runic Monster Markers",
+    "area",
+    -1
+  ],
+  "#% reduced pack size": [
+    "stat_2017682521",
+    "#% increased Pack Size in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of artifacts dropped by monsters": [
+    "stat_4219583418",
+    "#% increased quantity of Expedition Artifacts dropped by Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of artifacts dropped by monsters in your maps": [
+    "stat_4219583418",
+    "#% increased quantity of Expedition Artifacts dropped by Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of breach splinters dropped by breach monsters in area": [
+    "stat_624534143",
+    "#% increased Quantity of Breach Splinters dropped by Breach Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of breach splinters dropped by breach monsters in map": [
+    "stat_624534143",
+    "#% increased Quantity of Breach Splinters dropped by Breach Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of breach splinters dropped by breach monsters in your maps": [
+    "stat_624534143",
+    "#% increased Quantity of Breach Splinters dropped by Breach Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of expedition artifacts dropped by monsters in map": [
+    "stat_4219583418",
+    "#% increased quantity of Expedition Artifacts dropped by Monsters in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of hiveblood found": [
+    "stat_2778285247",
+    "#% increased Quantity of Hiveblood found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of hiveblood found in map": [
+    "stat_2778285247",
+    "#% increased Quantity of Hiveblood found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of items found": [
+    "stat_2390685262",
+    "#% increased Quantity of Items found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of items found in map": [
+    "stat_2390685262",
+    "#% increased Quantity of Items found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of wombgifts found": [
+    "stat_472809816",
+    "#% increased Quantity of Wombgifts found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced quantity of wombgifts found in map": [
+    "stat_472809816",
+    "#% increased Quantity of Wombgifts found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced stack size of simulacrum splinters found in area": [
+    "stat_3836551197",
+    "#% increased Stack size of Simulacrum Splinters found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced stack size of simulacrum splinters found in map": [
+    "stat_3836551197",
+    "#% increased Stack size of Simulacrum Splinters found in Map",
+    "area",
+    -1
+  ],
+  "#% reduced stack size of simulacrum splinters found in your maps": [
+    "stat_3836551197",
+    "#% increased Stack size of Simulacrum Splinters found in Map",
+    "area",
+    -1
+  ],
+  "#% surpassing chance for fissures to branch an additional time": [
+    "stat_2439995214",
+    "Fissures Branch an additional time",
+    "presence",
+    1
+  ],
+  "#% to amount of damage prevented by deflection": [
+    "stat_3552135623",
+    "Prevent #% of Damage from Deflected Hits",
+    "gear",
+    1
+  ],
+  "1% to maximum cold resistance per # blue support gems socketed": [
+    "stat_3481131474",
+    "+1% to Maximum Cold Resistance per Blue Support Gem Socketed",
+    "presence",
+    1
+  ],
+  "1% to maximum fire resistance per # red support gems socketed": [
+    "stat_3810671395",
+    "+1% to Maximum Fire Resistance per Red Support Gem Socketed",
+    "presence",
+    1
+  ],
+  "1% to maximum lightning resistance per # green support gems socketed": [
+    "stat_4155166839",
+    "+1% to Maximum Lightning Resistance per Green Support Gem Socketed",
+    "presence",
+    1
+  ],
+  "abyss monsters in your maps grant #% increased experience": [
+    "stat_2975078312",
+    "Abyssal Monsters grant #% increased Experience",
+    "area",
+    1
+  ],
+  "abyss monsters in your maps grant #% reduced experience": [
+    "stat_2975078312",
+    "Abyssal Monsters grant #% increased Experience",
+    "area",
+    -1
+  ],
+  "abyssal monsters grant #% reduced experience": [
+    "stat_2975078312",
+    "Abyssal Monsters grant #% increased Experience",
+    "area",
+    -1
+  ],
+  "abyssal monsters have #% increased effectiveness for each closed pit": [
+    "stat_664606484",
+    "Abyssal Monsters have #% increased Effectiveness for each closed Pit, up to 100%",
+    "area",
+    1
+  ],
+  "abyssal monsters have #% reduced effectiveness for each closed pit": [
+    "stat_664606484",
+    "Abyssal Monsters have #% increased Effectiveness for each closed Pit, up to 100%",
+    "area",
+    -1
+  ],
+  "abysses have #% increased chance to lead to an abyssal depths": [
+    "stat_2722831300",
+    "Abysses in Map have #% increased chance to lead to an Abyssal Depths",
+    "area",
+    1
+  ],
+  "abysses have #% reduced chance to lead to an abyssal depths": [
+    "stat_2722831300",
+    "Abysses in Map have #% increased chance to lead to an Abyssal Depths",
+    "area",
+    -1
+  ],
+  "abysses in area have #% reduced chance to lead to an abyssal depths": [
+    "stat_2722831300",
+    "Abysses in Map have #% increased chance to lead to an Abyssal Depths",
+    "area",
+    -1
+  ],
+  "abysses in map have #% reduced chance to lead to an abyssal depths": [
+    "stat_2722831300",
+    "Abysses in Map have #% increased chance to lead to an Abyssal Depths",
+    "area",
+    -1
+  ],
+  "adapt # times to the highest elemental damage type of each hit you take": [
+    "stat_356428267",
+    "Adapt to the highest Elemental Damage Type of each Hit you take",
+    "presence",
+    1
+  ],
+  "ambushing hits inflict corrupted blood equal to #% of damage": [
+    "stat_2530234429",
+    "Ambushing Hits are Corrupting",
+    "presence",
+    1
+  ],
+  "ambushing hits with this weapon inflict corrupted blood on\nhit equal to #% of damage dealt": [
+    "stat_435806025",
+    "Ambushing Hits with this Weapon are Corrupting",
+    "implicit-presence",
+    1
+  ],
+  "area contains # additional incubator queens": [
+    "stat_1827854662",
+    "Area contains an additional Incubator Queen",
+    "area-presence",
+    1
+  ],
+  "area contains # additional magic chests": [
+    "stat_2396719220",
+    "Area contains an additional Magic Chest",
+    "area-presence",
+    1
+  ],
+  "area contains # additional rare chests": [
+    "stat_231864447",
+    "Map contains an additional Rare Chest",
+    "area-presence",
+    1
+  ],
+  "area contains #% reduced number of runic monster markers": [
+    "stat_1640965354",
+    "Map contains #% increased number of Runic Monster Markers",
+    "area",
+    -1
+  ],
+  "area has #% reduced chance to contain a summoning circle": [
+    "stat_267210597",
+    "Map has #% increased chance to contain a Summoning Circle",
+    "area",
+    -1
+  ],
+  "area has #% reduced chance to contain azmeri spirits": [
+    "stat_3815617979",
+    "Map has #% increased chance to contain Azmeri Spirits",
+    "area",
+    -1
+  ],
+  "area has #% reduced chance to contain essences": [
+    "stat_1825943485",
+    "Map has #% increased chance to contain Essences",
+    "area",
+    -1
+  ],
+  "area has #% reduced chance to contain rogue exiles": [
+    "stat_1352729973",
+    "Map has #% increased chance to contain Rogue Exiles",
+    "area",
+    -1
+  ],
+  "area has #% reduced chance to contain shrines": [
+    "stat_689816330",
+    "Map has #% increased chance to contain Shrines",
+    "area",
+    -1
+  ],
+  "area has #% reduced chance to contain strongboxes": [
+    "stat_4279535856",
+    "Map has #% increased chance to contain Strongboxes",
+    "area",
+    -1
+  ],
+  "area is inhabited by # additional rogue exiles": [
+    "stat_3550168289",
+    "Map is inhabited by # additional Rogue Exile",
+    "area",
+    1
+  ],
+  "arrows pierce # additional targets": [
+    "stat_3423006863",
+    "Arrows Pierce an additional Target",
+    "presence",
+    1
+  ],
+  "attacks chain # additional times": [
+    "stat_3868118796",
+    "Attacks Chain an additional time",
+    "presence",
+    1
+  ],
+  "breach hives have # additional waves of hiveborn monsters": [
+    "stat_2734787892",
+    "Breach Hives in Map have an additional wave of Hiveborn Monsters",
+    "area-presence",
+    1
+  ],
+  "breach hives in map have # additional waves of hiveborn monsters": [
+    "stat_2734787892",
+    "Breach Hives in Map have an additional wave of Hiveborn Monsters",
+    "area-presence",
+    1
+  ],
+  "breaches have #% increased pack size": [
+    "stat_1210760818",
+    "Breaches in Map have #% increased Pack Size",
+    "area",
+    1
+  ],
+  "breaches have #% reduced monster density": [
+    "stat_1210760818",
+    "Breaches in Map have #% increased Pack Size",
+    "area",
+    -1
+  ],
+  "breaches have #% reduced pack size": [
+    "stat_1210760818",
+    "Breaches in Map have #% increased Pack Size",
+    "area",
+    -1
+  ],
+  "breaches in area contain # additional clasped hands": [
+    "stat_2224050171",
+    "Breaches in Map contain # additional Clasped Hand",
+    "area",
+    1
+  ],
+  "breaches in area spawn # additional rare monsters": [
+    "stat_1653625239",
+    "Breaches in Map spawn an additional Rare Monster",
+    "area-presence",
+    1
+  ],
+  "breaches in area spawn #% reduced magic monsters": [
+    "stat_1090596078",
+    "Breaches in Map spawn #% increased Magic Monsters",
+    "area",
+    -1
+  ],
+  "breaches in map contain # additional clasped hands": [
+    "stat_2224050171",
+    "Breaches in Map contain # additional Clasped Hand",
+    "area",
+    1
+  ],
+  "breaches in map have #% reduced pack size": [
+    "stat_1210760818",
+    "Breaches in Map have #% increased Pack Size",
+    "area",
+    -1
+  ],
+  "breaches in map open and close #% slower": [
+    "stat_2504358770",
+    "Breaches open and close #% faster",
+    "area",
+    -1
+  ],
+  "breaches in map spawn # additional rare monsters": [
+    "stat_1653625239",
+    "Breaches in Map spawn an additional Rare Monster",
+    "area-presence",
+    1
+  ],
+  "breaches in map spawn #% reduced magic monsters": [
+    "stat_1090596078",
+    "Breaches in Map spawn #% increased Magic Monsters",
+    "area",
+    -1
+  ],
+  "breaches in your maps contain # additional clasped hands": [
+    "stat_2224050171",
+    "Breaches in Map contain # additional Clasped Hand",
+    "area",
+    1
+  ],
+  "breaches in your maps open and close #% faster": [
+    "stat_2504358770",
+    "Breaches open and close #% faster",
+    "area",
+    1
+  ],
+  "breaches in your maps open and close #% slower": [
+    "stat_2504358770",
+    "Breaches open and close #% faster",
+    "area",
+    -1
+  ],
+  "breaches in your maps spawn # additional rare monsters": [
+    "stat_1653625239",
+    "Breaches in Map spawn an additional Rare Monster",
+    "area-presence",
+    1
+  ],
+  "breaches in your maps spawn #% increased magic monsters": [
+    "stat_1090596078",
+    "Breaches in Map spawn #% increased Magic Monsters",
+    "area",
+    1
+  ],
+  "breaches in your maps spawn #% reduced magic monsters": [
+    "stat_1090596078",
+    "Breaches in Map spawn #% increased Magic Monsters",
+    "area",
+    -1
+  ],
+  "breaches open and close #% slower": [
+    "stat_2504358770",
+    "Breaches open and close #% faster",
+    "area",
+    -1
+  ],
+  "critical hits impale # times": [
+    "stat_3571024603",
+    "Critical Hits Impale",
+    "presence",
+    1
+  ],
+  "deferring favours at ritual altars costs #% increased tribute": [
+    "stat_1345835998",
+    "Deferring Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    1
+  ],
+  "deferring favours at ritual altars costs #% reduced tribute": [
+    "stat_1345835998",
+    "Deferring Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    -1
+  ],
+  "deferring favours at ritual altars in area costs #% reduced tribute": [
+    "stat_1345835998",
+    "Deferring Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    -1
+  ],
+  "deferring favours at ritual altars in map costs #% reduced tribute": [
+    "stat_1345835998",
+    "Deferring Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    -1
+  ],
+  "delirium fog dissipates #% faster": [
+    "stat_3350944114",
+    "Delirium Fog in Map dissipates #% faster",
+    "area",
+    1
+  ],
+  "delirium fog dissipates #% slower": [
+    "stat_3350944114",
+    "Delirium Fog in Map dissipates #% faster",
+    "area",
+    -1
+  ],
+  "delirium fog in area applies #% reduced deliriousness to players": [
+    "stat_1769611692",
+    "Delirium Fog in Map applies #% increased Deliriousness to Players",
+    "area",
+    -1
+  ],
+  "delirium fog in area dissipates #% slower": [
+    "stat_3350944114",
+    "Delirium Fog in Map dissipates #% faster",
+    "area",
+    -1
+  ],
+  "delirium fog in area spawns #% reduced fracturing mirrors": [
+    "stat_551040294",
+    "Delirium Fog in Map spawns #% increased Fracturing Mirrors",
+    "area",
+    -1
+  ],
+  "delirium fog in map applies #% reduced deliriousness to players": [
+    "stat_1769611692",
+    "Delirium Fog in Map applies #% increased Deliriousness to Players",
+    "area",
+    -1
+  ],
+  "delirium fog in map dissipates #% slower": [
+    "stat_3350944114",
+    "Delirium Fog in Map dissipates #% faster",
+    "area",
+    -1
+  ],
+  "delirium fog in map spawns #% reduced fracturing mirrors": [
+    "stat_551040294",
+    "Delirium Fog in Map spawns #% increased Fracturing Mirrors",
+    "area",
+    -1
+  ],
+  "delirium fog in your maps applies #% increased deliriousness to players": [
+    "stat_1769611692",
+    "Delirium Fog in Map applies #% increased Deliriousness to Players",
+    "area",
+    1
+  ],
+  "delirium fog in your maps applies #% reduced deliriousness to players": [
+    "stat_1769611692",
+    "Delirium Fog in Map applies #% increased Deliriousness to Players",
+    "area",
+    -1
+  ],
+  "delirium monsters in area have #% reduced pack size": [
+    "stat_3465791711",
+    "Delirium Monsters in Map have #% increased Pack Size",
+    "area",
+    -1
+  ],
+  "delirium monsters in map have #% reduced pack size": [
+    "stat_3465791711",
+    "Delirium Monsters in Map have #% increased Pack Size",
+    "area",
+    -1
+  ],
+  "delirium monsters in your maps have #% increased pack size": [
+    "stat_3465791711",
+    "Delirium Monsters in Map have #% increased Pack Size",
+    "area",
+    1
+  ],
+  "delirium monsters in your maps have #% reduced pack size": [
+    "stat_3465791711",
+    "Delirium Monsters in Map have #% increased Pack Size",
+    "area",
+    -1
+  ],
+  "eat a soul when you hit a unique enemy, no more than once every # seconds": [
+    "stat_2103621252",
+    "Eat a Soul when you Hit a Unique Enemy, no more than once every second",
+    "presence",
+    1
+  ],
+  "enemies hindered by you take #% reduced elemental": [
+    "stat_212649958",
+    "Enemies Hindered by you take #% increased Elemental Damage",
+    "gear",
+    -1
+  ],
+  "every # seconds, gain a verisium infusion": [
+    "stat_3326854490",
+    "Every second, gain a Verisium Infusion",
+    "implicit-presence",
+    1
+  ],
+  "every 3 seconds, consume a nearby corpse to lose #% of maximum life": [
+    "stat_3764198549",
+    "Every 3 seconds, Consume a nearby Corpse to Recover #% of maximum Life",
+    "gear",
+    -1
+  ],
+  "expeditions contain # additional bosses encased in ice in map": [
+    "stat_1183698646",
+    "Expeditions contain 1 Additional Boss encased in ice in Map",
+    "area-presence",
+    1
+  ],
+  "expeditions contain # additional verisium sentries in map": [
+    "stat_1109460697",
+    "Expeditions contain 1 Additional Verisium Sentry in Map",
+    "area-presence",
+    1
+  ],
+  "expeditions contain # buried strongboxes in map": [
+    "stat_181823691",
+    "Expeditions contain 1 buried Strongbox in Map",
+    "area-presence",
+    1
+  ],
+  "expeditions contain # vaal relics in map": [
+    "stat_2852112245",
+    "Expeditions contain 1 Vaal Relic in Map",
+    "area-presence",
+    1
+  ],
+  "expeditions in map have # remnants": [
+    "stat_3753446846",
+    "Expeditions in Map have # Remnant",
+    "area",
+    1
+  ],
+  "expeditions in your maps have # remnants": [
+    "stat_3753446846",
+    "Expeditions in Map have # Remnant",
+    "area",
+    1
+  ],
+  "extracts up to # additional impales on hit": [
+    "stat_1540359657",
+    "Extracts an additional Impale on Hit",
+    "implicit-presence",
+    1
+  ],
+  "favours deferred at ritual altars reappear #% sooner": [
+    "stat_28208665",
+    "Favours Deferred at Ritual Altars in Map reappear #% sooner",
+    "area",
+    1
+  ],
+  "favours rerolled at ritual altars in your maps have #% chance to cost no tribute": [
+    "stat_937291386",
+    "Favours Rerolled at Ritual Altars in Map have #% chance to cost no Tribute",
+    "area",
+    1
+  ],
+  "grants # additional skill slots": [
+    "stat_958696139",
+    "Grants 1 additional Skill Slot",
+    "implicit-presence",
+    1
+  ],
+  "grenade skills fire # additional projectiles": [
+    "stat_1980802737",
+    "Grenade Skills Fire an additional Projectile",
+    "presence",
+    1
+  ],
+  "has # sockets": [
+    "stat_4077843608",
+    "Has 1 Socket",
+    "implicit-presence",
+    1
+  ],
+  "hits with empowered attacks impale # times": [
+    "stat_2459521163",
+    "Hits with Empowered Attacks Impale",
+    "presence",
+    1
+  ],
+  "hits with this weapon impale # times": [
+    "stat_3386654651",
+    "Hits with this Weapon Impale",
+    "presence",
+    1
+  ],
+  "hits with this weapon impale frozen enemies # times": [
+    "stat_2380815789",
+    "Hits with this Weapon Impale Frozen Enemies",
+    "presence",
+    1
+  ],
+  "inactive ammunition skills overload a bolt every # seconds": [
+    "stat_1482706356",
+    "Inactive Ammunition Skills Overload a bolt every second",
+    "presence",
+    1
+  ],
+  "inflict cold exposure on hit, lowering total cold resistance by #%": [
+    "stat_3005701891",
+    "Inflict Cold Exposure on Hit",
+    "presence",
+    1
+  ],
+  "inflict elemental exposure on hit, lowering total elemental resistances by #%": [
+    "stat_533542952",
+    "Inflict Elemental Exposure on Hit",
+    "presence",
+    1
+  ],
+  "inherent rage loss starts # seconds later": [
+    "stat_3987691524",
+    "Inherent Rage loss starts 1 second later",
+    "presence",
+    1
+  ],
+  "intimidate enemies for # seconds when they hit you": [
+    "stat_2163604775",
+    "Intimidate enemies when they Hit you",
+    "implicit-presence",
+    1
+  ],
+  "loads # additional bolts": [
+    "stat_1967051901",
+    "Loads an additional bolt",
+    "presence",
+    1
+  ],
+  "lose # fragile regrowth each second": [
+    "stat_3841984913",
+    "Gain # Fragile Regrowth each second",
+    "gear",
+    -1
+  ],
+  "lose # life per enemy hit with attacks": [
+    "stat_2797971005",
+    "Gain # Life per Enemy Hit with Attacks",
+    "gear",
+    -1
+  ],
+  "lose # life per enemy killed": [
+    "stat_3695891184",
+    "Gain # Life per enemy killed",
+    "gear",
+    -1
+  ],
+  "lose # mana per enemy hit with attacks": [
+    "stat_820939409",
+    "Gain # Mana per Enemy Hit with Attacks",
+    "gear",
+    -1
+  ],
+  "lose # mana per enemy killed": [
+    "stat_1368271171",
+    "Gain # Mana per enemy killed",
+    "gear",
+    -1
+  ],
+  "lose # runic ward when a charm is used": [
+    "stat_554145967",
+    "Recover # Runic Ward when a Charm is used",
+    "gear",
+    -1
+  ],
+  "lose # runic ward when you block": [
+    "stat_1568848828",
+    "Recover # Runic Ward when you Block",
+    "gear",
+    -1
+  ],
+  "lose #% of maximum life on kill": [
+    "stat_2023107756",
+    "Recover #% of maximum Life on Kill",
+    "gear",
+    -1
+  ],
+  "lose #% of maximum life when you block": [
+    "stat_2442647190",
+    "Recover #% of maximum Life when you Block",
+    "gear",
+    -1
+  ],
+  "lose #% of your maximum mana when you block": [
+    "stat_3041288981",
+    "Recover #% of your maximum Mana when you Block",
+    "gear",
+    -1
+  ],
+  "map contains # additional rare chests": [
+    "stat_231864447",
+    "Map contains an additional Rare Chest",
+    "area-presence",
+    1
+  ],
+  "map contains # additional summoning circles": [
+    "stat_2839545956",
+    "Map contains an additional Summoning Circle",
+    "area-presence",
+    1
+  ],
+  "map contains #% reduced number of runic monster markers": [
+    "stat_1640965354",
+    "Map contains #% increased number of Runic Monster Markers",
+    "area",
+    -1
+  ],
+  "map has # additional random modifiers": [
+    "stat_588512487",
+    "Map has # additional random Modifier",
+    "area",
+    1
+  ],
+  "map has #% reduced chance to contain a summoning circle": [
+    "stat_267210597",
+    "Map has #% increased chance to contain a Summoning Circle",
+    "area",
+    -1
+  ],
+  "map has #% reduced chance to contain azmeri spirits": [
+    "stat_3815617979",
+    "Map has #% increased chance to contain Azmeri Spirits",
+    "area",
+    -1
+  ],
+  "map has #% reduced chance to contain essences": [
+    "stat_1825943485",
+    "Map has #% increased chance to contain Essences",
+    "area",
+    -1
+  ],
+  "map has #% reduced chance to contain rogue exiles": [
+    "stat_1352729973",
+    "Map has #% increased chance to contain Rogue Exiles",
+    "area",
+    -1
+  ],
+  "map has #% reduced chance to contain shrines": [
+    "stat_689816330",
+    "Map has #% increased chance to contain Shrines",
+    "area",
+    -1
+  ],
+  "map has #% reduced chance to contain strongboxes": [
+    "stat_4279535856",
+    "Map has #% increased chance to contain Strongboxes",
+    "area",
+    -1
+  ],
+  "map is inhabited by # additional rogue exiles": [
+    "stat_3550168289",
+    "Map is inhabited by # additional Rogue Exile",
+    "area",
+    1
+  ],
+  "monsters inflict # grasping vines on hit": [
+    "stat_1751584857",
+    "Monsters inflict # Grasping Vine on Hit",
+    "area",
+    1
+  ],
+  "monsters sacrificed at ritual altars grant #% increased tribute": [
+    "stat_159726667",
+    "Monsters Sacrificed at Ritual Altars in Map grant #% increased Tribute",
+    "area",
+    1
+  ],
+  "monsters sacrificed at ritual altars grant #% reduced tribute": [
+    "stat_159726667",
+    "Monsters Sacrificed at Ritual Altars in Map grant #% increased Tribute",
+    "area",
+    -1
+  ],
+  "monsters sacrificed at ritual altars in area grant #% reduced tribute": [
+    "stat_159726667",
+    "Monsters Sacrificed at Ritual Altars in Map grant #% increased Tribute",
+    "area",
+    -1
+  ],
+  "monsters sacrificed at ritual altars in map grant #% reduced tribute": [
+    "stat_159726667",
+    "Monsters Sacrificed at Ritual Altars in Map grant #% increased Tribute",
+    "area",
+    -1
+  ],
+  "rain skills fire # additional projectiles": [
+    "stat_349309988",
+    "Rain Skills fire an additional Projectile",
+    "implicit-presence",
+    1
+  ],
+  "rare monsters have # additional modifiers": [
+    "stat_2550456553",
+    "Rare Monsters have # additional Modifier",
+    "area",
+    1
+  ],
+  "rare monsters in your maps have # additional modifiers": [
+    "stat_2550456553",
+    "Rare Monsters have # additional Modifier",
+    "area",
+    1
+  ],
+  "rare monsters in your maps have a #% surpassing chance to have an additional modifier": [
+    "stat_3732878551",
+    "Rare Monsters in Map have a #% Surpassing chance to have an additional Modifier",
+    "area",
+    1
+  ],
+  "recover #% of damage extracted from impales as life over 4 seconds": [
+    "stat_4116806996",
+    "Extracting Impales causes you to recover #% of Extracted damage as life over 4 seconds",
+    "gear",
+    1
+  ],
+  "removes # of your life per enemy hit": [
+    "stat_821021828",
+    "Grants # Life per Enemy Hit",
+    "gear",
+    -1
+  ],
+  "require # fewer enemies to be surrounded": [
+    "stat_2267564181",
+    "Require # additional enemies to be Surrounded",
+    "gear",
+    -1
+  ],
+  "rerolling favours at ritual altars costs #% increased tribute": [
+    "stat_2282052746",
+    "Rerolling Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    1
+  ],
+  "rerolling favours at ritual altars costs #% reduced tribute": [
+    "stat_2282052746",
+    "Rerolling Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    -1
+  ],
+  "rerolling favours at ritual altars in area costs #% reduced tribute": [
+    "stat_2282052746",
+    "Rerolling Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    -1
+  ],
+  "rerolling favours at ritual altars in map costs #% reduced tribute": [
+    "stat_2282052746",
+    "Rerolling Favours at Ritual Altars in Map costs #% increased Tribute",
+    "area",
+    -1
+  ],
+  "revived monsters from ritual altars have #% increased chance to be magic": [
+    "stat_1031644647",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Magic",
+    "area",
+    1
+  ],
+  "revived monsters from ritual altars have #% increased chance to be rare": [
+    "stat_3979184174",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Rare",
+    "area",
+    1
+  ],
+  "revived monsters from ritual altars have #% reduced chance to be magic": [
+    "stat_1031644647",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Magic",
+    "area",
+    -1
+  ],
+  "revived monsters from ritual altars have #% reduced chance to be rare": [
+    "stat_3979184174",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Rare",
+    "area",
+    -1
+  ],
+  "revived monsters from ritual altars in area have #% reduced chance to be magic": [
+    "stat_1031644647",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Magic",
+    "area",
+    -1
+  ],
+  "revived monsters from ritual altars in area have #% reduced chance to be rare": [
+    "stat_3979184174",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Rare",
+    "area",
+    -1
+  ],
+  "revived monsters from ritual altars in map have #% reduced chance to be magic": [
+    "stat_1031644647",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Magic",
+    "area",
+    -1
+  ],
+  "revived monsters from ritual altars in map have #% reduced chance to be rare": [
+    "stat_3979184174",
+    "Revived Monsters from Ritual Altars in Map have #% increased chance to be Rare",
+    "area",
+    -1
+  ],
+  "ritual altars allow rerolling favours # additional times": [
+    "stat_120737942",
+    "Ritual Altars in Map allow rerolling Favours an additional time",
+    "area-presence",
+    1
+  ],
+  "ritual altars in area allow rerolling favours # additional times": [
+    "stat_120737942",
+    "Ritual Altars in Map allow rerolling Favours an additional time",
+    "area-presence",
+    1
+  ],
+  "ritual altars in map allow rerolling favours # additional times": [
+    "stat_120737942",
+    "Ritual Altars in Map allow rerolling Favours an additional time",
+    "area-presence",
+    1
+  ],
+  "ritual favours in area have #% reduced chance to be omens": [
+    "stat_4219853180",
+    "Ritual Favours in Map have #% increased chance to be Omens",
+    "area",
+    -1
+  ],
+  "ritual favours in map have #% reduced chance to be omens": [
+    "stat_4219853180",
+    "Ritual Favours in Map have #% increased chance to be Omens",
+    "area",
+    -1
+  ],
+  "ritual favours in your maps have #% increased chance to be omens": [
+    "stat_4219853180",
+    "Ritual Favours in Map have #% increased chance to be Omens",
+    "area",
+    1
+  ],
+  "ritual favours in your maps have #% reduced chance to be omens": [
+    "stat_4219853180",
+    "Ritual Favours in Map have #% increased chance to be Omens",
+    "area",
+    -1
+  ],
+  "skills have a #% shorter perfect timing window": [
+    "stat_1373370443",
+    "Skills have a #% longer Perfect Timing window",
+    "gear",
+    -1
+  ],
+  "slaying rare monsters in area pauses the delirium mirror timer for # seconds": [
+    "stat_2323782229",
+    "Slaying Rare Monsters in Map pauses the Delirium Mirror Timer for 1 second",
+    "area-duration",
+    1
+  ],
+  "slaying rare monsters in map pauses the delirium mirror timer for # seconds": [
+    "stat_2323782229",
+    "Slaying Rare Monsters in Map pauses the Delirium Mirror Timer for 1 second",
+    "area-duration",
+    1
+  ],
+  "slaying rare monsters in your maps pauses the delirium mirror timer for # seconds": [
+    "stat_2323782229",
+    "Slaying Rare Monsters in Map pauses the Delirium Mirror Timer for 1 second",
+    "area-duration",
+    1
+  ],
+  "the first # unearthed runic monsters will be rare monsters in map": [
+    "stat_3963944561",
+    "The first unearthed Runic Monster will be a Rare Monster in Map",
+    "area-presence",
+    1
+  ],
+  "the herald of the scourge drops # additional invocations": [
+    "stat_1175354969",
+    "The Herald of the Scourge drops an additional Invocation",
+    "relic-presence",
+    1
+  ],
+  "the merchant has # additional choices": [
+    "stat_290775436",
+    "The Merchant has an additional Choice",
+    "relic-presence",
+    1
+  ],
+  "the next # fire spells you cast after gaining a fire infusion are ancestrally boosted": [
+    "stat_2079437353",
+    "The next # Fire Spell you cast after gaining a Fire Infusion is Ancestrally Boosted",
+    "gear",
+    1
+  ],
+  "unique monsters have # additional rare modifiers": [
+    "stat_3371085671",
+    "Unique Monsters have # additional Rare Modifier",
+    "area",
+    1
+  ],
+  "unique monsters in your maps have # additional rare modifiers": [
+    "stat_3371085671",
+    "Unique Monsters have # additional Rare Modifier",
+    "area",
+    1
+  ],
+  "unstable breaches have #% increased chance to contain vruun, marshal of xesht": [
+    "stat_2433436306",
+    "Unstable Breaches in Map have #% increased chance to contain Vruun, Marshal of Xesht",
+    "area",
+    1
+  ],
+  "unstable breaches in map spawn # additional rare monsters when stabilised": [
+    "stat_3762913035",
+    "Unstable Breaches in Map spawn an additional Rare Monster when Stabilised",
+    "area-presence",
+    1
+  ],
+  "unstable breaches in map take # additional seconds to collapse after timer is filled": [
+    "stat_4104094246",
+    "Unstable Breaches in Map take an additional second to collapse after timer is filled",
+    "area-presence",
+    1
+  ],
+  "unstable breaches spawn # additional rare monsters when stabilised": [
+    "stat_3762913035",
+    "Unstable Breaches in Map spawn an additional Rare Monster when Stabilised",
+    "area-presence",
+    1
+  ],
+  "unstable breaches take # additional seconds to collapse after timer is filled": [
+    "stat_4104094246",
+    "Unstable Breaches in Map take an additional second to collapse after timer is filled",
+    "area-presence",
+    1
+  ],
+  "warcries empower # additional attacks": [
+    "stat_1434716233",
+    "Warcries Empower an additional Attack",
+    "presence",
+    1
+  ],
+  "when you consume a charge trigger chaotic surge to gain # chaos surges": [
+    "stat_447757144",
+    "When you Consume a Charge Trigger Chaotic Surge to gain # Chaos Surge",
+    "gear",
+    1
+  ],
+  "wombgifts have #% chance to drop one level higher": [
+    "stat_2889272422",
+    "Wombgifts have #% chance to drop one Level higher in Map",
+    "area",
+    1
+  ],
+  "you can socket # additional copies of each lineage support gem, in different skills": [
+    "stat_664024640",
+    "You can Socket an additional copy of each Lineage Support Gem, in different Skills",
+    "presence",
+    1
+  ],
+  "your hits treat cold resistance as #% higher than actual value": [
+    "stat_3417711605",
+    "Damage Penetrates #% Cold Resistance",
+    "gear",
+    -1
+  ],
+  "your hits treat fire resistance as #% higher than actual value": [
+    "stat_2653955271",
+    "Damage Penetrates #% Fire Resistance",
+    "gear",
+    -1
+  ],
+  "your hits treat lightning resistance as #% higher than actual value": [
+    "stat_818778753",
+    "Damage Penetrates #% Lightning Resistance",
+    "gear",
+    -1
+  ],
+  "your maps are inhabited by # additional rogue exiles": [
+    "stat_3550168289",
+    "Map is inhabited by # additional Rogue Exile",
+    "area",
+    1
+  ],
+  "your maps contain # additional rare chests": [
+    "stat_231864447",
+    "Map contains an additional Rare Chest",
+    "area-presence",
+    1
+  ],
+  "your maps have # additional random modifier": [
+    "stat_588512487",
+    "Map has # additional random Modifier",
+    "area",
+    1
+  ],
+  "your maps have #% chance to contain a shrine": [
+    "stat_2571125745",
+    "Area has #% chance to contain a Shrine",
+    "area",
+    1
+  ],
+  "your maps have #% chance to contain a strongbox": [
+    "stat_2388936716",
+    "Area has #% chance to contain a Strongbox",
+    "area",
+    1
+  ],
+  "your maps have #% chance to contain an essence": [
+    "stat_4098286334",
+    "Area has #% chance to contain an Essence",
+    "area",
+    1
+  ],
+  "your maps which contain breaches have #% chance to contain an additional breach": [
+    "stat_3049505189",
+    "Map has #% chance to contain an additional Breach",
+    "area",
+    1
+  ],
+  "your maps which contain breaches have #% chance to contain three additional breaches": [
+    "stat_2440265466",
+    "Map has #% chance to contain three additional Breaches",
+    "area",
+    1
+  ],
+  "zarokh, the temporal drops # additional baryas": [
+    "stat_3878191575",
+    "Zarokh, the Temporal drops an additional Barya",
+    "relic-presence",
+    1
+  ]
+}

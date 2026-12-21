@@ -1,3 +1,4 @@
+import { listingTextRule } from './listing-text'
 import { legacyWorkspaces } from './workspace-policy'
 import type { PairedResult } from './market-search'
 import { currencyMark, priceHtml } from './currency-view'
@@ -29,7 +30,7 @@ import {
 } from './trade-search'
 import { renderRuneCraftPreview } from './price-craft-preview-view'
 import { renderAdvancedTradeOptions, renderBulkTrade, renderSavedItemTrend, renderTradeRateStatus } from './price-check-options'
-import { normalizeModSkeleton, tradeStatScope, type TradeStatPool } from './trade-stats'
+import { listingStatIdentity, normalizeModSkeleton, tradeStatScope, type TradeStatPool } from './trade-stats'
 import { e, icon } from './ui'
 import { renderObservedAnointment } from './price-anointment-view'
 import { renderPriceCheckReferences } from './price-check-references'
@@ -59,9 +60,9 @@ export interface PriceCheckViewModel {
 }
 
 const TOLERANCE_OPTIONS: readonly [Exclude<PriceTolerance, 'tier'>, string][] = [
-  ['tight', '±8%'],
-  ['fair', '±12%'],
-  ['wide', '±22%'],
+  ['tight', 'Tight'],
+  ['fair', 'Fair'],
+  ['wide', 'Wide'],
   ['exact', 'Exact roll'],
 ]
 
@@ -85,7 +86,7 @@ const CURRENCY_FILTER_OPTIONS: readonly [TradePriceCurrencyOption, string, strin
 ]
 
 const POOL_BADGE: Partial<Record<TradeStatPool, [string, string]>> = {
-  pseudo: ['Pseudo', 'is-pseudo'],
+  pseudo: ['Derived', 'is-pseudo'],
   explicit: ['Explicit', 'is-explicit'],
   fractured: ['Fractured', 'is-fractured'],
   desecrated: ['Desecrated', 'is-desecrated'],
@@ -134,7 +135,8 @@ export function formatFilterCountLabel(
 function renderActiveSummary(vm: PriceCheckViewModel): string {
   // This disclosure lives with the displayed results, not inside the draft editor.
   const draft = vm.resultDraft ?? vm.draft
-  const compacted = new Set(compilePriceCheckQuery(draft).compactedStatKeys)
+  const compiled = compilePriceCheckQuery(draft)
+  const compacted = new Set(compiled.compactedStatKeys)
   const active = draft.stats.filter(stat => stat.enabled && stat.ids.length)
   const effectiveMode = (stat: PriceStatFilter) => compacted.has(stat.key) ? 'exact' as const : stat.matchMode
   const statFilters = [
@@ -149,7 +151,7 @@ function renderActiveSummary(vm: PriceCheckViewModel): string {
   })
   const propertyFilters = draft.properties.filter(prop => prop.enabled && (Number.isFinite(prop.min) || Number.isFinite(prop.max)))
     .map(compactFilterLabel)
-  const filters = [...statFilters, ...propertyFilters]
+  const filters = [...statFilters, ...propertyFilters, ...compiled.conditions]
   const baseIsOptional = draft.mode === 'equipment' || draft.mode === 'jewel' || draft.mode === 'waystone' || draft.mode === 'flask'
   if (baseIsOptional && draft.matchBase && draft.itemBase) filters.push('Base ' + draft.itemBase)
   if (draft.corrupted !== 'any') filters.push(draft.corrupted === 'yes' ? 'Corrupted' : 'Clean')
@@ -174,10 +176,12 @@ function renderActiveSummary(vm: PriceCheckViewModel): string {
     }
   }
   const label = vm.result ? 'Submitted search criteria' : 'Search criteria'
-  const filterCount = filters.length
+  const filterCount = compiled.activeFilterCount
   return '<details class="pc-disclosure pc-active-summary" data-details-key="' + vm.prefix + '-search-criteria">' +
     '<summary><span>' + label + '</span><small>' + filterCount + (filterCount === 1 ? ' filter' : ' filters') + '</small></summary>' +
     '<div class="pc-active-summary-pills pc-disclosure-body" role="group" aria-label="' + label + '">' +
+    '<span class="pill is-compact is-muted">' + e(draft.league) + ' · ' + e(draft.mode === 'unique' ? draft.itemName :
+      draft.matchBase || !draft.category ? draft.itemBase || draft.itemName : draft.itemClass) + '</span>' +
     (badge ? '<span class="pill is-compact is-muted">' + e(badge) + '</span>' : '') +
     (buyoutPill ? '<span class="pill is-compact is-muted">' + priceHtml(buyoutPill) + '</span>' : '') +
     filters.map(label => '<span class="pill is-compact is-muted">' + e(label) + '</span>').join('') +
@@ -195,6 +199,7 @@ function listingSummaryLine(row: AnalyzedListing): string {
   if (it.map_tier && it.map_iir && it.map_iir > 0) parts.push(`+${it.map_iir}% IIR`)
   if (it.map_tier && it.map_revives && it.map_revives > 0) parts.push(`${it.map_revives} rev`)
   if (it.ilvl && it.ilvl > 0) parts.push(`iLvl ${it.ilvl}`)
+  if (it.area_level) parts.push(`Area ${it.area_level}`)
   if (it.dps && it.dps >= 20) {
     parts.push(it.pdps && it.edps && it.pdps >= 20 && it.edps >= 20
       ? `${Math.round(it.dps)} DPS (${Math.round(it.pdps)}p/${Math.round(it.edps)}e)`
@@ -227,6 +232,7 @@ function listingSummaryLine(row: AnalyzedListing): string {
 }
 
 const PSEUDO_STAT_MATCHERS: Record<string, (stat: string) => boolean> = {
+  'pseudo:all-ele-floor': s => s === 'Fire Resistance' || s === 'Cold Resistance' || s === 'Lightning Resistance',
   'pseudo:ele-res': s => s === 'Fire Resistance' || s === 'Cold Resistance' || s === 'Lightning Resistance',
   'pseudo:total-res': s => s === 'Fire Resistance' || s === 'Cold Resistance' || s === 'Lightning Resistance' || s === 'Chaos Resistance',
   'pseudo:fire-res': s => s === 'Fire Resistance',
@@ -244,22 +250,27 @@ function flipPolaritySkeleton(skel: string): string {
   return skel
     .replace(/\breduced\b/g, 'increased')
     .replace(/\bless\b/g, 'more')
+    .replace(/\bslower\b/g, 'faster')
+    .replace(/^lose # mana when you block$/, '# mana gained when you block')
 }
 
-function listingModDeltaBadge(line: string, stat: PriceStatFilter): string {
+function listingModDeltaBadge(line: string, stat: PriceStatFilter, resolvedRoll?: number): string {
   if (stat.isPseudo || stat.rolled === undefined || stat.rawText.includes(' + ')) return ''
   const nums = line.match(/[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)
     ?.map(raw => Number(raw.replaceAll(',', '')))
     .filter(Number.isFinite) ?? []
   const isRange = /# to #/i.test(normalizeModSkeleton(stat.rawText)) ||
     /\b(?:Adds|Deals)\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\b/i.test(line)
-  if (nums.length !== (isRange ? 2 : 1)) return ''
+  // Keep multi-number and conditional lines conservative. The Abyss tablet
+  // cap is fixed and was independently checked against a bounded search.
+  if (nums.length !== (isRange ? 2 : 1) &&
+    !(resolvedRoll !== undefined && stat.exactIds.includes('explicit.stat_664606484'))) return ''
   let listingRoll = isRange ? Math.round(((nums[0] + nums[1]) / 2) * 10) / 10 : nums[0]
-  const statHasNegWord = /\b(?:reduced|less)\b/i.test(stat.rawText)
-  const lineHasNegWord = /\b(?:reduced|less)\b/i.test(line)
+  const statHasNegWord = /\b(?:reduced|less|slower)\b|^Lose [\d,]+ Mana when you Block$/i.test(stat.rawText)
+  const lineHasNegWord = /\b(?:reduced|less|slower)\b|^Lose [\d,]+ Mana when you Block$/i.test(line)
   const templateIsNeg = stat.negated ? !statHasNegWord : statHasNegWord
   if (lineHasNegWord !== templateIsNeg) listingRoll = -listingRoll
-  const delta = Number((listingRoll - stat.rolled).toFixed(1))
+  const delta = Number(((resolvedRoll ?? listingRoll) - stat.rolled).toFixed(1))
   if (!Number.isFinite(delta) || delta === 0) return ''
   const cls = delta > 0 ? 'is-up' : 'is-down'
   const text = delta > 0 ? `+${delta}${stat.unit}` : `−${Math.abs(delta)}${stat.unit}`
@@ -271,6 +282,7 @@ function listingDetailsId(prefix: string, id: string) {
 }
 
 export function renderListingModsDrawer(it: TradeListing, p: string, draft?: PriceCheckDraft): string {
+  const textRule = listingTextRule(draft?.listingFilters)
   const enabledStats = (draft?.stats ?? []).filter(s => s.enabled)
   const compacted = draft ? new Set(compilePriceCheckQuery(draft).compactedStatKeys) : undefined
   const enabledPseudos = enabledStats.filter(s => s.isPseudo).map(s => s.key)
@@ -310,9 +322,12 @@ export function renderListingModsDrawer(it: TradeListing, p: string, draft?: Pri
       lines.map((line, i) => {
         const skel = normalizeModSkeleton(line)
         const flippedSkel = flipPolaritySkeleton(skel)
-        const isMatched = activeSkeletons.has(skel) || activeSkeletons.has(flippedSkel) || matchesEnabledPseudo(line)
-        const uniqueStat = isMatched ? (skeletonToStat.get(flippedSkel) ?? undefined) : undefined
-        const deltaBadge = uniqueStat ? listingModDeltaBadge(line, uniqueStat) : ''
+        const identity = draft && poolEnabled.length ? listingStatIdentity(line, draft.itemClass, pool) : undefined
+        const byId = identity ? poolEnabled.filter(s =>
+          (compacted?.has(s.key) ? s.exactIds : s.ids).includes(identity.id)) : []
+        const isMatched = textRule?.matchesLocalLine(line) || byId.length > 0 || activeSkeletons.has(skel) || activeSkeletons.has(flippedSkel) || matchesEnabledPseudo(line)
+        const uniqueStat = byId.length ? (byId.length === 1 ? byId[0] : undefined) : skeletonToStat.get(flippedSkel)
+        const deltaBadge = uniqueStat ? listingModDeltaBadge(line, uniqueStat, byId.length ? identity?.rolled : undefined) : ''
         const cls = [kindCls, isMatched ? 'is-matched' : ''].filter(Boolean).join(' ')
         const observedTier = tiers?.[i]
         const tier = observedTier ? ' <span class="pc-tier-tag" title="Tier from the Trade listing">' + e(observedTier) + '</span>' : ''
@@ -349,7 +364,7 @@ export function renderListingModsDrawer(it: TradeListing, p: string, draft?: Pri
   ].filter(Boolean).join(' · ')
 
   const listingFacts = [
-    ['Item level', it.ilvl], ['Gem level', it.gem_level], ['Map tier', it.map_tier],
+    ['Item level', it.ilvl], ['Area level', it.area_level], ['Gem level', it.gem_level], ['Map tier', it.map_tier],
     ['Quality', typeof it.quality === 'number' ? it.quality + '%' : undefined],
     ['Sockets', it.sockets], ['Physical DPS', it.pdps], ['Elemental DPS', it.edps],
     ['Block chance', typeof it.block === 'number' ? it.block + '%' : undefined],
@@ -452,7 +467,8 @@ export function syncFilterScopeButtons(
 export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<CompiledPriceCheckQuery, 'activeFilterCount' | 'compactedStatKeys' | 'estimatedComplexity'>): string {
   const { draft, prefix: p, mode } = vm
   const compactedSet = new Set(compiled.compactedStatKeys)
-  const showBaseToggle = draft.mode === 'equipment' || draft.mode === 'jewel' || draft.mode === 'waystone' || draft.mode === 'flask'
+  const showBaseToggle = draft.rarity !== 'Unique' && Boolean(draft.category) &&
+    (draft.mode === 'equipment' || draft.mode === 'jewel' || draft.mode === 'waystone' || draft.mode === 'flask')
   const showCorruptToggle = draft.mode !== 'currency'
 
   const statusChips = '<div class="pc-chip-group" role="group" aria-label="Seller status">' +
@@ -507,10 +523,12 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
         '" title="Restrict to exact base: ' + e(draft.itemBase) + '">' + (draft.matchBase ? '✓ ' : '') + 'Exact Base</button>'
       : '') +
     '<button type="button" class="pc-opt-pill' + (draft.collapseByAccount ? ' active' : '') + '" data-action="' + p + '-opt:collapse" aria-pressed="' + draft.collapseByAccount +
-      '" title="Collapse multiple listings from the same account">' + (draft.collapseByAccount ? '✓ ' : '') + '1 per Seller</button>'
+      '" title="Use one ask per seller. With listing text, group sellers after checking each fetched item.">' + (draft.collapseByAccount ? '✓ ' : '') + '1 per Seller</button>'
 
   const wheelTip = 'Scroll to adjust (Shift ×5) · Click to edit · Right-click to clear'
-  const propRows = draft.properties.map(prop => {
+  // Sort a copy on render. Checkbox and number edits update the row in place.
+  const selectedFirst = (a: { enabled: boolean }, b: { enabled: boolean }) => Number(b.enabled) - Number(a.enabled)
+  const propRows = [...draft.properties].sort(selectedFirst).map(prop => {
     const minVal = prop.min !== undefined ? String(prop.min) : ''
     const maxVal = prop.max !== undefined ? String(prop.max) : ''
     const isDec = Boolean(prop.step && prop.step < 1)
@@ -535,7 +553,7 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
       '</div></div>'
   }).join('')
 
-  const statRows = draft.stats.map(stat => {
+  const renderStat = (stat: PriceStatFilter) => {
     const minVal = stat.min !== undefined ? String(stat.min) : ''
     const maxVal = stat.max !== undefined ? String(stat.max) : ''
     const badge = POOL_BADGE[stat.pool]
@@ -555,7 +573,7 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
         '" data-action="' + p + '-origin:' + e(encodeURIComponent(stat.key)) + '" data-pc-scope-key="' + e(stat.key) +
         '" aria-pressed="' + scopeMeta.exact + '" title="' + e(scopeMeta.title) + '">' + e(scopeMeta.label) + '</button>'
       : stat.limitationNote
-        ? '<span class="pc-scope-control pc-scope-limited" role="note" tabindex="0" aria-label="' + e(stat.limitationNote) + '" title="' + e(stat.limitationNote) + '">Exact only</span>'
+        ? '<span class="pc-scope-control pc-scope-limited" role="note" tabindex="0" aria-label="' + e(stat.limitationNote) + '" title="' + e(stat.limitationNote) + '">' + (stat.presenceOnly ? 'Presence only' : 'Exact only') + '</span>'
         : ''
     const stepKind = stat.statCategory === 'decimal' || (stat.rolled !== undefined && !Number.isInteger(stat.rolled)) ? 'decimal' : 'int'
     const rollPct = stat.rolled !== undefined && stat.tierRange && stat.tierRange[1] > stat.tierRange[0]
@@ -572,7 +590,7 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
         e(stat.rolled + stat.unit) + (stat.tierRange ? ' [' + e(stat.tierRange[0] + '–' + stat.tierRange[1]) + ']' : '') + '</button>'
       : '<span class="pc-roll-spacer" aria-hidden="true"></span>'
     const rowTooltip = stat.negated
-      ? `${stat.rawText} · Trade indexes as increased; negative = reduced`
+      ? `${stat.rawText} · Trade uses the opposite wording. The bounds use Trade’s sign.`
       : stat.rawText
     return '<div class="pc-filter-row' + (stat.enabled ? ' is-checked' : '') + '">' +
       '<div class="pc-stat-criterion"><label class="pc-check-label" title="' + e(rowTooltip) + '">' +
@@ -587,19 +605,37 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
             '<input type="number" step="' + (stepKind === 'decimal' ? '0.1' : 'any') + '" inputmode="decimal" placeholder="max" aria-label="' + e(stat.label) + ' maximum" title="' + wheelTip + '" value="' + e(maxVal) +
             '" data-focus-key="' + e(p + '-max-stat-' + stat.key) + '" data-pc-prefix="' + p + '" data-pc-kind="stat" data-pc-key="' + e(stat.key) + '" data-pc-bound="max" data-pc-step="' + stepKind + '" data-pc-rolled="' + e(String(stat.rolled)) + '">' +
           '</div>'
-        : '<span class="pc-exact-tag">Exact</span>') +
+        : '<span class="pc-exact-tag">' + (stat.presenceOnly ? 'Any roll' : 'Exact') + '</span>') +
       '</div>'
-  }).join('')
+  }
 
   const unmatchedTitle = draft.unmatchedModifiers.length + ' unmatched modifier' +
     (draft.unmatchedModifiers.length === 1 ? '' : 's') + ' · not filtered on Trade'
   const unmatchedLines = '<ul>' + draft.unmatchedModifiers.map(line => '<li>' + e(line) + '</li>').join('') + '</ul>'
   const unmatchedHtml = !draft.unmatchedModifiers.length ? '' : '<details class="pc-unmatched" data-details-key="' + p + '-unmatched"><summary>' + unmatchedTitle + '</summary>' + unmatchedLines + '</details>'
+  const skillNotes = (draft.unindexedSkills ?? []).map(skill =>
+    '<div class="pc-unmatched">' + e(skill) + ' · No level shown. Check the skill on the listing. Trade search omits it.</div>').join('')
 
   const props = propRows ? '<div class="pc-prop-grid">' + propRows + '</div>' : ''
-  const stats = statRows ? '<div class="pc-stat-list">' + statRows + '</div>' : ''
-  const rowsHtml = (props ? '<div class="pc-filter-section-label">Item properties</div>' + props : '') +
-    (stats ? '<div class="pc-filter-section-label">Modifiers</div>' + stats : '') + unmatchedHtml
+  const suggested = new Set(draft.suggestedStats)
+  const main = draft.stats.filter(stat => suggested.has(stat.key))
+  const other = draft.stats.filter(stat => !suggested.has(stat.key))
+  const statList = (rows: PriceStatFilter[]) => rows.length
+    ? '<div class="pc-stat-list">' + rows.map(renderStat).join('') + '</div>' : ''
+  const section = (name: string, content: string, count: number, kind: string) => content
+    ? '<div class="pc-filter-section-label is-' + kind + '">' + name + '<span>' + count + '</span></div>' + content : ''
+  const localCheck = (key: string, checked: boolean, label: string) =>
+    '<label><input type="checkbox" data-focus-key="' + p + '-chk-stat-' + key + '" data-pc-prefix="' +
+    p + '" data-pc-kind="stat" data-pc-key="' + key + '"' + (checked ? ' checked' : '') + '>' + e(label) + '</label>'
+  const localRows = draft.listingFilters?.map((f, i) =>
+    '<div class="pc-text-filter">' + localCheck('local:' + i, f.enabled, f.text) +
+    (/\d/.test(f.text) ? localCheck('local-roll:' + i, f.exact, 'Exact numbers') : '') + '</div>').join('')
+  const localSection = localRows ? section('Listing text',
+    '<p class="fine">All selected phrases must appear on the fetched item, in any modifier group. Trade opens a broader search.</p>' +
+    localRows, draft.listingFilters!.length, 'local') : ''
+  const rowsHtml = localSection + section('Suggested modifiers', statList(main), main.length, 'mods') +
+    section('Item properties', props, draft.properties.length, 'props') +
+    section(main.length ? 'Other modifiers' : 'Modifiers', statList(other), other.length, 'other') + skillNotes + unmatchedHtml
 
   const affixSummary = draft.prefixCount !== undefined || draft.suffixCount !== undefined
     ? (() => {
@@ -625,27 +661,32 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
             ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:base" title="Same base without stat requirements. Retains gem level or map tier.">Base only</button>' : '') +
           '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:at-least" title="Use your rolls as minimums for selected filters">At least mine</button>' +
           '<button type="button" class="pc-mini-pill" data-action="' + p + '-active" aria-pressed="' + Boolean(vm.onlyActive) + '">Active only</button>' +
+          '</div></div>' +
+          '<details class="pc-disclosure pc-presets" data-details-key="' + p + '-presets">' +
+          '<summary><span>Filter presets</span><small>Choose rolls or clear selection</small></summary>' +
+          '<div class="pc-bulk-chips pc-disclosure-body">' +
           (draft.mode === 'unique' && draft.stats.some(isKeyUniqueStat)
             ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:key-rolls" title="Enable the top variable Unique rolls">Key rolls</button>' : '') +
           ((!draft.unidentified && (draft.mode === 'equipment' || draft.mode === 'jewel') && /^(Rare|Magic)$/.test(draft.rarity))
-            ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:reference-comparison" title="Use the reference resistance, life and movement defaults when supported">Reference comparison</button>' : '') +
-          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:smart" title="Auto-select the highest-impact modifiers">Smart</button>' +
-          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:all" title="Select non-local modifiers except runes and totals">All</button>' +
-          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:none" title="Uncheck all modifiers and properties">None</button>' +
-        '</div>' +
-      '</div>'
+            ? '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:reference-comparison" title="Use the reference resistance, life and movement defaults when supported">Life, resists &amp; speed</button>' : '') +
+          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:smart" title="Auto-select the highest-impact modifiers">Ranked rolls</button>' +
+          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:all" title="Select non-local modifiers except runes and totals">All non-local rolls</button>' +
+          '<button type="button" class="pc-mini-pill" data-action="' + p + '-bulk:none" title="Uncheck all modifiers and properties">Clear filters</button>' +
+        '</div></details>'
     : ''
 
   return '<div class="pc-filters-drawer' + (vm.onlyActive ? ' only-active' : '') + '">' +
     '<details class="pc-disclosure pc-search-options" data-details-key="' + p + '-search-options" data-no-poe-terms>' +
-      '<summary><span>Search options</span><small>Seller, rolls, currency &amp; buyout</small></summary><div class="pc-disclosure-body">' +
+      '<summary><span>Search options</span><small>' +
+      e(STATUS_OPTIONS.find(([id]) => id === draft.status)?.[1] ?? '') + ' · ' +
+      e(draft.currency || 'Any currency') + '</small></summary><div class="pc-disclosure-body">' +
       '<div class="pc-controls-bar" data-no-poe-terms>' + statusChips + currencyControl + '</div>' +
       '<div class="pc-controls-sub" data-no-poe-terms>' + tolChips + boundChips + '</div>' +
       '<div class="pc-controls-sub" data-no-poe-terms>' + corruptChips + '<div class="pc-opt-row">' + optionToggles + '</div></div>' +
         priceInputs(draft, p) + renderAdvancedTradeOptions(draft, p) + '</div></details>' +
     toolbarHtml +
     (rowsHtml
-      ? '<div class="pc-filter-list" data-scroll-key="' + p + '-filters">' + columnHeaders +
+      ? '<div class="pc-filter-list" tabindex="0" role="region" aria-label="Editable filters" data-scroll-key="' + p + '-filters">' + columnHeaders +
         rowsHtml + '</div>'
       : '<p class="fine pc-empty-note">Base/item name search — no modifier filters needed.</p>') +
     '<div class="pc-filters-foot">' +
@@ -655,7 +696,7 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
           (vm.result && vm.dirty && !vm.loading && !vm.loadingMore ? '' : ' disabled') + '>Undo edits</button>' +
         '<button type="button" class="button pc-mini-btn" data-action="' + p + '-reset">Reset</button>' +
         '<button type="button" class="button pc-mini-btn' + (mode === 'compact' || vm.dirty ? ' primary' : '') + '" data-action="' + p + '-' + (vm.result ? 'refresh' : 'run') + '"' + (vm.loading || vm.loadingMore ? ' disabled' : '') + '>' +
-          icon('search', 12) + (vm.loading ? 'Searching…' : mode === 'compact' && vm.result ? (vm.dirty ? 'Search changes' : 'Refresh') : 'Search Now') + '</button>' +
+          icon('search', 16) + '<span data-pc-submit>' + (vm.loading ? 'Searching…' : vm.result ? (vm.dirty ? 'Search changes' : 'Refresh') : 'Search Trade') + '</span></button>' +
       '</div>' +
     '</div></div>'
 }
@@ -684,6 +725,8 @@ function listingDistribution(analysis: PriceCheckAnalysis, prefix: string): stri
 function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalysis, result: TradePriceCheckResult): string {
   const { prefix: p, expandedListingId } = vm
   if (!analysis.listings.length) {
+    if (analysis.localNote && result.listings.length) return '<p class="pc-empty-note">No visible text matches in this selection. ' +
+      (result.more_ids.length ? 'Load more to check the next listings.' : 'Adjust the filters to check a different sample.') + '</p>'
     if (result.listings.length) return '<p class="pc-empty-note">No asks in this selection. Try All asks or restore excluded listings.</p>'
     if (result.total > 0) return '<p class="pc-empty-note">Trade found matches but returned no listing details. ' +
       (result.more_ids.length ? 'Load more or refresh.' : 'Refresh this search or open it in Trade.') + '</p>'
@@ -731,7 +774,7 @@ function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalys
             (row.staleConversionExcluded ? 'Stale rate · excluded' : 'Stale rate') + '</small>' : '') +
           (row.repeatSeller ? '<small class="pc-repeat" title="A cheaper or equally priced listing from this seller already counts toward the median">Same seller</small>' : '') +
           (row.isOutlier ? '<small class="pc-outlier-tag" title="' + e(row.outlierReason ?? 'Below remaining sample median') + '">Low outlier</small>' : '') +
-          (row.displayValue === undefined && row.priceLabel !== 'Unpriced' ? '<small class="pc-unconverted-tag">Not converted</small>' : '') +
+          (!it.gone && row.displayValue === undefined && row.priceLabel !== 'Unpriced' ? '<small class="pc-unconverted-tag">Not converted</small>' : '') +
         '</span>' +
         '<span class="pc-col-status" title="' + e(statusTitle) + '">' +
           '<span class="pc-status-pill ' + statusCls + '">' + (it.instant_buyout && it.gone !== true ? '⚡ ' : '') + e(statusText) + '</span>' +
@@ -757,7 +800,7 @@ function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalys
     : ''
 
   const head = '<div class="pc-listings-head" aria-hidden="true">' +
-    '<span>Price</span><span>Status</span><span>Specs &amp; Seller</span><span></span></div>'
+    '<span>Price</span><span>Status</span><span>Item &amp; seller</span><span></span></div>'
   return (vm.mode === 'full' ? head : '') +
     '<div class="pc-listings-wrap" data-scroll-key="' + p + '-listings">' + (vm.mode === 'compact' ? head : '') + rowsHtml + '</div>' + lowMatchRelax
 }
@@ -772,14 +815,14 @@ function renderPriceCheckFooter(
   const controlIconSize = mode === 'full' ? 16 : 12
   return '<div class="pc-foot">' +
     (result?.more_ids.length
-      ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-more"' + (p === 'ov-pc' ? ' aria-disabled="' + Boolean(vm.loadingMore) + '"' : vm.loadingMore ? ' disabled' : '') + '>' +
+      ? '<button type="button" class="button pc-mini-btn pc-load-more" data-action="' + p + '-more"' + (p === 'ov-pc' ? ' aria-disabled="' + Boolean(vm.loadingMore) + '"' : vm.loadingMore ? ' disabled' : '') + '>' +
         icon('plus', mode === 'full' ? controlIconSize : 11) + (vm.loadingMore ? 'Loading…' : `Load ${Math.min(10, result.more_ids.length)} more`) + '</button>' +
         (vm.loadingMore && mode === 'full' ? cancelBtn : '')
       : '') +
     (mode === 'full' ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-open-trade" data-url="' + e(tradeUrl) + '">' +
       icon('external', controlIconSize) + 'PoE2 Trade</button>' : '') +
-    (result?.trade_url ? '<button type="button" class="button pc-mini-btn" title="Copy the submitted search URL" data-action="' + p + '-link">' +
-      icon('copy', controlIconSize) + 'Copy link</button>' : '') +
+    (result?.trade_url ? '<button type="button" class="button pc-mini-btn pc-copy-link" aria-label="Copy link" title="Copy the submitted search URL" data-action="' + p + '-link">' +
+      icon('copy', controlIconSize) + '<span>Copy link</span></button>' : '') +
     (analysis?.copyText
       ? '<button type="button" class="button pc-mini-btn" data-action="' + p + '-copy">' + icon('copy', controlIconSize) + 'Copy estimate</button>'
       : '') +
@@ -847,8 +890,8 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
       ? filterToggleBtn + searchBtn + (vm.loading ? cancelBtn : '') : filterToggleBtn) + '</div>' +
     '</div>'
 
-  let bodyHtml = draft.unidentified && draft.mode === 'unique'
-    ? '<p class="fine pc-empty-note">Unidentified unique: compare the copied base and any verified tier, not a specific unique name.</p>' : ''
+  let bodyHtml = draft.unidentified
+    ? '<p class="fine pc-empty-note">Unidentified item. Hidden modifiers are unknown and excluded from the comparison.</p>' : ''
 
   if (vm.cooldownRemainingSecs > 0) {
     bodyHtml += '<div class="pc-banner is-warn"' + (p === 'ov-pc' ? '' : ' role="status"') + '>' + icon('clock', 14) +
@@ -888,7 +931,8 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
     if (mode === 'compact') {
       resultHtml = renderCompactResultBody(vm, analysis, result, missingNote, rateWarning)
     } else {
-      const countText = result.total >= 10000 ? '10,000+ matching' : `${result.total.toLocaleString()} matching`
+      const countText = (result.total >= 10000 ? '10,000+' : result.total.toLocaleString()) +
+        (analysis.localNote ? ' Trade candidates' : ' matching')
       const fetchedTotal = result.listings.length
       const fetchedLabel = analysis.fetchedCount < fetchedTotal
         ? `${analysis.fetchedCount} of ${fetchedTotal} fetched`
@@ -934,6 +978,7 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
           '</div>'
 
       const notesHtml =
+        (analysis.localNote ? '<p class="fine pc-scope-note">' + e(analysis.localNote) + '</p>' : '') +
         (analysis.scopeNote ? '<p class="fine pc-scope-note">' + e(analysis.scopeNote) + '</p>' : '') +
         (analysis.sparseWarning ? '<div class="pc-banner is-warn">' + icon('info', 13) + '<span>' + e(analysis.sparseWarning) + '</span></div>' : '') +
         (analysis.rawFallback ? '<p class="fine pc-raw-note">Showing raw listing currency (' + e(analysis.displayCurrency) + ') — refresh Currency economy to convert mixed currencies.</p>' : '') +
@@ -948,7 +993,7 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
       resultHtml = statsGrid + retainedSampleLabel(analysis) +
         deskToolbar(vm, analysis) +
         notesHtml +
-        (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
+        renderActiveSummary(vm) +
         listingDistribution(analysis, vm.prefix) +
         renderListingsTable(vm, analysis, result) +
         '<p class="fine pc-disclaimer">Cheapest-first Trade asking prices (' + e(result.league) + ', ' + e(sampleMeta) + '), not completed sales.</p>'
@@ -1011,8 +1056,8 @@ function renderCompactResultBody(
   return deskSummary(vm, analysis) + computedMissing + computedRateWarning +
     (analysis.unknownAgeWarning ? '<p class="fine pc-raw-note"><strong>Freshness unverified.</strong> <span>' +
       e(analysis.unknownAgeWarning) + '</span></p>' : '') +
-    (vm.filtersOpen ? '' : renderActiveSummary(vm)) +
-    listingDistribution(analysis, vm.prefix) + renderListingsTable(vm, analysis, result)
+    '<div class="desk-disclosures">' + renderActiveSummary(vm) +
+    listingDistribution(analysis, vm.prefix) + '</div>' + renderListingsTable(vm, analysis, result)
 }
 
 export function renderDeskBoardContent(vm: PriceCheckViewModel): string {

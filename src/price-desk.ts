@@ -1,5 +1,6 @@
 import type { TradeCurrency } from './market-valuation'
 import type { TradeListing } from './native'
+import { observedTradeTotals } from './trade-stats'
 import { validatedListingTime, analyzePriceCheck, sellerKey, type MarketRateSource, type PriceCheckAnalysis, type TradeEstimateResult } from './price-check'
 import { compilePriceCheckQuery, type PriceCheckDraft } from './trade-search'
 
@@ -30,7 +31,7 @@ export function newDesk(): DeskState {
 }
 
 function comparisonContext(draft: PriceCheckDraft, desk: DeskState, a: PriceCheckAnalysis) {
-  return JSON.stringify([draft.itemKey, draft.league, compilePriceCheckQuery(draft).payload,
+  return JSON.stringify([draft.itemKey, draft.league, draft.listingFilters, compilePriceCheckQuery(draft).payload,
     desk.sample, desk.includeLow, desk.onePerSeller ?? draft.collapseByAccount, [...desk.excluded].sort(), Boolean(a.conversionStale)])
 }
 
@@ -65,6 +66,11 @@ export function pinnedEstimateDelta(draft: PriceCheckDraft, desk: DeskState, a: 
 }
 
 export function draftProblem(draft: PriceCheckDraft) {
+  if (draft.mode === 'equipment' && !draft.itemBase && !draft.category && draft.rarity !== 'Unique') {
+    return 'No matching Trade category or base. Copy the full item in English.'
+  }
+  const empty = draft.properties.find(row => row.enabled && !Number.isFinite(row.min) && !Number.isFinite(row.max))
+  if (empty) return 'Enter a minimum or maximum for ' + empty.label + ' or uncheck it.'
   const { priceMin: min, priceMax: max } = draft
   if (draft.currency && [min, max].some(n => n !== undefined && (!Number.isFinite(n) || n <= 0))) {
     return 'Use positive prices or leave the box empty.'
@@ -106,7 +112,7 @@ export function analyzeDesk(
     excluded.size ? excluded.size + ' hidden' : '',
   ].filter(Boolean)
   if (scope.length) {
-    const note = scope.join(' · ') + ' · ' + listings.length + ' of ' + result.listings.length + ' fetched'
+    const note = scope.join(' · ') + ' · ' + analysis.fetchedCount + ' of ' + result.listings.length + ' fetched'
     const appendBeforeUrl = (text: string) => {
       const marker = ' | Submitted Trade search: '
       const at = text.indexOf(marker)
@@ -145,11 +151,26 @@ export function propertyDeltas(draft: PriceCheckDraft, row: TradeListing) {
     gem_sockets: row.gem_sockets ?? null,
     aps: row.aps, crit: row.crit, gem_level: row.gem_level, map_tier: row.map_tier,
     map_iir: row.map_iir, map_revives: row.map_revives,
+    area_level: row.area_level, reload_time: row.reload_time,
+    map_packsize: row.map_packsize, map_bonus: row.map_bonus,
+    map_rare_monsters: row.map_rare_monsters, map_magic_monsters: row.map_magic_monsters,
   }
   return draft.properties.flatMap(prop => {
     const value = values[prop.key]
     if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isFinite(prop.rolled)) return []
     const cleanVal = Number(value.toFixed(2))
     return [{ label: prop.label, value: cleanVal, unit: prop.unit, delta: Number((value - (prop.copiedRoll ?? prop.rolled)).toFixed(2)) }]
+  })
+}
+
+export function modifierTotalDeltas(draft: PriceCheckDraft, row: TradeListing) {
+  const selected = draft.stats.filter(s => s.enabled && !s.conditional && s.isPseudo && s.rolled !== undefined)
+  if (!selected.length || row.unidentified) return []
+  const lines = [row.explicit_mods, row.implicit_mods, row.fractured_mods, row.crafted_mods, row.desecrated_mods,
+    row.enchant_mods, row.rune_mods, row.mutated_mods, row.sanctum_mods].flatMap(mods => mods ?? [])
+  const totals = observedTradeTotals(lines.flatMap(line => line.split(/\r?\n/)))
+  return selected.flatMap(stat => {
+    const value = totals.get(stat.key)
+    return value === undefined ? [] : [{ label: stat.label, unit: stat.unit, value, delta: value - stat.rolled! }]
   })
 }

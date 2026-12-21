@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-x64-1b2638?style=flat-square&logo=windows&logoColor=8ce6d6" alt="Windows x64">
   <img src="https://img.shields.io/badge/PoE2-1.0.0.3.3-1b2638?style=flat-square&labelColor=101826&color=ffcf89" alt="PoE2 1.0.0.3.3">
-  <img src="https://img.shields.io/badge/version-0.2.32-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.32">
+  <img src="https://img.shields.io/badge/version-0.2.38-1b2638?style=flat-square&labelColor=101826&color=8ce6d6" alt="Version 0.2.38">
   <img src="https://img.shields.io/badge/offline-first-1b2638?style=flat-square&labelColor=101826&color=93ebc2" alt="Offline-First">
 </p>
 
@@ -35,7 +35,11 @@
 
 1. **Install** — Download `Lumina_<version>_x64-setup.exe` from [Releases](https://github.com/frilo369/Lumina/releases/latest) (Windows x64 with Microsoft Edge WebView2 Runtime).
 2. **Display mode** — Set Path of Exile 2 to **Windowed** or **Borderless Fullscreen** (exclusive fullscreen may hide overlays).
-3. **Inspect in-game** — Hover any item, press **`Ctrl+C`**, then press **`Ctrl+Q`** to price check it without alt-tabbing. Press **`Ctrl+E`** to open the **Currency / PoE Ninja** overlay directly. Copying a currency item also opens its live **PoE Ninja** page inside the overlay (toggleable in Settings).
+3. **Inspect in-game** — Hover an item and press **`Ctrl+C`**. By default Lumina opens Price Check and searches eligible items. If the overlay is closed, press **`Ctrl+Q`** to open it. Check the league, select modifiers and press **Search** to apply edits. For modifiers under **Listing text**, select the phrase and keep **Exact numbers** checked to require the copied rolls. Only fetched listings are checked. **Load more** checks the next page, and the Trade link opens the broader search. **`Ctrl+E`** opens Currency / PoE Ninja. Settings → Overlay controls automatic opening and automatic searches separately.
+
+The median reflects fetched asking prices. Check the seller count, listing ages and middle 50% before pricing a drop. Expand a listing to compare its rolls. **Exact Base** restricts the base type, **Exact Modifiers** restricts origins, and **Exact roll** sets numeric bounds on unedited rows. **Min+** leaves upper bounds open. Edited values and fixed rules can override a preset, so check the displayed bounds.
+
+**Presence only** checks for an effect without comparing its count. For example, a crossbow with two extra bolts can return listings with one extra bolt. These filters start unchecked. Check the count on each listing before relying on the price. Skills shown without a level, such as Parry and Raise Shield, also need a visual check.
 
 > **Tip:** Press **`Ctrl+K`** anywhere inside the desktop app to jump to tools, saved baselines, crafting budgets, currencies, guides, or offline database entries.
 
@@ -47,7 +51,7 @@
 | --- | --- |
 | **In-Game Overlay** | Non-activating 1.3× scaled HUD (`1664×1092` logical) that keeps PoE2 focused, supports direct keyboard limit editing, pinning, dragging, and one-click **Price Check**, **Currency**, and **Field Guide** tabs. |
 | **Instant Buyout Price Check** | Queries official PoE2 Trade **Instant Buyout** (`securable`) listings by default—no in-person sellers unless you opt in—with Smart/Exact origin matching, roll deltas, tier tags (`P2`/`S1`), outlier detection, and one-click **Secure on Trade**. |
-| **Built-in PoE Ninja** | Opens `poe.ninja/poe2` natively inside both the desktop app and the overlay **Currency** tab—with quick-jump orbs (**Divine**, **Exalted**, **Chaos**, **Annul**), copied stack badges, **Back** / **Reload** (`R`) / **Search** (`/`), and a **Converter & Offline** fallback. |
+| **Built-in PoE Ninja** | Opens `poe.ninja/poe2` natively inside both the desktop app and the overlay **Currency** tab—with **Back**, **Reload**, **Search** and quick jumps to **Divine**, **Exalted** and **Chaos**. The overlay adds **Annul**, copied stack badges, keyboard shortcuts (`R` and `/`) and **Converter & Offline**. Desktop **Retry** reopens the requested page after a panel failure. |
 | **Build Planner (PoB2)** | Bundles **Path of Building 2** (`0.25.0`) offline directly inside Lumina with one-click **Import from In-Game Character** (passives, weapon sets, jewels, quest bonuses, equipped gear, runes, and skills directly from Path of Exile 2), plus safe read-only item swap previews from Price Check. |
 | **Lumina Craft** | Plan crafting **Budgets**, simulate outcomes (**Emulator** & **Simulator**), inspect exact affix probabilities (**Calculator**), browse modifier pools, and manage saved crafting **Inventory**. |
 | **Field Guide & Waystones** | Acts 1–6 campaign and endgame boss/reward reference with per-character reward checklists, plus a **Waystone Checker** that scores up to 24 Waystones/Tablets and builds stash search regexes. |

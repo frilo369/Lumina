@@ -391,3 +391,8 @@
 .pc-card .pc-feedback:has(.pc-banner,.desk-validation:not(:empty)) .pc-feedback-idle { display: none; }
 .pc-card .pc-feedback:focus-visible { outline: 2px solid var(--aqua); outline-offset: -2px; }
 .overlay-panel .price-desk .pc-filters-actions { flex-wrap: wrap; min-width: 0; }
+.pc-text-filter { padding: 6px 8px; line-height: 1.4; overflow-wrap: anywhere; }
+.pc-text-filter label { display: flex; align-items: baseline; gap: 6px; cursor: pointer; }
+.pc-text-filter input { flex: none; }
+.pc-text-filter label + label { margin-left: 20px; font-size: 12px; }
+.only-active .pc-text-filter:not(:has(label:first-child input:checked)) { display: none; }

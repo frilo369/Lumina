@@ -3,7 +3,7 @@ import { currencyLabel } from './currency-view'
 import { isStale, priceLookup, quoteFor, type ItemEstimate } from './intelligence'
 import { snapshotTime } from './item-insight-lines'
 import { sparklineSvg } from './market-valuation'
-import type { Item } from './items'
+import { isComparableGear, type Item } from './items'
 import type { TradeRateLimit } from './native'
 import type { MarketRateSource } from './price-check'
 import { safeItem } from './ui'
@@ -11,7 +11,7 @@ import type { PriceCheckDraft } from './trade-search'
 import { e, icon } from './ui'
 
 type ToggleOption = readonly [value: string, label: string]
-const LISTED: readonly ToggleOption[] = [['', 'Any time'], ['1day', 'Last day'], ['3days', '3 days'],
+const LISTED: readonly ToggleOption[] = [['', 'Any time'], ['1hour', '1 hour'], ['3hours', '3 hours'], ['12hours', '12 hours'], ['1day', 'Last day'], ['3days', '3 days'],
   ['1week', '1 week'], ['2weeks', '2 weeks'], ['1month', '1 month'], ['2months', '2 months']]
 const STOCK_STATE: readonly ToggleOption[] = [['default', 'Copied item'], ['any', 'Any'], ['no', 'Exclude']]
 const IDENTIFIED: readonly ToggleOption[] = [['default', 'Copied item'], ['any', 'Any'], ['yes', 'Identified'], ['no', 'Unidentified']]
@@ -29,7 +29,7 @@ export function renderAdvancedTradeOptions(draft: PriceCheckDraft, prefix: strin
   return '<details class="pc-disclosure" data-details-key="' + prefix + '-other-trade-options"><summary><span>More Trade filters</span></summary>' +
     '<div class="pc-disclosure-body pc-observed">' +
     group('listed', 'Listing age on Trade', LISTED, value.listed ?? '') +
-    (showRarity ? group('rarity', 'Item rarity', RARITIES, value.rarity ?? 'default') : '') +
+    (showRarity && draft.rarity !== 'Unique' ? group('rarity', 'Item rarity', RARITIES, value.rarity ?? 'default') : '') +
     (gear ? group('identified', 'Identification', IDENTIFIED, value.identified ?? 'default') +
       group('mirrored', 'Mirrored items', STOCK_STATE, value.mirrored ?? 'default') +
       group('sanctified', 'Sanctified items', STOCK_STATE, value.sanctified ?? 'default') +
@@ -131,8 +131,8 @@ export function renderSavedItemTrend(draft: PriceCheckDraft, prefix: string, bun
       currencyLabel(snapshot.primary_name, true) + '</p>' : '') + '</div></details>'
 }
 
-/** An observed unidentified unique can be compared by base/tier, never auto-checked by name. */
+/** Manual comparisons can use a known base without claiming any hidden rolls. */
 export function canOpenItemPriceCheck(item: Item) {
   return item.rarity !== 'Quest' && (!item.flags.includes('Unidentified') ||
-    (item.rarity === 'Unique' && Boolean(item.base || item.name)))
+    (Boolean(item.base) && (item.rarity === 'Unique' || (isComparableGear(item) && /^(Rare|Magic)$/.test(item.rarity)))))
 }

@@ -67,3 +67,32 @@ test('adaptive avoids a same-item pair; core rate and listings remain labeled', 
   assert.equal(presentEconomyPrice(row)?.basis, 'poe.ninja reference currency rate')
   assert.equal(createEconomyPricePresenter(settings)(row)?.quote, 'Chaos Orb')
 })
+
+import { lookupCurrencyValuation, lookupNinjaValuation } from '../src/market-valuation'
+
+test('HUD uses the same overview and conversion direction as the board, with its timestamp', () => {
+  const item = overview({ category: 'Essences', quotes: [{ id: 'ess', name: 'Essence', price: 150, trend: [] }] })
+  const currency = overview({ observed_at: observed - 1000, quotes: [{ id: 'divine', name: 'Divine Orb', price: 50, trend: [] }] })
+  const value = lookupCurrencyValuation('Essence', null, [currency, item], league, now)
+  assert.equal(value.rates['Divine Orb'], 1.5)
+  assert.equal(value.rates['Chaos Orb'], 30)
+  assert.equal(value.rateEvidence?.['Divine Orb']?.observedAt, observed)
+  assert.equal(value.rates['Divine Orb'], buildEconomyTable({ ...options([item]), quote: 'Divine Orb' }).rows[0].price)
+  assert.equal(lookupNinjaValuation('Essence', [item], ''), undefined)
+})
+
+test('expired and future observations cannot displace a fresh quote', () => {
+  const good = overview()
+  for (const bad of [{ valid_until: now }, { needs_refresh: true }, { observed_at: now + 600000 }]) {
+    const other = overview({ observed_at: now - 500, ...bad, quotes: [{ ...good.quotes[0], price: 999 }] })
+    assert.equal(buildEconomyTable(options([other])).rows[0].stale, true)
+    assert.equal(lookupCurrencyValuation('High Tier', null, [other, good], league, now).rates['Exalted Orb'], 150)
+  }
+})
+
+test('name-only prices reject ambiguous bases, variants and corrupted-only quotes', () => {
+  const q = overview().quotes[0]
+  for (const quotes of [[q, { ...q, id: 'b', price: 200 }], [{ ...q, variant: 'special' }], [{ ...q, corrupted: true }]]) {
+    assert.equal(lookupCurrencyValuation(q.name, null, [overview({ quotes })], league, now).source, 'none')
+  }
+})

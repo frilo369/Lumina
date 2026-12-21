@@ -2643,9 +2643,9 @@ async function dispatch(id: string, compassFocus = '') {
   const rawTarget = colonIdx >= 0 ? id.slice(colonIdx + 1) : ''
   if (!legacyWorkspaces.exchange && name === 'search-currency') {
     const league = preferences.league || activeEconomyLeague() || resolveWbTradeLeague()
-    const url = preferences.proxy ? undefined : resolveNinjaCurrencyUrl(decodeURIComponent(rawTarget), league, activeEconomySnapshots())
-    nav('economy')
-    queueNinjaCurrency(url)
+    const url = resolveNinjaCurrencyUrl(decodeURIComponent(rawTarget), league, activeEconomySnapshots())
+    nav('economy', () => queueNinjaCurrency(url))
+    if (!url) notify('No exact poe.ninja item page for this league. Showing Economy.')
     return
   }
   if (!legacyWorkspaces.exchange && ['exchange-tab', 'directory-feature', 'directory-copy', 'exchange-find', 'home-open-market-rates'].includes(name)) return nav('economy')
@@ -2863,6 +2863,7 @@ async function dispatch(id: string, compassFocus = '') {
       if (sub === 'reset' || sub === 'bulk') wbPcOnlyActive = false
       wbPcDraft = updated.draft
       wbPcDirty = sub !== 'reset' ? true : Boolean(wbPcResult && (
+        JSON.stringify(updated.draft.listingFilters) !== JSON.stringify(wbPcResult.draft.listingFilters) ||
         JSON.stringify(compilePriceCheckQuery(updated.draft).payload) !== JSON.stringify(compilePriceCheckQuery(wbPcResult.draft).payload)
       ))
       refreshWbPriceCheckDom()

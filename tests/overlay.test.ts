@@ -155,7 +155,7 @@ test('Item leads with a first baseline action, estimated build fit and compact a
   assert.match(html, /Level shortfall 4.*Dexterity shortfall 3.*Intelligence shortfall 4/)
   assert.match(html, /Cold: covers 8% of 35% gap.*Lightning: covers 29% of 50% gap/)
   assert.match(html, /overlay-item-quickbar.*overlay-quick-price.*Price Check <kbd>P<\/kbd>.*Trade<\/span><kbd aria-hidden="true">T<\/kbd>.*Open in Lumina \[W\].*Copy Criteria \[C\]/)
-  assert.match(html, /Filters [(][0-9]+[)].*pc-active-summary.*Instant Buyout · ±12%.*Move Speed 18–22%.*Ele Res 40–50%/)
+  assert.match(html, /Filters [(][0-9]+[)].*pc-active-summary.*Instant Buyout · Fair.*Move Speed 18–22%.*Ele Res 40–50%/)
   assert.match(html, /pc-active-summary.*Life.*63–81/)
   assert.match(html, /overlay-info-card.*Item Info.*PoE2DB/)
   assert.doesNotMatch(html, /Market &amp; Tools|Stat Summary|Compare Item|class="overlay-compare-cta"/)

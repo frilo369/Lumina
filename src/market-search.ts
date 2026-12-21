@@ -1,3 +1,4 @@
+import { usesListingText } from './listing-text'
 import type { TradeCurrency } from './market-valuation'
 import { analyzePriceCheck, sellerKey, type MarketRateSource, type TradeEstimateResult } from './price-check'
 import type { TradeFetchMoreResult, TradePriceCheckResult } from './native'
@@ -36,6 +37,7 @@ function request(draft: PriceCheckDraft, search: Search, force: boolean) {
 }
 
 export function broadenComparison(draft: PriceCheckDraft): PriceCheckDraft | undefined {
+  if (usesListingText(draft)) return
   if (draft.mode !== 'equipment' || draft.rarity !== 'Rare' || !draft.category ||
       draft.exactModifiers || draft.broadened || draft.tolerance !== 'fair' ||
       draft.stats.some(s => s.edited || (s.enabled && s.comparableSupported && s.matchMode === 'exact')) ||
@@ -82,6 +84,7 @@ export function retainsTradeDetails(previous: CheckedPage | null | undefined, ne
     (next.missing_details ?? 0) > 0 && !next.rate_limited_secs &&
     previous.league === next.league && previous.draft.league === submitted.league &&
     previous.draft.itemKey === submitted.itemKey &&
+    JSON.stringify(previous.draft.listingFilters) === JSON.stringify(submitted.listingFilters) &&
     JSON.stringify(compilePriceCheckQuery(previous.draft).payload) === JSON.stringify(compilePriceCheckQuery(submitted).payload))
 }
 
@@ -184,7 +187,7 @@ export async function searchMarket(draft: PriceCheckDraft, search: Search, force
     if (!isTradeComplexityError(err)) throw err
     // Only the untouched initial comparison may adapt. A rejected explicit
     // refresh or a cancelled/edited request must not send a narrower query.
-    if (force || !canAdapt()) throw new Error(COMPLEXITY_LIMIT_ERROR)
+    if (force || usesListingText(draft) || !canAdapt()) throw new Error(COMPLEXITY_LIMIT_ERROR)
     const simplified = exactOriginFallbackDraft(submittedDraft)
     if (!simplified) throw new Error(COMPLEXITY_LIMIT_ERROR)
     try {

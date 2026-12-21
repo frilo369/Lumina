@@ -70,10 +70,15 @@ with sync_playwright() as pw:
     expect(fallback).to_be_visible()
     page.wait_for_function("economyCalls.at(-1)?.mode === 'hide'")
     page.evaluate("window.failSection = false")
-    tree.click()
+    page.locator('#economy-web-retry').click()
     page.wait_for_function("economyCalls.at(-1)?.section === 'tree'")
     expect(fallback).to_be_hidden()
     assert page.evaluate("economyCalls.at(-2).mode === 'show'")
+    for section in ('back', 'reload', 'focus-search'):
+        page.locator(f'.sidebar [data-poe-ninja="{section}"]').click()
+        page.wait_for_function("s => economyCalls.at(-1)?.section===s", arg=section)
+    page.locator('.sidebar .ninja-orbs').get_by_role("button", name="Open Chaos Orb on PoE Ninja").click()
+    page.wait_for_function("economyCalls.some(c => c.mode==='show' && c.currencyUrl?.endsWith('/currency/chaos-orb'))")
     # A verified currency result leaves the previous section directly via its PoE Ninja URL.
     page.keyboard.press("Control+k")
     page.fill("#global-search", "Divine Orb")

@@ -3,8 +3,7 @@
 **PoE Ninja** is a full-bleed, isolated Windows WebView2 pane. The sidebar
 links to **Economy**, **Builds**, **Passive Tree**, and **Account / Sign in**.
 **Site menu** reveals poe.ninja's original navigation (such as language,
-game, and other tools). The main Exchange and Build Planner in Lumina are
-unchanged. No proxy is needed to view the website, and there is no extraction
+game, and other tools). The desktop sidebar also has Back, Reload, Search and three currency shortcuts. Retry repeats the requested section after a panel error. An unknown or conflicting item route returns to Economy. The overlay keeps its own navigation and currency shortcuts. No proxy is needed to view the website, and there is no extraction
 of site prices or account data into Lumina.
 
 Economy opens the first active league from poe.ninja's own league picker.

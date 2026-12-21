@@ -112,3 +112,14 @@ test('overlay currency verdict promotes PoE Ninja instead of retired Exchange', 
   assert.doesNotMatch(previewHtml, /data-action="overlay-open-copied-ninja"/)
   assert.doesNotMatch(previewHtml, /Exchange/)
 })
+
+test('catalog routes do not override conflicting, invalid or variant-specific observations', () => {
+  const other = (partial: Partial<EconomySnapshot['quotes'][number]>) =>
+    ({ ...snapshot, quotes: [{ ...snapshot.quotes[0], ...partial }] })
+  for (const quotes of [[snapshot, other({ details_id: 'other-item' })], [other({ details_id: '../bad' })],
+    [other({ variant: 'special' })], [other({ corrupted: true })]]) {
+    assert.equal(resolveCopiedNinjaCurrencyUrl(copy, 'Standard', quotes), undefined)
+  }
+  assert.equal(resolveNinjaCurrencyUrl('Divine Orb', 'Standard', [snapshot, snapshot]),
+    'https://poe.ninja/poe2/economy/standard/currency/divine-orb')
+})

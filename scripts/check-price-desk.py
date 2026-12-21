@@ -21,6 +21,9 @@ const row = (amount,i) => ({
   indexed:new Date(Date.now()-(i===2 ? 100 : i+1)*3600000).toISOString(),
   explicit_mods:['20% increased Movement Speed','+50 to maximum Life','+24% to Lightning Resistance'],
   implicit_mods:[], enchant_mods:[], rune_mods:[], desecrated_mods:[], fractured_mods:[],crafted_mods:[], matched_hashes:[],
+  ...(scenario==='text' ? {explicit_mods:[i===10?'16% more Immobilisation buildup':i===11?'15% more Immobilisation buildup':'16% less Immobilisation buildup']} : {}),
+  ...(scenario==='wind' ? {explicit_mods:['Wind Skills which can be boosted by Elemental Ground Surfaces count\nas being boosted by '+
+    (i===3?'Chilled':i===4?'Ignited and Chilled':'Shocked')+' Ground'],matched_hashes:['explicit.stat_2626360934']} : {}),
   mod_tiers:{explicit_mods:['P2','S1',null]}, sanctified:i===1
 })
 const rates = {cooldown_secs:0,remaining:3,limit:5,window_secs:10}
@@ -162,6 +165,21 @@ def run(page, port, axe, bench=False):
         print("12,001 Exchange rows, 40 listings, 30 measured edits per control. Input through layout, excluding paint.",data)
         return
     capture("ready")
+    assert page.locator(".desk-requirements .desk-recipe").count() == 5
+    assert page.locator(".desk-requirements").is_visible()
+    sections = page.locator(".pc-filter-section-label")
+    assert sections.evaluate_all("els=>els.map(el=>el.firstChild.textContent)") == [
+        "Suggested modifiers", "Item properties", "Other modifiers"]
+    assert sections.evaluate_all("els=>new Set(els.map(el=>getComputedStyle(el).backgroundColor)).size") == 3
+    assert page.locator(".pc-filter-row.is-checked").evaluate_all("""rows => rows.length === 5 &&
+        rows.every(row => row.getBoundingClientRect().bottom <= document.querySelector('.pc-filter-list').getBoundingClientRect().bottom &&
+          row.querySelector('input[type=number]').getBoundingClientRect().height >= 32 &&
+          parseFloat(getComputedStyle(row.querySelector('.pc-filter-text')).fontSize) >= 14)""")
+    presets = page.locator(".pc-presets > summary")
+    presets.press("Enter")
+    assert page.locator('[data-action="ov-pc-bulk:none"]').is_visible()
+    presets.press("Enter")
+    assert not page.locator('[data-action="ov-pc-bulk:none"]').is_visible()
     assert page.locator(".pc-filters-drawer").is_visible(), "A new capture shows the filters by default"
     ensure_filters(True)
     options = page.locator('[data-details-key="ov-pc-search-options"]')
@@ -196,7 +214,14 @@ def run(page, port, axe, bench=False):
     click("link")
     assert page.evaluate("copied.endsWith('/Standard/test')")
     move_row = page.locator(".pc-filter-row.is-checked").filter(has_text="increased Move Speed")
+    criteria = page.locator('[data-details-key="ov-pc-search-criteria"]')
+    submitted = criteria.text_content()
+    assert "Standard" in submitted and "18" in submitted
     click("tol:wide")
+    assert page.locator(".desk-pending").is_visible()
+    assert page.locator("[data-pc-submit]").inner_text() == "Search changes"
+    assert criteria.text_content() == submitted
+    assert page.evaluate("checks.length") == 1
     assert move_row.locator("input[data-pc-bound=min]").input_value() == "15"
     click("tol:fair")
     first_bound = move_row.locator("input[data-pc-bound=min]")
@@ -233,6 +258,11 @@ def run(page, port, axe, bench=False):
     click("bulk:base")
     assert not page.locator(".pc-filter-row.is-checked").count()
     click("revert")
+    assert not page.locator(".desk-pending").is_visible()
+    click("reset")
+    assert page.locator('[data-action="ov-pc-revert"]').is_disabled()
+    assert page.locator("[data-pc-submit]").inner_text() == "Refresh"
+    assert page.evaluate("checks.length") == 1
     click("pin")
     click("sample:day")
     assert result_options.get_attribute("open") is not None
@@ -489,6 +519,22 @@ def run(page, port, axe, bench=False):
     original = page.evaluate("checks[0].query.query")
     assert original.get("type") == "Felt Cap" and "name" not in original, original
 
+    for raw, base, expected in [
+        ("Rarity: Gem\nMirage Archer\n--------\nLevel: 19\nSockets: G G G G", "Mirage Archer",
+         {"gem_level": {"min": 19}, "gem_sockets": {"min": 4}}),
+        ("Item Class: Rings\nRarity: Magic\nSapphire Ring\n--------\nUnidentified (Tier 5)", "Sapphire Ring",
+         {"identified": {"option": "false"}, "unidentified_tier": {"min": 5}}),
+    ]:
+        page.evaluate("raw => { checks.length=0; window.recapture(raw) }", raw)
+        page.locator('.desk-intro').get_by_text(base, exact=True).first.wait_for()
+        page.locator('[data-action="overlay-quick-price"]').click()
+        page.wait_for_function("checks.length===1")
+        submitted = page.evaluate("checks[0].query.query")
+        assert submitted.get("type") == base and "stats" not in submitted, submitted
+        for field, value in expected.items():
+            assert submitted["filters"]["misc_filters"]["filters"][field] == value, submitted
+        page.wait_for_selector(".desk-summary")
+
     fragment = "Item Class: Stackable Currency\nRarity: Currency\nPrimary Calamity Fragment\n--------\nStack Size: 1/10"
     page.evaluate("raw => { checks.length=0; window.openedTrade=null; window.recapture(raw) }", fragment)
     refs.wait_for()
@@ -497,6 +543,37 @@ def run(page, port, axe, bench=False):
     refs.get_by_role("button", name="Open Sacred Flame (Shrine Sceptre) on PoE2DB").click()
     assert page.evaluate("new URL(openedTrade).pathname") == "/us/Sacred_Flame"
     assert page.evaluate("checks.length") == 0
+    page.evaluate("raw => { scenario='text'; checks.length=0; window.recapture(raw) }",
+                  "Item Class: Coin\nRarity: Magic\nProspero's Coin\n--------\n16% more Immobilisation buildup")
+    page.locator('[data-pc-key="local:0"]').check()
+    page.locator('[data-action="overlay-quick-price"]').click()
+    page.get_by_text("Listing text matched 0 of 10", exact=False).first.wait_for()
+    assert not page.locator(".pc-listing-row").count()
+    assert "stats" not in page.evaluate("checks.at(-1).query.query")
+    click("more")
+    page.get_by_text("Listing text matched 1 of 12", exact=False).first.wait_for()
+    assert page.locator(".pc-listing-row").count() == 1
+    ensure_filters(True)
+    page.locator('[data-pc-key="local-roll:0"]').uncheck()
+    assert page.locator(".pc-listing-row").count() == 1
+    page.locator('[data-action="overlay-quick-price"]').click()
+    page.get_by_text("Listing text matched 0 of 10", exact=False).first.wait_for()
+    click("more")
+    page.get_by_text("Listing text matched 2 of 12", exact=False).first.wait_for()
+    assert page.locator(".pc-listing-row").count() == 2
+    capture("listing-text")
+    click("expand:s10")
+    page.locator(".pc-mod-sec li.is-matched").filter(has_text="16% more Immobilisation buildup").first.wait_for()
+    page.evaluate("raw => { scenario='wind'; checks.length=0; window.recapture(raw) }",
+                  "Item Class: Body Armours\nRarity: Unique\nLoreweave\nOrnate Ringmail\n--------\n"
+                  "Wind Skills which can be boosted by Elemental Ground Surfaces count\nas being boosted by Chilled Ground")
+    page.locator('input[type="checkbox"][data-pc-key*="stat_2626360934"]').check()
+    page.locator('[data-action="overlay-quick-price"]').click()
+    page.get_by_text("Listing text matched 1 of 10", exact=False).first.wait_for()
+    assert page.locator(".pc-listing-row").count() == 1
+    assert page.locator('[data-action="ov-pc-expand:s3"]').count()
+    assert "explicit.stat_2626360934" in page.evaluate("JSON.stringify(checks.at(-1).query.query.stats)")
+    capture("wind-wording")
     assert not errors, errors
     print("PASS price desk filters, sample, comparison, load more, validation, cancellation, responsive views and recovery")
 

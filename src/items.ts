@@ -1,4 +1,5 @@
 import { groupModifiers, type ModGroup } from './modifiers'
+import uniqueFlavour from './price-flavour.json'
 
 export type Stats = Record<string, number>
 
@@ -54,7 +55,7 @@ const propertyNames = new Map([...defences, ...damageTypes, 'Quality', 'Sockets'
   'Monster Pack Size', 'Waystone Drop Chance', 'Monster Rarity', 'Monster Effectiveness', 'Revives Available', 'Area Level', 'Number of Trials',
   'Level', 'Mana Cost', 'Cost Multiplier', 'Reservation', 'Reservation Multiplier', 'Cooldown Time',
   'Cast Time', 'Attack Speed', 'Attack Damage', 'Limited to', 'Radius', 'Charm Slots', 'Duration',
-  'Uses Remaining', 'Reward'].map(name => [name.toLowerCase(), name]))
+  'Monster Level', 'Magic Monsters', 'Rare Monsters', 'Uses Remaining', 'Reward'].map(name => [name.toLowerCase(), name]))
 propertyNames.set('chance to block', 'Block Chance')
 propertyNames.set('pack size', 'Monster Pack Size')
 propertyNames.set('revives', 'Revives Available')
@@ -98,7 +99,7 @@ function damageAverage(value: string): number | undefined {
   return sum
 }
 
-function summarize(properties: Item['properties'], modifiers: string[]) {
+export function summarizeItemStats(properties: Item['properties'], modifiers: string[]) {
   const stats: Stats = {}
   const uncertainStats = new Set<string>()
   for (const key of defences) {
@@ -147,10 +148,19 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
     if (!nonPlayerEntity && /\bSpirit\b/i.test(line)) uncertainStats.add('Spirit')
   }
 
-  const attacks = truncatedNumber(properties['Attacks per Second'] ?? '')
+  const attackText = properties['Attacks per Second']?.replace(/\s*\(augmented\)$/i, '').trim()
+  const attacks = attackText && /^\d+(?:\.\d+)?$/.test(attackText) ? truncatedNumber(attackText) : undefined
   const presentTypes = damageTypes.filter(key => properties[key] !== undefined)
   const averages = new Map<string, number | undefined>(presentTypes.map(key => [key, damageAverage(properties[key])]))
-  const validDps = attacks !== undefined && attacks > 0 && presentTypes.length > 0 && [...averages.values()].every(value => value !== undefined)
+  // Mixed aggregate and individual elemental headers may describe the same damage twice.
+  const named = new Set(elementalDamageTypes.slice(1).filter(key => averages.has(key)).map(key => key.split(' ')[0].toLowerCase()))
+  const ambiguous = named.size > 0 && !!properties['Elemental Damage']?.split(/,\s+/).some(range => {
+    const element = range.match(/\b(fire|cold|lightning)\b/i)?.[1].toLowerCase()
+    if (!element || named.has(element)) return true
+    named.add(element)
+    return false
+  })
+  const validDps = !ambiguous && attacks !== undefined && attacks > 0 && presentTypes.length > 0 && [...averages.values()].every(value => value !== undefined)
   const physicalDps = validDps && averages.get('Physical Damage') !== undefined ? averages.get('Physical Damage')! * attacks : undefined
   const elementalParts = elementalDamageTypes
     .map(key => averages.get(key))
@@ -171,6 +181,24 @@ function summarize(properties: Item['properties'], modifiers: string[]) {
 
 const sectionDivider = /^[\t ]*-{5,}[\t ]*\r?$/m
 
+function copySections(raw: string) {
+  if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
+  // Gem icons can insert zero-width spaces inside names and socket strings.
+  const sections = raw.replaceAll('\u200b', '').trim().split(sectionDivider)
+    .map(section => section.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
+  const header = sections[0]
+  if (header[0] === 'Rarity: Gem' && header.length === 2 && sections.length > 1) {
+    header.unshift('Item Class: Gems')
+  }
+  if (header.length === 3 && header[2] === 'You cannot use this item. Its stats will be ignored') {
+    header.splice(2, 1, ...(sections.splice(1, 1)[0] ?? []))
+  }
+  if (header[1] === 'Rarity: Normal' && header.length === 3) {
+    header[2] = header[2].replace(/^Superior (?=\S)/, '')
+  }
+  return sections
+}
+
 function parseHeader(header: string[]) {
   const itemClass = header[0]?.match(/^Item Class:\s+(.+)$/)?.[1].trim()
   const rarity = header[1]?.match(/^Rarity:\s+(.+)$/)?.[1].trim()
@@ -183,15 +211,12 @@ function parseHeader(header: string[]) {
 }
 
 export function itemIdentity(raw: string) {
-  if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
-  const [first] = raw.trim().split(sectionDivider, 1)
-  const { itemClass, names } = parseHeader(first.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
+  const { itemClass, names } = parseHeader(copySections(raw)[0])
   return { itemClass, name: names[0], base: names[1] }
 }
 
 export function parseItem(raw: string): Item {
-  if (raw.length > 64 * 1024) throw new Error('Item text exceeds 64 KB.')
-  const sections = raw.trim().split(sectionDivider).map(section => section.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
+  const sections = copySections(raw)
   const { itemClass, rarity, names } = parseHeader(sections[0])
 
   const properties: Item['properties'] = {}
@@ -205,6 +230,9 @@ export function parseItem(raw: string): Item {
   let itemLevel: number | undefined
 
   for (const section of sections.slice(1)) {
+    // Never discard an unknown modifier just because it is the last line or has no roll.
+    if (rarity === 'Unique' && Object.hasOwn(uniqueFlavour, names[0]) &&
+      uniqueFlavour[names[0] as keyof typeof uniqueFlavour].includes(section.join(' ').replace(/\s+/g, ' '))) continue
     const start = modifiers.length
     const requirementBlock = /^(?:Requirements|Requires):$/.test(section[0] ?? '')
     for (const line of requirementBlock ? section.slice(1) : section) {
@@ -236,6 +264,11 @@ export function parseItem(raw: string): Item {
         properties.Quality = keyValue[2]
       } else if (keyValue && propertyNames.has(key)) {
         properties[propertyNames.get(key)!] = keyValue[2]
+      } else if ((itemClass === 'Waystones' || itemClass.includes('Tablet')) &&
+        /^Can be used in a (?:personal )?Map Device\b/i.test(line)) {
+        continue
+      } else if (itemClass === 'Charms' && /^Used automatically when condition is met\. Can only hold charges while in belt\./i.test(line)) {
+        continue
       } else {
         modifiers.push(line)
       }
@@ -244,12 +277,12 @@ export function parseItem(raw: string): Item {
   }
 
   return {
-    raw, name: names[0], base: names[1] ?? ((rarity === 'Magic' || ((rarity === 'Rare' || rarity === 'Unique') && !flags.includes('Unidentified'))) ? undefined : names[0]),
+    raw, name: names[0], base: names[1] ?? (['Magic', 'Rare', 'Unique'].includes(rarity) && !flags.includes('Unidentified') ? undefined : names[0]),
     rarity, itemClass, itemLevel, properties, modifiers, modifierGroups, requirements, flags,
     ...(unidentifiedTier ? { unidentifiedTier } : {}),
     ...(unrevealedMods > 0 && unrevealedMods <= 8 ? { unrevealedMods } : {}),
     ...(ultimatumHint ? { ultimatumHint } : {}),
-    ...summarize(properties, modifierGroups.flatMap(group => group.lines)),
+    ...summarizeItemStats(properties, modifierGroups.flatMap(group => group.lines)),
   }
 }
 

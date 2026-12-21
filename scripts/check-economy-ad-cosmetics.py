@@ -72,5 +72,14 @@ with sync_playwright() as p:
     expect(tab.locator(".leaderboard-top")).to_be_visible()
     tab.goto("https://unrelated.example/poe2/economy")
     expect(tab.locator(".leaderboard-top")).to_be_visible()
+    tab.add_init_script(path=source.with_name("poe-ninja-navigation.js"))
+    tab.goto("https://poe.ninja/poe2/economy/test/currency")
+    tab.evaluate("""() => {
+        document.body.insertAdjacentHTML('afterbegin','<input type="search" aria-label="Site search">')
+        document.querySelector('main').insertAdjacentHTML('afterbegin',
+            '<input type="search" style="visibility:hidden"><input type="search" readonly>')
+        window.dispatchEvent(new Event('lumina-poe-ninja-focus-search'))
+    }""")
+    expect(tab.get_by_role("textbox", name="Search by item")).to_be_focused()
     b.close()
     print("PASS: banners, reserved gaps, floating video and late ad hidden; market, charts, attribution and external pages preserved.")

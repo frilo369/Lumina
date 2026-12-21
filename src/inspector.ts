@@ -59,7 +59,7 @@ import {
   type OverlayTab,
   type OverlayTradeTuneState,
 } from './overlay'
-import { decodePreferences, effectiveEconomySource, itemQuantity, readPreferences, replacePreferences, togglePinnedCurrency } from './intelligence'
+import { decodePreferences, effectiveEconomySource, isStale, itemQuantity, readPreferences, replacePreferences, togglePinnedCurrency } from './intelligence'
 import {
   applyPriceCheckDraftControl,
   buildPriceCheckDraft,
@@ -367,39 +367,37 @@ function refreshReturnQuote() {
 
 // Search results are immutable until a response arrives. Keep the result list,
 // expanded row, and scroll position mounted while editing the next query.
-function markDraftChanged() {
+function markDraftChanged(dirty = true) {
   if (!priceCheckDraft) return
+  priceCheckDirty = dirty
   const mode = root.querySelector('.match-mode')
   if (mode) mode.textContent = matchingMode(priceCheckDraft)
   const validation = root.querySelector<HTMLElement>('.desk-validation')
   if (validation) validation.textContent = draftProblem(priceCheckDraft)
   const undo = root.querySelector<HTMLButtonElement>('[data-action="ov-pc-revert"]')
-  if (undo) undo.disabled = !priceCheckResult || priceCheckLoading || priceCheckLoadingMore
+  if (undo) undo.disabled = !dirty || !priceCheckResult || priceCheckLoading || priceCheckLoadingMore
   const recipe = root.querySelector<HTMLElement>('.desk-intro')
   if (recipe) {
-    const previewOpen = Boolean(recipe.querySelector<HTMLDetailsElement>('[data-details-key="ov-pc-search-preview"]')?.open)
     const vm = buildOverlayPriceCheckVm()
-    if (vm) {
-      recipe.outerHTML = deskIntro(vm)
-      if (previewOpen) {
-        const nextPreview = root.querySelector<HTMLDetailsElement>('[data-details-key="ov-pc-search-preview"]')
-        if (nextPreview) nextPreview.open = true
-      }
-    }
+    if (vm) recipe.outerHTML = deskIntro(vm, vm.filtersOpen)
   }
-  priceCheckDirty = true
+  const pending = root.querySelector<HTMLElement>('.desk-pending')
+  if (pending) pending.hidden = !priceCheckDirty
+  const submit = root.querySelector<HTMLElement>('[data-pc-submit]')
+  if (submit && priceCheckResult && !priceCheckLoading) submit.textContent = priceCheckDirty ? 'Search changes' : 'Refresh'
   const compiled = compilePriceCheckQuery(priceCheckDraft)
   const countEl = root.querySelector<HTMLElement>('[data-pc-active-count]')
   if (countEl) {
-    countEl.textContent = formatFilterCountLabel(compiled, true)
+    countEl.textContent = formatFilterCountLabel(compiled, dirty)
   }
   syncFilterScopeButtons(root, priceCheckDraft, compiled)
   syncCraftPreviewRequest(root, priceCheckDraft, 'ov-pc', marketBundle, defaultCurrency,
     desktop && !priceCheckLoading && !priceCheckLoadingMore && cooldownRemainingSecs() === 0)
   const searchBtns = root.querySelectorAll<HTMLButtonElement>('[data-action="ov-pc-refresh"], [data-action="ov-pc-run"]')
   searchBtns.forEach(searchBtn => {
-    searchBtn.classList.add('is-accent-glow')
-    if (priceCheckResult && !priceCheckLoading) {
+    searchBtn.classList.toggle('is-accent-glow', dirty)
+    if (!dirty) searchBtn.removeAttribute('title')
+    if (dirty && priceCheckResult && !priceCheckLoading) {
       searchBtn.setAttribute('title', 'Search with updated filters')
     }
   })
@@ -463,7 +461,7 @@ function refreshDraftControls() {
   drawer?.scrollTo(0, outer)
   root.querySelector('.pc-filter-list')?.scrollTo(0, top)
   if (action) root.querySelector<HTMLElement>('[data-action="' + CSS.escape(action) + '"]')?.focus({ preventScroll: true })
-  markDraftChanged()
+  markDraftChanged(priceCheckDirty)
 }
 
 function revealWithinHud(element: HTMLElement, pane: HTMLElement | null | undefined) {
@@ -1244,6 +1242,9 @@ async function refreshEconomyOnline(force = false) {
   try {
     const bundle = await native.refreshOverlayEconomy(source, prefs.league || undefined, force)
     if (serial !== marketSerial) return
+    if (!bundle || (prefs.league && bundle.league && bundle.league !== prefs.league)) {
+      throw new Error('No matching economy update for this league.')
+    }
     bundleKey = key
     marketBundle = {
       market: bundle?.market ?? null,
@@ -1259,10 +1260,13 @@ async function refreshEconomyOnline(force = false) {
     }
     if (!prefs.league) applyMarketLeagueToDraft()
     if (bundle?.warning) notify(bundle.warning)
-    else if (force) notify('poe.ninja prices refreshed.', true)
+    else if (force && marketBundle.snapshots.some(s => s.league === marketBundle?.league &&
+      s.quotes.length && !isStale(s))) notify('poe.ninja prices available.', true)
+    else if (force) notify('No fresh poe.ninja prices for this league. Showing available history.')
   } catch (error) {
     if (serial !== marketSerial) return
-    if (marketBundle) marketBundle = { ...marketBundle, loading: false }
+    if (marketBundle) marketBundle = { ...marketBundle, loading: false,
+      snapshots: marketBundle.snapshots.map(s => ({ ...s, warning: s.warning || 'Refresh failed. Showing saved prices.' })) }
     if (force) notify(String(error))
   } finally {
     if (serial === marketSerial) {
@@ -1303,12 +1307,12 @@ async function loadMarketBundle(force = false) {
       loading: false,
     }
     if (!prefs.league) applyMarketLeagueToDraft()
-    if (!snaps.length && !prefs.proxy) {
-      void refreshEconomyOnline(false)
-    }
+    if (!snaps.length && !prefs.proxy) void refreshEconomyOnline(false)
   } catch {
     if (serial !== marketSerial) return
-    marketBundle = { market: null, snapshots: [], league: prefs.league || '', loading: false }
+    marketBundle = marketBundle && bundleKey === key
+      ? { ...marketBundle, loading: false, snapshots: marketBundle.snapshots.map(s => ({ ...s, warning: 'Saved prices could not be reloaded.' })) }
+      : { market: null, snapshots: [], league: prefs.league || '', loading: false }
     marketBundleRequested = false
   } finally {
     if (serial === marketSerial) pendingMarket = ''
@@ -2194,6 +2198,8 @@ function act(name: string) {
       }
       priceCheckDraft = updated.draft
       priceCheckDirty = sub !== 'reset' ? true : Boolean(priceCheckResult && (
+        updated.draft.league !== priceCheckResult.draft.league ||
+        JSON.stringify(updated.draft.listingFilters) !== JSON.stringify(priceCheckResult.draft.listingFilters) ||
         JSON.stringify(compilePriceCheckQuery(updated.draft).payload) !== JSON.stringify(compilePriceCheckQuery(priceCheckResult.draft).payload)
       ))
       if (sub === 'tol' || sub === 'boundMode' || (sub === 'bulk' && target === 'at-least' && !root.querySelector('.only-active'))) refreshRollBounds()
@@ -2230,8 +2236,7 @@ function act(name: string) {
     if (!picked) return
     selectedCurrency = picked
     const resolved = resolveNinjaCurrencyUrl(picked, resolveTradeLeague(), marketBundle?.snapshots ?? [])
-    if (resolved) queueOverlayNinjaCurrency(resolved)
-    else sendOverlayNinjaSection('economy')
+    queueOverlayNinjaCurrency(resolved)
     return
   }
   switch (name) {
@@ -2265,7 +2270,8 @@ function act(name: string) {
       currencyViewMode = 'ninja'
       if (inspection?.text) {
         const resolved = resolveCopiedNinjaCurrencyUrl(inspection.text, resolveTradeLeague(), marketBundle?.snapshots ?? [])
-        if (resolved) pendingOverlayNinjaUrl = resolved
+        pendingOverlayNinjaUrl = resolved
+        if (!resolved && safeItem(inspection.text)?.rarity === 'Currency') queueOverlayNinjaCurrency(undefined)
       }
       render()
       return
@@ -2276,16 +2282,6 @@ function act(name: string) {
       render()
       if (!desktop) focusCurrencySearch()
       return
-    case 'overlay-ninja-pick': {
-      releaseNinjaInputFocus()
-      const picked = decodeURIComponent(target).trim()
-      if (!picked) return
-      selectedCurrency = picked
-      const resolved = resolveNinjaCurrencyUrl(picked, resolveTradeLeague(), marketBundle?.snapshots ?? [])
-      if (resolved) queueOverlayNinjaCurrency(resolved)
-      else sendOverlayNinjaSection('economy')
-      return
-    }
     case 'overlay-ninja-back':
       releaseNinjaInputFocus()
       sendOverlayNinjaAction('back')
@@ -2321,10 +2317,8 @@ function act(name: string) {
       currencyViewMode = 'ninja'
       tab = 'currency'
       selectedCurrency = item.name
-      if (resolved) {
-        pendingOverlayNinjaUrl = resolved
-        queueOverlayNinjaCurrency(resolved)
-      }
+      pendingOverlayNinjaUrl = resolved
+      queueOverlayNinjaCurrency(resolved)
       syncNativeTab()
       render()
       if (desktop) return loadMarketBundle()

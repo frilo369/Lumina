@@ -30,7 +30,7 @@ export function currentOverlayNinjaUrl() {
 export function queueOverlayNinjaCurrency(url: string | undefined) {
   if (!desktop) return
   currencyUrl = url
-  if (url) lastUrl = url
+  lastUrl = url ?? startUrl
   pendingSection = url ? undefined : 'economy'
   failed = false
   setStatus('Loading poe.ninja…')
@@ -127,8 +127,7 @@ function sync() {
       await native.overlayEconomyPanel({ mode: 'section', section })
       if (pendingSection === section) pendingSection = undefined
     } catch {
-      if (pendingSection !== section) return
-      pendingSection = undefined
+      if (pendingSection !== section || key !== requested || !active) return
       failed = true
       setStatus('PoE Ninja could not open inside the overlay. Open it in your browser or use Converter & Offline.')
       send('hide')

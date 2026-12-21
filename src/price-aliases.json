@@ -1,0 +1,366 @@
+{
+  "Abyss Cracks spawn all Monsters as at least Magic": [
+    "stat_1388221282",
+    "Abyss Cracks have #% chance to spawn all Monsters as at least Magic",
+    100
+  ],
+  "Abyss Pits spawn all Monsters as at least Magic": [
+    "stat_4157613372",
+    "Abyss Pits have #% chance to spawn all Monsters as at least Magic",
+    100
+  ],
+  "Aggravate Bleeding on targets you Critically Hit with Attacks": [
+    "stat_2438634449",
+    "#% chance to Aggravate Bleeding on targets you Critically Hit with Attacks",
+    100
+  ],
+  "Always Poison on Hit": [
+    "stat_795138349",
+    "#% chance to Poison on Hit",
+    100
+  ],
+  "Always Poison on Hit with Attacks": [
+    "stat_3954735777",
+    "#% chance to Poison on Hit with Attacks",
+    100
+  ],
+  "Always Poison on Hit with this weapon": [
+    "stat_3885634897",
+    "#% chance to Poison on Hit with this weapon",
+    100
+  ],
+  "Always inflict Bleeding": [
+    "stat_2174054121",
+    "#% chance to inflict Bleeding",
+    100
+  ],
+  "Ambushing Hits with this weapon inflict Bleeding": [
+    "stat_1811733220",
+    "Ambushing Hits with this weapon have #% chance to inflict Bleeding",
+    100,
+    "i"
+  ],
+  "Area contains four additional Abysses": [
+    "stat_2890355696",
+    "Map has #% chance to contain four additional Abysses",
+    100
+  ],
+  "Areas which contain Breaches contain an additional Breach": [
+    "stat_3049505189",
+    "Map has #% chance to contain an additional Breach",
+    100
+  ],
+  "Areas which contain Breaches contain three additional Breaches": [
+    "stat_2440265466",
+    "Map has #% chance to contain three additional Breaches",
+    100
+  ],
+  "Attacks always Maim on Hit": [
+    "stat_1510714129",
+    "Attacks have #% chance to Maim on Hit",
+    100,
+    "i"
+  ],
+  "Attacks inflict Bleeding": [
+    "stat_2055966527",
+    "Attacks have #% chance to inflict Bleeding",
+    100,
+    "i"
+  ],
+  "Attacks with this Weapon inflict Exposure": [
+    "stat_3678845069",
+    "Attacks with this Weapon have #% chance to inflict Exposure",
+    100,
+    "r"
+  ],
+  "Avoid Chaos Damage from Hits": [
+    "stat_1563503803",
+    "#% chance to Avoid Chaos Damage from Hits",
+    100
+  ],
+  "Avoid Cold Damage from Hits": [
+    "stat_3743375737",
+    "#% chance to Avoid Cold Damage from Hits",
+    100
+  ],
+  "Avoid Fire Damage from Hits": [
+    "stat_42242677",
+    "#% chance to Avoid Fire Damage from Hits",
+    100
+  ],
+  "Avoid Lightning Damage from Hits": [
+    "stat_2889664727",
+    "#% chance to Avoid Lightning Damage from Hits",
+    100
+  ],
+  "Avoid Physical Damage from Hits": [
+    "stat_2415497478",
+    "#% chance to Avoid Physical Damage from Hits",
+    100
+  ],
+  "Avoid Projectiles": [
+    "stat_3452269808",
+    "#% chance to avoid Projectiles",
+    100
+  ],
+  "Benefits from consuming Frenzy Charges for your Skills are doubled": [
+    "stat_4193188499",
+    "Benefits from consuming Frenzy Charges for your Skills have #% chance to be doubled",
+    100
+  ],
+  "Blind Enemies on Hit": [
+    "stat_2221570601",
+    "#% Global chance to Blind Enemies on Hit",
+    100
+  ],
+  "Blind Enemies on Hit with Attacks": [
+    "stat_318953428",
+    "#% chance to Blind Enemies on Hit with Attacks",
+    100
+  ],
+  "Bow Attacks fire an additional Arrow": [
+    "stat_3885405204",
+    "Bow Attacks fire # additional Arrows",
+    1
+  ],
+  "Build an additional Combo on Hit": [
+    "stat_4258524206",
+    "#% chance to build an additional Combo on Hit",
+    100
+  ],
+  "Can have a second Instilled Modifier": [
+    "stat_1135194732",
+    "Can have # additional Instilled Modifiers",
+    1
+  ],
+  "Cannot gain Afflictions": [
+    "stat_1960517795",
+    "#% chance to Avoid gaining an Affliction",
+    100,
+    "s"
+  ],
+  "Current Energy Shield also grants Elemental Damage reduction": [
+    "stat_2342939473",
+    "#% of Current Energy Shield also grants Elemental Damage reduction",
+    100
+  ],
+  "Curse Enemies with Enfeeble on Block": [
+    "stat_3830953767",
+    "#% chance to Curse Enemies with Enfeeble on Block",
+    100
+  ],
+  "Evasion Rating also grants Chaos Damage reduction": [
+    "stat_1909899819",
+    "#% of Evasion Rating also grants Chaos Damage reduction",
+    100
+  ],
+  "Evasion Rating also grants Elemental Damage reduction": [
+    "stat_2733471571",
+    "#% of Evasion Rating also grants Elemental Damage reduction",
+    100
+  ],
+  "Gain Arcane Surge when you deal a Critical Hit": [
+    "stat_446027070",
+    "#% chance to Gain Arcane Surge when you deal a Critical Hit",
+    100
+  ],
+  "Gain a Power Charge on Critical Hit": [
+    "stat_3814876985",
+    "#% chance to gain a Power Charge on Critical Hit",
+    100
+  ],
+  "Gain an additional Charge when you gain a Charge": [
+    "stat_1555237944",
+    "#% chance when you gain a Charge to gain an additional Charge",
+    100
+  ],
+  "Gain an additional Endurance Charge when you gain an Endurance Charge": [
+    "stat_1228682002",
+    "#% chance when you gain an Endurance Charge to gain an additional Endurance Charge",
+    100
+  ],
+  "Gain an additional Frenzy Charge when you gain a Frenzy Charge": [
+    "stat_2916861134",
+    "#% chance when you gain a Frenzy Charge to gain an additional Frenzy Charge",
+    100
+  ],
+  "Gain an additional Power Charge when you gain a Power Charge": [
+    "stat_3537994888",
+    "#% chance when you gain a Power Charge to gain an additional Power Charge",
+    100
+  ],
+  "Gain an additional random Charge when you gain a Charge": [
+    "stat_504210122",
+    "#% chance to gain an additional random Charge when you gain a Charge",
+    100
+  ],
+  "Grenades activate a second time": [
+    "stat_538981065",
+    "Grenades have #% chance to activate a second time",
+    100
+  ],
+  "Hits ignore Enemy Monster Physical Damage Reduction": [
+    "stat_2839577586",
+    "Hits have #% chance to ignore Enemy Monster Physical Damage Reduction",
+    100
+  ],
+  "Hits treat Enemy Monster Elemental Resistance values as inverted": [
+    "stat_3593401321",
+    "Hits have #% chance to treat Enemy Monster Elemental Resistance values as inverted",
+    100
+  ],
+  "Inflict Exposure on Hit": [
+    "stat_3602667353",
+    "#% chance to inflict Exposure on Hit",
+    100
+  ],
+  "Intimidate Enemies for 4 seconds on Hit": [
+    "stat_78985352",
+    "#% chance to Intimidate Enemies for 4 seconds on Hit",
+    100
+  ],
+  "Intimidate enemies in your Presence on kill": [
+    "stat_3645995347",
+    "#% chance to Intimidate enemies in your Presence on kill",
+    100
+  ],
+  "Magnitudes of Curses you inflict are zero": [
+    "stat_2939415499",
+    "#% more Curse Magnitudes",
+    -100
+  ],
+  "Maim on Hit": [
+    "stat_2763429652",
+    "#% chance to Maim on Hit",
+    100,
+    "in"
+  ],
+  "Map contains an additional Breach": [
+    "stat_3049505189",
+    "Map has #% chance to contain an additional Breach",
+    100
+  ],
+  "Map contains four additional Abysses": [
+    "stat_2890355696",
+    "Map has #% chance to contain four additional Abysses",
+    100
+  ],
+  "Map contains three additional Breaches": [
+    "stat_2440265466",
+    "Map has #% chance to contain three additional Breaches",
+    100
+  ],
+  "Monsters steal Power, Frenzy and Endurance charges on Hit": [
+    "stat_3222482040",
+    "Monsters have #% chance to steal Power, Frenzy and Endurance charges on Hit",
+    100
+  ],
+  "No Physical Damage": [
+    "stat_1509134228",
+    "#% increased Physical Damage",
+    -100
+  ],
+  "No Strength Requirement": [
+    "stat_295075366",
+    "#% increased Strength Requirement",
+    -100
+  ],
+  "Projectile Attacks Chain an additional time": [
+    "stat_1028592286",
+    "Projectile Attacks have #% chance to Chain",
+    100
+  ],
+  "Projectile Attacks fire two additional Projectiles while moving": [
+    "stat_3932115504",
+    "Projectile Attacks have a #% chance to fire two additional Projectiles while moving",
+    100
+  ],
+  "Projectiles Fork": [
+    "stat_1549287843",
+    "Projectiles have #% chance to Fork",
+    100,
+    "r"
+  ],
+  "Projectiles Fork if you've dealt a Melee Hit in the past eight seconds": [
+    "stat_2189073790",
+    "Projectiles have #% chance to Fork if you've dealt a Melee Hit in the past eight seconds",
+    100
+  ],
+  "Shocking Enemies creates Shocked Ground": [
+    "stat_3578019404",
+    "#% chance on Shocking Enemies to created Shocked Ground",
+    100
+  ],
+  "Skill Mana Costs Converted to Life Costs": [
+    "stat_2480498143",
+    "#% of Skill Mana Costs Converted to Life Costs",
+    100
+  ],
+  "Skills from Corrupted Gems have Mana Costs Converted to Life Costs": [
+    "stat_2035336006",
+    "Skills from Corrupted Gems have #% of Mana Costs Converted to Life Costs",
+    100
+  ],
+  "Skills to retain 40% of Glory on use": [
+    "stat_2749595652",
+    "#% chance for Skills to retain 40% of Glory on use",
+    100
+  ],
+  "Spells inflict Withered for 4 seconds on Hit": [
+    "stat_2348696937",
+    "Spells have a #% chance to inflict Withered for 4 seconds on Hit",
+    100
+  ],
+  "Trigger skills refund half of Energy spent": [
+    "stat_599320227",
+    "#% chance for Trigger skills to refund half of Energy Spent",
+    100
+  ],
+  "When collecting an Elemental Infusion, gain an additional Elemental Infusion of the same type": [
+    "stat_3927679277",
+    "#% chance when collecting an Elemental Infusion to gain an\nadditional Elemental Infusion of the same type",
+    100
+  ],
+  "When collecting an Elemental Infusion, gain another different Elemental Infusion": [
+    "stat_251272389",
+    "#% chance when collecting an Elemental Infusion to gain another different Elemental Infusion",
+    100
+  ],
+  "When you gain a Key gain another": [
+    "stat_3170238729",
+    "When you gain a Key #% chance to gain another",
+    100,
+    "s"
+  ],
+  "You can apply an additional Curse": [
+    "stat_30642521",
+    "You can apply # additional Curses",
+    1
+  ],
+  "You can apply one fewer Curse": [
+    "stat_30642521",
+    "You can apply # additional Curses",
+    -1
+  ],
+  "Your Keys to upgrade on completing a Floor": [
+    "stat_2155917449",
+    "#% chance for each of your Keys to upgrade on completing a Floor",
+    100,
+    "s"
+  ],
+  "Your Maps which contain Breaches contain an additional Breach": [
+    "stat_3049505189",
+    "Map has #% chance to contain an additional Breach",
+    100
+  ],
+  "Your Maps which contain Breaches contain three additional Breaches": [
+    "stat_2440265466",
+    "Map has #% chance to contain three additional Breaches",
+    100
+  ],
+  "gain Volatility on Kill": [
+    "stat_3749502527",
+    "#% chance to gain Volatility on Kill",
+    100
+  ]
+}

@@ -40,7 +40,7 @@ export function groupModifiers(lines: string[]): ModGroup[] {
       groups.push(active)
       continue
     }
-    let line = text
+    let line = text.replace(/\s+— Unscalable Value(?=(?:\s+\([a-z]+\))*$)/i, '')
     let kind: ModifierKind | undefined
     for (let match = suffix.exec(line); match; match = suffix.exec(line)) {
       const tag = match[1].toLowerCase() as ModifierKind

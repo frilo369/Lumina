@@ -25,7 +25,7 @@ const previewRuns = new Map<string, PreviewRun>()
 
 const keyFor = (draft: PriceCheckDraft, prefix: string) => prefix + ':' + draft.itemKey
 const requestFingerprint = (draft: PriceCheckDraft, payload = compilePriceCheckQuery(draft).payload) =>
-  JSON.stringify([draft.league, payload])
+  JSON.stringify([draft.league, payload, draft.listingFilters])
 
 const initialSelection = (item: NonNullable<ReturnType<typeof safeItem>>, socketCount: number): SocketSelection => ({
   selected: 0, slots: readRunePreviewPreset(item)?.slots ?? new Array<undefined>(socketCount).fill(undefined),
@@ -240,6 +240,7 @@ function renderPreviewSearchContent(draft: PriceCheckDraft, prefix: string, bund
     (analysis.median === undefined ? 'No comparable priced asks.' :
       priceHtml(analysis.medianLabel, analysis.displayCurrency, analysis.displayUnit) +
         ' · ' + e(analysis.sampleCount) + ' asks') +
+    (analysis.localNote ? ' · ' + e(analysis.localNote) : '') +
     ' · ' + e(result.result.league) + '. Does not price the exact modification or predict a sale.</p>' + actions + '</div>'
 }
 

@@ -12,7 +12,8 @@ export function economyWebPage() {
     '<div id="' + slotId + '" class="economy-web-slot" aria-label="poe.ninja website">' +
     '<p id="economy-web-status" role="status">' +
     (desktop ? 'Loading poe.ninja…' : 'Open PoE Ninja in the Lumina Windows app.') +
-    '</p><button class="button" type="button" id="economy-web-fallback" hidden>Open poe.ninja in browser</button>' +
+    '</p><button class="button" type="button" id="economy-web-retry" hidden>Retry</button>' +
+    '<button class="button" type="button" id="economy-web-fallback" hidden>Open poe.ninja in browser</button>' +
     '</div></section>'
 }
 let observer: ResizeObserver | undefined
@@ -49,6 +50,8 @@ export function queueNinjaCurrency(url: string | undefined) {
 function status(message: string) {
   const node = document.getElementById('economy-web-status')
   if (node) node.textContent = message
+  const retry = document.getElementById('economy-web-retry')
+  if (retry) retry.hidden = !failed
   const fallback = document.getElementById('economy-web-fallback')
   if (fallback) fallback.hidden = !failed
 }
@@ -98,8 +101,7 @@ function sync() {
       await invoke<void>('economy_panel', { mode: 'section', section: section.name })
       if (pendingSection === section) pendingSection = undefined
     } catch {
-      if (pendingSection !== section) return
-      pendingSection = undefined
+      if (pendingSection !== section || key !== requested) return
       // The native child sits above the WebView containing the recovery button.
       failed = true
       status('PoE Ninja could not open here. You can open it in your browser.')
@@ -148,6 +150,13 @@ export function mountEconomyWeb(root: HTMLElement) {
     void Promise.resolve(native.reference(currencyUrl ?? website)).catch(() => status('Could not open poe.ninja in your browser.'))
   })
   if (!desktop) return
+  root.querySelector('#economy-web-retry')?.addEventListener('click', () => {
+    if (parking || !failed) return
+    failed = false
+    requested = ''
+    status('Loading poe.ninja…')
+    queue()
+  })
   root.querySelectorAll<HTMLElement>('[data-poe-ninja]').forEach(button => {
     button.addEventListener('click', () => {
       const section = button.dataset.poeNinja

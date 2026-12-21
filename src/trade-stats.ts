@@ -1,6 +1,8 @@
-import { additiveModifierStats, type Item } from './items'
+import { additiveModifierStats, summarizeItemStats, type Item } from './items'
 import { countAffixes, type ModifierKind } from './modifiers'
 import tradeStatsData from './trade-stats-data.json'
+import fixedPhrases from './price-aliases.json'
+import variantPhrases from './price-variants.json'
 
 type RawStatRow = readonly [string, string, string, number]
 
@@ -46,6 +48,7 @@ export interface TradeStatMatch {
   matchMode: 'effect' | 'exact'
   comparableSupported: boolean
   limitationNote?: string
+  presenceOnly?: boolean
   pool: TradeStatPool
   conditional?: boolean
   originObserved?: boolean
@@ -114,9 +117,35 @@ const SINGLE_TOTALS = [
 ]
 
 export function tradeStatScope(stat: TradeStatMatch): string {
+  if (stat.presenceOnly) return 'Presence only, any roll'
   if (stat.pool === 'pseudo') return 'Total'
   if (stat.matchMode === 'effect') return 'Any origin'
   return 'Exact: ' + (stat.pool[0].toUpperCase() + stat.pool.slice(1))
+}
+
+// Reconstruct totals from visible lines only. A conditional line makes that
+// total unknown, even if other lines supply a plausible partial value.
+export function observedTradeTotals(lines: string[]): Map<string, number> {
+  const { stats, uncertainStats, totalElementalResistance } = summarizeItemStats({}, lines)
+  const totals = new Map<string, number>()
+  const known = (name: string) => !uncertainStats.has(name)
+  for (const { stat, key } of SINGLE_TOTALS) {
+    if (known(stat) && stats[stat] !== undefined) totals.set(key, stats[stat])
+  }
+  if (totalElementalResistance !== undefined) {
+    totals.set('pseudo:ele-res', totalElementalResistance)
+    if (known('Chaos Resistance')) totals.set('pseudo:total-res', totalElementalResistance + (stats['Chaos Resistance'] ?? 0))
+    const floor = Math.min(...ELEMENTS.map(el => stats[el + ' Resistance'] ?? 0))
+    if (floor > 0) totals.set('pseudo:all-ele-floor', floor)
+  }
+  for (const [key, flat, attr] of [['life', 'Maximum Life', 'Strength'], ['mana', 'Maximum Mana', 'Intelligence']]) {
+    if (known(flat) && known(attr) && stats[flat] !== undefined) totals.set('pseudo:total-' + key, stats[flat] + (stats[attr] ?? 0) * 2)
+  }
+  const attributes = ['Strength', 'Dexterity', 'Intelligence']
+  if (attributes.every(known) && attributes.some(attr => stats[attr] !== undefined)) {
+    totals.set('pseudo:attributes', attributes.reduce((sum, attr) => sum + (stats[attr] ?? 0), 0))
+  }
+  return totals
 }
 
 export function coveredByTotal(stat: Pick<MatchedTradeStat, 'key' | 'isPseudo' | 'rawText'>, keys: ReadonlySet<string>): boolean {
@@ -209,6 +238,7 @@ export function canonicalizePluralUnits(skeleton: string): string {
   return skeleton
     .replace(/\b(second|use|metre|meter|charge|time|soul|stack|slot|arrow|projectile|socket|target|chain|bolt|minion|level|trap|totem|curse|hit|modifier|spirit|exile|hand|pack|chest|marker|monster|shrine|essence|room|fissure|explosive)s\b/g, (_, u: string) =>
       u === 'meter' ? 'metre' : u)
+    .replace(/\b(reward|surge|jewel|blade)s\b/g, '$1')
     .replace(/\b(strongbox|abyss|breach)es\b/g, '$1')
     .replace(/\benemies\b/g, 'enemy')
     .replace(/\ballies\b/g, 'ally')
@@ -260,6 +290,9 @@ function getStatIndex(): StatIndex {
   const pluralWildcard = new Map<string, WildcardEntry[]>()
   const tagged = new Map<string, TaggedEntry[]>()
   const multilineFirstLines = new Set<string>()
+  for (const phrase of Object.keys(variantPhrases)) {
+    if (phrase.includes('\n')) multilineFirstLines.add(normalizeSkeletonKey(phrase.split('\n')[0]))
+  }
 
   for (const [template, suffix, mask, local] of DATA.stats) {
     const entry: IndexedEntry = { template, suffix, mask, local }
@@ -329,7 +362,9 @@ const REVERSE_CURRENCIES = new Map<string, string>()
 export function currencyNameForTradeId(id: string | null | undefined): string {
   const clean = (id ?? '').trim().toLowerCase()
   if (!clean) return 'Unknown'
-  return DATA.currencies[clean] ?? EXTRA_CURRENCIES[clean] ?? clean.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+  if (Object.hasOwn(DATA.currencies, clean)) return DATA.currencies[clean]
+  if (Object.hasOwn(EXTRA_CURRENCIES, clean)) return EXTRA_CURRENCIES[clean]
+  return clean.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
 export function tradeIdForCurrencyName(name: string): string | undefined {
@@ -360,6 +395,7 @@ const CASTER_WEAPON_CLASSES = new Set(['wands', 'sceptres', 'staves'])
 
 function isFlaskOrCharmHeaderLine(line: string, itemClassLower: string): boolean {
   if (!itemClassLower.includes('flask') && itemClassLower !== 'charms') return false
+  line = line.replace(/\s+\(augmented\)/gi, '')
   return /^(?:Recovers\s+[\d,.]+\s+(?:Life|Mana)\s+over\s+[\d,.]+\s+Seconds?|Lasts\s+[\d,.]+\s+Seconds?|Consumes\s+[\d,.]+\s+of\s+[\d,.]+\s+Charges?\s+on\s+use|Currently\s+has\s+[\d,.]+\s+Charges?)$/i.test(line)
 }
 
@@ -481,7 +517,7 @@ function shortStatLabel(text: string): string {
 function scoreStatPriority(text: string, pool: TradeStatPool, isLocal: boolean): number {
   let score = 50
   const lower = text.toLowerCase()
-  if (/level of all .*skills|level of all skills/.test(lower)) score = 98
+  if (/level of all .*skills|level of all skills|increased bonuses gained from equipped rings/.test(lower)) score = 98
   else if (!/\b(?:minions?|allies?|penalty)\b/.test(lower) && /\b(?:increased|reduced)\s+movement speed\b/.test(lower)) score = 95
   else if (/\bspirit\b/.test(lower)) score = 92
   else if (/as extra (fire|cold|lightning|chaos) damage/.test(lower)) score = 90
@@ -608,6 +644,39 @@ function matchEntriesForSkeleton(
   return undefined
 }
 
+const presenceTemplates = new Set(Object.values(variantPhrases)
+  .filter(([, , mode]) => String(mode).endsWith('presence'))
+  .map(([suffix, template]) => suffix + ':' + template))
+
+// Check each numeric slot separately so fixed wording like "Every 3 seconds"
+// cannot become the roll, or match a variant with a different duration.
+function lookupVariant(text: string, itemClass: string, index: StatIndex, observedPool?: string) {
+  // Bound the work for arbitrary clipboard text containing many numeric tokens.
+  if (text.length > 512) return undefined
+  const area = itemClass === 'waystones' || itemClass.includes('tablet')
+  const lower = text.toLowerCase()
+  for (const token of lower.matchAll(SIGNED_NUM_RE)) {
+    const key = lower.slice(0, token.index) + '#' + lower.slice(token.index + token[0].length)
+    if (!Object.hasOwn(variantPhrases, key)) continue
+    const [suffix, template, mode, sign] = variantPhrases[key as keyof typeof variantPhrases]
+    if (typeof template !== 'string' || typeof sign !== 'number' || typeof mode !== 'string') continue
+    if (mode.startsWith('area') !== area) continue
+    if (mode === 'relic-presence' && itemClass !== 'relics') continue
+    if (mode === 'implicit-presence' && observedPool !== 'i') continue
+    const origin = mode === 'relic-presence' ? 's' : mode === 'implicit-presence' ? 'i' : 'e'
+    const presenceOnly = mode.endsWith('presence')
+    const entries = index.exact.get(normalizeSkeletonKey(template))?.filter(e =>
+      e.suffix === suffix && e.template === template && !e.local && e.mask.includes(origin))
+    const value = Number(token[0].replaceAll(',', ''))
+    if (!entries?.length || !Number.isFinite(value)) continue
+    if (mode === 'area-duration' && (!Number.isSafeInteger(value) || value <= 0)) continue
+    if (presenceOnly && (value <= 0 || (!key.includes('#%') && !key.includes('# seconds') && !Number.isSafeInteger(value)))) continue
+    return { entries, rolled: presenceOnly ? undefined : sign * value,
+      presenceOnly, isRange: false, negated: sign < 0,
+      unit: template.includes('#%') ? '%' as const : '' as const }
+  }
+}
+
 function lookupLineEntries(
   cleanedText: string,
   itemClassLower: string,
@@ -618,17 +687,71 @@ function lookupLineEntries(
   isRange: boolean
   unit: '%' | ''
   negated?: boolean
+  presenceOnly?: boolean
 } | undefined {
   const index = getStatIndex()
   let active = extractNumbersAndSkeleton(cleanedText)
   let hit = matchEntriesForSkeleton(index, active.skeleton, active.numbers, itemClassLower, observedPool)
   let negated = false
 
+  if ((itemClassLower === 'waystones' || itemClassLower.includes('tablet')) &&
+    /^slaying rare monsters in (?:map|area|your maps) pauses the delirium mirror timer for \d+ seconds?$/i.test(cleanedText)) {
+    return lookupVariant(cleanedText.replace(/ seconds?$/i, ' seconds'), itemClassLower, index, observedPool)
+  }
+  // The legacy translation is marked negated in EE2. The corresponding PoB2
+  // rune and live +5% filter agree on the positive sign for damage prevented.
+  if (!hit && observedPool === 'r' && active.skeleton ===
+    "#% to amount of damage prevented by deflection if you haven't deflected a hit recently") {
+    const entries = index.exact.get("prevent #% of damage from deflected hits if you've\ndeflected no hits recently")
+      ?.filter(e => e.suffix === 'stat_967155385' && e.mask === 'r')
+    if (entries?.length) return { entries, rolled: active.numbers[0], isRange: false, unit: '%' }
+  }
+  // The old copy has two independent values. Trade shows a single duration.
+  // Do not combine a percentage and seconds or treat either as a verified roll.
+  if (!hit && itemClassLower.includes('flask') && active.skeleton ===
+    'gain guard equal to #% of current runic ward for # seconds when effect ends' &&
+    active.numbers.every(n => n > 0)) {
+    const entries = index.exact.get('gain guard equal to current runic ward for # seconds when effect ends')
+      ?.filter(e => e.suffix === 'stat_3069759106' && e.mask.includes('e'))
+    if (entries?.length) return { entries, presenceOnly: true, isRange: false, unit: '' }
+  }
+
+  if (itemClassLower === 'relics') {
+    // A map and a relic can share a suffix but use different text and origin.
+    const relicNames: Record<string, [string, string]> = {
+      '#% increased monster damage': ['monsters deal #% increased damage', 'stat_1890519597'],
+      '#% maximum player resistances': ['#% to all maximum resistances', 'stat_3376488707'],
+      'players have #% to all resistances': ['#% to all resistances', 'stat_3128852541'],
+    }
+    if (Object.hasOwn(relicNames, active.skeleton)) {
+      const [template, id] = relicNames[active.skeleton]
+      const entries = index.exact.get(template)?.filter(e => e.mask.includes('s') && e.suffix === id)
+      if (entries?.length) return { entries, rolled: active.numbers[0], isRange: false, unit: '%' }
+    }
+  }
+
+  if (!hit && /^Legacy of [a-z]+(?:\(\.\.\.\)|\(…\))$/i.test(cleanedText)) {
+    const template = cleanedText.split('(')[0]
+    const entries = index.exact.get(normalizeSkeletonKey(template))?.filter(e =>
+      e.suffix.startsWith('stat_264262054|') && e.template.toLowerCase() === template.toLowerCase())
+    if (entries?.length === 1) return { entries, isRange: false, unit: '' }
+  }
+  // PoB2 ModCharm/ModFlask: FlaskIncreasedMaxCharges. Not charges gained or spent.
+  if (!hit && (itemClassLower === 'charms' || itemClassLower.includes('flask')) &&
+    active.skeleton === '#% increased charges') {
+    const entries = index.exact.get('#% increased maximum charges')?.filter(e =>
+      e.suffix === 'stat_1366840608' && e.mask.includes('e'))
+    if (entries?.length) return { entries, rolled: active.numbers[0], isRange: false, unit: '%' }
+  }
+
   const tryPolarity = (extracted: typeof active) => {
     // Handle `reduced` <-> `increased` and `less` <-> `more` polarity variants bidirectionally.
     const toPositive = extracted.skeleton
+      .replace(/^#% reduced attack damage against rare or unique$/, '#% reduced attack damage against rare or unique enemies')
       .replace(/\breduced\b/g, 'increased')
       .replace(/\bless\b/g, 'more')
+      .replace(/\bslower\b/g, 'faster')
+      .replace(/^lose # (mana|life) when you block$/, '# $1 gained when you block')
     if (toPositive !== extracted.skeleton) {
       const m = matchEntriesForSkeleton(index, toPositive, extracted.numbers, itemClassLower, observedPool)
       if (m) return m
@@ -665,8 +788,27 @@ function lookupLineEntries(
       }
     }
   }
+  if (!hit && /^#% (?:increased|reduced) spirit reservation efficiency$/.test(active.skeleton)) {
+    const expanded = { ...active, skeleton: active.skeleton + ' of skills' }
+    hit = matchEntriesForSkeleton(index, expanded.skeleton, expanded.numbers, itemClassLower, observedPool)
+    if (!hit) {
+      hit = tryPolarity(expanded)
+      negated = Boolean(hit)
+    }
+  }
   if (!hit && (itemClassLower === 'waystones' || itemClassLower.includes('tablet'))) {
     const waystoneAliases = [
+      cleanedText.replace(/^(\d+)% increased Quantity of Tablets found$/i, '$1% increased Tablets found in Area'),
+      cleanedText.replace(/^Remnants in your Maps have /i, 'Remnants have '),
+      cleanedText.replace(/^Expedition encounters in your Maps contain (\d+ additional Chest Markers?)$/i, 'Area contains $1'),
+      cleanedText.replace(/^Breaches in your Maps /gim, 'Breaches '),
+      cleanedText.replace(/^Your Maps contain an additional Rare Chest$/i, 'Map contains an additional Rare Chest'),
+      cleanedText.replace(/^Your Maps are inhabited by /i, 'Map is inhabited by '),
+      cleanedText.replace(/^(Rare|Unique) Monsters in your Maps have /i, '$1 Monsters have '),
+      cleanedText.replace(/^(\d+% (?:increased|reduced)) Effectiveness of Monsters in your Maps$/i, 'Monsters have $1 Effectiveness'),
+      cleanedText.replace(/^Breach Hives have /i, 'Breach Hives in Map have '),
+      cleanedText.replace(/^Unstable Breaches (spawn|take) /i, 'Unstable Breaches in Map $1 '),
+      cleanedText.replace(/^Ritual Altars allow rerolling /i, 'Ritual Altars in Map allow rerolling '),
       cleanedText.replace(/\bin this area\b/gi, 'in Map'),
       cleanedText.replace(/\bin your maps?\b/gi, 'in Map'),
       cleanedText.replace(/\bin your maps?\b/gi, 'in Area'),
@@ -676,15 +818,32 @@ function lookupLineEntries(
     for (const aliasText of waystoneAliases) {
       if (aliasText === cleanedText) continue
       const alias = extractNumbersAndSkeleton(aliasText)
-      const aliasHit = matchEntriesForSkeleton(index, alias.skeleton, alias.numbers, itemClassLower, observedPool)
+      const direct = matchEntriesForSkeleton(index, alias.skeleton, alias.numbers, itemClassLower, observedPool)
+      const aliasHit = direct ?? tryPolarity(alias)
       if (aliasHit) {
+        negated = !direct
         active = alias
         hit = aliasHit
         break
       }
     }
   }
-  if (!hit?.entries.length) return undefined
+  // Only use a reference phrase if today's dictionary still agrees on
+  // the full Trade template and ID. Origin masks come from that dictionary.
+  if (!hit && Object.hasOwn(fixedPhrases, cleanedText)) {
+    const [suffix, template, value, codes] = fixedPhrases[cleanedText as keyof typeof fixedPhrases]
+    if (typeof template === 'string' && typeof value === 'number') {
+      if (codes && (codes === 's' ? itemClassLower !== 'relics'
+        : !observedPool || !String(codes).includes(observedPool))) return undefined
+      const entries = index.exact.get(normalizeSkeletonKey(template))?.filter(e =>
+        e.suffix === suffix && e.template === template && !e.local &&
+        (codes ? [...e.mask].sort().join('') === codes : e.mask.includes('e')))
+      if (entries?.length) {
+        return { entries, rolled: value, isRange: false, unit: template.includes('#%') ? '%' : '' }
+      }
+    }
+  }
+  if (!hit?.entries.length) return lookupVariant(cleanedText, itemClassLower, index, observedPool)
 
   const preferLocal = isLocalRollForClass(hit.entries[0].template, itemClassLower, 0)
   const localMatches = hit.entries.filter(e => e.local === 1)
@@ -702,7 +861,18 @@ function lookupLineEntries(
   if (negated && rolled !== undefined) rolled = -rolled
 
   const unit: '%' | '' = active.skeleton.includes('#%') || /\bpercentage points\b/i.test(active.skeleton) ? '%' : ''
-  return { entries: chosen, rolled, isRange: effectiveIsRange, unit, negated }
+  const presenceOnly = rolled === undefined && chosen.every(e => presenceTemplates.has(e.suffix + ':' + e.template))
+  return { entries: chosen, rolled, isRange: effectiveIsRange, unit, negated, presenceOnly }
+}
+
+// Resolve listing wording through the same dictionary used to submit the search.
+// A shared hash elsewhere on the item is insufficient to identify a particular line.
+export function listingStatIdentity(line: string, itemClass: string, pool: TradeStatPool) {
+  const code = Object.keys(CODE_TO_POOL).find(key => CODE_TO_POOL[key] === pool)
+  if (!code) return
+  const hit = lookupLineEntries(cleanCopiedModText(line), itemClass.toLowerCase(), code)
+  const entries = hit?.entries.filter(e => e.mask.includes(code))
+  if (entries?.length === 1) return { id: pool + '.' + entries[0].suffix, rolled: hit?.rolled }
 }
 
 /**
@@ -859,12 +1029,15 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
   }
 
   if (!item.flags.includes('Unidentified') && itemClassLower.includes('tablet')) {
-    for (const raw of modifierLines) {
-      const uses = cleanCopiedModText(raw).match(/^(\d+)\s+uses?\s+remaining$/i)
-      if (uses) {
-        addTotal('pseudo:uses-remaining', 'pseudo.pseudo_number_of_uses_remaining', 'Uses Remaining', Number(uses[1]), '', 76)
-        break
-      }
+    // Copies use either a property or a standalone line. Conflicting counts
+    // cannot safely establish the remaining value of a tablet.
+    const counts = new Set(modifierLines.map(raw => cleanCopiedModText(raw).match(/^(\d+)\s+uses?\s+remaining$/i)?.[1])
+      .filter((n): n is string => n !== undefined).map(Number))
+    const property = item.properties['Uses Remaining']
+    if (property !== undefined) counts.add(/^\d+$/.test(property) ? Number(property) : NaN)
+    const [uses] = counts
+    if (counts.size === 1 && Number.isSafeInteger(uses) && uses > 0) {
+      addTotal('pseudo:uses-remaining', 'pseudo.pseudo_number_of_uses_remaining', 'Uses Remaining', uses, '', 76)
     }
   }
 
@@ -885,7 +1058,8 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     const pseudoTotal = SINGLE_TOTALS.find(total => total.template === normalizeSkeletonKey(first.template) &&
       !item.uncertainStats.has(total.stat) && sourceCounts.get(total.stat) === 1 && hit.rolled === item.stats[total.stat] &&
       VERIFIED_PSEUDO_IDS.has(total.id))
-    const exactOnlyNote = pool === 'rune' ? 'Rune modifier — exact match only'
+    const exactOnlyNote = hit.presenceOnly ? 'Checks only for this effect. Verify the amount, duration or count on each listing.'
+      : pool === 'rune' ? 'Rune modifier — exact match only'
       : /\bsocket(?:s|ed)?\b/i.test(first.template) ? 'Conditional / socket-dependent — exact match only'
       : !INHERENT_POOL_CODES.includes(poolCode) ? `Trade indexes this in the ${pool} pool`
       : undefined
@@ -897,7 +1071,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
     const matchMode = comparableSupported ? 'effect' : 'exact'
     const isLocal = isLocalRollForClass(first.template, itemClassLower, first.local)
     const key = `${pool}:${exactIds.join(',')}`
-    let tierRange = extractTierRange(rawOriginal, hit.isRange)
+    let tierRange = hit.presenceOnly ? undefined : extractTierRange(rawOriginal, hit.isRange)
     if (tierRange && hit.negated && tierRange[0] >= 0) {
       tierRange = [-tierRange[1], -tierRange[0]]
     }
@@ -908,6 +1082,7 @@ export function matchItemModifiers(item: Item): MatchedTradeStat[] {
       comparableIds,
       matchMode,
       comparableSupported,
+      ...(hit.presenceOnly ? { presenceOnly: true } : {}),
       ...(!comparableSupported ? { limitationNote: exactOnlyNote ?? `Trade only indexes this as ${pool}` } : {}),
       pool,
       conditional,

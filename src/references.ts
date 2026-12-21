@@ -72,18 +72,26 @@ export function copiedNinjaCurrencyUrl(raw: string, league: string, snapshots: r
 }
 
 export function ninjaCurrencyUrl(name: string, league: string, snapshots: readonly EconomySnapshot[]): string | undefined {
+  return observedRoute(name, league, snapshots) ?? undefined
+}
+
+// null denotes conflicting or unusable evidence. Only a completely absent
+// observation can fall back to a generated catalog path.
+function observedRoute(name: string, league: string, snapshots: readonly EconomySnapshot[]): string | null | undefined {
   if (!name || !leaguePaths.has(league)) return
   const urls = new Set<string>()
   for (const snapshot of snapshots) {
     if (snapshot.league !== league || !isCategory(snapshot.category) ||
       /^(?:Unique|Uncut|Lineage)/.test(snapshot.category)) continue
     for (const quote of snapshot.quotes) {
-      if (quote.name !== name || quote.variant) continue
+      if (quote.name !== name) continue
+      if (quote.variant || quote.corrupted) return null
       const link = ninjaReference(league, snapshot.category, quote)
-      if (link.label === 'View item on poe.ninja') urls.add(link.url)
+      if (link.label !== 'View item on poe.ninja') return null
+      urls.add(link.url)
     }
   }
-  return urls.size === 1 ? urls.values().next().value : undefined
+  return urls.size > 1 ? null : urls.values().next().value
 }
 
 const marketCategoryByName = (() => {
@@ -118,8 +126,8 @@ function poeNinjaSlug(name: string): string | undefined {
 }
 
 export function resolveNinjaCurrencyUrl(name: string, league: string, snapshots: readonly EconomySnapshot[]): string | undefined {
-  const fromSnapshot = ninjaCurrencyUrl(name, league, snapshots)
-  if (fromSnapshot) return fromSnapshot
+  const fromSnapshot = observedRoute(name, league, snapshots)
+  if (fromSnapshot !== undefined) return fromSnapshot ?? undefined
   const scope = leaguePaths.get(league)
   const category = marketCategoryByName.get(name)
   const section = category && categoryPaths[category]

@@ -23,6 +23,9 @@ if (!args[0]) {
   console.log(JSON.stringify(compilePriceCheckQuery(draft).payload))
 } else {
   const response = JSON.parse(readFileSync(args[0], 'utf8')) as TradePriceCheckResult
+  // The native fixture strips listing and seller identifiers. Restore only a
+  // deterministic local tie-breaker for identical prices and unknown ages.
+  response.listings = response.listings.map((row, i) => ({ ...row, id: 'sample-' + i }))
   assert.equal(response.league, draft.league)
   if (draft.currency) {
     assert.ok(response.listings.every(row => row.price_currency === draft.currency &&
@@ -50,6 +53,21 @@ if (!args[0]) {
       assert.ok(Math.abs(converted.median! - analysis.median * ratio) < 1e-8)
     }
     assert.ok(converted.median && converted.median > 0)
+    const units: Record<string, string> = { alch: 'CurrencyUpgradeToRare', chaos: 'CurrencyRerollRare',
+      divine: 'CurrencyModValues', exalted: 'CurrencyAddModToRare' }
+    const direct = response.listings.map(row => {
+      const source = units[row.price_currency ?? '']
+      if (!source || !row.price_amount) return undefined
+      if (source === units.exalted) return row.price_amount
+      const leg = market.markets.find(p => [p.from, p.to].includes(source) && [p.from, p.to].includes(units.exalted))
+      if (leg) return row.price_amount * (leg.from === source ? leg.to_volume / leg.from_volume : leg.from_volume / leg.to_volume)
+    })
+    if (direct.every((v): v is number => v !== undefined)) {
+      direct.sort((a, b) => a - b)
+      const expected = (direct[Math.floor((direct.length - 1) / 2)] + direct[Math.floor(direct.length / 2)]) / 2
+      assert.ok(Math.abs(converted.median - expected) < 1e-8)
+      console.log('PASS independent mixed-currency median', expected, 'Exalted')
+    }
     assert.equal(converted.logPayload?.league, league)
     assert.equal(converted.logPayload?.currency, 'Exalted Orb')
     console.log('PASS direct Exchange conversion', converted.copyText)

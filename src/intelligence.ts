@@ -1,3 +1,4 @@
+import { snapshotExpired } from './economy-rates'
 import { isCorruptedItem, type Item } from './items'
 import type { ModGroup } from './modifiers'
 import marketNames from './currency-markets.json'
@@ -345,7 +346,7 @@ export function convert(snapshot: EconomySnapshot, from: string, to: string, raw
 }
 
 export function isStale(snapshot: EconomySnapshot, now = Date.now()) {
-  return Boolean(snapshot.warning) || now - snapshot.observed_at > 2 * 60 * 60 * 1000
+  return Boolean(snapshot.warning) || snapshotExpired(snapshot, now)
 }
 
 export function itemQuantity(item: Pick<Item, 'properties'>) {

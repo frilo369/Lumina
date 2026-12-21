@@ -78,6 +78,16 @@ export function frame(page: Page, content: string) {
 
   const ninjaNavigation = page !== 'economy' ? '' :
     '<div class="poe-ninja-navigation" role="group" aria-label="PoE Ninja pages">' +
+    '<div class="ninja-tools">' +
+      ([['back','Back','arrow'],['reload','Reload','refresh'],['focus-search','Search','search']] as const)
+        .map(([id, label, symbol]) => '<button type="button" class="button" data-poe-ninja="' + id +
+          '" title="' + label + ' on PoE Ninja" aria-label="' + label + ' on PoE Ninja">' + icon(symbol, 14) + '</button>').join('') +
+    '</div>' +
+    '<div class="ninja-tools ninja-orbs" role="group" aria-label="Quick currency jump" data-no-poe-terms>' +
+      TRADE_CURRENCIES.map(name => '<button type="button" class="button" data-action="search-currency:' +
+        encodeURIComponent(name) + '" title="Open ' + e(name) + ' on PoE Ninja" aria-label="Open ' + e(name) +
+        ' on PoE Ninja">' + currencyIconHtml(name, true) + '</button>').join('') +
+    '</div>' +
     ([['economy','Economy','market'],['builds','Builds','build'],['tree','Passive Tree','compass'],
       ['account','Account / Sign in','shield'],['menu','Site menu','settings']] as const)
       .map(([id, label, symbol]) => '<button type="button" class="nav-button" data-poe-ninja="' + id +
@@ -190,7 +200,7 @@ function marketReadiness(league: string) {
   }
   const stale = rateObservationIsStale(observedAt, Boolean(useExchange ? official?.warning : ninja && isStale(ninja)))
   const offline = Boolean(useExchange ? view.marketError || (official?.saved && official.warning) : intel.economyError || ninja?.warning)
-  const status = offline || stale ? '' : useExchange && !official?.saved ? ' (Live)' : ' (Cached)'
+  const status = offline ? '' : stale ? ' (Stale)' : useExchange && !official?.saved ? ' (Live)' : ' (Cached)'
   return {
     label: offline ? 'Offline cache' : league + ' · ' + formatRelativeAge(observedAt) + status,
     detail: offline ? league + ' · ' + formatRelativeAge(observedAt) + status : useExchange ? 'GGG completed trades' : 'poe.ninja historical estimates',

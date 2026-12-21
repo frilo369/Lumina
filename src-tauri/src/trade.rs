@@ -80,6 +80,11 @@ pub struct TradeListing {
     pub gem_level: Option<u32>,
     pub map_tier: Option<u32>,
     pub map_iir: Option<u32>,
+    pub map_packsize: Option<f64>,
+    pub map_bonus: Option<f64>,
+    pub map_rare_monsters: Option<f64>,
+    pub map_magic_monsters: Option<f64>,
+    pub reload_time: Option<f64>,
     pub map_revives: Option<u32>,
     pub implicit_mods: Vec<String>,
     pub enchant_mods: Vec<String>,
@@ -611,6 +616,18 @@ fn extract_granted_skills(value: Option<&Value>) -> Vec<String> {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty());
             if let Some(lvl) = level {
+                // Trade2 also uses a property layout: name="Grants Skill",
+                // values=[["Parry", 0]]. The value is the entire skill description.
+                if name
+                    .trim_end_matches(':')
+                    .eq_ignore_ascii_case("Grants Skill")
+                {
+                    return Some(if lvl.to_ascii_lowercase().starts_with("grants skill:") {
+                        lvl
+                    } else {
+                        format!("Grants Skill: {lvl}")
+                    });
+                }
                 let lvl_text = if lvl.to_ascii_lowercase().starts_with("level ") {
                     lvl
                 } else {
@@ -890,8 +907,7 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         .get("ilvl")
         .and_then(|v| v.as_u64())
         .filter(|&v| v > 0)
-        .and_then(|v| u32::try_from(v).ok())
-        .or(area_level);
+        .and_then(|v| u32::try_from(v).ok());
     let double_corrupted = item.get("doubleCorrupted").and_then(Value::as_bool) == Some(true);
     let corrupted =
         double_corrupted || item.get("corrupted").and_then(Value::as_bool) == Some(true);
@@ -1008,6 +1024,11 @@ pub fn parse_trade_listing(row: &Value) -> Option<TradeListing> {
         gem_level,
         map_tier,
         map_iir,
+        map_packsize: property_number(item, &["Monster Pack Size", "Pack Size"]),
+        map_bonus: property_number(item, &["Waystone Drop Chance"]),
+        map_rare_monsters: property_number(item, &["Monster Rarity"]),
+        map_magic_monsters: property_number(item, &["Monster Effectiveness"]),
+        reload_time: property_number(item, &["Reload Time"]),
         map_revives,
         implicit_mods: extract_mod_strings(item.get("implicitMods")),
         enchant_mods: extract_mod_strings(item.get("enchantMods")),
@@ -1689,6 +1710,99 @@ mod tests {
     use reqwest::header::HeaderValue;
 
     #[test]
+    fn parses_granted_skills_in_both_trade_layouts() {
+        let skills = serde_json::json!([
+            {"name":"Grants Skill","values":[["Parry",0]]},
+            {"name":"Grants Skill:","values":[["Level 16 Fireball",0]]},
+            {"name":"Blink","values":[["18",0]]},
+            {"name":"Raise Shield"}
+        ]);
+        assert_eq!(
+            extract_granted_skills(Some(&skills)),
+            [
+                "Grants Skill: Parry",
+                "Grants Skill: Level 16 Fireball",
+                "Grants Skill: Level 18 Blink",
+                "Grants Skill: Raise Shield"
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "Opt-in public listing round trips via scripts/check-live-comparables.ts"]
+    fn live_comparable_items() -> Result<(), String> {
+        use std::io::{BufRead, Write};
+        let state = TradeState::default();
+        for (i, line) in std::io::stdin().lock().lines().take(10).enumerate() {
+            let mut query: serde_json::Value =
+                serde_json::from_str(&line.map_err(|e| e.to_string())?)
+                    .map_err(|_| "Invalid comparison query")?;
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(15));
+            }
+            // Test-only paging controls stay outside the Trade payload.
+            let options = query.as_object_mut().and_then(|q| q.remove("_audit"));
+            let pages = options
+                .as_ref()
+                .and_then(|o| o["pages"].as_u64())
+                .unwrap_or(1)
+                .clamp(1, 4);
+            let league = if options.as_ref().is_some_and(|o| o["standard"] == true) {
+                "Standard"
+            } else {
+                "Conquerors of Wraeclast"
+            };
+            let mut result = tauri::async_runtime::block_on(run_price_check(
+                &state,
+                league.into(),
+                query,
+                Some(10),
+                Some(false),
+            ))?;
+            if let Some(wait) = result.rate_limited_secs {
+                return Err(format!("Trade cooldown of {wait} seconds. Stopping."));
+            }
+            for ids in result.more_ids.chunks(10).take(pages as usize - 1) {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let more = tauri::async_runtime::block_on(fetch_page(
+                    &state,
+                    league.into(),
+                    result.query_id.clone(),
+                    ids.to_vec(),
+                ))?;
+                if let Some(wait) = more.rate_limited_secs {
+                    return Err(format!("Trade cooldown of {wait} seconds. Stopping."));
+                }
+                result.listings.extend(more.listings);
+            }
+            // Allowlist item evidence only. No accounts, messages, listing or search IDs.
+            let rows: Vec<_> = result
+                .listings
+                .iter()
+                .map(|l| {
+                    serde_json::json!({
+                        "base": l.item_base, "rarity": l.rarity, "corrupted": l.corrupted,
+                        "unidentified": l.unidentified, "hashes": l.matched_hashes,
+                        "mods": {
+                            "implicit": l.implicit_mods, "explicit": l.explicit_mods,
+                            "enchant": l.enchant_mods, "fractured": l.fractured_mods,
+                            "rune": l.rune_mods, "crafted": l.crafted_mods,
+                            "desecrated": l.desecrated_mods, "skill": l.granted_skills,
+                            "sanctum": l.sanctum_mods, "mutated": l.mutated_mods
+                        }
+                    })
+                })
+                .collect();
+            println!(
+                "LUMINA_ITEMS {}",
+                serde_json::json!({"total":result.total,"rows":rows})
+            );
+            std::io::stdout().flush().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "One live request with the built-in fixture. Use scripts/check-live-prices.ps1"]
     fn live_price_fixture() -> Result<(), String> {
         let input =
@@ -2013,6 +2127,10 @@ mod tests {
                 "properties": [
                     { "name": "Waystone Tier", "values": [["15", 0]] },
                     { "name": "Item Rarity", "values": [["+85%", 1]] },
+                    { "name": "Pack Size", "values": [["+24%", 1]] },
+                    { "name": "Monster Rarity", "values": [["+23%", 1]] },
+                    { "name": "Monster Effectiveness", "values": [["+15%", 1]] },
+                    { "name": "Waystone Drop Chance", "values": [["+110%", 1]] },
                     { "name": "Revives Available", "values": [["2", 0]] }
                 ]
             }
@@ -2020,6 +2138,10 @@ mod tests {
         let parsed_map = parse_trade_listing(&waystone).unwrap();
         assert_eq!(parsed_map.map_tier, Some(15));
         assert_eq!(parsed_map.map_iir, Some(85));
+        assert_eq!(parsed_map.map_packsize, Some(24.0));
+        assert_eq!(parsed_map.map_rare_monsters, Some(23.0));
+        assert_eq!(parsed_map.map_magic_monsters, Some(15.0));
+        assert_eq!(parsed_map.map_bonus, Some(110.0));
         assert_eq!(parsed_map.map_revives, Some(2));
 
         let catalyst_ring = serde_json::json!({
@@ -2050,7 +2172,9 @@ mod tests {
                 "properties": [{ "name": "Area Level", "values": [["80", 0]] }]
             }
         });
-        assert_eq!(parse_trade_listing(&barya).unwrap().ilvl, Some(80));
+        let parsed = parse_trade_listing(&barya).unwrap();
+        assert_eq!(parsed.ilvl, None);
+        assert_eq!(parsed.area_level, Some(80));
     }
 
     #[test]
@@ -2191,7 +2315,7 @@ mod tests {
         });
         let parsed = parse_trade_listing(&barya).expect("barya should parse");
         assert_eq!(parsed.area_level, Some(80));
-        assert_eq!(parsed.ilvl, Some(80));
+        assert_eq!(parsed.ilvl, None);
 
         let mut short_limiter = PolicyLimiter::new(&[(5, 10, 60)]);
         let mut short_headers = HeaderMap::new();

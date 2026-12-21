@@ -318,7 +318,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Exiled Exchange 2 data (v1.0.104 PoE2 English tags, unique names/bases, drop relations, and allocation recipes)
+Exiled Exchange 2 data (v1.0.104 PoE2 English tags, unique names/bases, drop relations, constant and variable modifier phrases and allocation recipes)
 MIT License
 
 Copyright (c) 2020 Alexander Drozdov

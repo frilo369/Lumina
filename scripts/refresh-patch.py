@@ -62,7 +62,7 @@ def run():
     with tempfile.TemporaryDirectory(dir=cache, prefix='patch-') as temp:
         stage = Path(temp)
         (stage / 'src/assets').mkdir(parents=True)
-        for rel in ['scripts/build-catalog.py', 'scripts/exiledata.py', 'scripts/build-trade-stats.py',
+        for rel in ['scripts/build-catalog.py', 'scripts/exiledata.py', 'scripts/build-trade-stats.py', 'scripts/build-price-bases.py',
                     'scripts/build-currency-icons.py', 'scripts/build-currency-markets.mjs',
                     'services/economy-proxy.mjs', 'package.json']:
             (stage / rel).parent.mkdir(exist_ok=True)
@@ -75,6 +75,7 @@ def run():
         def build(*cmd):
             subprocess.run(cmd, cwd=stage, check=True)
         build(sys.executable, 'scripts/build-catalog.py', '--archive', archive)
+        build(sys.executable, 'scripts/build-price-bases.py')
         build(sys.executable, 'scripts/build-trade-stats.py')
         build(sys.executable, 'scripts/build-currency-icons.py', '--patch', patch, '--cache', cache / ('currency-' + patch))
         build('node', 'scripts/build-currency-markets.mjs', *args.leagues)
@@ -83,7 +84,7 @@ def run():
         if not args.apply:
             print('Dry run complete. No project data changed.')
             return
-        files = [PIN, CATALOG, 'src/trade-stats-data.json', 'src/currency-data.json', 'src/currency-markets.json',
+        files = [PIN, CATALOG, 'src/price-bases.json', 'src/price-flavour.json', 'src/trade-stats-data.json', 'src/currency-data.json', 'src/currency-markets.json',
                  'src/assets/currency-icons.webp', *DOCUMENTS]
         backup = stage / 'before'
         for rel in files:

@@ -17,8 +17,9 @@
     if (!pendingLeagueChoice || location.pathname.replace(/\/$/, '') !== '/poe2/economy') return;
     const available = [...document.querySelectorAll('a[href]')].find(a => {
       if (a.closest('header,footer,nav') || !/(?:^|\s)Active(?:\s|$)/.test(a.innerText)) return false;
-      const url = new URL(a.href, location.href);
-      return url.origin === location.origin && currencyRoute.test(url.pathname);
+      let url;
+      try { url = new URL(a.href, location.href); } catch { return false; }
+      return !url.username && !url.password && url.origin === location.origin && currencyRoute.test(url.pathname);
     });
     if (available) {
       pendingLeagueChoice = false;
@@ -27,11 +28,13 @@
   }
   function focusSearch() {
     const inputs = [...document.querySelectorAll('input[type="search"], input[placeholder*="Search" i], input[aria-label*="Search" i], [role="search"] input')];
-    const target = inputs.find(el => {
-      if (el.disabled || el.readOnly) return false;
+    const visible = inputs.filter(el => {
+      if (!['search', 'text'].includes(el.type) || el.disabled || el.readOnly ||
+          el.closest('[inert], [aria-hidden="true"]') || getComputedStyle(el).visibility !== 'visible') return false;
       const rect = el.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0;
     });
+    const target = visible.find(el => el.closest('main, [role="main"]')) ?? visible[0];
     if (!target) return;
     target.scrollIntoView({ block: 'nearest' });
     target.focus();

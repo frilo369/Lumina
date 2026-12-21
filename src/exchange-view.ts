@@ -91,10 +91,12 @@ function defaultCurrencyTile(tc: TradeCurrency, content: string, place: 'lookup'
 
 export function activeEconomySnapshots(): EconomySnapshot[] {
   const byKey = new Map<string, EconomySnapshot>()
+  const now = Date.now()
   for (const snap of [...intel.overlaySnapshots, ...(intel.economy ? [intel.economy] : [])]) {
     const key = snap.league + '\0' + snap.category
     const existing = byKey.get(key)
-    if (!existing || snap.observed_at >= existing.observed_at) byKey.set(key, snap)
+    if (!existing || (isStale(existing, now) !== isStale(snap, now)
+      ? !isStale(snap, now) : snap.observed_at >= existing.observed_at)) byKey.set(key, snap)
   }
   return [...byKey.values()]
 }

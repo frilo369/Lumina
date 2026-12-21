@@ -38,9 +38,120 @@ import { deskIntro } from '../src/price-desk-view'
 import { overlayBody } from '../src/overlay'
 import { decodeState } from '../src/state'
 import tradeStatsData from '../src/trade-stats-data.json'
+import fixedPhrases from '../src/price-aliases.json'
+import { canOpenItemPriceCheck } from '../src/price-check-options'
+import { modifierTotalDeltas } from '../src/price-desk'
 import { applyPriceCraftPreviewControl, renderRuneCraftPreview, runPriceCraftPreviewSearch } from '../src/price-craft-preview-view'
 
 const NOW = Date.parse('2026-12-07T00:00:00Z')
+
+test('a classless gem or a split unusable nameplate keeps the actual Trade identity', () => {
+  const gem = parseItem('Rarity: Gem\r\nMirage \u200bArcher\r\n--------\r\nLevel: 19\r\nSockets: G G G G')
+  const query = JSON.parse(JSON.stringify(compilePriceCheckQuery(buildPriceCheckDraft(gem)).payload)).query
+  assert.equal(query.type, 'Mirage Archer')
+  assert.equal(query.filters.misc_filters.filters.gem_sockets.min, 4)
+  assert.equal(query.filters.misc_filters.filters.gem_level.min, 19)
+  assert.throws(() => parseItem('Rarity: Rare\nRandom text\n--------\nQuality: +20%'))
+  const normal = parseItem('Item Class: Helmets\nRarity: Normal\nSuperior Divine Crown\n--------\nQuality: +9%')
+  assert.equal(buildPriceCheckDraft(normal).itemBase, 'Divine Crown')
+  const split = parseItem('Item Class: Rings\nRarity: Rare\nYou cannot use this item. Its stats will be ignored\n--------\nDust Eye\nRuby Ring\n--------\n+33% to Fire Resistance')
+  assert.equal(split.base, 'Ruby Ring')
+  assert.equal(split.totalElementalResistance, 33)
+  assert.throws(() => parseItem(split.raw + '\n--------\n' + normal.raw))
+})
+
+test('manual unidentified equipment checks keep rarity, base and tier separate from hidden rolls', () => {
+  for (const rarity of ['Magic', 'Rare']) {
+    const item = parseItem('Item Class: Boots\nRarity: ' + rarity + '\nWrapped Sandals\n--------\nEnergy Shield: 40\n--------\nUnidentified (Tier 5)')
+    assert.ok(canOpenItemPriceCheck(item))
+    const draft = buildPriceCheckDraft(item)
+    const checked = compilePriceCheckQuery(draft)
+    const query = JSON.parse(JSON.stringify(checked.payload)).query
+    assert.equal(query.type, 'Wrapped Sandals')
+    assert.equal(query.filters.type_filters.filters.rarity.option, rarity.toLowerCase())
+    assert.equal(query.filters.misc_filters.filters.identified.option, 'false')
+    assert.equal(query.filters.misc_filters.filters.unidentified_tier.min, 5)
+    assert.equal(query.stats, undefined)
+    assert.equal(query.filters.equipment_filters, undefined)
+    assert.deepEqual(buildSmartTradeSearch(item).query, checked.payload)
+    const identified = compilePriceCheckQuery(updateTradeAdvancedOptions(draft, 'identified:yes')!)
+    assert.doesNotMatch(JSON.stringify(identified.payload), /unidentified_tier/)
+    assert.doesNotMatch(identified.summary, /Unidentified tier/)
+  }
+})
+
+test('Magic exact base uses the longest same-class catalog name and refuses ambiguity', () => {
+  const magic = (title: string) => buildPriceCheckDraft(parseItem('Item Class: Two Hand Maces\nRarity: Magic\n' + title))
+  assert.equal(magic('Crackling Temple Maul of the Brute').itemBase, 'Temple Maul')
+  assert.equal(magic('Crackling Runeforged Temple Maul of the Brute').itemBase, 'Runeforged Temple Maul')
+  assert.equal(magic('Frosted Sapphire Ring of the Brute').itemBase, undefined)
+  assert.equal(magic('Temple Maul Greatmace').itemBase, undefined)
+})
+
+test('fixed phrases bind only to active numeric Trade IDs and retain their constant roll', () => {
+  for (const [text, [suffix, template, value, codes]] of Object.entries(fixedPhrases)) {
+    assert.ok(tradeStatsData.stats.some(([name, id]) => id === suffix && name === template), text)
+    for (const code of String(codes ?? 'e')) {
+      const origin = ({ i:'implicit', n:'enchant', r:'rune', s:'sanctum' } as Record<string,string>)[code] ?? 'explicit'
+      const item = code === 's' ? rare('Relics','Urn Relic',text) : rare('Rings','Ruby Ring',text + ' (' + origin + ')')
+      const stat = matchItemModifiers(item).find(s => s.exactIds.includes(origin + '.' + suffix))
+      assert.equal(stat?.rolled, value, text)
+    }
+    if (codes) assert.deepEqual(collectUnmatchedModifiers(rare('Rings','Ruby Ring',text)),[text])
+  }
+  const mods = matchItemModifiers(rare('Rings', 'Ruby Ring', 'Lose 12 Mana when you Block',
+    '14% slower start of Energy Shield Recharge', '15% increased Spirit Reservation Efficiency',
+    'Blood Magic — Unscalable Value', '+2 to Level of all Engage Skills'))
+  for (const [id, value] of [['2122183138', -12], ['1782086450', -14], ['53386210', 15],
+    ['2801937280', undefined], ['448592698|253', 2]] as const) {
+    const row = mods.find(s => s.exactIds.includes('explicit.stat_' + id))
+    assert.ok(row, id)
+    assert.equal(row.rolled, value)
+  }
+})
+
+test('Exact preserves dual elemental/Chaos contributors and the listing drawer compares observed totals', () => {
+  const item = rare('Rings', 'Ruby Ring', '+20% to Fire and Chaos Resistances', '+15% to Cold Resistance (fractured)',
+    '+90 to maximum Life', '+12 to Strength')
+  const draft = buildPriceCheckDraft(item)
+  const toggle = (d: typeof draft) => applyPriceCheckDraftControl(d, item, 'bulk', 'exact-modifiers')!.draft
+  const exact = toggle(draft)
+  assert.equal(exact.stats.filter(s => s.enabled && !s.isPseudo).length, 4)
+  assert.equal(exact.stats.filter(s => s.enabled && s.isPseudo).length, 0)
+  assert.deepEqual(compilePriceCheckQuery(toggle(exact)).payload, compilePriceCheckQuery(draft).payload)
+  const listing = { ...makeListing('comp', 1, 'divine', new Date(NOW).toISOString()),
+    implicit_mods: ['+10% to all Elemental Resistances'], fractured_mods: ['+10% to Fire Resistance'],
+    explicit_mods: ['+100 to maximum Life', '+10 to Strength', '+24% to Chaos Resistance'] }
+  const deltas = modifierTotalDeltas(draft, listing)
+  assert.equal(deltas.find(d => d.label.includes('Elemental'))?.delta, 5)
+  assert.equal(deltas.find(d => d.label.includes('Chaos'))?.delta, 4)
+  assert.equal(deltas.find(d => d.label.includes('Life'))?.delta, 6)
+  assert.match(renderListingModsDrawer(listing, 'ov-pc', draft), /Total Elemental Resistance 40%/)
+  listing.explicit_mods.push('+40 to maximum Life while stationary')
+  assert.ok(!modifierTotalDeltas(draft, listing).some(d => d.label.includes('Life')))
+  assert.deepEqual(modifierTotalDeltas(draft, { ...listing, unidentified: true }), [])
+})
+
+test('empty enabled properties do not silently drop and hourly recency goes to Trade', () => {
+  const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM))
+  const empty = updatePriceCheckBound(updatePriceCheckBound(draft, 'prop', 'ev', 'min', ''), 'prop', 'ev', 'max', '')
+  assert.match(draftProblem(empty), /minimum or maximum/)
+  assert.equal(draftProblem(updatePriceCheckCheckbox(empty, 'prop', 'ev', false)), '')
+  const fresh = updateTradeAdvancedOptions(draft, 'listed:3hours')!
+  assert.match(JSON.stringify(compilePriceCheckQuery(fresh).payload), /"indexed":\{"option":"3hours"\}/)
+})
+
+test('changing tolerance keeps a manual maximum even in Min+ mode', () => {
+  const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM))
+  const key = draft.stats.find(s => s.enabled)!.key
+  const maxOnly = updatePriceCheckBound(updatePriceCheckBound(draft, 'stat', key, 'min', ''), 'stat', key, 'max', '42')
+  const open = applyPriceCheckDraftControl(maxOnly, undefined, 'boundMode', 'min-only')!.draft
+  assert.equal(open.stats.find(s => s.key === key)?.max, 42)
+  const edited = updatePriceCheckBound(open, 'prop', 'ev', 'max', '105')
+  const wide = applyPriceCheckDraftControl(edited, undefined, 'tol', 'wide')!.draft
+  assert.equal(wide.properties.find(p => p.key === 'ev')?.max, 105)
+  assert.equal(wide.stats.find(s => s.key === key)?.max, 42)
+})
 
 function marketBundle(): MarketRateSource {
   const snapshot: EconomySnapshot = {
@@ -460,11 +571,11 @@ test('matches PoE2 rare bow modifiers including local phys, skill level, and fra
   assert.equal(draft.properties.find(p => p.key === 'pdps')?.enabled, true)
   assert.equal(draft.properties.find(p => p.key === 'rune_sockets')?.min, 2)
   assert.equal(draft.properties.find(p => p.key === 'rune_sockets')?.enabled, false)
-  assert.equal(draft.stats.find(s => s.key === proj.key)?.enabled, false)
+  assert.equal(draft.stats.find(s => s.key === proj.key)?.enabled, true)
   assert.equal(draft.stats.find(s => s.key === localPhys!.key)?.enabled, false)
 
-  assert.deepEqual(statGroups(compilePriceCheckQuery(draft).payload), [])
-  const compiled = compilePriceCheckQuery(updatePriceCheckCheckbox(draft, 'stat', proj.key, true))
+  assert.deepEqual(statGroups(compilePriceCheckQuery(updatePriceCheckCheckbox(draft, 'stat', proj.key, false)).payload), [])
+  const compiled = compilePriceCheckQuery(draft)
   assert.ok(statGroups(compiled.payload).length >= 1)
   assert.equal((compiled.payload.query as Record<string, unknown>).type, undefined)
 })
@@ -530,7 +641,7 @@ test('weapon filters expose Total DPS and use the reference physical and element
     assert.equal(draft.properties.find(p => p.label === 'Total DPS')?.rolled, total)
     assert.deepEqual(weaponKeys(compilePriceCheckQuery(draft).payload), selected)
     assert.deepEqual(weaponKeys(buildSmartTradeSearch(item).query), selected)
-    assert.equal(draft.stats.some(s => s.enabled), false)
+    assert.deepEqual(draft.stats.filter(s => s.enabled).map(s => s.rawText), ['+4 to Level of all Projectile Skills'])
   }
   const physical = buildPriceCheckDraft(bow(0, 0))
   assert.equal(physical.properties.find(p => p.key === 'dps')?.rolled, 240)
@@ -586,8 +697,8 @@ test('emits count stat group for duplicate-hash Spirit modifiers and clean uniqu
   ].join('\n'))
   const chestDraft = buildPriceCheckDraft(chest, 'Forbidden Rites')
   const spirit = chestDraft.stats.find(stat => stat.rawText.includes('to Spirit'))!
-  assert.equal(spirit.enabled, false)
-  const compiledChest = compilePriceCheckQuery(updatePriceCheckCheckbox(chestDraft, 'stat', spirit.key, true))
+  assert.equal(spirit.enabled, true)
+  const compiledChest = compilePriceCheckQuery(chestDraft)
   const statGroups = (compiledChest.payload.query as { stats: Array<{ type: string; value?: { min: number } }> }).stats
   assert.ok(statGroups.some(g => g.type === 'count' && g.value?.min === 1))
 
@@ -1887,7 +1998,9 @@ test('Round 2 fixes: short labels, an additional, discrete %, tablet base/uses, 
   const usesPseudo = tabletDraft.stats.find(s => s.key === 'pseudo:uses-remaining')
   assert.ok(usesPseudo)
   assert.equal(usesPseudo.rolled, 10)
-  assert.equal(usesPseudo.enabled, false)
+  assert.equal(usesPseudo.enabled, true)
+  assert.equal(usesPseudo.min, 10)
+  assert.equal(usesPseudo.max, undefined)
   assert.ok(!tabletDraft.unmatchedModifiers.some(u => /uses remaining/i.test(u)))
 
   // 5. Waystone header properties do not pollute unmatched modifiers and expose map_iir / map_revives
@@ -1946,7 +2059,9 @@ test('Round 2 fixes: short labels, an additional, discrete %, tablet base/uses, 
     '+2(1-2) Charm Slots',
   ].join('\n'))
   const uniqDraft = buildPriceCheckDraft(ingenuity, 'Standard')
-  assert.equal(uniqDraft.stats.filter(s => s.enabled).length, 0)
+  assert.deepEqual(uniqDraft.stats.filter(s => s.enabled).map(s => s.rolled), [78])
+  assert.ok(statGroups(compilePriceCheckQuery(uniqDraft).payload).flatMap(group => group.filters)
+    .some(filter => filter.id === 'explicit.stat_2793222406'))
   const keyRolls = applyPriceCheckDraftControl(uniqDraft, ingenuity, 'bulk', 'key-rolls')
   assert.ok(keyRolls)
   assert.ok(keyRolls.draft.stats.filter(s => s.enabled).length >= 2)
@@ -2068,7 +2183,8 @@ test('Round 3 fixes: Flask/Charm headers & bases, Relic priority, Waystone alias
   ].join('\n'))
   const relicDraft = buildPriceCheckDraft(relic, 'Standard')
   assert.equal(relicDraft.itemBase, 'Seal Relic')
-  assert.equal(relicDraft.matchBase, false)
+  assert.equal(relicDraft.matchBase, true)
+  assert.equal((compilePriceCheckQuery(relicDraft).payload.query as { type: string }).type, 'Seal Relic')
   assert.equal(relicDraft.stats.filter(s => s.enabled).length, 2)
 
   // 3. Waystone wording aliases match real 1.0 lines cleanly
@@ -3273,12 +3389,15 @@ test('compaction narrows lower-priority explicit mods before fractured high-prio
   assert.ok(groups.some(g => g.type === 'count' && g.filters.some(f => f.id === 'explicit.stat_1202301673') && g.filters.some(f => f.id === 'fractured.stat_1202301673')))
 })
 
-test('reference gear defaults select proven totals while leaving other affixes editable', () => {
+test('amulet defaults add a verified skill level to the reference totals and leave ordinary rolls editable', () => {
   const gear = rare('Amulets', 'Solar Amulet', '+80 to maximum Life',
     '+20% to Fire Resistance', '+15% to Chaos Resistance', '25% increased Rarity of Items found',
     '12% increased Cast Speed', '+4 to Level of all Projectile Skills')
   const draft = buildPriceCheckDraft(gear, 'Standard')
   assert.deepEqual(draft.stats.filter(stat => stat.enabled).map(stat => stat.key).sort(),
+    ['explicit:explicit.stat_1202301673', 'pseudo:chaos-res', 'pseudo:ele-res', 'pseudo:total-life'])
+  const reference = applyPriceCheckDraftControl(draft, gear, 'bulk', 'reference-comparison')!.draft
+  assert.deepEqual(reference.stats.filter(s => s.enabled).map(s => s.key).sort(),
     ['pseudo:chaos-res', 'pseudo:ele-res', 'pseudo:total-life'])
   const rarity = draft.stats.find(stat => stat.rawText.includes('Rarity of Items'))
   assert.ok(rarity && !rarity.enabled && rarity.ids.length, 'rarity remains a manual comparison')
@@ -4144,7 +4263,8 @@ test('deep audit phase 2 regressions: sellerTradeUrl, staggered lowball outliers
   const url = sellerTradeUrl({ ...sampleResult([listing]), league: 'Standard' }, 's1')!
   const decoded = JSON.parse(decodeURIComponent(url.split('?q=')[1]))
   assert.equal(decoded.query.name, undefined)
-  assert.deepEqual(decoded.query.filters.map_filters.filters.area_level, { min: 80, max: 80 })
+  assert.deepEqual(decoded.query.filters.misc_filters.filters.area_level, { min: 80, max: 80 })
+  assert.equal(decoded.query.filters.map_filters, undefined)
 
   // 2. Two staggered lowball asks flagged cleanly by descending cut
   const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM), 'Standard')
@@ -4251,4 +4371,325 @@ test('Round 2 price check regressions: idle pinned banner uses -restore, Forgema
   const editor = numberEditor({} as HTMLElement, () => {}, () => {})
   const modEvent = { key: '1', ctrlKey: true, altKey: false, metaKey: false, preventDefault() { throw new Error('should not intercept Ctrl+1') } } as unknown as KeyboardEvent
   assert.equal(editor.handleKey(modEvent), false)
+})
+
+test('class defaults use matched effects selectively and preserve the manual rows', () => {
+  const examples: [string, string[], string[]][] = [
+    ['Gloves', ['15% increased Attack Speed', 'Adds 10 to 16 Cold Damage to Attacks', '+150 to Accuracy Rating'], ['681332047']],
+    ['Foci', ['+2 to Level of all Spell Skills', '60% increased Spell Damage', '15% increased Cast Speed'], ['124131830', '2974417149']],
+    ['Belts', ['Charm Slots: 3', '--------', '+50 to maximum Life'], ['1416292992', 'total_life']],
+    ['Helmets', ['+2 to Level of all Minion Skills', '20% increased Rarity of Items found'], ['2162097452']],
+    ['Rings', ['Adds 9 to 15 Fire Damage to Attacks', '15% increased Cast Speed', '+40 to Intelligence'], ['1573130764']],
+    ['Shields', ['+2% to all Maximum Elemental Resistances', '+60 to maximum Life'], ['1978899297', 'total_life']],
+    ['Quivers', ['+2 to Level of all Projectile Skills', '12% increased Attack Speed', '+22 to Dexterity'], ['1202301673', '681332047']],
+    ['Bows', ['Physical Damage: 10-20', 'Attacks per Second: 1.50', '--------', 'Bow Attacks fire an additional Arrow',
+      '+4 to Level of all Projectile Skills', '30% increased Physical Damage'], ['3885405204']],
+    ['Wands', ['+4 to Level of all Spell Skills', '75% increased Spell Damage', '19% increased Cast Speed'], ['124131830', '2974417149']],
+    ['Sceptres', ['Spirit: 125', '--------', '+4 to Level of all Minion Skills', 'Minions deal 60% increased Damage'], ['2162097452', '1589917703']],
+    ['Relics', ['20% increased maximum Honour', '+20% to Honour Resistance', '+10 to Strength'], ['3970123360', '2287831219']],
+    ['Precursor Tablets', ['Uses Remaining: 8', '--------', '20% increased Quantity of Items found in your Maps',
+      '15% increased Rarity of Items found in your Maps'], ['number_of_uses_remaining', '2390685262']],
+  ]
+  for (const [slot, lines, ids] of examples) {
+    const item = rare(slot, 'Test Base', ...lines)
+    const draft = buildPriceCheckDraft(item)
+    const active = draft.stats.filter(s => s.enabled)
+    assert.equal(active.length, ids.length, slot)
+    const filters = statGroups(compilePriceCheckQuery(draft).payload).flatMap(g => g.filters)
+    for (const id of ids) assert.ok(filters.some(f => f.id.endsWith('_' + id)), slot + ' ' + id)
+    const off = applyPriceCheckDraftControl(draft, item, 'bulk', 'none')!.draft
+    assert.equal(off.stats.length, draft.stats.length)
+    assert.ok(off.stats.every(s => !s.enabled))
+    assert.deepEqual(applyPriceCheckDraftControl(off, item, 'reset')!.draft.stats, draft.stats)
+  }
+})
+
+test('currency selection uses the cheapest independent ask and ignores bad price tokens and malformed dates', () => {
+  const draft = buildPriceCheckDraft(rare('Rings', 'Ruby Ring', '+60 to maximum Life'), 'Forbidden Rites')
+  const ask = (id: string, n: number, unit: string) => makeListing(id, n, unit, new Date(NOW).toISOString())
+  const cheap = ask('a', 30, 'exalted')
+  const costly = { ...ask('b', 2, 'divine'), account: cheap.account }
+  const rows = [cheap, costly, ask('c', 1, 'divine'), ask('x', 10, ' '), ask('y', 10, '  '),
+    ask('z', 4, '??'), ask('u', NaN, 'exalted')]
+  for (const listings of [rows, [...rows].reverse()]) {
+    const result = { ...sampleResult(listings), league: draft.league }
+    const a = analyzePriceCheck(result, draft, marketBundle(), 'Exalted Orb', NOW)
+    assert.equal(a.displayCurrency, 'Exalted Orb')
+    assert.equal(a.median, 90)
+    assert.equal(a.unpricedCount, 4)
+    assert.equal(sellerTradeUrl(result, 'x'), undefined)
+  }
+  for (const indexed of ['1', '2026-12-06', '2026-02-30T01:00:00Z']) {
+    const a = analyzePriceCheck(sampleResult([{ ...cheap, indexed }]), draft, null, 'Exalted Orb', NOW)
+    assert.equal(a.listings[0].ageLabel, '\u2014')
+  }
+})
+
+test('DPS targets use projected quality while listing deltas use copied DPS and incomplete data stays optional', () => {
+  const bow = (...lines: string[]) => buildPriceCheckDraft(rare('Bows', 'Gemini Bow', 'Physical Damage: 90-110', ...lines))
+  const draft = bow('Attacks per Second: 2.00')
+  assert.equal(draft.properties.find(p => p.key === 'pdps')?.rolled, 240)
+  const row = { ...makeListing('a', 1, 'exalted', new Date(NOW).toISOString()), pdps: 210 }
+  assert.equal(propertyDeltas(draft, row).find(p => p.label === 'Physical DPS')?.delta, 10)
+  for (const lines of [['Attacks per Second: 2.00oops'], ['Attacks per Second: -1.00'],
+    ['Attacks per Second: 2', 'Fire Damage: 20-40', 'Elemental Damage: 20-40 (Fire)']]) {
+    assert.ok(!bow(...lines).properties.some(p => p.key.endsWith('dps')))
+  }
+})
+
+test('unverified, fixed and contradictory rolls stay out of defaults', () => {
+  for (const roll of ['78', '78(78-78)', '99(40-80)']) {
+    const unique = parseItem('Item Class: Belts\nRarity: Unique\nIngenuity\nUtility Belt\n--------\n' +
+      roll + '% increased Bonuses gained from Equipped Rings')
+    assert.ok(buildPriceCheckDraft(unique).stats.every(s => !s.enabled))
+  }
+  const tablet = rare('Precursor Tablets', 'Breach Precursor Tablet', 'Uses Remaining: 10', '--------', '3 uses remaining')
+  assert.ok(!buildPriceCheckDraft(tablet).stats.some(s => s.key === 'pseudo:uses-remaining'))
+  const malformed = rare('Belts', 'Utility Belt', 'Charm Slots: 3.5', 'Armour: -250', 'Spirit: 56oops')
+  const draft = buildPriceCheckDraft(malformed)
+  assert.ok(!draft.stats.some(s => s.enabled) && !draft.properties.some(p => p.enabled))
+  const invalid = { ...sampleResult([makeListing('a', 10, 'exalted', new Date(NOW).toISOString())]), fetched_at: NaN }
+  const a = analyzePriceCheck(invalid, draft, null, 'Exalted Orb', NOW)
+  assert.equal(a.logPayload, undefined)
+  assert.match(a.copyText!, /Check time unknown/)
+})
+
+test('Trade variants keep signed rolls, fixed numbers and area wording separate', async () => {
+  const {default: variants} = await import('../src/price-variants.json')
+  assert.ok(Object.keys(variants).length >= 150)
+  for (const [phrase,[suffix, ,mode,sign]] of Object.entries(variants)) {
+    const text = phrase.replace('#','17')
+    const origin = mode === 'implicit-presence' ? 'implicit' : mode === 'relic-presence' ? 'sanctum' : 'explicit'
+    const item = origin === 'sanctum' ? rare('Relics','Urn Relic',text) :
+      rare(String(mode).startsWith('area') ? 'Waystones' : 'Rings', 'Test Base', '{ ' + origin + ' Modifier }', text)
+    const presence = String(mode).endsWith('presence')
+    const rows = matchItemModifiers(item).filter(s => !s.isPseudo)
+    assert.equal(rows.length, 1, text)
+    assert.deepEqual(rows[0].exactIds, [origin + '.' + suffix], text)
+    assert.equal(rows[0].rolled, presence ? undefined : Number(sign) * 17, text)
+    assert.equal(Boolean(rows[0].presenceOnly), presence, text)
+    assert.deepEqual(collectUnmatchedModifiers(item), [], text)
+  }
+  const item = rare('Rings','Gold Ring','Lose 4 Life per Enemy Hit with Attacks',
+    'Every 3 seconds, Consume a nearby Corpse to Lose 8% of maximum Life',
+    '14% increased Quantity of Items found', 'Every 6 seconds, Consume a nearby Corpse to Lose 8% of maximum Life')
+  const rows = matchItemModifiers(item)
+  assert.equal(rows.find(s => s.exactIds.includes('explicit.stat_2797971005'))?.rolled,-4)
+  assert.equal(rows.find(s => s.exactIds.includes('explicit.stat_3764198549'))?.rolled,-8)
+  assert.equal(collectUnmatchedModifiers(item).length,2)
+})
+
+test('Charm maximum charges are distinct from charges gained and per-use changes', () => {
+  const charm = rare('Charms','Silver Charm','51(47-54)% increased Charges','40% increased Charges gained',
+    '15% reduced Charges per use. -1% to this value when used','--------',
+    'Used automatically when condition is met. Can only hold charges while in belt. Refill at Wells or by killing monsters.')
+  const d = buildPriceCheckDraft(charm)
+  const max = d.stats.find(s => s.exactIds.includes('explicit.stat_1366840608'))!
+  assert.equal(max.rolled,51)
+  assert.deepEqual(max.tierRange,[47,54])
+  assert.equal(d.stats.find(s => s.exactIds.includes('explicit.stat_3196823591'))?.rolled,40)
+  assert.equal(d.stats.find(s => s.exactIds.includes('explicit.stat_388617051'))?.rolled,-15)
+  assert.deepEqual(d.unmatchedModifiers,[])
+  assert.deepEqual(collectUnmatchedModifiers(rare('Rings','Gold Ring','51% increased Charges')),['51% increased Charges'])
+  assert.equal(collectUnmatchedModifiers(rare('Charms','Silver Charm','51% increased Charges (implicit)')).length,1)
+})
+
+test('Legacy options remain distinct and only complete known flavour sections are ignored', () => {
+  const lines = ['Item Class: Belts','Rarity: Unique','Mageblood','Utility Belt','--------',
+    'Legacy of Gold(...) — Unscalable Value','Legacy of Jade(…)','Legacy of Fake(...)','--------',
+    'Rivers of power coursed through their veins.', 'Now, that power is yours, for good or ill.']
+  const d = buildPriceCheckDraft(parseItem(lines.join('\n')))
+  assert.deepEqual(d.unmatchedModifiers,['Legacy of Fake(...)'])
+  d.stats.forEach(s => s.enabled = true)
+  const groups = statGroups(compilePriceCheckQuery(d).payload)
+  for (const n of [5,7]) {
+    assert.ok(groups.some(g => g.filters.some(f => f.id === 'explicit.stat_264262054|' + n && !f.value)))
+  }
+  assert.equal(collectUnmatchedModifiers(parseItem(lines.slice(0,-1).join('\n'))).length,2)
+})
+
+test('presence filters never claim a numeric count and level-less skills stay informational', () => {
+  const singular = buildPriceCheckDraft(rare('Crossbows','Siege Crossbow','Loads an additional bolt'))
+  assert.equal(singular.stats.find(s => s.exactIds.includes('explicit.stat_1967051901'))?.presenceOnly,true)
+  const draft = buildPriceCheckDraft(rare('Crossbows','Siege Crossbow','Loads 2(1-2) additional bolts'))
+  const bolt = draft.stats.find(s => s.presenceOnly)!
+  assert.equal(bolt.enabled,false)
+  assert.equal(bolt.tierRange,undefined)
+  assert.equal(bolt.rolled,undefined)
+  Object.assign(bolt,{enabled:true,min:2,max:2})
+  const compiled = compilePriceCheckQuery(draft)
+  const filter = statGroups(compiled.payload).flatMap(g => g.filters).find(f => f.id === 'explicit.stat_1967051901')
+  assert.ok(filter && !filter.value)
+  assert.match(compiled.summary,/Presence only, any roll/)
+  const html = renderPriceCheckPanel({
+    prefix: 'wb-pc', mode: 'full', draft, dirty: false, leagues: [], loading: false, filtersOpen: true,
+    cooldownRemainingSecs: 0, desktop: true, hasActiveSession: false, bundle: null, defaultCurrency: 'Exalted Orb',
+  })
+  assert.match(html,/Presence only/)
+  assert.match(html,/Any roll/)
+  const shield = buildPriceCheckDraft(rare('Targes','Polished Targe','Grants Skill: Parry','Grants Skill: Unknown Skill'))
+  assert.deepEqual(shield.unindexedSkills,['Grants Skill: Parry'])
+  assert.deepEqual(shield.unmatchedModifiers,['Grants Skill: Unknown Skill'])
+  assert.ok(!shield.stats.some(s => s.pool === 'skill'))
+  assert.match(compilePriceCheckQuery(shield).summary,/Parry \(no level, not filtered\)/)
+})
+
+test('Relic, Waystone and rune aliases preserve origin even when a suffix is shared', () => {
+  const relic = rare('Relics','Urn Relic','12% increased Monster Damage','Players have +8% to All Resistances')
+  const map = rare('Waystones','Waystone (Tier 5)','Monster Level: 78','Magic Monsters: +30%','Rare Monsters: +71%',
+    '--------','12% increased Monster Damage','9% reduced Effectiveness of Monsters in your Maps',
+    '--------','Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.')
+  const stat = (item: ReturnType<typeof rare>, id:string) => matchItemModifiers(item).find(s => s.exactIds.includes(id))
+  assert.equal(stat(relic,'sanctum.stat_1890519597')?.rolled,12)
+  assert.equal(stat(relic,'sanctum.stat_3128852541')?.rolled,8)
+  assert.equal(stat(map,'explicit.stat_1890519597')?.rolled,12)
+  assert.equal(stat(map,'explicit.stat_2065500219')?.rolled,-9)
+  assert.deepEqual(collectUnmatchedModifiers(map),[])
+  assert.equal(map.properties['Monster Level'],'78')
+  const rune = rare('Bows','Heavy Bow','14% reduced Attack Damage against Rare or Unique (rune)')
+  assert.equal(stat(rune,'rune.stat_2077615515')?.rolled,-14)
+  const uncertain = rare('Rings','Ruby Ring','Chance to Block Attack Damage is Unlucky','You can only Socket 2 Emerald Jewels in this item')
+  assert.equal(collectUnmatchedModifiers(uncertain).length,2)
+})
+
+test('live Trade wording preserves the fixed Abyss cap, timer seconds and rune sign', () => {
+  const tablet = buildPriceCheckDraft(rare('Precursor Tablets','Abyss Tablet',
+    'Abyssal Monsters have 11% increased Effectiveness for each closed Pit'))
+  const effect = tablet.stats.find(s => s.exactIds.includes('explicit.stat_664606484'))!
+  assert.equal(effect.rolled,11)
+  effect.enabled = true
+  const html = renderListingModsDrawer({...makeListing('tablet',1,'exalted',new Date(NOW).toISOString()),
+    explicit_mods:['Abyssal Monsters have 13% increased Effectiveness for each closed Pit, up to 100%']},'ov-pc',tablet)
+  assert.match(html,/up to 100% <b class="pc-mod-delta is-up"[^>]*>\+2%/)
+  for (const [text,n] of [['1 second',1],['3 seconds',3]] as const) {
+    const item = rare('Precursor Tablets','Delirium Tablet','Slaying Rare Monsters in your Maps pauses the Delirium Mirror Timer for ' + text)
+    assert.equal(matchItemModifiers(item).find(s=>s.exactIds.includes('explicit.stat_2323782229'))?.rolled,n)
+  }
+  const rune = "5% to amount of Damage Prevented by Deflection if you haven't Deflected a Hit Recently"
+  assert.equal(matchItemModifiers(rare('Body Armours','Test',rune+' (rune)')).find(s=>s.pool==='rune')?.rolled,5)
+  assert.deepEqual(collectUnmatchedModifiers(rare('Rings','Test',rune)),[rune])
+})
+
+test('do not mix Guard percentage with seconds or assume an unverified fractional Rage delay', () => {
+  const guard = 'Gain Guard equal to 75% of Current Runic Ward for 10 seconds when Effect ends'
+  for (const item of [rare('Life Flasks','Test',guard),
+    rare('Helmets','Test','Inherent Rage loss starts 4.7 seconds later (desecrated)')]) {
+    const stat = buildPriceCheckDraft(item).stats.find(s=>s.presenceOnly)!
+    assert.equal(stat.rolled,undefined)
+    assert.equal(stat.enabled,false)
+  }
+  for (const line of ['Attacks cannot inflict Bleeding (implicit)','Players fire 2 additional Projectiles',
+    'Chance to Block Attack Damage is Unlucky','Has 3 to 5 Fire damage, 2 to 4 per Boss\'s Face Broken']) {
+    assert.equal(collectUnmatchedModifiers(rare('Rings','Test',line)).length,1,line)
+  }
+})
+
+import listingPhrases from '../src/listing-phrases.json'
+import { listingTextRule } from '../src/listing-text'
+
+test('every reviewed listing phrase survives item copy and matches only complete text', () => {
+  assert.equal(new Set(listingPhrases).size, 45)
+  const row = makeListing('local', 3, 'exalted', new Date(NOW).toISOString())
+  const missed = []
+  for (const phrase of listingPhrases) {
+    const line = phrase.replaceAll('#', '7')
+    const draft = buildPriceCheckDraft(rare('Rings', 'Gold Ring', line), 'Standard')
+    if (!draft.listingFilters?.length) { missed.push(line); continue }
+    assert.equal(listingTextRule(draft.listingFilters), undefined)
+    const active = updatePriceCheckCheckbox(draft, 'stat', 'local:0', true)
+    const rule = listingTextRule(active.listingFilters)!
+    assert.ok(rule.matches({ ...row, explicit_mods: [line] }), line)
+    for (const other of listingPhrases) {
+      if (other === phrase) continue
+      assert.ok(!rule.matches({ ...row, explicit_mods: [other.replaceAll('#', '7')] }), phrase + ' vs ' + other)
+    }
+    assert.ok(!rule.matches({ ...row, explicit_mods: [line + ' during flask effect'] }), line)
+    assert.ok(!rule.matches({ ...row, explicit_mods: [] }), line)
+    if (phrase.includes('#')) {
+      const changed = { ...row, implicit_mods: [line.replace('7', '8')] }
+      assert.ok(!rule.matches(changed))
+      const loose = listingTextRule(updatePriceCheckCheckbox(active, 'stat', 'local-roll:0', false).listingFilters)!
+      assert.ok(loose.matches(changed))
+      if (line.includes('4 additional Pits')) {
+        assert.ok(!loose.matches({ ...row, explicit_mods: [line.replace('4 additional', '3 additional')] }))
+      }
+      if (line.indexOf('7') !== line.lastIndexOf('7')) {
+        const differentLast = { ...row, explicit_mods: [line.slice(0, line.lastIndexOf('7')) + '8' + line.slice(line.lastIndexOf('7') + 1)] }
+        assert.ok(!rule.matches(differentLast))
+        assert.ok(loose.matches(differentLast))
+      }
+      assert.ok(!loose.matches({ ...row, implicit_mods: [line.replace('7', '-7')] }))
+    }
+  }
+  assert.deepEqual(missed, [])
+})
+
+test('local requirements intersect before seller selection and estimates, keeping Trade candidates intact', () => {
+  const first = '16% more Immobilisation buildup'
+  const second = 'Chance to Block Attack Damage is Unlucky'
+  const initial = buildPriceCheckDraft(rare('Rings', 'Gold Ring', first, second), 'Standard')
+  const draft = updatePriceCheckCheckbox(updatePriceCheckCheckbox(initial,'stat','local:0',true),'stat','local:1',true)
+  assert.equal(broadenComparison(draft), undefined)
+  assert.deepEqual(compilePriceCheckQuery(draft).payload, compilePriceCheckQuery({ ...initial, collapseByAccount: false }).payload)
+  const listing = (price: number, ...mods: string[]) => ({
+    ...makeListing(String(price), price, 'exalted', new Date(NOW).toISOString()), explicit_mods: mods, account: 'same',
+  })
+  const page = sampleResult([listing(1,first),listing(2,first,second.replace('Unlucky','Lucky')),
+    listing(3,first.replace('more','less'),second),listing(4)])
+  const empty = analyzePriceCheck(page,draft,null,'Exalted Orb',NOW)
+  assert.equal(empty.median, undefined)
+  assert.equal(empty.copyText, undefined)
+  assert.equal(empty.logPayload, undefined)
+  const more = sampleResult([...page.listings,listing(9,first,second),listing(11,first,second)])
+  const a = analyzeDesk(more,draft,null,'Exalted Orb',newDesk(),NOW)
+  assert.equal(a.median,9)
+  assert.equal(a.fetchedCount,2)
+  assert.equal(more.listings.length,6)
+  assert.match(a.copyText!, /matched 2 of 6 checked/)
+  assert.match(a.logPayload!.text, /Trade link is broader/)
+})
+
+test('indexed shared Trade IDs require their own wording before pricing', () => {
+  const wind = 'Wind Skills which can be boosted by Elemental Ground Surfaces count\nas being boosted by '
+  const cases = [
+    [wind + 'Chilled Ground', wind + 'Shocked Ground'],
+    ['Wind Skills which can be boosted by Elemental Ground Surfaces have 40% chance\nto count as being boosted by Ignited Ground',
+      listingPhrases[32].replaceAll('#', '40')],
+    ['Physical Damage of Enemies Hitting you is Lucky', 'Physical Damage of Enemies Hitting you is Unlucky'],
+    ['Lightning Damage of Enemies Hitting you is Lucky', 'Lightning Damage of Enemies Hitting you is Unlucky'],
+    ['Lightning Damage of Enemies Hitting you is Lucky during effect', 'Lightning Damage of Enemies Hitting you is Unlucky during effect'],
+    ['Damage of Enemies Hitting you is Unlucky while you are on Low Life', 'Damage of Enemies Hitting you is Lucky while you are on Low Life'],
+    ['Cannot cause Immobilisation buildup', '16% more Immobilisation buildup'],
+    ['Cursed Enemies you kill have a 6% chance to explode, dealing a quarter of their maximum Life as Chaos damage',
+      'Cursed Enemies killed by you, or by Allies in your Presence, have a 6% chance to explode, dealing a quarter of their maximum Life as Chaos damage'],
+    ['You can only Socket 1 Ruby Jewel in this item', 'You can only Socket 1 Sapphire Jewel in this item'],
+    ["Has 8 to 12 Physical damage, +3 to +4 per Boss's Face Broken", "Has 9 to 14 Fire damage, +3 to +5 per Boss's Face Broken"],
+    ['Chance to Block Damage is Lucky', 'Chance to Block Attack Damage is Unlucky'],
+    ['Monsters fire 2 additional Projectiles', 'Players and Monsters fire 2 additional Projectiles'],
+    ['Abyss Pits in Map are twice as likely to have Rewards', 'Abyss Pits in Map always have Rewards'],
+    ['Map has 20% chance to contain four additional Abysses', 'Abysses have a 20% chance to contain 4 additional Pits'],
+    ['Delirium Encounters in Map are 16% more likely to spawn Unique Bosses', '16% increased chance to manifest additional Unique Boss Shards within Delirium Fog'],
+    ['Critical Hit chance is Lucky against Parried enemies', 'Critical Hit chance is Unlucky against Parried enemies', 'rune'],
+    ['Attacks have 20% chance to inflict Bleeding', 'Attacks cannot inflict Bleeding', 'implicit'],
+  ]
+  for (const [right, wrong, pool = 'explicit'] of cases) {
+    const initial = buildPriceCheckDraft(rare('Rings', 'Gold Ring', right + (pool === 'explicit' ? '' : ' (' + pool + ')')), 'Standard')
+    const stat = initial.stats[0]
+    assert.ok(stat, right)
+    const draft = updatePriceCheckCheckbox(initial, 'stat', stat.key, true)
+    const compiled = compilePriceCheckQuery(draft)
+    assert.ok(JSON.stringify(compiled.payload).includes(stat.ids[0]), right)
+    assert.ok(!JSON.stringify(compiled.payload).includes('collapse'), right)
+    const listing = (n: number, line: string, origin = pool) => ({
+      ...makeListing(String(n), n, 'exalted', new Date(NOW).toISOString()),
+      matched_hashes: stat.ids, [origin + '_mods']: [line],
+    })
+    const result = sampleResult([listing(1, wrong), listing(2, right, 'crafted'), listing(3, ''), listing(8, right)])
+    const analysis = analyzeDesk(result, draft, null, 'Exalted Orb', newDesk(), NOW)
+    assert.equal(analysis.median, 8, right)
+    assert.equal(analysis.fetchedCount, 1, right)
+    assert.equal(analysis.listings[0].raw.id, '8')
+    assert.equal(broadenComparison(draft), undefined)
+    assert.equal(listingTextRule(undefined, [{ ...stat, enabled: false }]), undefined)
+  }
 })

@@ -39,3 +39,10 @@
   }
   .shell:has(.poe-ninja-workspace) .topbar-right { display: none; }
 }
+.poe-ninja-navigation .ninja-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.ninja-tools .button { flex: 1; min-width: 28px; min-height: 28px; padding: 4px; }
+.ninja-tools [data-poe-ninja="back"] svg { transform: rotate(180deg); }
+.is-rail-collapsed .sidebar .ninja-tools { flex-direction: column; }
+.economy-web-slot { flex-wrap: wrap; align-content: center; }
+#economy-web-status { flex-basis: 100%; text-align: center; }
+#economy-web-slot button[hidden] { display: none; }

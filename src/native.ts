@@ -69,6 +69,11 @@ export interface TradeListing {
   gem_level?: number | null
   map_tier?: number | null
   map_iir?: number | null
+  map_packsize?: number | null
+  map_bonus?: number | null
+  map_rare_monsters?: number | null
+  map_magic_monsters?: number | null
+  reload_time?: number | null
   map_revives?: number | null
   implicit_mods: string[]
   enchant_mods: string[]

@@ -1,4 +1,5 @@
-import { categories, isCategory, type EconomySnapshot, type EquipmentDetails, type Quote } from './intelligence'
+import { overviewUnits } from './economy-rates'
+import { categories, isCategory, isStale as providerStale, type EconomySnapshot, type EquipmentDetails, type Quote } from './intelligence'
 import { currencyKey } from './currency-catalog'
 import marketNames from './currency-markets.json'
 import { indexedPairHistory, marketIdByName, marketItemName, type MarketHistory } from './market'
@@ -67,16 +68,11 @@ export interface EconomyTableOptions {
 }
 const hour = 3600
 const sourceFreshMs = 2 * hour * 1000
-const referenceNames: Record<string, string> = { divine: 'Divine Orb', chaos: 'Chaos Orb', exalted: 'Exalted Orb' }
 
 function finite(v: unknown): v is number { return typeof v === 'number' && Number.isFinite(v) }
 function positive(v: unknown): v is number { return finite(v) && v > 0 }
 function nonnegative(v: unknown): v is number { return finite(v) && v >= 0 }
 function text(v: unknown) { return typeof v === 'string' && v.trim() ? v.trim() : undefined }
-function providerStale(snap: EconomySnapshot, now: number) {
-  return Boolean(snap.warning || !positive(snap.observed_at) ||
-         snap.observed_at > now + 300000 || now - snap.observed_at > sourceFreshMs)
-}
 
 function ninjaPrice(quote: Quote, snap: EconomySnapshot, denomination: string) {
   if (!positive(quote.price)) return {}
@@ -84,10 +80,9 @@ function ninjaPrice(quote: Quote, snap: EconomySnapshot, denomination: string) {
   const denom = currencyKey(denomination)
   if (denom === primary) return { price: quote.price, quote: denomination,
     priceMethod: quote.price_basis === 'core-rate' ? 'core-rate' as const : 'direct' as const }
-  const rates = Object.entries(snap.rates ?? {}).filter(([id, rate]) => positive(rate) &&
-    currencyKey(snap.rate_names?.[id] ?? referenceNames[id] ?? '') === denom)
-  if (rates.length !== 1) return {}
-  const cost = quote.price * rates[0][1]
+  const units = overviewUnits(snap, denomination)
+  if (!units) return {}
+  const cost = quote.price * units
   return positive(cost) ? { price: cost, quote: denomination, priceMethod: 'same-overview-cross' as const } : {}
 }
 
@@ -164,7 +159,7 @@ for (const index of [marketNames.groups, marketNames.offline]) for (const [key, 
     else if (gggCategories.get(normalized) !== key) gggCategories.set(normalized, null)
   }
 }
-for (const name of Object.values(referenceNames)) gggCategories.set(currencyKey(name), 'Currency')
+for (const name of ['Divine Orb', 'Chaos Orb', 'Exalted Orb']) gggCategories.set(currencyKey(name), 'Currency')
 
 function gggRows(market: MarketHistory, league: string, denomination: string, now: number): EconomyTableRow[] {
   const denomId = marketIdByName(market, league, denomination)

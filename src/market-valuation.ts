@@ -1,3 +1,4 @@
+import { overviewUnits, snapshotExpired } from './economy-rates'
 import { currencyGroups, currencyKey } from './currency-catalog'
 import { indexedPairHistory, isPrivateLeague, leagueRank, marketIdByName, marketItemName, orderedMarketLeagues, pairHistory, preferredMarketLeague, type MarketHistory } from './market'
 import type { Category, EconomySnapshot, Quote } from './intelligence'
@@ -187,10 +188,7 @@ function pickQuote(quotes: Quote[], targetKey: string): Quote | undefined {
   const matches = quotes.filter(q => currencyKey(q.name) === targetKey && validPositive(q.price))
   if (!matches.length) return undefined
   const clean = matches.filter(q => !q.variant && q.corrupted !== true)
-  if (clean.length === 1) return clean[0]
-  const unvaried = matches.filter(q => !q.variant)
-  if (unvaried.length === 1) return unvaried[0]
-  return clean[0] ?? unvaried[0] ?? matches[0]
+  return clean.length === 1 ? clean[0] : undefined
 }
 
 function latestDirectExchangeRate(
@@ -304,11 +302,15 @@ function evaluateNinjaCandidate(
   market: MarketHistory | null | undefined,
   now: number,
 ): TriCurrencyValue | undefined {
-  const scoped = league ? snapshots.filter(s => s.league === league) : snapshots
+  if (!league.trim() || !targetKey) return undefined
+  const scoped = snapshots.filter(s => s.league === league && validPositive(s.observed_at) && s.observed_at <= now + 300_000)
   if (!scoped.length) return undefined
 
-  // Prefer freshest non-warning snapshot that contains a match.
+  const expired = (snap: EconomySnapshot) => snapshotExpired(snap, now)
+  // Prefer a usable observation even when an expired one was fetched later.
   const sorted = [...scoped].sort((a, b) => {
+    const freshness = Number(Boolean(a.warning) || expired(a)) - Number(Boolean(b.warning) || expired(b))
+    if (freshness) return freshness
     const aWarn = a.warning ? 1 : 0
     const bWarn = b.warning ? 1 : 0
     if (aWarn !== bWarn) return aWarn - bWarn
@@ -337,9 +339,9 @@ function evaluateNinjaCandidate(
   const rateEvidence: NonNullable<TriCurrencyValue['rateEvidence']> = {}
   const snapshotEvidence = (snap: EconomySnapshot): RateEvidence => ({
     observedAt: snap.observed_at,
-    warning: Boolean(snap.warning) || snap.valid_until < now,
+    warning: Boolean(snap.warning) || expired(snap),
     source: 'poe.ninja',
-    stale: Boolean(snap.warning) || snap.valid_until < now || (now - snap.observed_at > 2 * 60 * 60 * 1000),
+    stale: Boolean(snap.warning) || expired(snap),
   })
   const baseEvidence = snapshotEvidence(matchedSnapshot)
   const rates: Partial<Record<TradeCurrency, number>> = {}
@@ -347,6 +349,20 @@ function evaluateNinjaCandidate(
   if (primaryCurrency) {
     rates[primaryCurrency] = selfCurrency === primaryCurrency ? 1 : matchedQuote.price
     rateEvidence[primaryCurrency] = selfCurrency === primaryCurrency ? {} : baseEvidence
+  }
+
+  // Core rates express units per primary. Use the selected overview before
+  // combining observations taken at different times or from other sources.
+  if (primaryCurrency && !baseEvidence.stale) {
+    for (const currency of TRADE_CURRENCIES) {
+      if (rates[currency] !== undefined) continue
+      const units = overviewUnits(matchedSnapshot, currency)
+      const derived = units && rates[primaryCurrency]! * units
+      if (validPositive(derived)) {
+        rates[currency] = derived
+        rateEvidence[currency] = baseEvidence
+      }
+    }
   }
 
   // Derive cross-rates using same-league Currency snapshots, preferring fresh snapshots over stale ones.
@@ -429,8 +445,7 @@ function evaluateNinjaCandidate(
 
   const trend = Array.isArray(matchedQuote.trend) ? matchedQuote.trend : []
   const anyDerivedStale = Object.values(rateEvidence).some(ev => ev?.stale)
-  const stale = Boolean(matchedSnapshot.warning) || matchedSnapshot.valid_until < now ||
-    (now - matchedSnapshot.observed_at > 2 * 60 * 60 * 1000) ||
+  const stale = Boolean(baseEvidence.stale) ||
     (!Object.keys(rates).some(tc => tc !== selfCurrency && !rateEvidence[tc as TradeCurrency]?.stale) && anyDerivedStale)
 
   return {
@@ -715,7 +730,7 @@ export function marketItemCandidates(
   for (const snap of scopedSnapshots) {
     const cat = categoryLabel(snap.category)
     for (const quote of snap.quotes) {
-      if (quote.variant) continue
+      if (quote.variant || quote.corrupted) continue
       upsert(quote.name, cat, validPositive(quote.price))
     }
   }
