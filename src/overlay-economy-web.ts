@@ -12,6 +12,7 @@ let serial = Promise.resolve()
 let failed = false
 let currencyUrl: string | undefined
 let pendingSection: 'economy' | 'menu' | undefined
+let pendingAction: 'back' | 'reload' | 'focus-search' | undefined
 let active = false
 let attachedRoot: HTMLElement | null = null
 let lastUrl = startUrl
@@ -52,7 +53,7 @@ export function sendOverlayNinjaSection(section: 'economy' | 'menu') {
 }
 
 export function sendOverlayNinjaAction(action: 'back' | 'reload' | 'focus-search') {
-  if (!desktop || !active) return
+  if (!desktop || !active) return Promise.resolve(false)
   if (failed) {
     if (action === 'reload') {
       failed = false
@@ -60,11 +61,26 @@ export function sendOverlayNinjaAction(action: 'back' | 'reload' | 'focus-search
       setStatus('Loading poe.ninja…')
       queue()
     }
-    return
+    return Promise.resolve(false)
   }
-  serial = serial.then(async () => {
-    if (!active || failed) return
-    await native.overlayEconomyPanel({ mode: 'section', section: action }).catch(() => undefined)
+  if (raf !== 0 || !requested || requested.startsWith('["hide"')) {
+    pendingAction = action
+    queue()
+    return Promise.resolve(true)
+  }
+  return new Promise<boolean>(resolve => {
+    serial = serial.then(async () => {
+      if (!active || failed) {
+        resolve(false)
+        return
+      }
+      try {
+        await native.overlayEconomyPanel({ mode: 'section', section: action })
+        resolve(true)
+      } catch {
+        resolve(false)
+      }
+    })
   })
 }
 
@@ -119,18 +135,26 @@ function sync() {
   }
   send('show', { x, y, width, height })
   const section = pendingSection
-  if (!section) return
+  const action = pendingAction
+  pendingAction = undefined
+  if (!section && !action) return
   const key = requested
   serial = serial.then(async () => {
-    if (section !== pendingSection || key !== requested || failed || !active) return
-    try {
-      await native.overlayEconomyPanel({ mode: 'section', section })
-      if (pendingSection === section) pendingSection = undefined
-    } catch {
-      if (pendingSection !== section || key !== requested || !active) return
-      failed = true
-      setStatus('PoE Ninja could not open inside the overlay. Open it in your browser or use Converter & Offline.')
-      send('hide')
+    if (key !== requested || failed || !active) return
+    if (section && section === pendingSection) {
+      try {
+        await native.overlayEconomyPanel({ mode: 'section', section })
+        if (pendingSection === section) pendingSection = undefined
+      } catch {
+        if (pendingSection !== section || key !== requested || !active) return
+        failed = true
+        setStatus('PoE Ninja could not open inside the overlay. Open it in your browser or use Converter & Offline.')
+        send('hide')
+        return
+      }
+    }
+    if (action && !failed && active && key === requested) {
+      await native.overlayEconomyPanel({ mode: 'section', section: action }).catch(() => undefined)
     }
   })
 }
@@ -141,10 +165,16 @@ function queue() {
 
 export function hideOverlayEconomyWeb() {
   active = false
+  currencyUrl = undefined
+  pendingSection = undefined
+  pendingAction = undefined
   if (raf) {
     cancelAnimationFrame(raf)
     raf = 0
   }
+  window.removeEventListener('resize', queue)
+  document.removeEventListener('visibilitychange', queue)
+  document.removeEventListener('toggle', queue, true)
   observer?.disconnect()
   observer = undefined
   if (desktop) send('hide')

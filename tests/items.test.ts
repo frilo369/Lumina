@@ -444,12 +444,31 @@ test('build map-risk profiles mute ignored risks and build compact PoE2 stash re
   assert.match(allMuted.detail, /2 ignored for your build/)
 
   const avoid = buildStashRegex(['max-resist', 'recovery', 'crit'], 'avoid')
-  assert.equal(avoid.regex, '!"max.*res|recov|regen|leech|critical"')
+  assert.equal(avoid.regex, '!"max.*res|life.*recov|regen|leech|flask char|critical hit c|critical dam"')
   assert.equal(avoid.overLimit, false)
   const match = buildStashRegex(['max-resist', 'crit'], 'match')
-  assert.equal(match.regex, '"max.*res|critical"')
+  assert.equal(match.regex, '"max.*res|critical hit c|critical dam"')
   const allRules = buildStashRegex(mapRiskRules.map(r => r.id), 'avoid')
   assert.equal(allRules.overLimit, false, 'all built-in rules fit within PoE2 250-char stash search limit')
+
+  // PoE2 1.0 Extra Damage prefixes omit trailing "Damage", and Bleeding/Ailment Application must match.
+  for (const mod of [
+    'Monsters deal 30% of Damage as Extra Chaos',
+    'Monsters deal 28% of Damage as Extra Cold',
+    'Monsters deal 29% of Damage as Extra Fire',
+    'Monsters deal 27% of Damage as Extra Lightning',
+    'Monsters have 25% chance to inflict Bleeding on Hit',
+    'Monster have 40% increased Elemental Ailment Application',
+  ]) {
+    assert.ok(findMapRisks([mod]).length > 0, `expected risk match for: ${mod}`)
+  }
+  const avoidRe = new RegExp(allRules.regex.slice(2, -1), 'i')
+  assert.equal(avoidRe.test('Monsters deal 30% of Damage as Extra Chaos'), true)
+  assert.equal(avoidRe.test('Monsters have 25% chance to inflict Bleeding on Hit'), true)
+  assert.equal(avoidRe.test('Players have 25% reduced Extra Damage from Critical Hits'), false)
+  assert.equal(avoidRe.test('Players have 40% less Cooldown Recovery Rate'), false)
+  assert.equal(avoidRe.test('Monsters have 40% increased Stun Threshold'), false)
+  assert.equal(avoidRe.test('Monster Damage Penetrates 15% Elemental Resistances'), true)
 })
 
 test('smart PoE2 trade search builds fair stat ranges and verified IDs', () => {
@@ -1017,4 +1036,145 @@ test('Round 2 item regressions: extended header properties, Sceptre caster defau
   ].join('\n'))
   const quiverDraft = buildPriceCheckDraft(quiver, 'Standard')
   assert.ok(quiverDraft.stats.some(s => s.enabled), 'Rare Quiver should auto-enable offensive stats instead of 0 defaults')
+})
+
+test('1.0.1.2.2 Trade2 drift: passive option reassignment and restricted modifier wording', async () => {
+  const { matchItemModifiers, collectUnmatchedModifiers, listingStatIdentity } = await import('../src/trade-stats')
+  const { listingTextRule } = await import('../src/listing-text')
+  const { compilePriceCheckQuery } = await import('../src/trade-search')
+  const makeRow = (mods: Partial<Record<'explicit_mods' | 'enchant_mods' | 'crafted_mods', string[]>>) => ({
+    id: 'row-1',
+    price_amount: 1,
+    price_currency: 'exalted',
+    price_type: '~b/o',
+    indexed: '2026-12-24T00:00:00.000Z',
+    account: 'Seller',
+    character: null,
+    online: true,
+    afk: false,
+    instant_buyout: true,
+    fee: null,
+    whisper: null,
+    item_name: 'Test',
+    item_base: 'Base',
+    rarity: 'Rare',
+    ilvl: 80,
+    corrupted: false,
+    sockets: 0,
+    quality: null,
+    dps: null,
+    pdps: null,
+    edps: null,
+    armour: null,
+    evasion: null,
+    energy_shield: null,
+    block: null,
+    spirit: null,
+    implicit_mods: [],
+    enchant_mods: [],
+    fractured_mods: [],
+    desecrated_mods: [],
+    crafted_mods: [],
+    explicit_mods: [],
+    rune_mods: [],
+    matched_hashes: [],
+    ...mods,
+  })
+
+  // Prospero's Pact moved to enchant.stat_2954116742|9609 (mask n only); 27417 is now Explosives Expert (ecn).
+  for (const body of [
+    "Allocates Prospero's Pact (enchant)",
+    "{ enchant Modifier }\nAllocates Prospero's Pact",
+    "Allocates Prospero's Pact",
+  ]) {
+    const item = parseItem(['Item Class: Amulets', 'Rarity: Rare', 'Test', 'Amber Amulet', '--------', body].join('\n'))
+    const hits = matchItemModifiers(item)
+    assert.ok(hits.some(s => s.exactIds.includes('enchant.stat_2954116742|9609')), body)
+    assert.ok(!hits.some(s => s.exactIds.some(id => id.endsWith('|27417'))), body)
+    assert.deepEqual(collectUnmatchedModifiers(item), [], body)
+  }
+  for (const body of [
+    "Allocates Prospero's Pact (explicit)",
+    "{ explicit Modifier }\nAllocates Prospero's Pact",
+    '{ Prefix Modifier "Test" }\nAllocates Prospero\'s Pact',
+    "Allocates Prospero's Pact (crafted)",
+    "{ crafted Modifier }\nAllocates Prospero's Pact",
+  ]) {
+    const item = parseItem(['Item Class: Amulets', 'Rarity: Rare', 'Test', 'Amber Amulet', '--------', body].join('\n'))
+    const hits = matchItemModifiers(item)
+    assert.ok(!hits.some(s => s.exactIds.some(id => id.includes('2954116742'))), body)
+    assert.equal(collectUnmatchedModifiers(item).length, 1, body)
+  }
+  assert.deepEqual(listingStatIdentity("Allocates Prospero's Pact", 'Amulets', 'enchant'),
+    { id: 'enchant.stat_2954116742|9609', rolled: undefined })
+  assert.equal(listingStatIdentity("Allocates Prospero's Pact", 'Amulets', 'explicit'), undefined)
+  assert.equal(listingStatIdentity("Allocates Prospero's Pact", 'Amulets', 'crafted'), undefined)
+
+  for (const [pool, suffix] of [['enchant', '(enchant)'], ['explicit', '(explicit)'], ['crafted', '(crafted)']] as const) {
+    const item = parseItem(['Item Class: Amulets', 'Rarity: Rare', 'Test', 'Amber Amulet', '--------', `Allocates Explosives Expert ${suffix}`].join('\n'))
+    const hits = matchItemModifiers(item)
+    assert.ok(hits.some(s => s.exactIds.includes(`${pool}.stat_2954116742|27417`)), pool)
+    assert.ok(!hits.some(s => s.exactIds.some(id => id.endsWith('|9609'))), pool)
+  }
+  const pactDraft = buildPriceCheckDraft(parseItem("Item Class: Amulets\nRarity: Rare\nTest\nAmber Amulet\n--------\nAllocates Prospero's Pact (enchant)"), 'Standard')
+  const pactStat = { ...pactDraft.stats.find(s => s.exactIds.includes('enchant.stat_2954116742|9609'))!, enabled: true }
+  const pactRule = listingTextRule(undefined, [pactStat])!
+  assert.ok(pactRule.matches(makeRow({ enchant_mods: ["Allocates Prospero's Pact"] })))
+  assert.ok(!pactRule.matches(makeRow({ enchant_mods: ['Allocates Explosives Expert'] })))
+  assert.ok(!pactRule.matches(makeRow({ explicit_mods: ["Allocates Prospero's Pact"] })))
+
+  const expertDraft = buildPriceCheckDraft(parseItem('Item Class: Amulets\nRarity: Rare\nTest\nAmber Amulet\n--------\nAllocates Explosives Expert (explicit)'), 'Standard')
+  const expertStat = { ...expertDraft.stats.find(s => s.exactIds.includes('explicit.stat_2954116742|27417'))!, enabled: true }
+  const expertRule = listingTextRule(undefined, [expertStat])!
+  assert.ok(expertRule.matches(makeRow({ explicit_mods: ['Allocates Explosives Expert'] })))
+  assert.ok(expertRule.matches(makeRow({ enchant_mods: ['Allocates Explosives Expert'] })))
+  assert.ok(!expertRule.matches(makeRow({ enchant_mods: ["Allocates Prospero's Pact"] })))
+
+  // Freezes targets with Opening Blows gained ", no more than once per enemy" in 1.0.1.2.2.
+  const newFreezeText = 'Freezes targets with Opening Blows, no more than once per enemy'
+  const newFreezeItem = parseItem(`Item Class: Two Hand Maces\nRarity: Unique\nTest\nMaul\n--------\n${newFreezeText}`)
+  const newFreezeDraft = buildPriceCheckDraft(newFreezeItem, 'Standard')
+  const newFreezeStat = { ...newFreezeDraft.stats.find(s => s.exactIds.includes('explicit.stat_4029077262'))!, enabled: true }
+  const newFreezeRule = listingTextRule(undefined, [newFreezeStat])!
+  assert.ok(newFreezeRule.matches(makeRow({ explicit_mods: [newFreezeText] })))
+  assert.ok(!newFreezeRule.matches(makeRow({ explicit_mods: ['Freezes targets with Opening Blows'] })))
+  assert.ok(!newFreezeRule.matches(makeRow({ crafted_mods: [newFreezeText] })))
+
+  const oldFreezeItem = parseItem('Item Class: Two Hand Maces\nRarity: Unique\nTest\nMaul\n--------\nFreezes targets with Opening Blows')
+  assert.ok(!matchItemModifiers(oldFreezeItem).some(s => s.exactIds.some(id => id.includes('4029077262'))))
+  const oldFreezeDraft = buildPriceCheckDraft(oldFreezeItem, 'Standard')
+  assert.deepEqual(oldFreezeDraft.listingFilters, [{ text: 'Freezes targets with Opening Blows', enabled: false, exact: true }])
+  assert.ok(!JSON.stringify(compilePriceCheckQuery(oldFreezeDraft).payload).includes('4029077262'))
+  const oldFreezeRule = listingTextRule([{ ...oldFreezeDraft.listingFilters![0], enabled: true }])!
+  assert.ok(oldFreezeRule.matches(makeRow({ explicit_mods: ['Freezes targets with Opening Blows'] })))
+  assert.ok(!oldFreezeRule.matches(makeRow({ explicit_mods: [newFreezeText] })))
+  assert.ok(!oldFreezeRule.matches(makeRow({ explicit_mods: ['Heavy Stuns targets with Opening Blows'] })))
+
+  // Requires no charge to use gained "\nCannot be used more than once per second" in 1.0.1.2.2.
+  const newFlaskText = 'Requires no charge to use\nCannot be used more than once per second'
+  for (const body of [
+    newFlaskText,
+    '{ Prefix Modifier "Test1" }\nRequires no charge to use\n{ Prefix Modifier "Test2" }\nCannot be used more than once per second',
+  ]) {
+    const newFlaskItem = parseItem(`Item Class: Life Flasks\nRarity: Unique\nTest\nLife Flask\n--------\n${body}`)
+    assert.ok(matchItemModifiers(newFlaskItem).some(s => s.exactIds.includes('explicit.stat_239702896')), body)
+  }
+  const newFlaskDraft = buildPriceCheckDraft(parseItem(`Item Class: Life Flasks\nRarity: Unique\nTest\nLife Flask\n--------\n${newFlaskText}`), 'Standard')
+  const newFlaskStat = { ...newFlaskDraft.stats.find(s => s.exactIds.includes('explicit.stat_239702896'))!, enabled: true }
+  const newFlaskRule = listingTextRule(undefined, [newFlaskStat])!
+  assert.ok(newFlaskRule.matches(makeRow({ explicit_mods: [newFlaskText] })))
+  assert.ok(newFlaskRule.matches(makeRow({ explicit_mods: newFlaskText.split('\n') })))
+  assert.ok(!newFlaskRule.matches(makeRow({ explicit_mods: ['Requires no charge to use'], crafted_mods: ['Cannot be used more than once per second'] })))
+  assert.ok(!newFlaskRule.matches(makeRow({ explicit_mods: ['Requires no charge to use'] })))
+  assert.ok(!newFlaskRule.matches(makeRow({ crafted_mods: [newFlaskText] })))
+
+  const oldFlaskItem = parseItem('Item Class: Life Flasks\nRarity: Unique\nTest\nLife Flask\n--------\nRequires no charge to use')
+  assert.ok(!matchItemModifiers(oldFlaskItem).some(s => s.exactIds.some(id => id.includes('239702896'))))
+  const oldFlaskDraft = buildPriceCheckDraft(oldFlaskItem, 'Standard')
+  assert.deepEqual(oldFlaskDraft.listingFilters, [{ text: 'Requires no charge to use', enabled: false, exact: true }])
+  assert.ok(!JSON.stringify(compilePriceCheckQuery(oldFlaskDraft).payload).includes('239702896'))
+  const oldFlaskRule = listingTextRule([{ ...oldFlaskDraft.listingFilters![0], enabled: true }])!
+  assert.ok(oldFlaskRule.matches(makeRow({ explicit_mods: ['Requires no charge to use'] })))
+  assert.ok(!oldFlaskRule.matches(makeRow({ explicit_mods: [newFlaskText] })))
+  assert.ok(!oldFlaskRule.matches(makeRow({ explicit_mods: ['Requires no charge to use', 'Cannot be used more than once per second'] })))
 })

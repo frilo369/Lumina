@@ -66,6 +66,8 @@ function draftSteps(): CraftBranchNode[] {
 }
 
 export function submitCraftBranching(form: HTMLFormElement) {
+  const panel = form.closest<HTMLElement>('[data-details-key="craft-branch-simulator"]')
+  if (panel) captureLibraryControls(panel)
   capture(form)
   open = true
   result = undefined
@@ -129,6 +131,14 @@ function routePositions(): CraftBranchSavedRoute['positions'] {
 }
 function draftSignature() {
   return JSON.stringify([draft, routePositions()])
+}
+
+export function invalidateCraftRoutes() {
+  library = undefined
+  pending = undefined
+  baselineName = ''
+  libraryDraft.existing = ''
+  libraryDraft.notice = ''
 }
 
 function availableRoutes() {
@@ -195,7 +205,7 @@ function applyStoredRoute(root: HTMLElement, route: CraftBranchSavedRoute) {
   draft.unit = route.unit
   craftBranchIds.forEach(id => { draft.nodes[id] = blank() })
   route.nodes.forEach(node => {
-    draft.nodes[node.id] = { probability: String(node.probability * 100), cost: String(node.cost), hit: node.hit, miss: node.miss }
+    draft.nodes[node.id] = { probability: String(Number((node.probability * 100).toPrecision(12))), cost: String(node.cost), hit: node.hit, miss: node.miss }
   })
   positions.clear()
   for (const id of craftBranchIds) {

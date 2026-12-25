@@ -1,12 +1,12 @@
 {
   "name": "poe2-lumina",
   "private": true,
-  "version": "0.2.38",
+  "version": "0.2.44",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
-    "test": "tsx --import ./tests/support/assets.mjs --test tests/backup.test.ts tests/build-compass.test.ts tests/exchange-graphics.test.ts tests/economy-price-presentation.test.ts tests/currency-ninja-copy.test.ts tests/economy-observed-history.test.ts tests/guide.test.ts tests/hover-tooltip.test.ts tests/items.test.ts tests/intelligence.test.ts tests/overlay.test.ts tests/planner.test.ts tests/poe-terms.test.ts tests/drop-compare.test.ts tests/quick-search.test.ts tests/price-check.test.ts tests/pob-price-handoff.test.ts tests/price-craft-preview.test.ts tests/craft-emulator.test.ts tests/craft-stateful-trials.test.ts tests/craft-item-augmentation.test.ts tests/map-runs.test.ts tests/stash-search.test.ts tests/craft-catalog.test.ts tests/craft-simulator.test.ts tests/craft-branching.test.ts tests/craft-branch-library.test.ts && node --test services/economy-proxy.test.mjs services/economy-worker.test.mjs",
+    "test": "tsx --import ./tests/support/assets.mjs --test tests/backup.test.ts tests/build-compass.test.ts tests/exchange-graphics.test.ts tests/economy-price-presentation.test.ts tests/currency-ninja-copy.test.ts tests/economy-observed-history.test.ts tests/guide.test.ts tests/hover-tooltip.test.ts tests/items.test.ts tests/intelligence.test.ts tests/overlay.test.ts tests/planner.test.ts tests/poe-terms.test.ts tests/drop-compare.test.ts tests/quick-search.test.ts tests/price-check.test.ts tests/pob-price-handoff.test.ts tests/price-craft-preview.test.ts tests/craft-web.test.ts tests/craft-emulator.test.ts tests/craft-stateful-trials.test.ts tests/craft-item-augmentation.test.ts tests/map-runs.test.ts tests/stash-search.test.ts tests/craft-catalog.test.ts tests/craft-simulator.test.ts tests/craft-branching.test.ts tests/craft-branch-library.test.ts && node --test services/economy-proxy.test.mjs services/economy-worker.test.mjs",
     "build": "tsc --noEmit && vite build",
     "catalog": "python scripts/build-catalog.py --ensure",
     "trade-stats": "python scripts/build-trade-stats.py",

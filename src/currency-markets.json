@@ -1,5 +1,5 @@
 {
-  "patch": "1.0.0.3.3",
+  "patch": "1.0.1.2.2",
   "leagues": [
     "Conquerors of Wraeclast",
     "Standard"
@@ -136,6 +136,7 @@
       "Potent Liquid Melancholy"
     ],
     "Essences": [
+      "Bloodbound Essence",
       "Essence of Abrasion",
       "Essence of Alacrity",
       "Essence of Battle",
@@ -161,6 +162,7 @@
       "Essence of the Breach",
       "Essence of the Infinite",
       "Essence of the Mind",
+      "Essence of the Sanguar",
       "Greater Essence of Abrasion",
       "Greater Essence of Alacrity",
       "Greater Essence of Battle",
@@ -182,6 +184,7 @@
       "Greater Essence of the Mind",
       "Lesser Essence of Abrasion",
       "Lesser Essence of Alacrity",
+      "Lesser Essence of Battle",
       "Lesser Essence of Command",
       "Lesser Essence of Electricity",
       "Lesser Essence of Enhancement",
@@ -233,6 +236,25 @@
       "Thaumaturgic Flux (Level 20)",
       "Void Flux"
     ],
+    "Forgemarks": [
+      "Auric Gold",
+      "Bloodvial of Eldra",
+      "Bloodvial of Komaki",
+      "Bloodvial of Rithva",
+      "Bloodvial of Sevira",
+      "Crimson Iron",
+      "Eternal Gold",
+      "Incurable Hide",
+      "Raw Bloodstone",
+      "Sanguar Oil",
+      "Sanguar Resin",
+      "Sanguar Thread",
+      "Sanguine Iron",
+      "Scarlet Hide",
+      "Sovereign Iron",
+      "Undying Hide",
+      "Vermilion Gold"
+    ],
     "Fragments": [
       "An Audience with the King",
       "Ancient Crisis Fragment",
@@ -256,6 +278,7 @@
       "Shattered Triskelion",
       "Simulacrum",
       "Simulacrum Splinter",
+      "Tangmazu's Reliquary Key",
       "The Arbiter's Reliquary Key",
       "The Trialmaster's Reliquary Key",
       "The Triskelion Reforged",
@@ -266,6 +289,7 @@
       "Zarokh's Reliquary Key: Against the Darkness"
     ],
     "Idols": [
+      "Bat Idol",
       "Bear Idol",
       "Boar Idol",
       "Carved Cunning",
@@ -273,10 +297,12 @@
       "Carved Mischief",
       "Carved Tenacity",
       "Cat Idol",
+      "Fox Idol",
       "Hawk Idol",
       "Idol of Alira",
       "Idol of Eeshta",
       "Idol of Egrin",
+      "Idol of Eramir",
       "Idol of Greust",
       "Idol of Grold",
       "Idol of Kraityn",
@@ -332,6 +358,7 @@
       "Helbrym's Hide",
       "Her Declaration",
       "Hyrri's Draw",
+      "Innocence's Ambition",
       "Ixchel's Torment",
       "Kalisa's Crescendo",
       "Kaom's Madness",
@@ -357,6 +384,7 @@
       "Sevira's Devotion",
       "Sevira's Malice",
       "Silas' Hunger",
+      "Sin's Lament",
       "Sione's Temper",
       "Solerai's Spite",
       "Styrn's Ferocity",
@@ -397,6 +425,7 @@
       "Omen of Catalysing Exaltation",
       "Omen of Chance",
       "Omen of Chaotic Effectiveness",
+      "Omen of Chaotic Monsters",
       "Omen of Chaotic Quantity",
       "Omen of Chaotic Rarity",
       "Omen of Dextral Annulment",
@@ -409,8 +438,10 @@
       "Omen of Light",
       "Omen of Putrefaction",
       "Omen of Refreshment",
+      "Omen of Reinforcements",
       "Omen of Resurgence",
       "Omen of Sanctification",
+      "Omen of Secret Compartments",
       "Omen of Sinistral Annulment",
       "Omen of Sinistral Crystallisation",
       "Omen of Sinistral Erasure",
@@ -420,6 +451,7 @@
       "Omen of the Ancients",
       "Omen of the Blackblooded",
       "Omen of the Blessed",
+      "Omen of the Hunt",
       "Omen of the Liege",
       "Omen of the Sovereign",
       "Uhtred's Saga",
@@ -449,6 +481,7 @@
       "Body Rune",
       "Breath of Aldur",
       "Cadigan's Epiphany",
+      "Charging Rune",
       "Countess Seske's Rune of Archery",
       "Courtesan Mannan's Rune of Cruelty",
       "Craiceann's Rune of Recovery",
@@ -482,7 +515,6 @@
       "Greater Rune of Tithing",
       "Greater Stone Rune",
       "Greater Storm Rune",
-      "Greater Vision Rune",
       "Greater Ward Rune",
       "Hedgewitch Assandra's Rune of Wisdom",
       "Inspiration Rune",
@@ -510,6 +542,7 @@
       "Passion of Aldur",
       "Perfect Adept Rune",
       "Perfect Body Rune",
+      "Perfect Charging Rune",
       "Perfect Desert Rune",
       "Perfect Glacial Rune",
       "Perfect Inspiration Rune",
@@ -520,7 +553,6 @@
       "Perfect Robust Rune",
       "Perfect Stone Rune",
       "Perfect Storm Rune",
-      "Perfect Vision Rune",
       "Perfect Ward Rune",
       "Rebirth Rune",
       "Resolve Rune",
@@ -552,7 +584,6 @@
       "The Greatwolf's Rune of Willpower",
       "Thrud's Might",
       "Uhtred's Sidereus",
-      "Vision Rune",
       "Vorana's Carnage",
       "Ward Rune",
       "Warding Rune of Annihilation",
@@ -570,6 +601,7 @@
       "Warding Rune of Protection",
       "Warding Rune of Reinforcement",
       "Warding Rune of Salvaging",
+      "Warding Rune of Stability",
       "Warding Rune of Symbiosis"
     ],
     "SoulCores": [
@@ -615,6 +647,7 @@
       "Soul Core of Ticaba",
       "Soul Core of Topotante",
       "Soul Core of Tzamoto",
+      "Soul Core of Vizoma",
       "Soul Core of Xopec",
       "Soul Core of Zalatl",
       "Soul Core of Zantipi",
@@ -698,45 +731,33 @@
     ]
   },
   "offline": {
-    "Essences": [
-      "Lesser Essence of Battle"
-    ],
     "Abyss": [
       "Preserved Vertebrae"
     ],
     "Fragments": [
-      "Tangmazu's Reliquary Key",
       "Zarokh's Reliquary Key: Blessed Bonds",
       "Zarokh's Reliquary Key: Sandstorm Visage",
       "Zarokh's Reliquary Key: Sekhema's Resolve",
       "Zarokh's Reliquary Key: Temporalis"
     ],
     "Runes": [
-      "Charging Rune",
+      "Greater Vision Rune",
       "Lesser Charging Rune",
       "Lesser Vision Rune",
-      "Perfect Charging Rune",
-      "Warding Rune of Stability"
+      "Perfect Vision Rune",
+      "Vision Rune"
     ],
     "Ritual": [
       "Omen of Answered Prayers",
-      "Omen of Chaotic Monsters",
       "Omen of Corruption",
       "Omen of Dextral Alchemy",
       "Omen of Dextral Coronation",
       "Omen of Greater Annulment",
       "Omen of Homogenising Coronation",
       "Omen of Homogenising Exaltation",
-      "Omen of Reinforcements",
-      "Omen of Secret Compartments",
       "Omen of Sinistral Alchemy",
       "Omen of Sinistral Coronation",
-      "Omen of the Hunt",
       "Sacred Bloom"
-    ],
-    "Idols": [
-      "Fox Idol",
-      "Idol of Eramir"
     ],
     "Expedition": [
       "Aldur's Saga",
@@ -757,8 +778,6 @@
       "Brutus' Brain",
       "Catha's Brilliance",
       "Dreamer's Knell",
-      "Innocence's Ambition",
-      "Sin's Lament",
       "Styrn's Anthem"
     ]
   },

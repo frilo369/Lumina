@@ -16,14 +16,36 @@ let attached = false
 let failed = false
 let explanation = 'Starting Path of Building 2…'
 
+function hostPillMeta() {
+  if (!desktop) return { label: 'Desktop only', tone: 'is-muted' }
+  if (failed) return { label: 'Disconnected', tone: 'is-danger' }
+  if (attached) return { label: 'Connected', tone: 'is-good' }
+  return { label: 'Starting…', tone: 'is-warn' }
+}
+
+function syncToolbarState() {
+  const pill = document.getElementById('pob-host-pill')
+  if (pill) {
+    const meta = hostPillMeta()
+    pill.textContent = meta.label
+    pill.className = 'pill pob-host-pill ' + meta.tone
+  }
+  const importBtn = document.querySelector<HTMLButtonElement>('[data-action="pob-import-character"]')
+  if (importBtn) importBtn.disabled = failed
+  const retryBtn = document.querySelector<HTMLButtonElement>('[data-action="pob-retry-price-preview"]')
+  if (retryBtn) retryBtn.disabled = failed
+}
+
 export function pobWorkspace(canRetryPreview = false) {
+  const meta = hostPillMeta()
   return (desktop ? '<div class="pob-native-toolbar" role="group" aria-label="Lumina Build Planner tools">' +
-    '<button type="button" class="button primary pob-native-import-btn" data-action="pob-import-character" title="Start a new build and import your in-game PoE2 character (passives, jewels, gear, skills, and quests)">' +
+    '<button type="button" class="button primary pob-native-import-btn" data-action="pob-import-character"' + (failed ? ' disabled' : '') + ' title="Start a new build and import your in-game PoE2 character (passives, jewels, gear, skills, and quests)">' +
     icon('shield', 15) + 'Import in-game character</button>' +
+    '<span class="pill pob-host-pill ' + meta.tone + '" id="pob-host-pill" role="status">' + e(meta.label) + '</span>' +
     '<button type="button" class="button" data-action="pob-price-equipped">Compare equipped base</button>' +
     '<button type="button" class="button" data-action="pob-price-copied" title="Open a copied game item or compare a verified PoB2 base. This does not edit the build or start a Trade query.">' +
     icon('market', 15) + 'Price copied item</button>' +
-    (canRetryPreview ? '<button type="button" class="button" data-action="pob-retry-price-preview" title="Send the currently inspected game item again without writing the build or searching Trade">Retry item preview</button>' : '') +
+    (canRetryPreview ? '<button type="button" class="button" data-action="pob-retry-price-preview"' + (failed ? ' disabled' : '') + ' title="Send the currently inspected game item again without writing the build or searching Trade">Retry item preview</button>' : '') +
     '<button type="button" class="button" data-action="pob-import-swap">' + icon('compare', 15) + 'Import swap results</button>' +
     '<button type="button" class="button" data-action="pob-import-swap-clipboard">Import from clipboard</button></div>' : '') +
     '<section class="pob-native-workspace" id="pob-native-workspace" aria-label="Path of Building 2">' +
@@ -44,6 +66,7 @@ function paint(message: string, error = false) {
   if (label) label.textContent = message
   const retry = document.getElementById('pob-native-retry')
   if (retry) retry.hidden = !failed
+  syncToolbarState()
 }
 function queue() { if (!frame) frame = requestAnimationFrame(sync) }
 function sync() {
@@ -73,6 +96,7 @@ function sync() {
         paint('Loading the editor and passive tree…')
         await invoke('open_pob_editor_host', { bounds })
         attached = true
+        syncToolbarState()
       }
       // The player can leave, resize, or open a dialog during a cold start.
       if (key !== desired || !selected) return

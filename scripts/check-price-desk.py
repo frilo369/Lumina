@@ -198,6 +198,14 @@ def run(page, port, axe, bench=False):
     page.keyboard.press("p")
     page.wait_for_selector(".desk-summary")
     capture("listings")
+    breakdown = page.locator(".pc-breakdown")
+    breakdown.locator("summary").press("Enter")
+    assert breakdown.locator(".pc-breakdown-facts").is_visible()
+    assert "Last 24h" in breakdown.inner_text()
+    assert "Low outliers" in breakdown.inner_text()
+    assert page.evaluate("checks.length") == 1
+    capture("breakdown")
+    breakdown.locator("summary").press("Enter")
     result_options = page.locator('[data-details-key="ov-pc-result-options"]')
     assert result_options.get_attribute("open") is None
     assert page.locator(".pc-listing-row").first.is_visible()
@@ -273,7 +281,8 @@ def run(page, port, axe, bench=False):
     click("unit:div")
     assert page.locator('.desk-quote strong [aria-label="Divine Orb"] .currency-art').is_visible()
     click("copy")
-    assert "Sample median 1 Div" in page.evaluate("copied")
+    assert "1 Div (single ask" in page.evaluate("copied")
+    assert "Sample median" not in page.evaluate("copied")
     assert not page.locator('[data-action="ov-pc-log"]').count(), "Retired Session Journal action should not appear"
     click("unit:auto")
     click("sort:price")
@@ -325,7 +334,12 @@ def run(page, port, axe, bench=False):
     page.evaluate("scenario='delay'")
     page.keyboard.press("p")
     page.wait_for_function("!!window.finishQuery")
+    ensure_filters(True)
+    first_bound.click()
+    assert first_bound.evaluate("el => el.classList.contains('is-number-edit')")
     page.keyboard.press("Escape")
+    assert not page.locator(".is-number-edit").count()
+    assert not page.locator('[data-action="ov-pc-cancel"]:visible').count()
     page.evaluate("finishQuery()")
     assert page.locator(".pc-listing-row").count() == 10
     page.locator("#toast").get_by_text("Price check cancelled.", exact=True).wait_for(state="hidden")

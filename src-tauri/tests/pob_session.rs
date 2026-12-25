@@ -2126,4 +2126,19 @@ Item Level: 34
         swap_cmp["pre_equip_shortfalls"]["Dex"], 15,
         "expected Dex shortfall on Weapon 1 Swap: {swap_cmp}"
     );
+
+    // 4. unequip preview includes comparison_base alongside stats.
+    let unequip = session.call(json!({
+        "cmd": "preview",
+        "op": { "kind": "unequip", "slot": "Weapon 1" }
+    }));
+    assert!(
+        unequip["comparison_base"].is_object()
+            && !unequip["comparison_base"].as_object().unwrap().is_empty(),
+        "expected non-empty comparison_base for unequip preview: {unequip}"
+    );
+    assert!(
+        unequip["stats"].is_object(),
+        "expected stats for unequip preview: {unequip}"
+    );
 }

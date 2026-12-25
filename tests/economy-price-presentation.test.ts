@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { EconomySnapshot } from '../src/intelligence'
+import { convertBetweenCurrencies } from '../src/market-valuation'
 import { buildEconomyTable, type EconomyTableRow } from '../src/economy-model'
 import { createEconomyPricePresenter, presentEconomyPrice } from '../src/economy-price-presentation'
 
@@ -17,6 +18,21 @@ const overview = (partial: Partial<EconomySnapshot> = {}): EconomySnapshot => ({
     { id: 'low', name: 'Low Tier', price: 2, trend: [] },
     { id: 'fraction', name: 'Orb Shard', price: .3, trend: [] },
   ], ...partial,
+})
+
+test('live rounded Currency lines do not change the implied rate on swap or stack conversion', () => {
+  const snapshot = overview({ primary: 'divine', primary_name: 'Divine Orb', rates: { exalted: 297.1, chaos: 25.71 },
+    observed_at: Date.now(), valid_until: Date.now() + 60000,
+    quotes: [
+      { id: 'chaos', name: 'Chaos Orb', price: .03889, trend: [] },
+      { id: 'exalted', name: 'Exalted Orb', price: .003366, trend: [] },
+    ] })
+  const convert = (from: string, to: string) => convertBetweenCurrencies(from, to, 100, null, [snapshot], league)!
+  const forward = convert('Chaos Orb', 'Exalted Orb')
+  const reverse = convert('Exalted Orb', 'Chaos Orb')
+  assert.ok(Math.abs(forward.total - 100 * 297.1 / 25.71) < 1e-10)
+  assert.ok(Math.abs(reverse.unitRate - forward.inverseRate) < 1e-12)
+  assert.equal(convert('Exalted Orb', 'Divine Orb').unitRate, 1 / 297.1)
 })
 
 test('adaptive denominations use same-overview direction and leave fixed-currency ordering untouched', () => {
@@ -95,4 +111,35 @@ test('name-only prices reject ambiguous bases, variants and corrupted-only quote
   for (const quotes of [[q, { ...q, id: 'b', price: 200 }], [{ ...q, variant: 'special' }], [{ ...q, corrupted: true }]]) {
     assert.equal(lookupCurrencyValuation(q.name, null, [overview({ quotes })], league, now).source, 'none')
   }
+})
+
+test('stale GGG cross-rate marks derived valuation stale and rate-less exchange does not displace stale poe.ninja', () => {
+  const staleHour = Math.floor((now - 20 * 3_600_000) / 1000)
+  const freshDiv = overview({
+    primary: 'divine', primary_name: 'Divine Orb', rates: {}, observed_at: now - 60_000, valid_until: now + 3_600_000,
+    quotes: [{ id: 'divine', name: 'Divine Orb', price: 1, trend: [] }],
+  })
+  const oldMarket = {
+    markets: [{ hour: staleHour, league, from: 'CurrencyModValues', to: 'CurrencyRerollRare', from_volume: 1, to_volume: 20 }],
+    missing_hours: 0, observed_at: staleHour, saved: true, warning: null,
+  }
+  const derived = lookupCurrencyValuation('Divine Orb', oldMarket, [freshDiv], league, now)
+  assert.equal(derived.rates['Chaos Orb'], 20)
+  assert.equal(derived.stale, true)
+
+  const staleNinja = overview({
+    observed_at: now - 3 * 3_600_000, valid_until: now - 60_000,
+    rates: { divine: 0.01, chaos: 0.2 },
+    quotes: [
+      { id: 'divine', name: 'Divine Orb', price: 100, trend: [] },
+      { id: 'chaos', name: 'Chaos Orb', price: 5, trend: [] },
+    ],
+  })
+  const freshSelfOnlyMarket = {
+    markets: [{ hour: Math.floor((now - 600_000) / 1000), league, from: 'CurrencyModValues', to: 'UnrelatedOrb', from_volume: 1, to_volume: 5 }],
+    missing_hours: 0, observed_at: Math.floor((now - 600_000) / 1000), saved: true, warning: null,
+  }
+  const resolved = lookupCurrencyValuation('Divine Orb', freshSelfOnlyMarket, [staleNinja], league, now)
+  assert.equal(resolved.source, 'poe.ninja')
+  assert.equal(resolved.rates['Exalted Orb'], 100)
 })

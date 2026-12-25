@@ -70,9 +70,9 @@ def check(page, url, axe=None):
         page.set_viewport_size({"width":w, "height":h})
         for retired in ["atlas", "exchange", "journal"]:
             assert not page.locator(f'.sidebar [data-nav="{retired}"]').count()
-        for section in ["database","craft","guides","builds","economy","account","settings","home"]:
+        for section in ["database","craft","guides","builds","solved","economy","account","settings","home"]:
             page.locator(f'.sidebar [data-nav="{section}"]').first.evaluate("el => el.click()")
-            page.wait_for_selector({"economy": "#economy-web-slot", "builds": "#pob-native-workspace"}.get(section, "main h1"))
+            page.wait_for_selector({"craft": "#craft-web-slot", "solved": "#solved-web-slot", "economy": "#economy-web-slot", "builds": "#pob-native-workspace"}.get(section, "main h1"))
             page.evaluate("document.fonts.ready")
             audit(f"{section}-{w}")
             assert page.locator("main").evaluate("el => el.scrollWidth <= el.clientWidth + 4"), (w, section)
@@ -135,7 +135,10 @@ def check(page, url, axe=None):
     page.click(".hud-key-trigger")
     page.click("#hud-keys button")
     click("overlay-cat:Conquerors")
-    assert page.locator("#overlay-currency-results [role=option]").count() == 22
+    conquerors = json.loads((OUT.parents[1] / "src/currency-data.json").read_bytes())["groups"]["Conquerors"]
+    options = page.locator("#overlay-currency-results [role=option]")
+    assert options.count() == len(conquerors) and options.count() > 0
+    assert all(name in options.first.locator("..").inner_text() for name, _ in conquerors)
     click("close-overlay")
     page.click(".price-shortcut")
     current, other = page.evaluate("""async () => {
@@ -208,14 +211,38 @@ def check(page, url, axe=None):
     # Neither imported copy setting may change this profile on restart.
     saved["state"]["ninjaOnCurrencyCopy"] = False
     saved["state"]["priceCheckOnGameCopy"] = False
+    legacy_budget = {
+        "id": "legacy-boots-budget", "name": "Boots Craft", "league": "Standard",
+        "currency": "Exalted Orb", "attempts": 4, "hitChance": 25,
+        "materials": [{"name": "Divine Orb", "count": 2, "price": {"amount": 2, "currency": "Divine Orb"}}],
+    }
+    saved["craftLibrary"] = {"activeId": legacy_budget["id"], "budgets": [legacy_budget]}
+    legacy_inventory = [{
+        "id": "11111111-1111-4111-8111-111111111111", "savedAt": 1000, "note": "From backup",
+        "raw": "Item Class: Rings\nRarity: Normal\nRuby Ring\n--------\nItem Level: 75",
+    }]
+    saved["craftInventory"] = legacy_inventory
     restore(json.dumps(saved).encode())
     page.click('#confirm-dialog button[value="confirm"]')
     page.get_by_text("Lumina backup restored.", exact=True).wait_for()
+    assert page.evaluate("JSON.parse(localStorage.getItem('lumina.craft-inventory.v1'))") == legacy_inventory
+    assert page.evaluate("JSON.parse(localStorage.getItem('lumina.craft-library.v1')).budgets[0].name") == "Boots Craft"
     page.reload()
+    page.wait_for_selector(".shell")
     restored = page.evaluate("JSON.parse(localStorage.getItem('lumina.v1'))")
     for key in ("ninjaOnCurrencyCopy", "priceCheckOnGameCopy"):
         assert restored[key] == json.loads(changed)[key]
+    page.locator('.sidebar [data-nav="craft"]').first.evaluate("el => el.click()")
+    page.wait_for_selector("#craft-web-slot")
+    assert not page.locator("#craft-material-form, .lumina-craft-studio").count()
     page.locator('.sidebar [data-nav="settings"]').first.click()
+    click("settings-tab:backup")
+    with page.expect_download() as reexported:
+        click("backup-export")
+    roundtripped = json.loads(reexported.value.path().read_bytes())
+    assert roundtripped["craftInventory"] == legacy_inventory
+    assert roundtripped["craftLibrary"]["budgets"][0]["name"] == "Boots Craft"
+    assert roundtripped["craftLibrary"]["budgets"][0]["materials"][0]["name"] == "Divine Orb"
     click("settings-tab:log")
     assert page.locator("#inspect-on-paste").is_checked() == saved["state"]["inspectOnPaste"]
 
@@ -260,7 +287,7 @@ def check(page, url, axe=None):
         report = OUT / "accessibility.json"
         report.write_text(json.dumps(violations, indent=2), encoding="utf8")
         assert not violations, f"Accessibility failures in {list(violations)}. See {report}"
-    print(f"Passed 24 desktop layouts, comparison, search, backup restore and 12 HUD layouts. Screenshots in {OUT}")
+    print(f"Passed 27 desktop layouts, comparison, search, backup restore and 12 HUD layouts. Screenshots in {OUT}")
 
 
 if __name__ == "__main__":

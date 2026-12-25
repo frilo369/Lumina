@@ -823,6 +823,10 @@ local function preview(change)
         result.stats = result.replacement
         return result
     end
+    if change.kind == "unequip" then
+        local before = B.stats(build.calcsTab.mainOutput)
+        return {stats = preview_change(change, B.stats), comparison_base = before}
+    end
     return {stats = preview_change(change, B.stats)}
 end
 

@@ -45,7 +45,7 @@ export function comparableDrops(active: Item, candidates: DropSource[], baseline
 }
 
 const groups: [string, string[]][] = [
-  ['Core stats', ['Movement Speed', 'Maximum Life', 'Maximum Mana', 'Spirit', 'Weapon DPS', 'Armour', 'Evasion Rating', 'Energy Shield', 'Block Chance']],
+  ['Core stats', ['Movement Speed', 'Maximum Life', 'Maximum Mana', 'Spirit', 'Weapon DPS', 'Armour', 'Evasion Rating', 'Energy Shield', 'Runic Ward', 'Block Chance']],
   ['Resistances', ['Fire Resistance', 'Cold Resistance', 'Lightning Resistance', 'Chaos Resistance']],
   ['Attributes', ['Strength', 'Dexterity', 'Intelligence']],
   ['Requirements', ['Level', 'Strength', 'Dexterity', 'Intelligence']],

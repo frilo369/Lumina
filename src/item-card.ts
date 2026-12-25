@@ -367,7 +367,7 @@ export function itemCard(item: Item, compact = false, illustrated = false) {
   const artHeader = illustrated
     ? '<div class="wb-item-art ' + itemArtClass(item) + '" aria-hidden="true"><span class="wb-item-art-badge">' + e(item.rarity + ' · ' + item.itemClass) + '</span></div>'
     : ''
-  const itemVisual = itemArtwork(item, compact ? 'lg' : 'md', item.flags.includes('Corrupted'), compact)
+  const itemVisual = itemArtwork(item, compact ? 'lg' : 'md', isCorruptedItem(item), compact)
   return '<article class="item-card' + (illustrated ? ' is-armory' : '') + '">' + artHeader +
     '<div class="item-title ' + e(item.rarity.toLowerCase()) + (itemVisual ? ' has-visual' : '') + '">' +
     itemVisual +

@@ -143,6 +143,7 @@ def check_native_settings(page, port):
             invoke: async (cmd, args) => {
                 if (cmd === 'plugin:event|listen' && args.event === 'log-status')
                     window.logEvent = (id, status) => callbacks[args.handler]({payload:{id,status,message:''}})
+                if (cmd === 'set_currency_copy_watch' && window.failCopyWatch) throw Error('Copy watcher unavailable')
                 if (cmd === 'set_capture_shortcut') bindings.push(args.value)
                 if (cmd === 'set_economy_shortcut') bindings.push(args.shortcut)
                 if (cmd === 'detect_client_log') return [{path:'fixture/Client.txt', label:'fixture'}]
@@ -179,6 +180,12 @@ def check_native_settings(page, port):
         const {planner} = await import('/src/planner/store.ts')
         if (planner.metas.length) throw Error('Stale startup library replaced the restore')
     }""")
+    page.evaluate("window.failCopyWatch = true")
+    for selector, key in (("#ninja-on-currency-copy", "ninjaOnCurrencyCopy"), ("#price-check-on-game-copy", "priceCheckOnGameCopy")):
+        page.locator(selector).click()
+        page.wait_for_function("id => document.querySelector(id).checked", arg=selector)
+        assert page.evaluate("key => JSON.parse(localStorage.getItem('lumina.v1'))[key] === true", key)
+    page.evaluate("window.failCopyWatch = false")
     page.locator("#shortcut").press("Control+F11")
     page.wait_for_function("bindings.at(-1) === 'Ctrl+F11'")
     page.evaluate("window.failKey = 'lumina.v1'")

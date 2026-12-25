@@ -3,7 +3,7 @@
 Font sizes are CSS pixels, not a certification. Contrast is sampled only where
 the element and ancestor backgrounds resolve to an opaque solid color; the
 screenshots cover visual review for gradients, images and layered surfaces.
-The embedded PoE Ninja page and native PoB2 child are measured as host shells.
+The embedded Craft of Exile, PoE Ninja and SolvedExile pages and native PoB2 child are measured as host shells.
 """
 
 from pathlib import Path
@@ -78,6 +78,9 @@ def check_breakpoints(page, name):
 
 def check(dist,out,verify=False,breakpoints=False):
     out.mkdir(parents=True,exist_ok=True)
+    if verify:
+        oversized = [p.name for p in (dist / "assets").glob("*.js") if p.stat().st_size > 500_000]
+        assert not oversized, f"JavaScript bundles exceed 500 kB: {oversized}"
     def serve(route):
         url=urlsplit(route.request.url)
         path=(dist/(url.path.lstrip("/") or "index.html")).resolve()
@@ -89,9 +92,11 @@ def check(dist,out,verify=False,breakpoints=False):
         for mode,width,scale in [("desktop",1440,1),("desktop",980,1.25),("desktop",720,1),("overlay",1280,1),("overlay",428,1),("overlay",360,2)]:
             page=browser.new_page(viewport={"width":width,"height":900 if width>1000 else 780},device_scale_factor=scale)
             page.set_default_timeout(4000)
+            assets = set()
+            page.on("request", lambda request: assets.add(urlsplit(request.url).path.rsplit("/", 1)[-1]))
             page.route("**/*",serve)
             page.add_init_script(BRIDGE)
-            names=("home","database","craft","guides","builds","economy","account","settings","price-check") if mode=="desktop" else ("item","currency","field")
+            names=("home","database","craft","guides","builds","solved","economy","account","settings","price-check") if mode=="desktop" else ("item","currency","field")
             for name in names:
                 suffix=("?view=overlay" if mode=="overlay" else "?page="+("builds" if name=="price-check" else name))
                 page.goto("http://127.0.0.1:1420/"+suffix)
@@ -127,6 +132,10 @@ def check(dist,out,verify=False,breakpoints=False):
                 page.screenshot(path=out/(key+".png"),animations="disabled")
                 if breakpoints and scale == 1 and width > 1000:
                     check_breakpoints(page, name)
+            if verify and mode == "overlay":
+                desktop = [name for name in assets if name.startswith(("dashboard-", "main-", "planner-", "craft-"))
+                           and name.endswith((".js", ".css"))]
+                assert not desktop, f"HUD requested dashboard assets: {desktop}"
             page.close()
         browser.close()
     (out/"measurements.json").write_text(json.dumps(records,indent=2),encoding="utf-8")

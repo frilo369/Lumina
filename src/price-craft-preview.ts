@@ -28,7 +28,7 @@ const RESISTANCE_RUNE_TIERS = [
   ['Lesser ', 10], ['', 14], ['Greater ', 18], ['Perfect ', 22],
 ] as const
 
-const RESISTANCE_RUNES: readonly ResistanceRuneChoice[] = Object.freeze(
+export const RESISTANCE_RUNES: readonly ResistanceRuneChoice[] = Object.freeze(
   RESISTANCE_RUNE_FAMILIES.flatMap(({ name, element }) =>
     RESISTANCE_RUNE_TIERS.map(([prefix, value]) => Object.freeze({ name: prefix + name, element, value }))),
 )

@@ -27,6 +27,7 @@ pub struct Entry {
     name: String,
     category: String,
     facts: Vec<String>,
+    has_pool: bool,
 }
 
 #[derive(Serialize)]
@@ -118,14 +119,20 @@ fn decode<T: serde::de::DeserializeOwned>(text: String) -> rusqlite::Result<T> {
     })
 }
 
-fn entry(row: &Row) -> rusqlite::Result<Entry> {
+fn entry_with_pool(row: &Row, has_pool: bool) -> rusqlite::Result<Entry> {
     Ok(Entry {
         id: row.get(0)?,
         kind: row.get(1)?,
         name: row.get(2)?,
         category: row.get(3)?,
         facts: decode(row.get(4)?)?,
+        has_pool,
     })
+}
+
+fn entry(row: &Row) -> rusqlite::Result<Entry> {
+    let has_pool: bool = row.get(5)?;
+    entry_with_pool(row, has_pool)
 }
 
 fn info(db: &Connection) -> rusqlite::Result<Info> {
@@ -195,7 +202,7 @@ fn search(db: &Connection, query: &str) -> rusqlite::Result<Vec<Entry>> {
         return Ok(Vec::new());
     }
     let mut statement = db.prepare(
-        "SELECT e.id,e.kind,e.name,e.category,e.facts FROM search
+        "SELECT e.id,e.kind,e.name,e.category,e.facts,EXISTS(SELECT 1 FROM base b WHERE b.id=e.id AND b.pool IS NOT NULL) FROM search
          JOIN entry e ON e.id=search.id WHERE search MATCH ?1
          AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
          AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
@@ -215,7 +222,7 @@ fn browse(db: &Connection, query: &str, kind: &str, offset: u32) -> rusqlite::Re
              AND category NOT LIKE 'Heist%' AND category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')",
             params![kind, contains], |row| row.get(0))?;
         let mut list = db.prepare(
-            "SELECT id,kind,name,category,facts FROM entry
+            "SELECT id,kind,name,category,facts,EXISTS(SELECT 1 FROM base b WHERE b.id=entry.id AND b.pool IS NOT NULL) FROM entry
             WHERE (?1='' OR kind=?1) AND (?2='' OR instr(lower(name),lower(?2))>0)
             AND lower(ltrim(name)) NOT LIKE '[unused%' AND lower(ltrim(name)) NOT LIKE '[dnt%'
             AND category NOT LIKE 'Heist%' AND category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
@@ -239,7 +246,7 @@ fn browse(db: &Connection, query: &str, kind: &str, offset: u32) -> rusqlite::Re
             params![words, kind],
             |row| row.get(0),
         )?;
-        let mut list = db.prepare("SELECT e.id,e.kind,e.name,e.category,e.facts FROM search JOIN entry e ON e.id=search.id
+        let mut list = db.prepare("SELECT e.id,e.kind,e.name,e.category,e.facts,EXISTS(SELECT 1 FROM base b WHERE b.id=e.id AND b.pool IS NOT NULL) FROM search JOIN entry e ON e.id=search.id
             WHERE search MATCH ?1 AND (?2='' OR e.kind=?2)
             AND lower(ltrim(e.name)) NOT LIKE '[unused%' AND lower(ltrim(e.name)) NOT LIKE '[dnt%'
             AND e.category NOT LIKE 'Heist%' AND e.category NOT IN ('Contracts','Blueprints','Sentinels','Trinkets')
@@ -375,9 +382,10 @@ fn base_for(db: &Connection, title: Option<&str>) -> rusqlite::Result<Option<Bas
          FROM entry e LEFT JOIN base b USING(id) WHERE e.name=?1 AND e.kind IN ('base','currency') LIMIT 2",
     )?;
     let mut values = select.query_map([title], |row| {
+        let pool: Option<i64> = row.get(5)?;
         Ok(Base {
-            entry: entry(row)?,
-            pool: row.get(5)?,
+            entry: entry_with_pool(row, pool.is_some())?,
+            pool,
             implicits: decode(row.get(6)?)?,
             tags: decode(row.get(7)?)?,
         })
@@ -790,6 +798,7 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
             "CREATE TABLE entry (id TEXT PRIMARY KEY, kind TEXT, name TEXT, category TEXT, facts TEXT);
+             CREATE TABLE base (id TEXT PRIMARY KEY, pool INTEGER);
              INSERT INTO entry VALUES
                 ('range', 'affix', '(-10-10)% increased Charm Charges used', '', '[]'),
                 ('plus', 'affix', ' +4 to Armour', '', '[]'),
@@ -897,7 +906,7 @@ mod tests {
             ("area", "Nexus of Nightmare", "Boss · The Beast"),
             ("gem", "Infusion", "Supports Persistent Buff Skills"),
             ("base", "Golden Blade", "Physical damage · "),
-            ("currency", "Crimson Copper", "Stack size · 20"),
+            ("currency", "Sanguar Resin", "Stack size · 20"),
         ] {
             let page = browse(&db, name, kind, 0).unwrap();
             let first = page.rows.first().unwrap();
@@ -1000,5 +1009,26 @@ mod tests {
                 .state,
             "possible"
         );
+    }
+
+    #[test]
+    fn entry_reports_has_pool_for_rollable_and_non_rollable_bases() {
+        let db = open(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/catalog.sqlite3"))
+            .unwrap();
+        let craftable = search(&db, "Wrapped Sandals").unwrap();
+        let boots = craftable
+            .iter()
+            .find(|e| e.kind == "base" && e.name == "Wrapped Sandals")
+            .unwrap();
+        assert!(boots.has_pool);
+        let non_rollable: Entry = db
+            .query_row(
+                "SELECT e.id,e.kind,e.name,e.category,e.facts,EXISTS(SELECT 1 FROM base b WHERE b.id=e.id AND b.pool IS NOT NULL)
+                 FROM entry e JOIN base b ON b.id=e.id WHERE b.pool IS NULL LIMIT 1",
+                [],
+                entry,
+            )
+            .unwrap();
+        assert!(!non_rollable.has_pool);
     }
 }

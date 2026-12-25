@@ -22,7 +22,9 @@ with sync_playwright() as pw:
         window.__TAURI_INTERNALS__ = {
           transformCallback: () => 1,
           invoke: async (cmd, args) => {
-            if (cmd === 'economy_panel' || cmd === 'open_reference' || cmd === 'toggle_lumina_fullscreen' || cmd.endsWith('_pob_editor_host')) economyCalls.push({cmd, ...args});
+            if (cmd === 'solved_panel' || cmd === 'craft_panel' || cmd === 'economy_panel' || cmd === 'open_reference' || cmd === 'toggle_lumina_fullscreen' || cmd.endsWith('_pob_editor_host')) economyCalls.push({cmd, ...args});
+            if (cmd === 'solved_panel' && args.mode === 'show' && window.failSolved) throw Error('Fixture offline');
+            if (cmd === 'craft_panel' && args.mode === 'show' && window.failCraft) throw Error('Fixture offline');
             if (cmd === 'economy_panel' && args.mode === 'section' && window.failSection) throw Error('Fixture section failure');
             if (cmd === 'economy_panel' && args.mode === 'park' && window.failPark) throw Error('Fixture park failure');
             if (cmd === 'economy_panel' && args.mode === 'park' && window.delayPark)
@@ -34,11 +36,12 @@ with sync_playwright() as pw:
           }
         }
     })()""")
-    page.on("pageerror", lambda error: print("ERROR",error,flush=True))
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(base)
     tab = page.locator('.sidebar [data-nav="economy"]')
     expect(tab).to_be_visible()
-    assert page.evaluate("economyCalls.filter(c=>c.cmd.startsWith('economy')).length") == 0
+    assert page.evaluate("economyCalls.filter(c=>c.cmd.endsWith('_panel')).length") == 0
     expect(page.get_by_role("button", name="Toggle fullscreen")).to_have_count(0)
     page.keyboard.press("F11")
     assert not page.evaluate("economyCalls.some(c => c.cmd==='toggle_lumina_fullscreen')")
@@ -128,6 +131,109 @@ with sync_playwright() as pw:
     except Exception:
         print(page.evaluate("economyCalls.slice(-10)"), flush=True)
         raise
+    page.evaluate("window.failSolved = true")
+    page.keyboard.press("Control+k")
+    page.fill("#global-search", "solved exile")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("region", name="SolvedExile", exact=True)).to_be_visible()
+    expect(page.locator('#solved-web-retry')).to_be_visible()
+    page.locator('#solved-web-fallback').click()
+    page.wait_for_function("economyCalls.some(c=>c.cmd==='open_reference' && c.url==='https://app.solvedexile.com/poe2')")
+    page.evaluate("window.failSolved = false")
+    page.locator('#solved-web-retry').click()
+    def solved_visible():
+        page.wait_for_function("economyCalls.at(-1)?.cmd==='solved_panel' && economyCalls.at(-1)?.mode==='show'")
+        expect(page.locator('#solved-web-retry')).to_be_hidden()
+        assert page.locator('#solved-web-slot').evaluate("""el => {
+          const b=el.getBoundingClientRect(), s=el.closest('.surface').getBoundingClientRect()
+          return Math.abs(b.left-s.left)<2 && Math.abs(b.right-s.right)<2 && Math.abs(b.bottom-s.bottom)<2
+            && b.width>300 && b.height>400 && !economyCalls.at(-1).currencyUrl
+        }""")
+    solved_visible()
+    account = page.locator('.sidebar [data-solved="account"]')
+    before = page.evaluate("economyCalls.filter(c => c.cmd === 'open_reference').length")
+    for action in ('signin', 'characters', 'cancel'):
+        account.click()
+        page.wait_for_function("economyCalls.at(-1)?.mode === 'hide'")
+        expect(page.locator('#solved-account')).to_be_visible()
+        if action == 'cancel':
+            page.keyboard.press('Escape')
+            solved_visible()
+        else:
+            page.locator(f'#solved-account [value="{action}"]').click()
+            page.wait_for_function("s=>economyCalls.at(-1)?.cmd==='solved_panel' && economyCalls.at(-1)?.section===s", arg=action)
+    assert before == page.evaluate("economyCalls.filter(c => c.cmd === 'open_reference').length")
+    for section in ('manual', 'back', 'forward', 'reload', 'home'):
+        page.locator(f'.sidebar [data-solved="{section}"]').click()
+        page.wait_for_function("s=>economyCalls.at(-1)?.cmd==='solved_panel' && economyCalls.at(-1)?.section===s", arg=section)
+    page.keyboard.press("Control+k")
+    page.wait_for_function("economyCalls.at(-1)?.mode==='hide'")
+    page.keyboard.press("Escape")
+    solved_visible()
+    page.set_viewport_size({"width":680,"height":600})
+    page.get_by_label("Workspace menu").click()
+    page.wait_for_function("economyCalls.at(-1)?.mode==='hide'")
+    page.keyboard.press("Escape")
+    solved_visible()
+    page.get_by_label("Workspace menu").click()
+    page.wait_for_function("economyCalls.at(-1)?.mode==='hide'")
+    page.set_viewport_size({"width":1280,"height":840})
+    solved_visible()
+    expect(page.locator('.shell-mobile-menu[open]')).to_have_count(0)
+    tab.click()
+    page.wait_for_function("economyCalls.at(-1)?.cmd==='economy_panel' && economyCalls.at(-1)?.mode==='show'")
+    assert page.evaluate("economyCalls.at(-2)?.cmd==='solved_panel' && economyCalls.at(-2)?.mode==='park'")
+    page.locator('.sidebar [data-nav="solved"]').click()
+    solved_visible()
+    assert page.evaluate("economyCalls.at(-2)?.cmd==='economy_panel' && economyCalls.at(-2)?.mode==='park'")
+    # Craft of Exile replaces the local Craft bench with an isolated native web panel.
+    page.evaluate("window.failCraft = true; window.craftStart = economyCalls.length")
+    page.keyboard.press("Control+k")
+    page.fill("#global-search", "craft of exile")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("region", name="Craft of Exile", exact=True)).to_be_visible()
+    expect(page.locator(".lumina-craft-studio")).to_have_count(0)
+    expect(page.locator('#craft-web-retry')).to_be_visible()
+    # A failed show also hides the child, so check ordering within this transition.
+    assert page.evaluate("""() => {
+        const calls = economyCalls.slice(craftStart)
+        const parked = calls.findIndex(c => c.cmd === 'solved_panel' && c.mode === 'park')
+        return parked >= 0 && calls.findIndex(c => c.cmd === 'craft_panel' && c.mode === 'show') > parked
+    }""")
+    page.locator('#craft-web-fallback').click()
+    page.wait_for_function("economyCalls.some(c=>c.cmd==='open_reference' && c.url==='https://www.craftofexile.com/?game=poe2')")
+    page.evaluate("window.failCraft = false")
+    page.locator('#craft-web-retry').click()
+    def craft_visible():
+        page.wait_for_function("economyCalls.at(-1)?.cmd==='craft_panel' && economyCalls.at(-1)?.mode==='show'")
+        expect(page.locator('#craft-web-retry')).to_be_hidden()
+        assert page.locator('#craft-web-slot').evaluate("""el => {
+          const b=el.getBoundingClientRect(), s=el.closest('.surface').getBoundingClientRect()
+          return Math.abs(b.left-s.left)<2 && Math.abs(b.right-s.right)<2 && Math.abs(b.bottom-s.bottom)<2
+            && b.width>300 && b.height>400 && !economyCalls.at(-1).currencyUrl
+        }""")
+    craft_visible()
+    for section in ('back', 'forward', 'reload', 'home'):
+        page.locator(f'.sidebar [data-craft-web="{section}"]').click()
+        page.wait_for_function("s=>economyCalls.at(-1)?.cmd==='craft_panel' && economyCalls.at(-1)?.section===s", arg=section)
+    page.keyboard.press("Control+k")
+    page.wait_for_function("economyCalls.at(-1)?.cmd==='craft_panel' && economyCalls.at(-1)?.mode==='hide'")
+    page.keyboard.press("Escape")
+    craft_visible()
+    page.set_viewport_size({"width":680,"height":600})
+    page.get_by_label("Workspace menu").click()
+    page.wait_for_function("economyCalls.at(-1)?.cmd==='craft_panel' && economyCalls.at(-1)?.mode==='hide'")
+    page.keyboard.press("Escape")
+    craft_visible()
+    page.set_viewport_size({"width":1280,"height":840})
+    craft_visible()
+    tab.click()
+    page.wait_for_function("economyCalls.at(-1)?.cmd==='economy_panel' && economyCalls.at(-1)?.mode==='show'")
+    assert page.evaluate("economyCalls.at(-2)?.cmd==='craft_panel' && economyCalls.at(-2)?.mode==='park'")
+    page.locator('.sidebar [data-nav="craft"]').click()
+    craft_visible()
+    assert page.evaluate("economyCalls.at(-2)?.cmd==='economy_panel' && economyCalls.at(-2)?.mode==='park'")
+    assert not errors, errors
     assert not remote, remote
     browser.close()
-    print("PASS: PoE Ninja sections, recovery, rapid navigation, mobile menu and pane disposal with a simulated native bridge.")
+    print("PASS: Craft of Exile, SolvedExile and PoE Ninja controls, recovery, rapid navigation, mobile menu and independent native panes.")

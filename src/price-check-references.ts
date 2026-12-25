@@ -70,8 +70,6 @@ export function renderPriceCheckReferences(draft: PriceCheckDraft, prefix: strin
     '-item-references"><summary><span>Item references' + (candidates.length ? ' (' + candidates.length + ' possible uniques)' : '') +
     '</span></summary><div class="pc-disclosure-body">' +
     button('Open item on PoE2DB', 'item') +
-    (prefix === 'wb-pc' && !draft.unidentified && !draft.itemKey.includes('PoB2 Base Comparison') && ['equipment', 'jewel', 'flask', 'unique'].includes(draft.mode)
-      ? '<button type="button" class="button pc-mini-btn" data-action="wb-pc-craft-snapshot">Save copy to Craft Inventory</button>' : '') +
     (draft.unidentified && draft.rarity === 'Unique'
       ? '<p class="fine">' + (candidates.length
         ? 'Possible matches for this exact base. Opens an identified comparison on Trade without changing this item or its price check.'

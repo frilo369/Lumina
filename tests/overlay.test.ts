@@ -737,7 +737,8 @@ test('settings backup panel has balanced sections without NaN and updated shortc
     assert.equal(html.includes('NaN'), false)
     assert.match(html, /Export backup/)
     assert.match(html, /backup-import/)
-    assert.match(html, /<kbd>Ctrl<\/kbd><kbd>Y<\/kbd>/)
+    assert.doesNotMatch(html, /<kbd>Ctrl<\/kbd><kbd>Y<\/kbd>/)
+    assert.match(html, /<kbd>Ctrl<\/kbd><kbd>K<\/kbd>/)
     assert.match(html, /Pin \/ unpin overlay/)
     assert.match(html, /<kbd>L<\/kbd>/)
     assert.match(html, /Previous \/ next captured item/)
@@ -950,14 +951,18 @@ test('matchingUpgradeGoals matches Jewels, Ring 3, and Weapon Set III slots', ()
 test('currency HUD rows label the active-league provider and hide an unrelated pair trend', () => {
   const standard = bundle()
   const league = 'Test League'
-  const observed = Date.now() - 3 * 3600000
+  const observed = Date.now() - 5 * 3600000
   const row = { name: 'Divine Orb', category: 'Currency', valuation: {
     name: 'Divine Orb', category: 'Currency', league, source: 'exchange' as const, observedAt: observed,
     rates: { 'Exalted Orb': 200, 'Chaos Orb': 40 }, trend: [-5, 0, 5],
     trendPair: 'Exalted Orb', changePct: 5,
   } }
   const otherPair = overlayCurrencyResults('Divine', standard, 'Chaos Orb', 'Divine Orb', [row])
-  assert.match(otherPair, /overlay-row-source is-stale" title="GGG Exchange.*Test League.*Observed.*">GGG Exchange.*3h ago.*Stale/)
+  assert.match(otherPair, /overlay-row-source is-stale" title="GGG Exchange.*Test League.*Observed.*">GGG Exchange.*5h ago.*Stale/)
+  const fresh3h = overlayCurrencyResults('Divine', standard, 'Chaos Orb', 'Divine Orb',
+    [{ ...row, valuation: { ...row.valuation, observedAt: Date.now() - 3 * 3600000 } }])
+  assert.doesNotMatch(fresh3h, /overlay-row-source is-stale/)
+  assert.match(fresh3h, /GGG Exchange.*3h ago/)
   assert.match(otherPair, />40 <span class="money-unit"[^>]*title="Chaos Orb"/)
   assert.doesNotMatch(otherPair, /trend-delta|class="sparkline"/)
   const samePair = overlayCurrencyResults('Divine', standard, 'Exalted Orb', 'Divine Orb', [row])
@@ -981,4 +986,20 @@ test('deep audit overlay regressions: Preview in PoB2 hidden when showExternal i
   assert.match(shownExternal, /Preview in PoB2/)
   const currency = parseItem('Item Class: Stackable Currency\nRarity: Currency\nDivine Orb')
   assert.doesNotMatch(overlayVerdict(currency, decodeState(null), undefined, true), /Preview in PoB2/)
+})
+
+test('Twice Corrupted items show corrupted verdict and 1.0 shield subclasses match Weapon 2 goals', t => {
+  installCompass(t)
+  const twice = parseItem('Item Class: Gloves\nRarity: Rare\nDoom Grip\nVelvet Gloves\n--------\nItem Level: 80\n--------\n+20% to Fire Resistance\n--------\nTwice Corrupted')
+  const verdict = overlayVerdict(twice, decodeState(null), undefined, false)
+  assert.match(verdict, /is-warn/)
+  assert.match(verdict, /Corrupted/)
+
+  const tower = parseItem('Item Class: Tower Shields\nRarity: Rare\nIron Wall\nStone Tower Shield\n--------\nItem Level: 80\n--------\n+30% to Fire Resistance')
+  const mainGoal: UpgradeGoal = {
+    id: 'w1', buildId: 'b1', buildName: 'War', loadout: 'Map', slot: 'Weapon 1', league: 'Standard',
+    budgetAmount: 10, budgetCurrency: 'Exalted Orb', requirements: [], updatedAt: 1,
+  }
+  const offGoal: UpgradeGoal = { ...mainGoal, id: 'w2', slot: 'Weapon 2' }
+  assert.deepEqual(matchingUpgradeGoals(tower, [mainGoal, offGoal]).map(g => g.id), ['w2'])
 })

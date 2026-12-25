@@ -44,7 +44,7 @@ test('search finds 1.0 currencies and supplies facts without losing the database
   assert.equal(all[0].value, 'search-currency:Divine%20Orb')
   assert.ok(all[0].facts.includes(orb.facts[0]))
   assert.equal(all.find(r => r.record)?.record, orb)
-  assert.equal(searchMatches('copper crimson', 'Currency', ctx)[0].name, 'Crimson Copper')
+  assert.equal(searchMatches('resin sanguar', 'Currency', ctx)[0].name, 'Sanguar Resin')
   assert.deepEqual(searchMatches('Divine Orb', 'Database', ctx, [orb]).map(r => r.record), [orb])
 })
 test('guide filter uses real references and other scopes never leak into it', () => {
@@ -63,4 +63,18 @@ test('quote previews show the source, age and league and omit self-prices or mis
   assert.doesNotMatch(html, /Divine Orb/)
   assert.equal(quotePreview({...value, observedAt: undefined}), '')
   assert.equal(quotePreview({...value, source: 'none'}), '')
+})
+
+test('workspace aliases find active workspaces and Settings quick actions while keeping exact labels first', () => {
+  const pagesCtx = {
+    ...ctx,
+    pages: [
+      { id: 'builds', label: 'Build Planner', icon: 'build' },
+      { id: 'settings', label: 'Settings', icon: 'settings' },
+    ],
+  }
+  assert.ok(searchMatches('pob', 'Tools', pagesCtx).some(r => r.target === 'nav' && r.value === 'builds'))
+  assert.ok(searchMatches('hotkey', 'Tools', pagesCtx).some(r => r.value === 'settings-open-overlay'))
+  assert.ok(searchMatches('backup', 'Tools', pagesCtx).some(r => r.value === 'settings-open-backup'))
+  assert.equal(searchMatches('Settings', 'Tools', pagesCtx)[0]?.name, 'Settings')
 })

@@ -15,7 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{async_runtime::spawn_blocking, WebviewWindow};
+use tauri::{async_runtime::spawn_blocking, AppHandle, Manager, Webview};
 
 const REVISION: &str = "9a094f80853e72e5ca4a71530363dd5ea478dcb0";
 pub(crate) const MAX_XML: usize = 2 * 1024 * 1024;
@@ -552,8 +552,8 @@ pub fn worker() {
     let _ = serde_json::to_writer(io::stdout().lock(), &result);
 }
 
-pub(crate) fn builds(window: &WebviewWindow) -> Result<PathBuf, String> {
-    crate::data_dir(window)
+pub(crate) fn builds(app: &AppHandle) -> Result<PathBuf, String> {
+    crate::data_dir(app)
         .map(|dir| dir.join("pob-builds-v1"))
         .map_err(|_| "Local build storage is unavailable.".into())
 }
@@ -565,11 +565,11 @@ fn build_path(folder: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(folder.join(format!("{id}.xml")))
 }
 
-pub fn load_build(window: &WebviewWindow, id: &str) -> Result<String, String> {
+pub fn load_build(app: &AppHandle, id: &str) -> Result<String, String> {
     if crate::planner::valid_id(id) {
-        return crate::planner::current_xml(window, id);
+        return crate::planner::current_xml(app, id);
     }
-    let path = build_path(&builds(window)?, id)?;
+    let path = build_path(&builds(app)?, id)?;
     let file = fs::File::open(path).map_err(|_| "This saved build is unavailable.")?;
     let mut text = String::new();
     file.take(MAX_XML as u64 + 1)
@@ -680,12 +680,16 @@ pub(crate) async fn import_text(text: String) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "pobb.in returned unreadable build text.".into())
 }
 
+fn main_webview(webview: &Webview) -> bool {
+    webview.label() == "main" && webview.window().label() == "main"
+}
+
 #[tauri::command]
-pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported, String> {
-    if window.label() != "main" {
+pub async fn import_pob(webview: Webview, text: String) -> Result<Imported, String> {
+    if !main_webview(&webview) {
         return Err("Import builds from Build Planner.".into());
     }
-    let folder = builds(&window)?;
+    let folder = builds(webview.app_handle())?;
     let text = import_text(text).await?;
     spawn_blocking(move || {
         let (xml, _) = resolve_build_xml(&text, None)?;
@@ -706,8 +710,8 @@ pub async fn import_pob(window: WebviewWindow, text: String) -> Result<Imported,
 
 /// Calculates a pasted build code, XML, GGG character JSON or pobb.in link for comparison without saving it.
 #[tauri::command]
-pub async fn compare_pob(window: WebviewWindow, text: String) -> Result<Value, String> {
-    if window.label() != "main" {
+pub async fn compare_pob(webview: Webview, text: String) -> Result<Value, String> {
+    if !main_webview(&webview) {
         return Err("Compare builds from Build Planner.".into());
     }
     let text = import_text(text).await?;
@@ -729,13 +733,13 @@ pub async fn compare_pob(window: WebviewWindow, text: String) -> Result<Value, S
 
 #[tauri::command]
 pub async fn calculate_pob(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     item: Option<String>,
     slot: Option<String>,
     scenario: Option<Scenario>,
 ) -> Result<Value, String> {
-    if window.label() != "main" {
+    if !main_webview(&webview) {
         return Err("Open the dashboard to run a PoB2 calculation.".into());
     }
     if item
@@ -749,9 +753,10 @@ pub async fn calculate_pob(
     {
         return Err("Invalid PoB2 equipment comparison.".into());
     }
+    let app = webview.app_handle().clone();
     spawn_blocking(move || {
         child(Calculation {
-            xml: load_build(&window, &id)?,
+            xml: load_build(&app, &id)?,
             item,
             slot,
             scenario,
@@ -765,10 +770,11 @@ pub async fn calculate_pob(
 }
 
 #[tauri::command]
-pub async fn new_pob(window: WebviewWindow, class: String, level: u8) -> Result<Imported, String> {
-    if window.label() != "main" || !(1..=100).contains(&level) || class.len() > 40 {
+pub async fn new_pob(webview: Webview, class: String, level: u8) -> Result<Imported, String> {
+    if !main_webview(&webview) || !(1..=100).contains(&level) || class.len() > 40 {
         return Err("Choose a character class and a level between 1 and 100.".into());
     }
+    let app = webview.app_handle().clone();
     spawn_blocking(move || {
         let result = child(Calculation {
             xml: String::new(),
@@ -779,7 +785,7 @@ pub async fn new_pob(window: WebviewWindow, class: String, level: u8) -> Result<
             new_character: Some(NewCharacter { class, level }),
             character_json: None,
         })?;
-        store_worker_build(&builds(&window)?, result)
+        store_worker_build(&builds(&app)?, result)
     })
     .await
     .map_err(|_| "Creating the PoB2 build was interrupted.")?
@@ -787,16 +793,17 @@ pub async fn new_pob(window: WebviewWindow, class: String, level: u8) -> Result<
 
 #[tauri::command]
 pub async fn save_pob_variant(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     scenario: Scenario,
 ) -> Result<Imported, String> {
-    if window.label() != "main" || !scenario.valid() {
+    if !main_webview(&webview) || !scenario.valid() {
         return Err("Choose a valid what-if change first.".into());
     }
+    let app = webview.app_handle().clone();
     spawn_blocking(move || {
         let result = child(Calculation {
-            xml: load_build(&window, &id)?,
+            xml: load_build(&app, &id)?,
             item: None,
             slot: None,
             scenario: Some(scenario),
@@ -804,18 +811,18 @@ pub async fn save_pob_variant(
             new_character: None,
             character_json: None,
         })?;
-        store_worker_build(&builds(&window)?, result)
+        store_worker_build(&builds(&app)?, result)
     })
     .await
     .map_err(|_| "Saving the PoB2 build was interrupted.")?
 }
 
 #[tauri::command]
-pub async fn delete_pob(window: WebviewWindow, id: String) -> Result<(), String> {
-    if window.label() != "main" {
+pub async fn delete_pob(webview: Webview, id: String) -> Result<(), String> {
+    if !main_webview(&webview) {
         return Err("Manage builds from Build Planner.".into());
     }
-    let folder = builds(&window)?;
+    let folder = builds(webview.app_handle())?;
     let path = build_path(&folder, &id)?;
     spawn_blocking(move || match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -827,16 +834,13 @@ pub async fn delete_pob(window: WebviewWindow, id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-pub async fn export_pob(
-    window: WebviewWindow,
-    id: String,
-    share_code: bool,
-) -> Result<String, String> {
-    if window.label() != "main" {
+pub async fn export_pob(webview: Webview, id: String, share_code: bool) -> Result<String, String> {
+    if !main_webview(&webview) {
         return Err("Export builds from Build Planner.".into());
     }
+    let app = webview.app_handle().clone();
     spawn_blocking(move || {
-        let xml = load_build(&window, &id)?;
+        let xml = load_build(&app, &id)?;
         if !share_code {
             return Ok(xml);
         }

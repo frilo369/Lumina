@@ -154,7 +154,7 @@ const CATEGORY_ORDER = [
 
 const CATEGORY_ICON_ITEM: Record<string, string> = {
   Currency: 'Divine Orb',
-  Conquerors: 'Crimson Copper',
+  Conquerors: 'Sanguar Resin',
   Ritual: 'Omen of Whittling',
   Breach: 'Breachstone',
   Abyss: 'Ancient Collarbone',
@@ -278,7 +278,7 @@ function economyLookupTools(): string {
   const sourceLabel = valuation.source === 'exchange' ? 'GGG Exchange · Completed trades'
     : valuation.source === 'poe.ninja' ? 'poe.ninja · Historical estimate' : 'Offline catalog · No live price'
   const timeLabel = valuation.observedAt ? snapshotTime(valuation.observedAt) : ''
-  const stale = rateObservationIsStale(valuation.observedAt, valuation.stale)
+  const stale = rateObservationIsStale(valuation.observedAt, valuation.stale, valuation.source)
   const leagueMismatch = valuation.league && league && valuation.league.toLowerCase() !== league.toLowerCase()
   const provenance = '<div class="economy-provenance" aria-label="Market price provenance">' +
     '<span class="pill ' + (valuation.source === 'none' ? 'is-muted' : 'is-accent') + '">' + e(sourceLabel) + '</span>' +
@@ -384,7 +384,6 @@ function economyLookupTools(): string {
     '<button type="button" class="button" data-action="economy-pin-currency:' + e(encodeURIComponent(valuation.name)) + '" aria-pressed="' + isPinned + '">' +
     icon('pin', 15) + (isPinned ? 'Pinned to overlay' : 'Pin to overlay') + '</button>' +
     action('Copy rate', 'economy-lookup-copy', 'copy') +
-    action('Plan craft', 'craft-for:' + encodeURIComponent(valuation.name), 'flask') +
     '<button type="button" class="button" data-action="economy-lookup-log"' +
     (!state.session || state.session.finishedAt ? ' disabled title="Start a Session Journal session to log this stack"' : '') +
     '>' + icon('plus', 16) + 'Log in journal</button>' +

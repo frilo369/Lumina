@@ -26,7 +26,7 @@
       location.replace(available.href);
     }
   }
-  function focusSearch() {
+  function findSearchTarget() {
     const inputs = [...document.querySelectorAll('input[type="search"], input[placeholder*="Search" i], input[aria-label*="Search" i], [role="search"] input')];
     const visible = inputs.filter(el => {
       if (!['search', 'text'].includes(el.type) || el.disabled || el.readOnly ||
@@ -34,7 +34,15 @@
       const rect = el.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0;
     });
-    const target = visible.find(el => el.closest('main, [role="main"]')) ?? visible[0];
+    return visible.find(el => el.closest('main, [role="main"]')) ?? visible[0];
+  }
+  function focusSearch() {
+    let target = findSearchTarget();
+    if (!target && !showMenu) {
+      showMenu = true;
+      sync();
+      target = findSearchTarget();
+    }
     if (!target) return;
     target.scrollIntoView({ block: 'nearest' });
     target.focus();

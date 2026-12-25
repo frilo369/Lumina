@@ -108,7 +108,7 @@ export function modelCraftBranches(input: readonly CraftBranchNode[]) {
     let total = 0
     for (const route of byCost) {
       total += route.probability
-      if (total >= q) return route.cost
+      if (total + 1e-12 >= q) return route.cost
     }
     return byCost.at(-1)?.cost ?? 0
   }

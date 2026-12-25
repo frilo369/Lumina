@@ -825,7 +825,17 @@ fn first_cached_league_sync(base_folder: &Path, url: &Url) -> Option<String> {
     None
 }
 
-pub(crate) fn read_cached_snapshots_sync(
+pub(crate) const MAX_OBSERVATION_AGE_MS: u64 = 2 * 3_600_000;
+const MAX_OBSERVATION_FUTURE_MS: u64 = 300_000;
+
+fn snapshot_expired(snap: &Snapshot, now_ms: u64) -> bool {
+    snap.valid_until <= now_ms
+        || snap.observed_at == 0
+        || snap.observed_at > now_ms.saturating_add(MAX_OBSERVATION_FUTURE_MS)
+        || now_ms.saturating_sub(snap.observed_at) > MAX_OBSERVATION_AGE_MS
+}
+
+fn read_cached_snapshots_sync(
     base_folder: &Path,
     url: &Url,
     league: &str,
@@ -853,7 +863,7 @@ pub(crate) fn read_cached_snapshots_sync(
         else {
             continue;
         };
-        row.snapshot.needs_refresh = row.snapshot.valid_until <= now_ms;
+        row.snapshot.needs_refresh = snapshot_expired(&row.snapshot, now_ms);
         snapshots.push(row.snapshot);
     }
     snapshots
@@ -958,7 +968,7 @@ impl Snapshot {
                 .cloned()
                 .collect(),
             warning: self.warning.clone(),
-            needs_refresh: self.valid_until <= milliseconds(),
+            needs_refresh: snapshot_expired(self, milliseconds()),
         }
     }
 }
@@ -1306,7 +1316,7 @@ pub async fn market_snapshot(
         return Ok(saved_snapshot(&path, legacy, &url, &league, &category)
             .await
             .map(|mut row| {
-                row.snapshot.needs_refresh = row.snapshot.valid_until <= milliseconds();
+                row.snapshot.needs_refresh = snapshot_expired(&row.snapshot, milliseconds());
                 saved_only_snapshot(row.snapshot, &url)
             }));
     }
@@ -1321,10 +1331,9 @@ pub async fn market_snapshot(
             .ok_or_else(|| ECONOMY_PROXY_REQUIRED.to_owned());
     }
     let now = milliseconds();
-    if let Some(value) = old
-        .as_ref()
-        .filter(|cached| cached.snapshot.valid_until > now && cached.snapshot.warning.is_none())
-    {
+    if let Some(value) = old.as_ref().filter(|cached| {
+        !snapshot_expired(&cached.snapshot, now) && cached.snapshot.warning.is_none()
+    }) {
         return Ok(Some(value.snapshot.clone().select(name)));
     }
     let endpoint = prices_endpoint(&url, &league, &category);
@@ -1515,6 +1524,7 @@ async fn fetch_leagues_internal(
     let legacy_cache = load::<LeagueCache>(legacy.clone())
         .await
         .filter(|cached| cached.origin == url.as_str());
+    let matching_legacy = legacy_cache.is_some();
     let previous = load::<LeagueCache>(path.clone())
         .await
         .or(legacy_cache)
@@ -1572,7 +1582,15 @@ async fn fetch_leagues_internal(
         return Err("No PoE2 economy leagues are available.".into());
     }
     if !policy.retain {
-        discard_cache(path, PathBuf::new()).await;
+        discard_cache(
+            path,
+            if matching_legacy {
+                legacy
+            } else {
+                PathBuf::new()
+            },
+        )
+        .await;
     } else if !stale {
         let _ = save(
             path,
@@ -1604,7 +1622,7 @@ async fn fetch_category_internal(
     let now = milliseconds();
     if !force
         && old.as_ref().is_some_and(|cached| {
-            cached.snapshot.valid_until > now && cached.snapshot.warning.is_none()
+            !snapshot_expired(&cached.snapshot, now) && cached.snapshot.warning.is_none()
         })
     {
         return Ok(None);
@@ -2306,5 +2324,40 @@ mod tests {
             first_exchange_league(&history).as_deref(),
             Some("Conquerors of Wraeclast")
         );
+    }
+
+    #[test]
+    fn snapshot_expired_enforces_two_hour_age_and_future_guard() {
+        let now_ms = 1_800_000_000_000u64;
+        let base = Snapshot {
+            league: "Standard".into(),
+            category: "Currency".into(),
+            primary: "exalted".into(),
+            primary_name: "Exalted Orb".into(),
+            secondary: None,
+            rates: HashMap::new(),
+            rate_names: HashMap::new(),
+            observed_at: now_ms - 60_000,
+            valid_until: now_ms + 3_600_000,
+            quotes: Vec::new(),
+            warning: None,
+            needs_refresh: false,
+        };
+        assert!(!snapshot_expired(&base, now_ms));
+        let old = Snapshot {
+            observed_at: now_ms - 2 * 3_600_000 - 1,
+            ..base.clone()
+        };
+        assert!(snapshot_expired(&old, now_ms));
+        let future = Snapshot {
+            observed_at: now_ms + 300_001,
+            ..base.clone()
+        };
+        assert!(snapshot_expired(&future, now_ms));
+        let missing = Snapshot {
+            observed_at: 0,
+            ..base
+        };
+        assert!(snapshot_expired(&missing, now_ms));
     }
 }

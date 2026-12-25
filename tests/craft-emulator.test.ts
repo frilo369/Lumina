@@ -548,3 +548,31 @@ test('latest delta and cumulative spend follow immutable steps and atomic undo',
   ])
   assert.deepEqual(craftSessionMaterials(undoCraftEmulator(rare).steps),[{name:'Orb of Transmutation',count:1}])
 })
+
+test('Magic-to-Rare Essence mods are ordinary (fracturable & replaceable) and Whittling skips lower fractured mods', () => {
+  const fixture = essenceData.rows.find(row => row.baseClass === 'Rings' && row.currencyName === 'Lesser Essence of the Body')!
+  const known = { name: fixture.affix.name, groups: fixture.affix.groups, lines: fixture.affix.lines, level: fixture.affix.level, weight: 1 }
+  const normal = createCraftEmulator(base, 80, fixture.affix.side === 'prefix' ? [...prefix, known] : prefix, fixture.affix.side === 'suffix' ? [...suffix, known] : suffix, essenceData.patch)
+  const magic = add(add(normal, 'transmute', 'Frosted'), 'augment', 'of the Bear')
+  const afterEss = applyCraftEssence(magic, fixture.currencyId)
+  assert.equal(craftedCraftAffixId(afterEss), undefined)
+  const fourth = eligibleCraftAffixes(afterEss, 'exalt')[0]
+  const fourMod = applyCraftEmulator(afterEss, 'exalt', fourth.id)
+  assert.equal(eligibleCraftAffixes(fourMod, 'fracture').length, 4)
+  assert.ok(eligibleEssenceRemovals(fourMod).length >= 1)
+
+  const local = createCraftEmulator(base, 80, [
+    row('Low Fractured', ['LF'], 5),
+    row('Mid A', ['MA'], 30),
+    row('Mid B', ['MB'], 50),
+    row('High C', ['HC'], 70),
+  ], [row('of Testing', ['OT'], 60)])
+  let rare = applyCraftEmulator(local, 'transmute', local.pool.find(r => r.name === 'Low Fractured')!.id)
+  rare = applyCraftEmulator(rare, 'augment', rare.pool.find(r => r.name === 'of Testing')!.id)
+  rare = applyCraftEmulator(rare, 'regal', rare.pool.find(r => r.name === 'Mid A')!.id)
+  rare = applyCraftEmulator(rare, 'exalt', rare.pool.find(r => r.name === 'Mid B')!.id)
+  const lowId = currentCraftAffixes(rare).find(r => r.name === 'Low Fractured')!.id
+  const fractured = applyCraftEmulator(rare, 'fracture', lowId)
+  const whittle = eligibleChaosRemovals(fractured, 'chaos', 'whittle')
+  assert.deepEqual(whittle.map(r => r.name), ['Mid A'])
+})

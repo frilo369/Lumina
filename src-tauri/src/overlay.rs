@@ -39,6 +39,7 @@ static OVERLAY_ALLOW_ACTIVATE: AtomicBool = AtomicBool::new(false);
 static ORIGINAL_OVERLAY_WNDPROC: AtomicIsize = AtomicIsize::new(0);
 static SUBCLASSED_OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
+mod mouse;
 mod number_keys;
 
 #[tauri::command]
@@ -472,6 +473,16 @@ unsafe extern "system" fn overlay_wnd_proc(
         }
         return 0;
     }
+    if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_ACTIVATE && (wparam & 0xFFFF) == 0 {
+        let main_hwnd = OVERLAY_APP
+            .get()
+            .and_then(|app| app.get_window("main"))
+            .and_then(|win| win.hwnd().ok())
+            .map(|win_hwnd| win_hwnd.0 as isize);
+        if !is_overlay_related_window(lparam, hwnd as isize, main_hwnd) {
+            unregister_focus_escape(hwnd);
+        }
+    }
     if msg == WM_MOUSEACTIVATE && !OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire) {
         // WebView2 children ask the host to activate. Keep delivering the click to the child.
         return MA_NOACTIVATE as isize;
@@ -482,6 +493,7 @@ unsafe extern "system" fn overlay_wnd_proc(
             .compare_exchange(hwnd as isize, 0, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     {
+        mouse::stop();
         unregister_focus_escape(hwnd);
         OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
         ORIGINAL_OVERLAY_WNDPROC.store(0, Ordering::Release);
@@ -511,9 +523,10 @@ fn install_overlay_subclass(hwnd: HWND) -> Result<(), String> {
     Ok(())
 }
 
-fn restore_no_activate(window: &Window, hwnd: HWND) {
+// The HUD is shown via SetWindowPos. Tao still considers it hidden, so
+// set_focusable() rewrites WS_VISIBLE and hides the HUD during text edits.
+fn restore_no_activate(hwnd: HWND) {
     unregister_focus_escape(hwnd);
-    let _ = window.set_focusable(false);
     ensure_overlay_styles(hwnd);
     unsafe {
         SetWindowPos(
@@ -711,16 +724,12 @@ fn show_panel(window: &Window, owner: Option<isize>) -> Result<(), String> {
     // overlay stays cleanly above DX12 borderless/fullscreen-optimized gameplay without stealing focus.
     let mut style_changed = false;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    unsafe {
-        windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
-            hwnd.0,
-            FOCUS_ESCAPE_HOTKEY_ID as i32,
-        );
+    if !keep_focusable {
+        unregister_focus_escape(hwnd.0);
     }
     install_overlay_subclass(hwnd.0)?;
     if !keep_focusable {
         OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
-        let _ = window.set_focusable(false);
         style_changed = ensure_overlay_styles(hwnd.0);
     }
     let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
@@ -729,6 +738,11 @@ fn show_panel(window: &Window, owner: Option<isize>) -> Result<(), String> {
     }
     if let Some(wv) = window.app_handle().get_webview(LABEL) {
         let _ = wv.set_zoom(OVERLAY_ZOOM);
+    }
+    if let Some(game) = owner {
+        mouse::start(hwnd.0, game)?;
+    } else {
+        mouse::stop();
     }
     let shown = unsafe {
         SetWindowPos(
@@ -859,9 +873,7 @@ fn request_inner_with_currency(
                 }
                 install_overlay_subclass(hwnd.0)?;
                 if !OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire) {
-                    if let Some(host) = ui.get_window(LABEL) {
-                        restore_no_activate(&host, hwnd.0);
-                    }
+                    restore_no_activate(hwnd.0);
                 }
                 Ok(())
             });
@@ -995,7 +1007,8 @@ pub fn hotkey(app: &AppHandle) {
     });
 }
 
-const FOCUS_ESCAPE_HOTKEY_ID: usize = 0x4F00;
+// Outside the per-edit number shortcut range (0x4000..0x8000).
+const FOCUS_ESCAPE_HOTKEY_ID: usize = 0x3F00;
 static OVERLAY_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 static LAST_HANDLED_CLIPBOARD_SEQ: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
@@ -1103,14 +1116,19 @@ pub fn open_copied_currency_overlay(
         }
         return Ok(false);
     }
-    request_inner_with_currency(
+    if let Err(err) = request_inner_with_currency(
         app,
         Some(ticket.raw),
         Some(ticket.hwnd),
         Some("currency"),
         preserve_pin,
         Some(valid_url.to_string()),
-    )?;
+    ) {
+        if !has_request(app) {
+            crate::focus::stop();
+        }
+        return Err(err);
+    }
     if let Ok(mut slot) = LAST_AUTO_OPEN_SEQ.lock() {
         *slot = Some((sequence, std::time::Instant::now()));
     }
@@ -1147,13 +1165,18 @@ pub fn open_copied_price_check(webview: Webview, sequence: u32) -> Result<(), St
         }
         return Ok(());
     }
-    request_inner(
+    if let Err(err) = request_inner(
         app,
         Some(ticket.raw),
         Some(ticket.hwnd),
         Some("item"),
         preserve_pin,
-    )?;
+    ) {
+        if !has_request(app) {
+            crate::focus::stop();
+        }
+        return Err(err);
+    }
     if let Ok(mut slot) = LAST_AUTO_OPEN_SEQ.lock() {
         *slot = Some((sequence, std::time::Instant::now()));
     }
@@ -1545,7 +1568,10 @@ pub fn dismiss_without_focus_restore(app: &AppHandle) {
 }
 
 fn dismiss_impl(app: &AppHandle, restore_owner_focus: bool) {
-    let _ = app.run_on_main_thread(|| number_keys::stop(None));
+    let _ = app.run_on_main_thread(|| {
+        number_keys::stop(None);
+        mouse::stop();
+    });
     OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
     let (was_open, restore_owner) = app
         .state::<Overlay>()
@@ -1565,7 +1591,6 @@ fn dismiss_impl(app: &AppHandle, restore_owner_focus: bool) {
                 let fg = foreground();
                 overlay_was_fg = is_overlay_related_window(fg, hwnd.0 as isize, main_hwnd);
                 unregister_focus_escape(hwnd.0);
-                let _ = window.set_focusable(false);
                 ensure_overlay_styles(hwnd.0);
                 unsafe {
                     SetWindowPos(
@@ -1634,20 +1659,20 @@ pub fn foreground_changed(app: &AppHandle, event: isize) {
         ForegroundChange::Dismiss => dismiss(app),
         ForegroundChange::RestoreNoActivate => {
             OVERLAY_ALLOW_ACTIVATE.store(false, Ordering::Release);
-            if let (Some(window), Some(hwnd)) = (window, hwnd) {
-                restore_no_activate(&window, hwnd.0);
+            if let Some(hwnd) = hwnd {
+                restore_no_activate(hwnd.0);
             }
         }
         ForegroundChange::ReturnUnrequestedFocus(owner) => {
-            if let (Some(window), Some(hwnd)) = (window, hwnd) {
-                return_unrequested_focus(&window, hwnd.0, owner);
+            if let Some(hwnd) = hwnd {
+                return_unrequested_focus(hwnd.0, owner);
             }
         }
         ForegroundChange::None => {}
     }
 }
 
-fn return_unrequested_focus(window: &Window, hwnd: HWND, owner: isize) {
+fn return_unrequested_focus(hwnd: HWND, owner: isize) {
     if OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire) {
         return;
     }
@@ -1660,7 +1685,7 @@ fn return_unrequested_focus(window: &Window, hwnd: HWND, owner: isize) {
     {
         return;
     }
-    restore_no_activate(window, hwnd);
+    restore_no_activate(hwnd);
     if !OVERLAY_ALLOW_ACTIVATE.load(Ordering::Acquire)
         && foreground() == fg
         && unsafe { IsWindow(owner as HWND) != 0 && IsIconic(owner as HWND) == 0 }
@@ -1788,7 +1813,7 @@ pub fn show_inspection(webview: Webview, id: u64) -> Result<(), String> {
         return Err(error);
     }
     if let (Some(owner), Ok(hwnd)) = (owner, window.hwnd()) {
-        return_unrequested_focus(&window, hwnd.0, owner);
+        return_unrequested_focus(hwnd.0, owner);
     }
     if let Some(tab) = pending_tab {
         let _ = window.app_handle().emit_to(LABEL, "overlay-open-tab", tab);
@@ -1804,17 +1829,16 @@ pub fn focus_overlay_input(webview: Webview) -> Result<(), String> {
     let window = webview.window();
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     unregister_focus_escape(hwnd.0);
-    let should_focus = window
+    let (should_focus, has_owner) = window
         .state::<Overlay>()
         .state
         .lock()
-        .map_err(|_| "The inspector is unavailable.")?
-        .focus_for_input();
+        .map_err(|_| "The inspector is unavailable.")
+        .map(|mut state| (state.focus_for_input(), state.owner.is_some()))?;
     if !should_focus {
         return Err("The inspector is no longer open.".into());
     }
     OVERLAY_ALLOW_ACTIVATE.store(true, Ordering::Release);
-    let _ = window.set_focusable(true);
     let activated = unsafe {
         let current = GetWindowLongPtrW(hwnd.0, GWL_EXSTYLE);
         let interactive = current & !(WS_EX_NOACTIVATE as isize);
@@ -1843,16 +1867,18 @@ pub fn focus_overlay_input(webview: Webview) -> Result<(), String> {
         if let Ok(mut state) = window.state::<Overlay>().state.lock() {
             state.cancel_focus_acquisition();
         }
-        restore_no_activate(&window, hwnd.0);
+        restore_no_activate(hwnd.0);
         return Err("Windows did not grant keyboard focus to the inspector.".into());
     }
-    unsafe {
-        let _ = windows_sys::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
-            hwnd.0,
-            FOCUS_ESCAPE_HOTKEY_ID as i32,
-            0,
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.into(),
-        );
+    if has_owner {
+        unsafe {
+            let _ = windows_sys::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
+                hwnd.0,
+                FOCUS_ESCAPE_HOTKEY_ID as i32,
+                0,
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.into(),
+            );
+        }
     }
     Ok(())
 }
@@ -1877,7 +1903,7 @@ pub fn release_overlay_input(webview: Webview) -> Result<(), String> {
         .lock()
         .map_err(|_| "The inspector is unavailable.")?
         .release_input_focus();
-    restore_no_activate(&window, hwnd.0);
+    restore_no_activate(hwnd.0);
     if let Some(owner) = owner.filter(|owner| *owner != 0) {
         let owner = owner as HWND;
         if is_overlay_related_window(foreground(), hwnd.0 as isize, main_hwnd)

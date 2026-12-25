@@ -326,7 +326,6 @@ export function compareConfig(left: PobReport, right: PobReport): ConfigDifferen
       const vb = fmtVal(b)
       if (va !== vb) diffs.push({ key, label: a?.label || b?.label || key, left: va, right: vb })
     }
-    if (diffs.length) return diffs
   }
   const lc = left.config ?? {}
   const rc = right.config ?? {}

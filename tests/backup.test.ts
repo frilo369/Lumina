@@ -5,6 +5,8 @@ import {
   decodeBackup,
   encodeBackup,
   MAX_BACKUP_BYTES,
+  OPTIONAL_BACKUP_KEYS,
+  summarizeBackup,
   utf8ByteLength,
   type StorageLike,
 } from '../src/backup'
@@ -306,4 +308,70 @@ test('applyBackupToStorage validates schema strictly and rolls back atomically o
   )
   assert.deepEqual(storage.dump(), original)
   assert.equal(decodeRecentItems(storage.getItem('lumina.recent-items.v1')).length, 1)
+})
+
+test('v2 backup rejects silently truncated atlas, ignoredMapRisks, build.goals, and upgradeGoals nested arrays', () => {
+  const base = () => ({
+    version: 2,
+    exportedAt: '2026-12-07T00:00:00.000Z',
+    ...buildSampleWorkspace(),
+  })
+  const badAtlas = base()
+  badAtlas.state.campaigns[0].atlas = [123 as unknown as string]
+  assert.throws(() => decodeBackup(JSON.stringify(badAtlas)), /incomplete or damaged/)
+
+  const badRisks = base()
+  badRisks.state.ignoredMapRisks = [123 as unknown as string]
+  assert.throws(() => decodeBackup(JSON.stringify(badRisks)), /incomplete or damaged/)
+
+  const badGoals = base()
+  badGoals.state.build = {
+    name: 'Test',
+    goals: [{ id: 'g1', category: 'Gear', label: 'Good', done: false }, { bad: true } as unknown as NonNullable<typeof badGoals.state.build>['goals'][number]],
+  }
+  assert.throws(() => decodeBackup(JSON.stringify(badGoals)), /incomplete or damaged/)
+
+  const badCandidate = base()
+  badCandidate.upgradeGoals[0].savedCandidates = [{ bad: true } as unknown as NonNullable<typeof badCandidate.upgradeGoals[0]['savedCandidates']>[number]]
+  assert.throws(() => decodeBackup(JSON.stringify(badCandidate)), /incomplete or damaged/)
+})
+
+test('summarizeBackup reports counts and optional v2 Craft/Rune stores round-trip atomically', () => {
+  const payload = encodeBackup({
+    ...buildSampleWorkspace(),
+    craftInventory: [],
+    craftPreviewPlans: [],
+    craftBranchingRoutes: { version: 1, routes: [] },
+    craftAffixArchive: { version: 1, entries: [] },
+    pricePreviewRunes: {},
+  })
+  const decoded = decodeBackup(payload)
+  const summary = summarizeBackup(decoded)
+  assert.match(summary, /checklist/)
+  assert.match(summary, /Craft budget/)
+  assert.match(summary, /5 Craft\/Rune stores/)
+
+  const store = new Map<string, string>()
+  const storage: StorageLike = {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => { store.set(key, value) },
+    removeItem: key => { store.delete(key) },
+  }
+  applyBackupToStorage(decoded, storage)
+  for (const key of Object.values(OPTIONAL_BACKUP_KEYS)) {
+    assert.ok(store.has(key), `expected optional store written: ${key}`)
+  }
+
+  const corrupt = JSON.parse(payload)
+  corrupt.craftInventory = 'broken'
+  assert.throws(() => decodeBackup(JSON.stringify(corrupt)), /craftInventory section is corrupted/)
+  for (const [key, value] of Object.entries({
+    craftInventory: [{ id: 'inv-1' }], craftPreviewPlans: [{}],
+    craftBranchingRoutes: { version: 1, routes: [{}] },
+    craftAffixArchive: { version: 1, entries: [{}] }, pricePreviewRunes: { slots: {} },
+  })) {
+    const damaged = { ...JSON.parse(payload), [key]: value }
+    assert.throws(() => decodeBackup(JSON.stringify(damaged)), new RegExp(key))
+    assert.throws(() => encodeBackup(damaged), new RegExp(key))
+  }
 })

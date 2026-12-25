@@ -134,3 +134,25 @@ test('Chaos Inoculation snapshot resistance displays Immune (CI)', () => {
   assert.equal(describePobResistance(ci, ci, 'Chaos'), 'Immune (CI)')
   assert.equal(describePobResistance(ci, ci, 'Fire'), '100% / 100% cap (at cap)')
 })
+
+test('PoB2 resistance swap cells style gain, loss, and below-cap spans without altering text', async () => {
+  const { renderPobSwapSnapshot } = await import('../src/pob-swap-view')
+  const base = { effective: 75, cap: 75, overcap: 12 }
+  const ring1 = { effective: 75, cap: 75, overcap: 27 }
+  const ring2 = { effective: 65, cap: 75, overcap: 0 }
+  const html = renderPobSwapSnapshot({
+    life: 700,
+    energyShield: 0,
+    resistances: { Fire: base, Cold: base, Lightning: base, Chaos: base },
+    slots: [
+      { slot: 'Ring 1', life: 700, energyShield: 0, resistances: { Fire: ring1, Cold: base, Lightning: base, Chaos: base } },
+      { slot: 'Ring 2', life: 700, energyShield: 0, resistances: { Fire: ring2, Cold: base, Lightning: base, Chaos: base } },
+    ],
+  })
+  assert.match(html, /class="pob-swap-gain">\+15 pp overcap<\/span>/)
+  assert.match(html, /class="pob-swap-warn">10 pp below cap<\/span>/)
+  assert.match(html, /class="pob-swap-loss">-10 pp effective<\/span>/)
+  const plain = html.replace(/<[^>]+>/g, '')
+  assert.ok(plain.includes('75% / 75% cap (27 pp over cap; +15 pp overcap)'))
+  assert.ok(plain.includes('65% / 75% cap (10 pp below cap; -10 pp effective; -12 pp overcap)'))
+})

@@ -25,9 +25,10 @@
   gap: 4px;
   min-height: 34px;
   padding: 2px 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--edge);
 }
 .pob-native-toolbar .button { min-height: 27px; font-size: 12px; }
+.pob-host-pill { font-size: 11px; margin-inline-end: 4px; }
 .pob-native-import-btn { margin-right: auto; }
 body:has(.shell main#main > .pob-native-workspace) .toast,
 body:has(.shell[data-workspace="builds"]) .toast {

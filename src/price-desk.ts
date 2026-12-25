@@ -1,7 +1,7 @@
 import type { TradeCurrency } from './market-valuation'
 import type { TradeListing } from './native'
 import { observedTradeTotals } from './trade-stats'
-import { validatedListingTime, analyzePriceCheck, sellerKey, type MarketRateSource, type PriceCheckAnalysis, type TradeEstimateResult } from './price-check'
+import { validatedListingTime, analyzePriceCheck, type MarketRateSource, type PriceCheckAnalysis, type TradeEstimateResult } from './price-check'
 import { compilePriceCheckQuery, type PriceCheckDraft } from './trade-search'
 
 export type DeskSample = 'all' | 'day' | 'instant' | 'present'
@@ -50,10 +50,10 @@ function deskResultKey(result: TradeEstimateResult) {
   return JSON.stringify([result.league, result.query_id, result.fetched_at])
 }
 
-export function reusePinnedDeskSettings(result: TradeEstimateResult, desk: DeskState): DeskState {
+export function reusePinnedDeskSettings(result: TradeEstimateResult | null | undefined, desk: DeskState): DeskState {
   const pin = desk.pin
   if (!pin?.settings) return desk
-  const excluded = pin.resultKey === deskResultKey(result) ? [...pin.settings.excluded] : desk.excluded
+  const excluded = result && pin.resultKey === deskResultKey(result) ? [...pin.settings.excluded] : desk.excluded
   return { ...desk, ...pin.settings, excluded }
 }
 
@@ -99,9 +99,30 @@ export function analyzeDesk(
   currency: TradeCurrency, desk: DeskState, now = Date.now(),
 ) {
   const excluded = new Set(desk.excluded)
+  let manuallyExcluded = 0
+  let sampleFiltered = 0
   // Freeze the 24h window at fetch time so Copy and Log always agree with the displayed sample.
-  const listings = result.listings.filter(row => !excluded.has(row.id) && matchesSample(row, desk.sample, result.fetched_at))
-  const analysis = analyzePriceCheck({ ...result, listings }, submitted, bundle, currency, now, desk)
+  // Partition each listing once (manual exclusion before sample filter) to avoid double counting.
+  const listings = result.listings.filter(row => {
+    if (excluded.has(row.id)) {
+      manuallyExcluded += 1
+      return false
+    }
+    if (!matchesSample(row, desk.sample, result.fetched_at)) {
+      sampleFiltered += 1
+      return false
+    }
+    return true
+  })
+  const analysis = analyzePriceCheck({ ...result, listings }, submitted, bundle, currency, now, {
+    ...desk,
+    deskScope: {
+      rawFetched: result.listings.length,
+      manuallyExcluded,
+      sampleFiltered,
+      isDaySample: desk.sample === 'day',
+    },
+  })
   const last = Number.POSITIVE_INFINITY
   if (desk.order === 'price') analysis.listings.sort((a,b) => (a.displayValue ?? last) - (b.displayValue ?? last))
   if (desk.order === 'newest') analysis.listings.sort((a,b) =>
@@ -109,7 +130,7 @@ export function analyzeDesk(
   const scope = [
     desk.sample !== 'all' ? sampleLabels[desk.sample] : '',
     desk.includeLow ? 'low asks included' : '',
-    excluded.size ? excluded.size + ' hidden' : '',
+    manuallyExcluded ? manuallyExcluded + ' hidden' : '',
   ].filter(Boolean)
   if (scope.length) {
     const note = scope.join(' · ') + ' · ' + analysis.fetchedCount + ' of ' + result.listings.length + ' fetched'
@@ -118,7 +139,10 @@ export function analyzeDesk(
       const at = text.indexOf(marker)
       return at >= 0 ? text.slice(0, at) + ' · ' + note + text.slice(at) : text + ' · ' + note
     }
-    if (analysis.copyText) analysis.copyText = appendBeforeUrl(analysis.copyText.replace(' lowest fetched', ' selected'))
+    if (analysis.copyText) {
+      const base = analysis.localNote ? analysis.copyText : analysis.copyText.replace(' lowest fetched', ' selected')
+      analysis.copyText = appendBeforeUrl(base)
+    }
     if (analysis.logPayload) analysis.logPayload.text = appendBeforeUrl(analysis.logPayload.text)
   }
   return analysis
@@ -136,10 +160,7 @@ export function separatedRanges(a: SampleRange, b: SampleRange) {
 }
 
 export function sellerCount(analysis: ReturnType<typeof analyzeDesk>) {
-  const names = analysis.listings
-    .filter(row => row.displayValue !== undefined && !row.isOutlier && !row.repeatSeller && !row.staleConversionExcluded)
-    .map(row => sellerKey(row.raw)).filter(Boolean)
-  return new Set(names).size
+  return analysis.sellerBreakdown.known
 }
 
 // Use only like-for-like properties that are present on both items.

@@ -109,6 +109,10 @@ export function captureCraftSimulatorDraft(form: HTMLFormElement) {
     if (signature() !== before) {
       staged.result = undefined
       staged.error = ''
+      const output = form.closest('.craft-staged-content')?.querySelector<HTMLElement>('[data-craft-staged-output]')
+      if (output && output.querySelector('.craft-sim-results, .craft-sim-error')) {
+        output.innerHTML = '<p class="fine" role="status">Inputs changed — run the staged simulation again to update results.</p>'
+      }
     }
     return
   }
@@ -118,6 +122,10 @@ export function captureCraftSimulatorDraft(form: HTMLFormElement) {
   if (JSON.stringify(state) !== before) {
     result = undefined
     error = ''
+    const output = form.closest('.craft-simulator')?.querySelector<HTMLElement>('[data-craft-sim-output]')
+    if (output && output.querySelector('.craft-sim-results, .craft-sim-error')) {
+      output.innerHTML = '<p class="fine" role="status">Inputs changed — run the simulation again to update results.</p>'
+    }
   }
 }
 
@@ -141,7 +149,7 @@ export function submitCraftSimulator(form: HTMLFormElement) {
     }
   }
   const a = input('a')
-  const b = state.b.probability || state.b.attemptCost || state.b.fallbackCost || state.b.attempts !== defaults().b.attempts
+  const b = state.b.probability || state.b.attemptCost || state.b.fallbackCost || (state.b.attempts && state.b.attempts !== defaults().b.attempts)
     ? input('b') : undefined
   const issueA = validateCraftSimulation(a)
   const issueB = b && validateCraftSimulation(b)
@@ -209,7 +217,7 @@ export function renderCraftSimulator() {
     '<details class="craft-sim-assumptions" data-details-key="craft-simulator-model"><summary>What this model assumes</summary>' +
     '<p class="fine">Every attempt costs the same and has the same independent chance to succeed. Include any reset or replacement base cost in the per-attempt cost. ' +
     'No current game odds, affix sequencing, partial-state progress, resale, fees, or price changes are inferred. Buying after a miss assumes you can buy at the amount entered.</p></details>' +
-    outcome() + renderStagedCraftSimulator() + renderCraftBranching() + '</section>'
+    '<div data-craft-sim-output>' + outcome() + '</div>' + renderStagedCraftSimulator() + renderCraftBranching() + '</section>'
 }
 
 function readStagedDraft(form: FormData) {
@@ -282,5 +290,5 @@ function renderStagedCraftSimulator() {
         'type="number" min="0" max="' + simulationLimits.cost + '" step="any" inputmode="decimal"') +
       '</fieldset>').join('') + '</div>' +
     '<div class="actions"><button class="button primary" type="submit">Run staged simulation</button></div></form>' +
-    stageResult() + '</div></details>'
+    '<div data-craft-staged-output>' + stageResult() + '</div></div></details>'
 }

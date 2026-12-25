@@ -705,7 +705,6 @@ function inspector(report: PlannerReport, busy: boolean, buildId: string) {
     '<button type="button" class="button primary pob-btn-compact" data-action="planner-item-price-check"' + off(busy) + ' title="Live market price check in Exchange">' + icon('market', 13) + 'Price Check</button>' +
     '<button type="button" class="button pob-btn-compact" data-action="planner-item-trade">' + icon('external', 13) + 'Search Trade</button>' +
     '<button type="button" class="button pob-btn-compact" data-action="planner-item-craft-slot:' + encodeURIComponent(activeGoalSlot) + '"' + off(busy) + ' title="Craft a replacement base for this slot">' + icon('flask', 13) + 'Craft replacement</button>' +
-    '<button type="button" class="button pob-btn-compact" data-action="planner-item-plan-craft"' + off(busy) + ' title="Open a linked budget in Crafting Bench">' + icon('coins', 13) + 'Plan craft</button>' +
     '</div>' +
     '<div class="planner-item-actions is-secondary">' +
     unequip +
@@ -739,7 +738,6 @@ export function pasteCompareBody() {
     '<div class="planner-item-actions mt">' +
     '<button type="button" class="button primary pob-btn-compact" data-action="planner-paste-price-check">' + icon('market', 13) + 'Price Check</button>' +
     '<button type="button" class="button pob-btn-compact" data-action="trade">' + icon('external', 13) + 'Search Trade</button>' +
-    (comparable && candidate.base ? '<button type="button" class="button pob-btn-compact" data-action="wb-plan-craft">' + icon('coins', 13) + 'Plan craft</button>' : '') +
     '</div>' +
     '<div class="mt">' + itemIntelligence(candidate, 'build') + '</div>'
 }

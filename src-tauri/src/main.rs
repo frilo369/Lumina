@@ -3,6 +3,7 @@
 mod account;
 mod account_oauth;
 mod catalog;
+mod craft_panel;
 mod economy;
 mod economy_ad_filter;
 mod economy_panel;
@@ -15,6 +16,7 @@ mod pob;
 mod pob_editor;
 mod pob_host;
 mod pob_session;
+mod solved_panel;
 mod trade;
 
 use std::{
@@ -24,7 +26,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, RunEvent, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const MAX_BUILD_SIZE: u64 = 2 * 1024 * 1024;
@@ -303,8 +305,8 @@ fn set_economy_shortcut(
 }
 
 #[tauri::command]
-async fn read_build(window: WebviewWindow, path: String) -> Result<String, String> {
-    if window.label() != "main" {
+async fn read_build(webview: tauri::Webview, path: String) -> Result<String, String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Import builds from the dashboard.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -407,6 +409,8 @@ fn open_reference(app: AppHandle, url: String) -> Result<(), String> {
     let supported = match parsed.host_str() {
         Some("www.pathofexile.com" | "pathofexile2.com" | "www.poe2wiki.net" | "poe2db.tw") => true,
         Some("beta.craftofexile.com") => craft_of_exile_import_allowed(&parsed),
+        Some("www.craftofexile.com") => parsed.as_str() == craft_panel::START,
+        Some("app.solvedexile.com") => parsed.as_str() == solved_panel::START,
         Some("poe.ninja") => {
             matches!(parsed.path(), "/poe2/economy" | "/poe2/builds")
                 || parsed.path().starts_with("/poe2/economy/")
@@ -444,8 +448,8 @@ pub fn data_dir_for_app(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|_| "The application data folder is unavailable.".into())
 }
 
-pub fn data_dir(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
-    data_dir_for_app(window.app_handle())
+pub fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    data_dir_for_app(app)
 }
 
 #[tauri::command]
@@ -473,6 +477,8 @@ fn request_orderly_quit(app: &AppHandle) {
         // park another workspace must not skip orderly editor shutdown.
         let _ = economy_panel::close_overlay_panel(&app);
         let _ = economy_panel::park_panel(&app);
+        let _ = solved_panel::park(&app);
+        let _ = craft_panel::park(&app);
         let closed = pob_editor::close_owned_editor(app.clone()).await;
         if matches!(closed, Ok(true)) {
             app.exit(0);
@@ -566,6 +572,8 @@ fn main() {
         .manage(pob_editor::Editor::default())
         .invoke_handler(tauri::generate_handler![
             economy_panel::economy_panel,
+            solved_panel::solved_panel,
+            craft_panel::craft_panel,
             economy_panel::overlay_economy_panel,
             overlay::preview_overlay,
             overlay::open_overlay_tab,
@@ -676,8 +684,8 @@ fn main() {
                 }
             })
             .build(app)?;
-            if let Some(window) = app.get_webview_window("main") {
-                pob_editor::prepare_bundle(window);
+            if let Some(window) = app.get_window("main") {
+                pob_editor::prepare_bundle(window.app_handle().clone());
             }
             Ok(())
         })

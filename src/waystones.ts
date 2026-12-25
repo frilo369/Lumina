@@ -6,8 +6,9 @@ import { action, e, icon, safeItem } from './ui'
 import type { AppState } from './state'
 
 export type BatchOrder = 'risk' | 'tier' | 'rarity' | 'original'
+export type BatchFilter = 'all' | 'high' | 'caution' | 'clear' | 'unknown'
 const maxCopies = 24
-export const batchSettings: { order: BatchOrder } = { order: 'risk' }
+export const batchSettings: { order: BatchOrder; filter: BatchFilter } = { order: 'risk', filter: 'all' }
 
 export function readMapCopies(text: string, ignored: string[], order: BatchOrder = 'risk') {
   if (text.length > 65_536) return { error: 'Use up to 65,536 characters per batch.' }
@@ -49,14 +50,26 @@ export function mapChecks(text: string, saved: AppState) {
   const unknown = rows.filter(row => !row.summary).length
   const clear = rows.length - high - caution - unknown
   const running = legacyWorkspaces.journal && activeMap(saved.session)
+  const filter = batch ? batchSettings.filter : 'all'
+  const filterChip = (id: BatchFilter, label: string, tone: string) =>
+    '<button type="button" class="pill chip' + (tone ? ' ' + tone : '') + (filter === id ? ' active' : '') +
+    '" data-action="batch-filter:' + id + '" aria-pressed="' + (filter === id) + '">' + e(label) + '</button>'
+  const visibleRows = filter === 'all' ? rows : rows.filter(row =>
+    filter === 'unknown' ? !row.summary
+      : filter === 'clear' ? Boolean(row.summary && row.summary.level !== 'high' && row.summary.level !== 'caution')
+      : row.summary?.level === filter)
   const heading = batch ? '<div class="batch-head"><strong>' + rows.length + ' copies</strong>' +
     '<select id="batch-order" aria-label="Sort copied maps">' +
     [['risk', 'Fewest flags'], ['tier', 'Highest tier'], ['rarity', 'Highest item rarity'], ['original', 'Paste order']].map(([id, label]) =>
       '<option value="' + id + '"' + (batchSettings.order === id ? ' selected' : '') + '>' + label + '</option>').join('') +
-    '</select></div><div class="pill-row"><span class="pill is-danger">' + high + ' high risk</span><span class="pill is-warn">' +
-    caution + ' caution</span><span class="pill is-muted">' + clear + ' no active flags</span><span class="pill is-muted">' +
-    unknown + ' unchecked</span></div><p class="fine">No flags means none of your enabled rules matched. It is not a safety guarantee.</p>' : ''
-  return '<div class="stone-batch">' + heading + rows.map(({ item, index, summary, stats, reason }) => {
+    '</select></div><div class="pill-row" role="group" aria-label="Filter copied maps">' +
+    filterChip('all', 'All (' + rows.length + ')', '') +
+    filterChip('high', high + ' high risk', 'is-danger') +
+    filterChip('caution', caution + ' caution', 'is-warn') +
+    filterChip('clear', clear + ' no active flags', 'is-muted') +
+    filterChip('unknown', unknown + ' unchecked', 'is-muted') +
+    '</div><p class="fine">No flags means none of your enabled rules matched. It is not a safety guarantee.</p>' : ''
+  return '<div class="stone-batch">' + heading + (visibleRows.length ? visibleRows.map(({ item, index, summary, stats, reason }) => {
     const prefix = batch ? '<small>#' + (index + 1) + '</small>' : ''
     const name = e(item?.name ?? 'Copy ' + (index + 1))
     if (!item || !summary) return '<div class="stone-unknown">' + prefix + '<b>' + name + '</b><small>' + e(reason) + '</small></div>'
@@ -71,6 +84,7 @@ export function mapChecks(text: string, saved: AppState) {
     const details = '<div class="stone-body">' + mapRiskDetails(item.modifiers, saved.ignoredMapRisks) +
       (item.modifiers.length ? '<details><summary>All modifier lines</summary><p>' + item.modifiers.map(e).join('<br>') + '</p></details>' : '') +
       '<div class="actions controls">' + track + (batch ? action('Copy item', 'copy-stone:' + index, 'copy') : '') + '</div></div>'
-    return batch ? '<details class="stone-row"><summary><div>' + title + keyRisk + '</div>' + icon('chevron', 15) + '</summary>' + details + '</details>' : title + details
-  }).join('') + '</div>'
+    return batch ? '<div class="stone-row-wrap"><details class="stone-row"><summary><div>' + title + keyRisk + '</div>' + icon('chevron', 15) + '</summary>' + details + '</details>' +
+      '<button type="button" class="button stone-quick-copy" data-action="copy-stone:' + index + '" title="Copy ' + name + '" aria-label="Copy ' + name + '">' + icon('copy', 14) + '<span>Copy</span></button></div>' : title + details
+  }).join('') : '<p class="fine">No copies match the selected risk filter.</p>') + '</div>'
 }

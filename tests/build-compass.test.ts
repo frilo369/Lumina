@@ -249,7 +249,7 @@ test('Exchange displays the exact league, historical source, observation age and
     intel.economy = previous.economy
     intel.overlaySnapshots = previous.overlaySnapshots
   })
-  const hour = now / 1000 - 3 * 3600
+  const hour = now / 1000 - 5 * 3600
   const market: MarketHistory = {
     markets: [{ hour, league: 'Standard', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 2, to_volume: 60 }],
     missing_hours: 0, observed_at: hour, saved: true, warning: null,
@@ -263,7 +263,7 @@ test('Exchange displays the exact league, historical source, observation age and
   let html = economyLookupCard()
   assert.match(html, /class="economy-provenance"/)
   assert.match(html, /GGG Exchange · Completed trades/)
-  assert.match(html, /class="pill is-warn">Observed 3h ago ·/)
+  assert.match(html, /class="pill is-warn">Observed 5h ago ·/)
   assert.match(html, /class="pill is-warn">Showing Standard — no rate in Forbidden Rites/)
   assert.match(html, /data-action="market"[^>]*>.*Stale — Refresh rates/)
   assert.match(html, /No observed pair rate in Forbidden Rites/)
@@ -276,8 +276,15 @@ test('Exchange displays the exact league, historical source, observation age and
     observedAt: hour * 1000, rate: 30, quantity: 5, total: 150,
   })
   const overview = home()
-  assert.match(overview, /Standard · 3h ago \(Stale\)/i)
+  assert.match(overview, /Standard · 5h ago \(Stale\)/i)
   assert.match(overview, /data-action="home-open-market-rates".*<span class="pill is-warn is-compact">Stale<\/span>/)
+  const freshHour = now / 1000 - 3 * 3600
+  view.market = {
+    markets: [{ hour: freshHour, league: 'Standard', from: 'CurrencyModValues', to: 'CurrencyAddModToRare', from_volume: 2, to_volume: 60 }],
+    missing_hours: 0, observed_at: freshHour, saved: true, warning: null,
+  }
+  assert.match(economyLookupCard(), /class="pill is-muted">Observed 3h ago ·/)
+  assert.doesNotMatch(home(), /Standard · 3h ago \(Stale\)/i)
   view.market = undefined
   assert.match(economyLookupCard(), /Offline catalog · No live price/)
   intel.economy = { league: 'Standard', category: 'Currency', primary: 'exalted', primary_name: 'Exalted Orb',

@@ -9,7 +9,7 @@ import { TRADE_CURRENCIES, formatTriRate, sparklineSvg, type TradeCurrency } fro
 import { amount, e, formatRelativeAge, icon } from './ui'
 import { tradeSiteReference } from './references'
 import { renderObservedHistory } from './economy-observed-history'
-import { createEconomyPricePresenter, presentEconomyPrice } from './economy-price-presentation'
+import { createEconomyPricePresenter, economyPriceBasisLabels, presentEconomyPrice } from './economy-price-presentation'
 
 type Data = ReturnType<typeof buildEconomyTable>
 type Row = Data['rows'][number]
@@ -72,6 +72,12 @@ export function setEconomyBoardSource(input: string) {
   if (!sources.includes(input as SourceFilter)) return false
   economyBoard.source = input as SourceFilter
   if (input !== 'ninja-stash' && input !== 'all') resetEquipmentFilters()
+  if (input === 'ninja-stash') {
+    if (economyBoard.sort === 'volume') economyBoard.sort = 'listings'
+  } else {
+    if (economyBoard.sort === 'listings') economyBoard.sort = 'volume'
+    else if (economyBoard.sort === 'requiredLevel') economyBoard.sort = 'price'
+  }
   economyBoard.shown = ROW_STEP
   return true
 }
@@ -147,13 +153,14 @@ function rowRank(row: Row, sort: Sort, languageVolume: string): number | undefin
     case 'observed': return row.observedAt
     case 'requiredLevel': return row.requiredLevel
     case 'listings': return row.listings
-    case 'volume': return row.volume?.basis === languageVolume ? row.volume.amount : undefined
+    case 'volume': return languageVolume === 'all' ? row.volume?.amount : row.volume?.basis === languageVolume ? row.volume.amount : undefined
     default: return undefined
   }
 }
 function currentVolumeBasis() {
   return economyBoard.source === 'ninja-exchange' ? 'ninja-primary' :
-    economyBoard.source === 'ninja-stash' ? 'listings' : 'completed-hour'
+    economyBoard.source === 'ninja-stash' ? 'listings' :
+    economyBoard.source === 'all' ? 'all' : 'completed-hour'
 }
 function order(rows: BoardRow[]) {
   const sign = economyBoard.direction === 'desc' ? -1 : 1
@@ -166,9 +173,12 @@ function order(rows: BoardRow[]) {
     const ap = typeof av === 'number' && Number.isFinite(av)
     const bp = typeof bv === 'number' && Number.isFinite(bv)
     if (ap !== bp) return ap ? -1 : 1
-    const unitOrder = economyBoard.sort === 'volume' && ap && bp && a.source !== 'catalog' && b.source !== 'catalog'
-      ? collator.compare(a.volume?.unit ?? '', b.volume?.unit ?? '') : 0
-    if (unitOrder) return unitOrder
+    if (economyBoard.sort === 'volume' && ap && bp && a.source !== 'catalog' && b.source !== 'catalog') {
+      const basisOrder = collator.compare(a.volume?.basis ?? '', b.volume?.basis ?? '')
+      if (basisOrder) return basisOrder
+      const unitOrder = collator.compare(a.volume?.unit ?? '', b.volume?.unit ?? '')
+      if (unitOrder) return unitOrder
+    }
     const delta = ap && bp ? sign * (av! - bv!) : 0
     return delta || collator.compare(a.name, b.name) || a.id.localeCompare(b.id)
   })
@@ -377,8 +387,8 @@ export function renderEconomyMarketTable(ctx: EconomyBoardContext, query: string
   return '<p class="eco-board-count" role="status">' + e(rows.length.toLocaleString()) + (rows.length === 1 ? ' result' : ' results') +
     (query.trim() ? ' across matching market groups' : ' · ' + e(economyBoard.category || 'All items')) +
     (economyBoard.quote === 'auto' && economyBoard.sort === 'price' ? ' · Value order: ' + e(quoteFor(ctx)) : '') +
-    (economyBoard.sort === 'volume' ? ' · Sorted by ' + e(currentVolumeBasis() === 'completed-hour' ? 'GGG completed-hour volume, grouped by item unit' :
-      currentVolumeBasis() === 'listings' ? 'listings' : 'provider volume') : '') + '</p>' +
+    (economyBoard.sort === 'volume' && currentVolumeBasis() !== 'listings' ? ' · Sorted by ' + e(currentVolumeBasis() === 'completed-hour' ? 'GGG completed-hour volume, grouped by item unit' :
+      currentVolumeBasis() === 'all' ? 'volume, grouped by basis and unit' : 'provider volume') : '') + '</p>' +
     '<div class="eco-board-table-scroll" data-scroll-key="market-board-table"><table class="eco-board-table' + (equipment ? ' is-equipment' : '') + '"><caption class="sr-only">Economy observations by source</caption>' +
     '<thead><tr>' + columns.map(([sort, label]) => '<th scope="col" class="eco-col-' + sort + '"' +
       (economyBoard.sort === sort ? ' aria-sort="' + (economyBoard.direction === 'desc' ? 'descending' : 'ascending') + '"' : '') +
@@ -478,7 +488,7 @@ export function renderEconomyBoardDetail(ctx: EconomyBoardContext, row: BoardRow
     '<div class="eco-board-hero"><strong>' + (canCopy ? priceHtml(formatTriRate(price) + ' ' + quotedValue, quotedValue, quotedValue) : '—') + '</strong>' +
     (quoted ? marketDelta(quoted.changePct) : '') + '</div>' + (presented ? '<p class="eco-board-price-basis">Buy ' + e(presented.buy.amount + ' ' + presented.buy.name + ' for ' + formatTriRate(presented.for.amount) + ' ' + presented.for.name) + ' · ' + e(presented.basis) + '</p>' : '') + '<div class="eco-board-observation"><span>' + e(sourceLabel[row.source]) + '</span><small>' +
     e(quoted ? quoted.league + ' · ' + observation(quoted) +
-      (quoted.priceMethod === 'same-overview-cross' ? ' · Converted using the same snapshot' : '') + (quoted.stale ? ' · Stale' : '') : 'No market observation in the selected league/source') + '</small></div>' +
+      (presented?.basis === economyPriceBasisLabels['same-overview-cross'] ? ' · Converted using the same snapshot' : '') + (quoted.stale ? ' · Stale' : '') : 'No market observation in the selected league/source') + '</small></div>' +
     (!presented && quoted?.originalQuote ? '<p class="eco-board-price-basis">No verified ' + e(quoteFor(ctx)) + ' rate for this snapshot. Original: ' +
       e(formatTriRate(quoted.originalQuote.amount) + ' ' + quoted.originalQuote.currency) + '.</p>' : '') +
     (quoted?.providerPairRate ? '<p class="fine eco-board-pair">Most traded against: ' + e(quoted.providerPairRate.quote) +

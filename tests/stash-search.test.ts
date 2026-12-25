@@ -59,3 +59,9 @@ test('unidentified copies do not pass a negative-only rule', () => {
   const copy = stone('15', 'Unidentified')
   assert.equal(previewStashSearch(copy, rules({ exclude: 'recovery' })).results[0].verdict, 'Not checked')
 })
+
+test('preview accepts augmented Waystone Tier and strips Ctrl+Alt+C roll ranges and mod tags', () => {
+  const copy = stone('15 (augmented)', '+25(20-30)% increased Rare Monsters (explicit)')
+  const result = previewStashSearch(copy, rules({ include: '+25% increased rare monsters', minTier: '15' }))
+  assert.equal(result.results[0].verdict, 'Matches')
+})

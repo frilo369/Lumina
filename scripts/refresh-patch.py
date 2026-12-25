@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError
 from zipfile import ZipFile
 from exiledata import archive_bytes
 
@@ -56,7 +57,15 @@ def run():
     cache = ROOT / 'test-results'
     cache.mkdir(exist_ok=True)
     archive = get_archive(pin, cache)
-    old_inputs = art_inputs(get_archive(previous, cache))
+    try:
+        old_inputs = art_inputs(get_archive(previous, cache))
+    except HTTPError as error:
+        # Old releases can expire upstream. Require a full artwork review in
+        # that case, without relaxing verification of the incoming archive.
+        if error.code not in (404, 410):
+            raise
+        print('Previous archive unavailable. Cannot compare artwork inputs.')
+        old_inputs = {}
     if len(old_inputs) != 3 or old_inputs != art_inputs(archive):
         print('Item art source tables changed. Review the atlas with build-item-art.py before packaging.')
     with tempfile.TemporaryDirectory(dir=cache, prefix='patch-') as temp:
@@ -64,7 +73,7 @@ def run():
         (stage / 'src/assets').mkdir(parents=True)
         for rel in ['scripts/build-catalog.py', 'scripts/exiledata.py', 'scripts/build-trade-stats.py', 'scripts/build-price-bases.py',
                     'scripts/build-currency-icons.py', 'scripts/build-currency-markets.mjs',
-                    'services/economy-proxy.mjs', 'package.json']:
+                    'services/economy-proxy.mjs', 'services/economy-proxy-policy.mjs', 'package.json']:
             (stage / rel).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / rel, stage / rel)
         (stage / PIN).write_text(json.dumps(pin, indent=2) + '\n', encoding='utf8', newline='\n')

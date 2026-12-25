@@ -11,7 +11,7 @@ use std::{
 };
 use tauri::{
     async_runtime::{spawn_blocking, Mutex},
-    Emitter, Manager, WebviewWindow,
+    AppHandle, Emitter, Manager, Webview, Window,
 };
 
 const SHA256: &str = include_str!("../../scripts/pob-portable.sha256");
@@ -62,24 +62,58 @@ const SHIPPED_FILES: &[(&str, &str)] = &[
     ("Planner.jpg", "Assets/LuminaPlanner.jpg"),
 ];
 
+enum EditorProcess {
+    Active(HiddenProcess),
+    Closing(HiddenProcess),
+}
+
+impl EditorProcess {
+    fn inner(&self) -> &HiddenProcess {
+        match self {
+            Self::Active(child) | Self::Closing(child) => child,
+        }
+    }
+}
+
+fn decide_previous_process<T>(
+    previous: Option<T>,
+    is_closing: bool,
+    exited: bool,
+) -> (Option<T>, bool) {
+    match previous {
+        Some(child) if is_closing && !exited => (Some(child), true),
+        Some(child) if !is_closing && !exited => (Some(child), false),
+        _ => (None, false),
+    }
+}
+
 #[derive(Default)]
 pub struct Editor(
     std::sync::Mutex<Option<Hosted>>,
-    Mutex<Option<HiddenProcess>>,
+    Mutex<Option<EditorProcess>>,
     std::sync::Arc<std::sync::atomic::AtomicU64>,
 );
 
-fn editor_folder(window: &WebviewWindow) -> Result<PathBuf, String> {
-    if window.label() != "main" {
+fn main_webview(webview: &Webview) -> Result<(), String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Open the full PoB2 editor from Build Planner.".into());
     }
-    crate::data_dir(window)
+    Ok(())
+}
+
+fn editor_folder_for_app(app: &AppHandle) -> Result<PathBuf, String> {
+    crate::data_dir_for_app(app)
         .map(|folder| folder.join(STORE))
         .map_err(|_| "Lumina’s local editor folder is unavailable.".into())
 }
 
-pub(crate) fn builds_dir(window: &WebviewWindow) -> Result<PathBuf, String> {
-    editor_folder(window).map(|folder| folder.join("Builds"))
+fn editor_folder(webview: &Webview) -> Result<PathBuf, String> {
+    main_webview(webview)?;
+    editor_folder_for_app(webview.app_handle())
+}
+
+pub(crate) fn builds_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    editor_folder_for_app(app).map(|folder| folder.join("Builds"))
 }
 
 fn stage_price_preview(
@@ -112,8 +146,8 @@ fn stage_price_preview(
 }
 
 #[tauri::command]
-pub fn queue_pob_price_preview(window: WebviewWindow, raw: String) -> Result<String, String> {
-    let folder = editor_folder(&window)?;
+pub fn queue_pob_price_preview(webview: Webview, raw: String) -> Result<String, String> {
+    let folder = editor_folder(&webview)?;
     let directory = folder
         .parent()
         .ok_or("The local preview folder is unavailable.")?;
@@ -141,8 +175,8 @@ fn stage_editor_command(directory: &Path, command: &str, stamp: u64) -> Result<(
 }
 
 #[tauri::command]
-pub fn queue_pob_character_import(window: WebviewWindow) -> Result<(), String> {
-    let folder = editor_folder(&window)?;
+pub fn queue_pob_character_import(webview: Webview) -> Result<(), String> {
+    let folder = editor_folder(&webview)?;
     let directory = folder
         .parent()
         .ok_or("The local Build Planner folder is unavailable.")?;
@@ -226,10 +260,10 @@ fn consume_pob_handoff(
 
 #[tauri::command]
 pub fn take_pob_swap_result(
-    window: WebviewWindow,
+    webview: Webview,
     ticket: Option<String>,
 ) -> Result<Option<String>, String> {
-    let folder = editor_folder(&window)?;
+    let folder = editor_folder(&webview)?;
     let directory = folder
         .parent()
         .ok_or("The local preview folder is unavailable.")?;
@@ -241,8 +275,8 @@ pub fn take_pob_swap_result(
 }
 
 #[tauri::command]
-pub fn take_pob_equipped_base(window: WebviewWindow) -> Result<Option<String>, String> {
-    let folder = editor_folder(&window)?;
+pub fn take_pob_equipped_base(webview: Webview) -> Result<Option<String>, String> {
+    let folder = editor_folder(&webview)?;
     let directory = folder
         .parent()
         .ok_or("The local preview folder is unavailable.")?;
@@ -259,8 +293,8 @@ fn installed(folder: &Path) -> bool {
         && folder.join("manifest.xml").is_file()
 }
 
-fn progress(window: &WebviewWindow, message: &str) {
-    let _ = window.emit("pob-editor-progress", message);
+fn progress(app: &AppHandle, message: &str) {
+    let _ = app.emit("pob-editor-progress", message);
 }
 
 fn copy_player_files(source: &Path, dest: &Path) -> Result<(), String> {
@@ -336,9 +370,9 @@ fn unpack(resources: &Path, scratch: &Path, target: &Path) -> Result<(), String>
 
 /// Only prepare files on an empty profile. Existing stores and legacy build
 /// migrations stay on the explicit open path. Never start PoB from setup.
-pub fn prepare_bundle(window: WebviewWindow) {
+pub fn prepare_bundle(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let Ok(folder) = editor_folder(&window) else {
+        let Ok(folder) = editor_folder_for_app(&app) else {
             return;
         };
         let Some(parent) = folder.parent() else {
@@ -347,16 +381,16 @@ pub fn prepare_bundle(window: WebviewWindow) {
         if folder.exists() || PREVIOUS.iter().any(|name| parent.join(name).exists()) {
             return;
         }
-        let state = window.state::<Editor>();
+        let state = app.state::<Editor>();
         let _guard = state.1.lock().await;
         if !folder.exists() {
             // The explicit open retries any extraction failure with visible errors.
-            let _ = install(&window, &folder).await;
+            let _ = install(&app, &folder).await;
         }
     });
 }
 
-async fn install(window: &WebviewWindow, folder: &Path) -> Result<(), String> {
+async fn install(app: &AppHandle, folder: &Path) -> Result<(), String> {
     let parent = folder
         .parent()
         .ok_or("The full editor folder is unavailable.")?;
@@ -367,11 +401,11 @@ async fn install(window: &WebviewWindow, folder: &Path) -> Result<(), String> {
     }
     let staging =
         tempfile::tempdir_in(parent).map_err(|_| "Could not prepare a temporary editor folder.")?;
-    let resources = window
+    let resources = app
         .path()
         .resolve("resources/pob-editor", tauri::path::BaseDirectory::Resource)
         .map_err(|_| "Could not locate the bundled PoB2 editor.")?;
-    progress(window, "Preparing the bundled PoB2 editor…");
+    progress(app, "Preparing the bundled PoB2 editor…");
     let target = folder.to_owned();
     spawn_blocking(move || unpack(&resources, staging.path(), &target))
         .await
@@ -447,8 +481,8 @@ fn read_settings(settings_path: &Path) -> Result<String, String> {
     })
 }
 
-fn copy_build(window: &WebviewWindow, editor: &Path, id: &str, name: &str) -> Result<(), String> {
-    let xml = load_build(window, id)?;
+fn copy_build(app: &AppHandle, editor: &Path, id: &str, name: &str) -> Result<(), String> {
+    let xml = load_build(app, id)?;
     let title: String = name
         .chars()
         .filter(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_'))
@@ -498,15 +532,17 @@ fn copy_build(window: &WebviewWindow, editor: &Path, id: &str, name: &str) -> Re
 
 #[tauri::command]
 pub async fn open_pob_editor(
-    window: WebviewWindow,
+    webview: Webview,
     id: Option<String>,
     name: Option<String>,
 ) -> Result<(), String> {
-    let folder = editor_folder(&window)?;
-    let state = window.state::<Editor>();
+    let folder = editor_folder(&webview)?;
+    let app = webview.app_handle().clone();
+    let state_app = app.clone();
+    let state = state_app.state::<Editor>();
     let process = state.1.lock().await;
     if let Some(child) = process.as_ref() {
-        if !child.exited()? {
+        if !child.inner().exited()? {
             return Ok(());
         }
     }
@@ -514,20 +550,12 @@ pub async fn open_pob_editor(
         return Err("The bundled editor is already running.".into());
     }
     if !installed(&folder) {
-        install(&window, &folder).await?;
+        install(&app, &folder).await?;
     }
-    let render_window = window.clone();
     if let Some(id) = id {
-        spawn_blocking(move || {
-            copy_build(
-                &render_window,
-                &folder,
-                &id,
-                name.as_deref().unwrap_or_default(),
-            )
-        })
-        .await
-        .map_err(|_| "Preparing the editor copy was interrupted.")??;
+        spawn_blocking(move || copy_build(&app, &folder, &id, name.as_deref().unwrap_or_default()))
+            .await
+            .map_err(|_| "Preparing the editor copy was interrupted.")??;
     }
     Ok(())
 }
@@ -667,16 +695,18 @@ fn wait_for_frame(folder: &Path, child: &HiddenProcess, expected: &[u8]) -> Resu
 /// remain intact when the editor surface is hidden or detached.
 #[tauri::command]
 pub async fn open_pob_editor_host(
-    window: WebviewWindow,
+    webview: Webview,
     bounds: Option<HostBounds>,
 ) -> Result<(), String> {
-    let folder = editor_folder(&window)?;
+    let folder = editor_folder(&webview)?;
     let size = bounds.ok_or("Open Build Planner to display the editor.")?;
-    let parent = window
+    let host_window: Window = webview.window();
+    let app = webview.app_handle().clone();
+    let parent = host_window
         .hwnd()
         .map_err(|_| "Could not locate Lumina's window.")?
         .0 as isize;
-    let state = window.state::<Editor>();
+    let state = app.state::<Editor>();
     let mut editor = state.1.lock().await;
     let resume = {
         let mut host = state
@@ -695,7 +725,13 @@ pub async fn open_pob_editor_host(
     if let Some(current) = resume {
         let marker_path = folder.join(".lumina-frame");
         if fs::read(&marker_path).as_deref().ok() != Some(b"ready") {
-            let child = editor.take().ok_or("Editor process unavailable.")?;
+            let child = match editor.take().ok_or("Editor process unavailable.")? {
+                EditorProcess::Active(child) => child,
+                EditorProcess::Closing(child) => {
+                    *editor = Some(EditorProcess::Closing(child));
+                    return Err("Path of Building 2 is still closing from the previous attempt. Wait a moment and click Retry.".into());
+                }
+            };
             let work_folder = folder.clone();
             let (child, result) = spawn_blocking(move || {
                 let res = current
@@ -706,7 +742,7 @@ pub async fn open_pob_editor_host(
             .await
             .map_err(|_| "Resuming the bundled PoB2 editor was interrupted.")?;
             if result.is_err() {
-                crate::pob_host::close_startup_window(child.id());
+                let _ = current.request_close();
                 if let Ok(mut active) = state.0.lock() {
                     if active.as_ref().is_some_and(|h| *h == current) {
                         let _ = current.place(None);
@@ -714,28 +750,64 @@ pub async fn open_pob_editor_host(
                     }
                 }
                 let _ = fs::remove_file(&marker_path);
-                *editor = None;
+                let exited = spawn_blocking({
+                    let pid = child.id();
+                    move || {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(2);
+                        while std::time::Instant::now() < deadline {
+                            if child.exited().unwrap_or(false) {
+                                return (child, true);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                        crate::pob_host::close_startup_window(pid);
+                        let done = child.exited().unwrap_or(false);
+                        (child, done)
+                    }
+                })
+                .await
+                .ok();
+                if let Some((child, false)) = exited {
+                    *editor = Some(EditorProcess::Closing(child));
+                } else {
+                    *editor = None;
+                }
             } else {
-                *editor = Some(child);
+                *editor = Some(EditorProcess::Active(child));
             }
             return result;
         }
         return Ok(());
     }
     if !installed(&folder) {
-        install(&window, &folder).await?;
+        install(&app, &folder).await?;
     }
     // A standalone process is never eligible for reparenting. We track only
     // the process started by this host and can reuse it after a delayed startup.
-    let bundled = window
+    let bundled = app
         .path()
         .resolve(
             "resources/pob-editor/Launch.lua",
             tauri::path::BaseDirectory::Resource,
         )
         .map_err(|_| "Could not locate the bundled launcher.")?;
-    let previous = editor.take();
-    let worker_window = window.clone();
+    let previous = match editor.take() {
+        Some(child) => {
+            let is_closing = matches!(child, EditorProcess::Closing(_));
+            let exited = child.inner().exited()?;
+            let (kept, wait_closing) = decide_previous_process(Some(child), is_closing, exited);
+            if wait_closing {
+                *editor = kept;
+                return Err("Path of Building 2 is still closing from the previous attempt. Wait a moment and click Retry.".into());
+            }
+            kept.map(|entry| match entry {
+                EditorProcess::Active(p) | EditorProcess::Closing(p) => p,
+            })
+        }
+        None => None,
+    };
+    let worker_app = app.clone();
     let cleanup_folder = folder.clone();
     let (child, result) = spawn_blocking(move || {
         let mut child = match previous {
@@ -766,7 +838,7 @@ pub async fn open_pob_editor_host(
                 Hosted::attach(hwnd, parent, child.id(), None)
             })
             .and_then(|host| {
-                let state = worker_window.state::<Editor>();
+                let state = worker_app.state::<Editor>();
                 let mut active = state
                     .0
                     .lock()
@@ -783,27 +855,47 @@ pub async fn open_pob_editor_host(
     .await
     .map_err(|_| "Opening the bundled PoB2 editor was interrupted.")??;
     if result.is_err() {
-        crate::pob_host::close_startup_window(child.id());
-        if let Ok(mut active) = state.0.lock() {
-            if let Some(stale) = active.take() {
-                let _ = stale.place(None);
-            }
+        let stale_host = state.0.lock().ok().and_then(|mut active| active.take());
+        if let Some(stale) = stale_host {
+            let _ = stale.request_close();
+            let _ = stale.place(None);
         }
         let _ = fs::remove_file(cleanup_folder.join(".lumina-frame"));
-        *editor = None;
+        let exited = spawn_blocking({
+            let pid = child.id();
+            move || {
+                crate::pob_host::close_startup_window(pid);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while std::time::Instant::now() < deadline {
+                    if child.exited().unwrap_or(false) {
+                        return (child, true);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                let done = child.exited().unwrap_or(false);
+                (child, done)
+            }
+        })
+        .await
+        .ok();
+        if let Some((child, false)) = exited {
+            *editor = Some(EditorProcess::Closing(child));
+        } else {
+            *editor = None;
+        }
     } else {
-        *editor = Some(child);
+        *editor = Some(EditorProcess::Active(child));
     }
     result
 }
 
 #[tauri::command]
 pub async fn update_pob_editor_host(
-    window: WebviewWindow,
+    webview: Webview,
     bounds: Option<HostBounds>,
 ) -> Result<(), String> {
-    editor_folder(&window)?;
-    let state = window.state::<Editor>();
+    editor_folder(&webview)?;
+    let state = webview.app_handle().state::<Editor>();
     let generation = state.2.clone();
     let my_gen = generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     let active_host = {
@@ -857,9 +949,9 @@ fn release_pob_editor_host(app: &tauri::AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn close_pob_editor_host(window: WebviewWindow) -> Result<bool, String> {
-    editor_folder(&window)?;
-    close_owned_editor(window.app_handle().clone()).await
+pub async fn close_pob_editor_host(webview: Webview) -> Result<bool, String> {
+    editor_folder(&webview)?;
+    close_owned_editor(webview.app_handle().clone()).await
 }
 
 pub async fn close_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
@@ -867,9 +959,10 @@ pub async fn close_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
     // Wait for any in-flight start to finish so quitting doesn't leave a
     // newly launched editor behind, and don't hold a UI-thread mutex while it starts.
     let process = state.1.lock().await;
-    let Some(child) = process.as_ref() else {
+    let Some(entry) = process.as_ref() else {
         return Ok(true);
     };
+    let child = entry.inner();
     if child.exited()? {
         return Ok(true);
     }
@@ -892,10 +985,10 @@ pub async fn close_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
 pub async fn wait_for_owned_editor(app: tauri::AppHandle) -> Result<bool, String> {
     let state = app.state::<Editor>();
     let process = state.1.lock().await;
-    let Some(child) = process.as_ref() else {
+    let Some(entry) = process.as_ref() else {
         return Ok(true);
     };
-    let exit = child.exit_handle()?;
+    let exit = entry.inner().exit_handle()?;
     drop(process);
     spawn_blocking(move || crate::pob_host::wait_for_exit(exit, 60000))
         .await
@@ -905,6 +998,21 @@ pub async fn wait_for_owned_editor(app: tauri::AppHandle) -> Result<bool, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_editor_process_is_not_reused_until_exited() {
+        let (kept, wait_closing) = decide_previous_process(Some("pid"), true, false);
+        assert_eq!(kept, Some("pid"));
+        assert!(wait_closing);
+
+        let (kept, wait_closing) = decide_previous_process(Some("pid"), true, true);
+        assert_eq!(kept, None);
+        assert!(!wait_closing);
+
+        let (kept, wait_closing) = decide_previous_process(Some("pid"), false, false);
+        assert_eq!(kept, Some("pid"));
+        assert!(!wait_closing);
+    }
 
     #[test]
     fn hosted_launcher_is_idempotent_and_resets_readiness() {

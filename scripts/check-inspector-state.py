@@ -37,7 +37,7 @@ def check_market(context, base):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script(script=BASE_BRIDGE + """
     const key = 'lumina.intelligence.v1'
-    localStorage.setItem(key, JSON.stringify({league:'', autoPriceCheck:false}))
+    localStorage.setItem(key, JSON.stringify({league:'', autoPriceCheck:false, proxy:'https://economy.example'}))
     const invokeBase = window.__TAURI_INTERNALS__.invoke
     window.online = []
     window.cacheReads = 0

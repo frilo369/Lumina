@@ -1,6 +1,7 @@
 import { renderLootHighlight } from './loot-highlight'
 import type { CatalogEntry, CatalogPoolRow } from './intelligence'
 import { currencyLabel } from './currency-view'
+import { legacyWorkspaces } from './workspace-policy'
 import { desktop, native } from './native'
 import { gearVisual, gemVisual } from './planner/gear-art'
 import { poe2dbCatalogReference } from './references'
@@ -189,22 +190,44 @@ export function affixPoolRows() {
     ? '<div class="verdict-banner is-good mt" role="status">' + icon('flask', 16) +
       '<div><strong>Filtered pool odds · ~' + e(combinedPct < 0.1 ? '<0.1' : combinedPct.toFixed(1)) + '% per roll</strong>' +
       '<p>' + e(matchedWeight.toLocaleString() + ' / ' + totalWeight.toLocaleString() + ' base weight across ' + rows.length +
-        ' matching ' + (rows.length === 1 ? 'modifier' : 'modifiers') + '.') + '</p></div>' +
-      action('Send odds to Craft Bench', 'database-craft-odds:' + encodeURIComponent(database.entry.name) + ':' + combinedPct, 'arrow') + '</div>'
+        ' matching ' + (rows.length === 1 ? 'modifier' : 'modifiers') + '.') + '</p></div></div>'
     : ''
+  const groups = new Map<string, typeof rows>()
+  for (const row of rows) {
+    const key = row.groups[0] || row.name
+    const list = groups.get(key)
+    if (list) list.push(row)
+    else groups.set(key, [row])
+  }
+  const orderedGroups = [...groups.entries()].map(([family, members]) => {
+    const familyWeight = members.reduce((sum, row) => sum + (row.weight != null && row.weight > 0 ? row.weight : 0), 0)
+    const sorted = [...members].sort((a, b) => b.level - a.level || a.name.localeCompare(b.name))
+    return { family, members: sorted, familyWeight }
+  }).sort((a, b) => b.familyWeight - a.familyWeight || a.family.localeCompare(b.family))
+  const renderCard = (row: typeof rows[number]) => {
+    const share = totalWeight > 0 && row.weight != null && row.weight > 0 ? (row.weight / totalWeight) * 100 : undefined
+    const shareLabel = share !== undefined ? '~' + (share < 0.1 ? '<0.1' : share.toFixed(1)) + '% roll' : ''
+    const shareTone = share === undefined ? '' : share >= 5 ? ' is-good' : share >= 1 ? ' is-accent' : ' is-muted'
+    return '<article><div class="pill-row"><strong>' + e(row.name) + '</strong>' +
+      (shareLabel ? '<span class="pill' + shareTone + '">' + e(shareLabel) + '</span>' : '') +
+      '<span class="pill is-muted">iLvl ' + row.level + '</span></div><p>' + e(row.lines.join(' · ')) +
+      '</p><small>' +
+      (row.weight != null ? 'Base weight ' + row.weight.toLocaleString() : 'Base weight unavailable') +
+      (row.groups.length ? ' · ' + e(row.groups.join(', ')) : '') + '</small></article>'
+  }
   return oddsCallout + '<p class="fine" role="status">' + rows.length + ' of ' + database.pool.length +
     ' modifiers' + (totalWeight > 0 ? ' · Total base weight ' + totalWeight.toLocaleString() : '') +
     '. Relative shares use raw base weights; existing affixes and crafting effects can change actual odds.</p>' +
-    '<div class="tool-affixes" data-scroll-key="database-affixes" tabindex="0" role="region" aria-label="Natural affixes">' + rows.map(row => {
-      const share = totalWeight > 0 && row.weight != null && row.weight > 0 ? (row.weight / totalWeight) * 100 : undefined
-      const shareLabel = share !== undefined ? '~' + (share < 0.1 ? '<0.1' : share.toFixed(1)) + '% roll' : ''
-      const shareTone = share === undefined ? '' : share >= 5 ? ' is-good' : share >= 1 ? ' is-accent' : ' is-muted'
-      return '<article><div class="pill-row"><strong>' + e(row.name) + '</strong>' +
-        (shareLabel ? '<span class="pill' + shareTone + '">' + e(shareLabel) + '</span>' : '') +
-        '<span class="pill is-muted">iLvl ' + row.level + '</span></div><p>' + e(row.lines.join(' · ')) +
-        '</p><small>' +
-        (row.weight != null ? 'Base weight ' + row.weight.toLocaleString() : 'Base weight unavailable') +
-        (row.groups.length ? ' · ' + e(row.groups.join(', ')) : '') + '</small></article>'
+    '<div class="tool-affixes" data-scroll-key="database-affixes" tabindex="0" role="region" aria-label="Natural affixes">' +
+    orderedGroups.map(({ family, members, familyWeight }) => {
+      const famPct = totalWeight > 0 && familyWeight > 0 ? (familyWeight / totalWeight) * 100 : undefined
+      const famLabel = famPct !== undefined ? '~' + (famPct < 0.1 ? '<0.1' : famPct.toFixed(1)) + '% combined' : ''
+      const header = members.length > 1
+        ? '<div class="tool-affix-family"><strong>' + e(family) + '</strong>' +
+          '<span class="pill is-muted">' + members.length + ' tiers</span>' +
+          (famLabel ? '<span class="pill is-accent">' + e(famLabel) + '</span>' : '') + '</div>'
+        : ''
+      return header + members.map(renderCard).join('')
     }).join('') + '</div>'
 }
 
@@ -214,7 +237,6 @@ export function databaseDetails() {
     if (database.error) return empty('journal', 'Search unavailable', 'The last catalog search failed, so earlier results were cleared. Check the error above and search again.')
     return empty('journal', 'Choose a record', 'Open a record to view its details. Equipment bases also offer an item-level affix browser.')
   }
-  const canCraft = entry.kind === 'base' || entry.kind === 'equipment' || entry.kind === 'currency'
   const detailVisual = catalogVisual(entry, 'md')
   return '<div class="panel-title">' + (detailVisual || icon('journal')) + '<h2>' + currencyLabel(entry.name, entry.kind === 'currency') + '</h2></div><p class="muted">' + e(entry.category) +
     '</p>' + (entry.facts.length ? '<ul class="db-facts-list">' + entry.facts.map(fact => {
@@ -232,9 +254,10 @@ export function databaseDetails() {
       }).join('') +
       '</ul>' : '<p class="fine">The bundled entry provides this record’s name and category.</p>') +
     '<div class="actions controls">' + action('Copy name', 'database-copy-name', 'copy') + referenceAction('PoE2DB reference', poe2dbCatalogReference(entry)) +
-    (entry.kind === 'currency' ? action('Find in Exchange', 'exchange-find:' + encodeURIComponent(entry.name), 'market') : '') +
-    (canCraft ? action('Plan craft', 'craft-for:' + encodeURIComponent(entry.name), 'flask') : '') + '</div>' +
-    (entry.kind === 'base' ? '<div class="tool-divider">' + panelTitle('flask', 'Natural affix pool') +
+    (entry.kind === 'currency' ? (legacyWorkspaces.exchange
+      ? action('Find in Exchange', 'exchange-find:' + encodeURIComponent(entry.name), 'market')
+      : action('Open on PoE Ninja', 'search-currency:' + encodeURIComponent(entry.name), 'market')) : '') + '</div>' +
+    (entry.kind === 'base' && entry.has_pool !== false ? '<div class="tool-divider">' + panelTitle('flask', 'Natural affix pool') +
       '<form id="database-pool-form" class="tool-controls"><label>Item level<input id="database-level" name="level" type="number" min="1" max="100" required value="' + database.level +
       '"></label><label>Affix type<select id="database-side" name="side"><option value="prefix">Prefixes</option><option value="suffix"' +
       (database.side === 'suffix' ? ' selected' : '') + '>Suffixes</option></select></label><button id="database-pool-submit" type="submit" class="button accent">' + icon('search', 16) +

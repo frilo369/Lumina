@@ -8,9 +8,16 @@ const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase
 const number = /[+-]?\d+(?:\.\d+)?/g
 const canonical = (text: string) => text.replace(number, token =>
   token.replace(/^\+/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''))
+// Older copied phrases whose official Trade2 stat gained an extra restriction
+// in 1.0.1.2.2. Kept separate from the 45 reviewed 0.2.36 phrases and offered
+// only as exact opt-in local filters — never mapped via shared ID alone.
+const legacyPhrases = [
+  'Freezes targets with Opening Blows',
+  'Requires no charge to use',
+]
 // Only variable slots can change. Preserve literal numbers (e.g. four Pits),
 // complete sentences, polarity, colours, affected actors and conditions.
-const templates = phrases.map(text => new RegExp('^' + normalize(text)
+const templates = [...phrases, ...legacyPhrases].map(text => new RegExp('^' + normalize(text)
   .split('#').map(part => part.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).join('([+-]?\\d+(?:\\.\\d+)?)') + '$'))
 function template(text: string) {
   const clean = normalize(text)
@@ -45,6 +52,8 @@ const shared = new Set([
   '2424163939', '4224965099', '3246948616', '3753748365', '2957287092', '935518591', // Luck
   '266106022', '939568070', '1955786041', '2055966527', // Immobilisation, curses, damage and bleeding
   '1309819744', '4256531808', '2890355696', '3962960008', // Projectiles, Abysses and Delirium
+  '4029077262', '239702896', // Restricted Opening Blows and zero-charge flask wording (1.0.1.2.2)
+  '2954116742|27417', '2954116742|9609', // Reassigned Explosives Expert / Prospero's Pact options (1.0.1.2.2)
 ].map(id => 'stat_' + id))
 
 function needsWording(stat: PriceStatFilter) {
@@ -58,6 +67,14 @@ export function usesListingText(draft: { listingFilters?: ListingFilter[]; stats
 const shape = (text: string) => normalize(text).replace(number, n => n.startsWith('-') ? '-#' : '#')
 const origins = ['explicit', 'implicit', 'rune', 'fractured', 'desecrated', 'enchant', 'crafted', 'sanctum', 'mutated'] as const
 
+// Trade may split the flask restriction across two entries of the same origin.
+function listingLine(raw: string, i: number, mods: string[]) {
+  const line = normalize(raw)
+  return line === 'requires no charge to use' &&
+    normalize(mods[i + 1] ?? '') === 'cannot be used more than once per second'
+    ? line + ' cannot be used more than once per second' : line
+}
+
 export function listingTextRule(filters?: ListingFilter[], stats: PriceStatFilter[] = [], compacted?: Set<string>) {
   const active = filters?.filter(f => f.enabled) ?? []
   const indexed = stats.filter(needsWording)
@@ -67,7 +84,7 @@ export function listingTextRule(filters?: ListingFilter[], stats: PriceStatFilte
     const ids = compacted?.has(stat.key) ? stat.exactIds : stat.ids
     const groups = origins.filter(pool => ids.some(id => id.startsWith(pool + '.')))
     return (row: TradeListing) => groups.some(pool =>
-      row[`${pool}_mods`]?.some(line => shape(line) === wording))
+      row[`${pool}_mods`]?.some((line, i, mods) => shape(listingLine(line, i, mods)) === wording))
   })
   const checks = active.map(f => {
     const pattern = template(f.text)
@@ -86,7 +103,7 @@ export function listingTextRule(filters?: ListingFilter[], stats: PriceStatFilte
     matches(row: TradeListing) {
       if (!required.every(check => check(row))) return false
       if (!checks.length) return true
-      const lines = origins.flatMap(pool => (row[`${pool}_mods`] ?? []).map(normalize))
+      const lines = origins.flatMap(pool => (row[`${pool}_mods`] ?? []).map(listingLine))
       return checks.every(check => lines.some(check))
     },
   }

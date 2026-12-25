@@ -80,9 +80,46 @@ export interface PriceClusterBucket {
 }
 
 export interface RelaxationSuggestion {
-  kind: 'remove-max' | 'widen' | 'drop-base' | 'drop-stat' | 'drop-prop' | 'clear-price' | 'any-corrupted' | 'status-any'
+  kind: 'remove-max' | 'widen' | 'drop-base' | 'drop-stat' | 'drop-prop' | 'clear-price' | 'any-corrupted' | 'status-any' | 'clear-listed' | 'smart-match'
   param?: string
   label: string
+}
+
+export interface PriceExclusionCounts {
+  rawFetched: number
+  manuallyExcluded: number
+  sampleFiltered: number
+  textFiltered: number
+  unavailable: number
+  unpriced: number
+  unconvertible: number
+  staleRate: number
+  lowOutlier: number
+  repeatSeller: number
+  included: number
+}
+
+export interface PriceSellerBreakdown {
+  known: number
+  anonymous: number
+}
+
+export interface PriceRecentWindow {
+  windowHours: 24
+  count: number
+  olderCount: number
+  unknownTimeCount: number
+  knownSellers: number
+  anonymous: number
+  median?: number
+  deltaPct?: number
+}
+
+export interface DeskScopeInfo {
+  rawFetched: number
+  manuallyExcluded: number
+  sampleFiltered: number
+  isDaySample?: boolean
 }
 
 export interface PriceCheckAnalysis {
@@ -103,6 +140,10 @@ export interface PriceCheckAnalysis {
   unavailableCount: number
   unconvertibleCount: number
   unconvertibleCurrencies: string[]
+  exclusions: PriceExclusionCounts
+  sellerBreakdown: PriceSellerBreakdown
+  recent24h: PriceRecentWindow
+  tinySampleNote?: string
   conversionSource?: NonNullable<RateEvidence['source']>
   conversionObservedAt?: number
   conversionStale?: boolean
@@ -394,6 +435,23 @@ export function buildRelaxationSuggestions(draft: PriceCheckDraft, total: number
       })
     }
   }
+  if (draft.tradeOptions?.listed) {
+    list.push({
+      kind: 'clear-listed',
+      label: 'Any listing age',
+    })
+  }
+  const hasExactComparable = Boolean(
+    draft.exactModifiers
+      ? draft.stats.some(s => s.enabled && s.comparableSupported)
+      : draft.stats.some(s => s.enabled && s.comparableSupported && s.matchMode === 'exact'),
+  )
+  if (hasExactComparable) {
+    list.push({
+      kind: 'smart-match',
+      label: 'Compare by stat effect (Smart)',
+    })
+  }
   if (draft.corrupted !== 'any') {
     list.push({
       kind: 'any-corrupted',
@@ -423,7 +481,7 @@ export function analyzePriceCheck(
   bundle: MarketRateSource | null | undefined,
   defaultCurrency: TradeCurrency = 'Exalted Orb',
   nowMs = Date.now(),
-  options: { includeLow?: boolean; unit?: TradeCurrency; onePerSeller?: boolean } = {},
+  options: { includeLow?: boolean; unit?: TradeCurrency; onePerSeller?: boolean; deskScope?: DeskScopeInfo } = {},
 ): PriceCheckAnalysis {
   // Keep the raw page for pagination. Only verified rows enter price calculations.
   const { compactedStatKeys } = compilePriceCheckQuery(draft)
@@ -431,6 +489,7 @@ export function analyzePriceCheck(
   const rule = listingTextRule(draft.listingFilters, draft.stats, compacted)
   const checked = result.listings.length
   if (rule) result = { ...result, listings: result.listings.filter(rule.matches) }
+  const textFiltered = checked - result.listings.length
   const localNote = rule ? 'Listing text matched ' + result.listings.length + ' of ' + checked +
     ' checked · Trade link is broader' : undefined
   const league = result.league || draft.league || bundle?.league || 'Standard'
@@ -656,11 +715,17 @@ export function analyzePriceCheck(
 
   let unpricedCount = 0
   let unavailableCount = 0
+  let staleRateCount = 0
+  let repeatSellerCount = 0
   const unconvertibleRows: AnalyzedListing[] = []
   for (let i = 0; i < analyzed.length; i++) {
+    const row = analyzed[i]
     if (intermediate[i].raw.gone === true) unavailableCount += 1
     else if (!intermediate[i].hasPrice) unpricedCount += 1
-    else if (analyzed[i].displayValue === undefined) unconvertibleRows.push(analyzed[i])
+    else if (row.displayValue === undefined) unconvertibleRows.push(row)
+    else if (row.staleConversionExcluded) staleRateCount += 1
+    else if (row.isOutlier) continue
+    else if (row.repeatSeller) repeatSellerCount += 1
   }
   const unconvertibleCount = unconvertibleRows.length
   const unconvertibleCurrencies = [...new Set(unconvertibleRows.map(r => r.currencyName))]
@@ -678,16 +743,20 @@ export function analyzePriceCheck(
   const exclusionNote = exclBits.length ? `${exclBits.join(' · ')}.` : undefined
 
   const credibleRows = onePerSeller ? independent : allAsks
+  let includedConvertedCount = 0
   for (const row of credibleRows) {
     const source = evidenceRows.get(row)
-    if (source && source.currencyKey !== displayKey) recordConversion(source.rateInfo.evidence[displayCurrency as TradeCurrency])
+    if (source && source.currencyKey !== displayKey) {
+      includedConvertedCount += 1
+      recordConversion(source.rateInfo.evidence[displayCurrency as TradeCurrency])
+    }
   }
   const credible = credibleRows.map(row => row.displayValue)
   const staleCredible = credibleRows.filter(r => r.isStale).length
   const unknownAge = credibleRows.filter(r => r.ageLabel === '—').length
-  const unknownAgeWarning = unknownAge
-    ? unknownAge + ' of ' + credibleRows.length + ' asks in the estimate have an unknown listing age.'
-    : undefined
+  const unknownAgeWarning = !unknownAge ? undefined : credibleRows.length === 1
+    ? 'The only ask in the estimate has an unknown listing age.'
+    : `${unknownAge} of ${credibleRows.length} asks in the estimate ${unknownAge === 1 ? 'has' : 'have'} an unknown listing age.`
   const staleWarning = credibleRows.length >= 2 && staleCredible / credibleRows.length >= 0.5
     ? `${staleCredible} of ${credibleRows.length} comparable listings are 3+ days old.`
     : undefined
@@ -744,9 +813,11 @@ export function analyzePriceCheck(
   const highWarning = tail ? tail + (tail === 1 ? ' unusually high ask retained.' : ' unusually high asks retained.') +
     ' Check the rolls before pricing.' : undefined
   const sellers = new Set(credibleRows.map(r => sellerKey(r.raw)).filter(Boolean))
+  const anonymousCount = credibleRows.filter(r => !sellerKey(r.raw)).length
+  const sellerBreakdown: PriceSellerBreakdown = { known: sellers.size, anonymous: anonymousCount }
   const reliability = !credible.length ? 'No comparable prices'
     : credible.length < 4 ? 'Thin sample · insufficient evidence'
-    : sellers.size < 3 ? 'Few distinct sellers'
+    : sellers.size < 3 ? (sellers.size === 0 && anonymousCount > 0 ? 'Seller accounts unlisted' : 'Few distinct sellers')
     : conversionStale ? 'Stale rates'
     : staleWarning ? 'Older asks'
     : unknownAge >= 2 && unknownAge * 2 >= credibleRows.length ? 'Freshness unverified'
@@ -765,6 +836,90 @@ export function analyzePriceCheck(
   const outlierCount = analyzed.filter(r => r.isOutlier).length
   const fetchedCount = result.listings.length
   const sampleCount = credible.length
+  const rawFetched = options.deskScope ? options.deskScope.rawFetched : checked
+  const manuallyExcluded = options.deskScope?.manuallyExcluded ?? 0
+  const sampleFiltered = options.deskScope?.sampleFiltered ?? 0
+  const exclusions: PriceExclusionCounts = {
+    rawFetched,
+    manuallyExcluded,
+    sampleFiltered,
+    textFiltered,
+    unavailable: unavailableCount,
+    unpriced: unpricedCount,
+    unconvertible: unconvertibleCount,
+    staleRate: staleRateCount,
+    lowOutlier: outlierCount,
+    repeatSeller: repeatSellerCount,
+    included: sampleCount,
+  }
+
+  const fetched = new Date(result.fetched_at)
+  const validFetch = Number.isFinite(fetched.getTime()) && result.fetched_at > 0 && result.fetched_at <= nowMs + 300_000
+  const recentRows: PricedAsk[] = []
+  let olderCount = 0
+  let unknownTimeCount = 0
+  if (!validFetch) {
+    unknownTimeCount = credibleRows.length
+  } else {
+    for (const row of credibleRows) {
+      const indexed = validatedListingTime(row.raw.indexed, result.fetched_at)
+      if (indexed === undefined) unknownTimeCount += 1
+      else if (indexed > result.fetched_at - 86_400_000) recentRows.push(row)
+      else olderCount += 1
+    }
+  }
+  // Filtering the sorted, included asks preserves their price order.
+  const recentValues = recentRows.map(r => r.displayValue)
+  const recentMedian = recentValues.length ? quantile(recentValues, 0.5) : undefined
+  const recentDeltaPct = recentRows.length >= 2 && recentMedian !== undefined && median !== undefined &&
+    median > 0 && recentRows.length < credibleRows.length
+    ? Math.round((recentMedian / median - 1) * 100)
+    : undefined
+  const recent24h: PriceRecentWindow = {
+    windowHours: 24,
+    count: recentRows.length,
+    olderCount,
+    unknownTimeCount,
+    knownSellers: new Set(recentRows.map(r => sellerKey(r.raw)).filter(Boolean)).size,
+    anonymous: recentRows.filter(r => !sellerKey(r.raw)).length,
+    ...(recentMedian !== undefined ? { median: recentMedian } : {}),
+    ...(recentDeltaPct !== undefined && Number.isFinite(recentDeltaPct) ? { deltaPct: recentDeltaPct } : {}),
+  }
+
+  let tinySampleNote: string | undefined
+  if (sampleCount === 0) {
+    const blockers = [
+      manuallyExcluded ? `${manuallyExcluded} manually excluded` : '',
+      sampleFiltered ? `${sampleFiltered} outside local filter` : '',
+      textFiltered ? `${textFiltered} filtered by listing text` : '',
+      unavailableCount ? `${unavailableCount} unavailable` : '',
+      unpricedCount ? `${unpricedCount} unpriced` : '',
+      unconvertibleCount ? `${unconvertibleCount} unconverted` : '',
+      staleRateCount ? `${staleRateCount} stale-rate` : '',
+      outlierCount ? `${outlierCount} low ${outlierCount === 1 ? 'outlier' : 'outliers'}` : '',
+      repeatSellerCount ? `${repeatSellerCount} repeat` : '',
+    ].filter(Boolean)
+    if (rawFetched === 0) {
+      tinySampleNote = result.total ? 'Trade returned no listing details to price.' : 'No matches. Try widening a roll range or removing a filter.'
+    } else {
+      tinySampleNote = `No asks counted (${blockers.join(', ') || 'no priced asks'}).`
+      if (manuallyExcluded > 0 || sampleFiltered > 0) {
+        tinySampleNote += ' Try All asks or restore excluded listings.'
+      } else if (unconvertibleCount > 0 && unavailableCount === 0 && unpricedCount === 0) {
+        tinySampleNote += ' Switch currency or refresh economy rates.'
+      }
+    }
+  } else if (sampleCount < 4) {
+    const moreHint = result.more_ids.length > 0 ? ' Load more to widen the sample.' : ''
+    const anonHint = sellers.size === 0 && anonymousCount > 0 ? ' Seller accounts are unlisted.' : ''
+    if (sampleCount === 1) {
+      tinySampleNote = `Single ask only (${formatCompactPrice(credible[0])} ${displayUnit}) — not enough for a range or median.` + anonHint + moreHint
+    } else if (sampleCount === 2) {
+      tinySampleNote = `Only 2 asks (${formatCompactPrice(credible[0])} and ${formatCompactPrice(credible[1])} ${displayUnit}) — check individual rolls.` + anonHint + moreHint
+    } else {
+      tinySampleNote = `Only 3 asks spanning ${formatCompactPrice(credible[0])}–${formatCompactPrice(credible[2])} ${displayUnit} — rough reference only.` + anonHint + moreHint
+    }
+  }
   const effectStats = draft.stats.filter(stat => stat.enabled && stat.ids.length && stat.matchMode === 'effect' &&
     !compacted.has(stat.key) && !stat.key.startsWith('pseudo:empty-'))
   let scopeNote: string | undefined
@@ -811,8 +966,6 @@ export function analyzePriceCheck(
   if (unconvertibleCount > 0) copyExcl.push(`${unconvertibleCount} unconverted`)
   if (unpricedCount > 0) copyExcl.push(`${unpricedCount} unpriced`)
   const copyExclSuffix = copyExcl.length ? ` · excl. ${copyExcl.join(', ')}` : ''
-  const fetched = new Date(result.fetched_at)
-  const validFetch = Number.isFinite(fetched.getTime()) && result.fetched_at > 0 && result.fetched_at <= nowMs + 300_000
   const observedTimeStr = validFetch ? fetched.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'Check time unknown'
 
   const stackCopySuffix = draft.stackSize && draft.stackSize > 1 && median !== undefined
@@ -821,12 +974,49 @@ export function analyzePriceCheck(
   const sellerNote = sellerPolicy ? onePerSeller
     ? 'Lowest ask per known seller · ' + repeats + ' repeat ' + (repeats === 1 ? 'ask' : 'asks') + ' excluded'
     : 'Repeat seller asks included' : ''
+  const sellerSummaryCopy = sampleCount > 0
+    ? (anonymousCount > 0
+        ? `${sellers.size} known ${sellers.size === 1 ? 'seller' : 'sellers'}, ${anonymousCount} anonymous`
+        : sellers.size < sampleCount
+          ? `${sellers.size} distinct known ${sellers.size === 1 ? 'seller' : 'sellers'}`
+          : `${sellers.size} known ${sellers.size === 1 ? 'seller' : 'sellers'}`)
+    : ''
+  const recentCopy = validFetch && sampleCount > 0 && !options.deskScope?.isDaySample
+    ? (recent24h.count === 0 && recent24h.olderCount > 0
+        ? '0 asks from last 24h'
+        : recent24h.count > 0 && recent24h.count < sampleCount
+          ? (recent24h.count === 1
+              ? `Last 24h: ${formatCompactPrice(recent24h.median!)} ${displayUnit} (1 ask${recent24h.unknownTimeCount ? `, ${recent24h.unknownTimeCount} unknown age` : ''})`
+              : `Last 24h median: ${formatCompactPrice(recent24h.median!)} ${displayUnit} (${recent24h.count} asks${recent24h.unknownTimeCount ? `, ${recent24h.unknownTimeCount} unknown age excluded` : ''})`)
+          : '')
+    : ''
+  const rateSourceCopy = includedConvertedCount > 0 && conversionSource && conversionObservedAt && !conversionStale
+    ? `Rates via ${conversionSource === 'exchange' ? 'GGG Exchange' : conversionSource === 'mixed' ? 'GGG Exchange + poe.ninja' : 'poe.ninja'}`
+    : ''
   const missingDetails = result.missing_details ?? 0
   const incompleteSample = missingDetails > 0
     ? `Trade did not return details for ${missingDetails} requested ${missingDetails === 1 ? 'listing' : 'listings'}`
     : ''
   const retainedSample = result.retainedAfterRefresh ? retainedSampleNotes[result.retainedAfterRefresh] : ''
-  const caveat = [localNote, rule?.description, retainedSample, incompleteSample, draft.broadened, reliability, staleRateExclusion, conversionStale && reliability !== 'Stale rates' ? 'Stale currency rates used' : '', unknownAgeWarning, sellerNote].filter(Boolean).join(' · ')
+  const caveat = [
+    localNote,
+    rule?.description,
+    retainedSample,
+    incompleteSample,
+    draft.broadened,
+    reliability,
+    rawFallback ? `Raw ${displayUnit} only (missing exchange rates)` : '',
+    staleRateExclusion,
+    conversionStale && reliability !== 'Stale rates' ? 'Stale currency rates used' : '',
+    rateSourceCopy,
+    staleWarning && reliability !== 'Older asks' ? staleWarning : '',
+    unknownAgeWarning,
+    sellerWarning && !onePerSeller && reliability !== 'Seller concentration' ? sellerWarning : '',
+    highWarning && reliability !== 'High asks' ? highWarning : '',
+    sellerSummaryCopy,
+    sellerNote,
+    recentCopy,
+  ].filter(Boolean).join(' · ')
   const suffix = caveat ? ' · ' + caveat : ''
   // A copied estimate can outlive this view. Link the actual submitted query,
   // not the unsubmitted draft or a generic Trade page.
@@ -844,8 +1034,14 @@ export function analyzePriceCheck(
       // Older or malformed results may have no exact query link.
     }
   }
+  const fetchedLabel = rule ? (fetchedCount === 1 ? 'text match' : 'text matches') : 'lowest fetched'
+  const totalLabel = rule ? (result.total === 1 ? 'Trade candidate' : 'Trade candidates')
+    : (result.total === 1 ? 'matching Trade asking price' : 'matching Trade asking prices')
+  const copySummary = credible.length === 1
+    ? `${draft.itemName} · ${formatCompactPrice(median!)} ${displayUnit} (single ask${stackCopySuffix}, 1 in sample of ${fetchedCount} ${fetchedLabel} / ${totalText} ${totalLabel} in ${league}${copyExclSuffix} · ${observedTimeStr})`
+    : `${draft.itemName} · ${rangeLabel} (${medianLabel}${stackCopySuffix}, ${sampleCount} in sample of ${fetchedCount} ${fetchedLabel} / ${totalText} ${totalLabel} in ${league}${copyExclSuffix} · ${observedTimeStr})`
   const copyText = credible.length
-    ? `${draft.itemName} · ${rangeLabel} (${medianLabel}${stackCopySuffix}, ${sampleCount} in sample of ${fetchedCount} ${rule ? 'text matches' : 'lowest fetched'} / ${totalText} ${rule ? 'Trade candidates' : 'matching Trade asking prices'} in ${league}${copyExclSuffix} · ${observedTimeStr})` + suffix + submittedSearch
+    ? copySummary + suffix + submittedSearch
     : undefined
 
   const logCurrency = (TRADE_CURRENCIES as readonly string[]).includes(displayCurrency)
@@ -883,6 +1079,10 @@ export function analyzePriceCheck(
     unavailableCount,
     unconvertibleCount,
     unconvertibleCurrencies,
+    exclusions,
+    sellerBreakdown,
+    recent24h,
+    ...(tinySampleNote ? { tinySampleNote } : {}),
     ...(conversionSource ? { conversionSource, conversionObservedAt, conversionStale } : {}),
     ...(exclusionNote ? { exclusionNote } : {}),
     outlierCount,

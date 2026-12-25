@@ -403,6 +403,7 @@ struct CachedQuery {
 struct TradeInner {
     search_limiter: PolicyLimiter,
     fetch_limiter: PolicyLimiter,
+    leagues_limiter: PolicyLimiter,
     leagues_cache: Option<CachedLeagues>,
     query_cache: HashMap<String, CachedQuery>,
 }
@@ -412,6 +413,7 @@ impl Default for TradeInner {
         Self {
             search_limiter: PolicyLimiter::new(&[(5, 10, 60), (15, 60, 300), (30, 300, 1800)]),
             fetch_limiter: PolicyLimiter::new(&[(12, 4, 10), (16, 12, 300), (50, 300, 300)]),
+            leagues_limiter: PolicyLimiter::new(&[(5, 10, 60), (15, 60, 300), (30, 300, 1800)]),
             leagues_cache: None,
             query_cache: HashMap::new(),
         }
@@ -1080,7 +1082,7 @@ pub async fn trade_leagues(
 ) -> Result<Vec<TradeLeague>, String> {
     check_window(&webview)?;
     {
-        let inner = state
+        let mut inner = state
             .inner
             .lock()
             .map_err(|_| "Trade client is busy. Try again.")?;
@@ -1089,6 +1091,12 @@ pub async fn trade_leagues(
                 return Ok(cached.leagues.clone());
             }
         }
+        if let Some(wait) = inner.leagues_limiter.check_cooldown(Instant::now()) {
+            return Err(format!(
+                "PoE2 Trade rate limit cooling down while loading leagues. Try again in {wait}s."
+            ));
+        }
+        inner.leagues_limiter.record_request(Instant::now());
     }
 
     let url = format!("{TRADE_BASE}/data/leagues");
@@ -1107,7 +1115,7 @@ pub async fn trade_leagues(
         .map_err(|_| "Could not read PoE2 Trade leagues.")?;
     if let Ok(mut inner) = state.inner.lock() {
         inner
-            .search_limiter
+            .leagues_limiter
             .apply_headers(&headers, status, Instant::now());
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
@@ -1831,26 +1839,33 @@ mod tests {
         }
         let requested = result.more_ids.iter().take(10).cloned().collect::<Vec<_>>();
         if requested.is_empty() {
-            return Err("Too few listings to verify pagination.".into());
+            if result.total > 10 {
+                return Err("Trade reported more matches but returned no next-page IDs.".into());
+            }
+            println!("Pagination skipped: all matches fit on the first page.");
+        } else {
+            let next = tauri::async_runtime::block_on(fetch_page(
+                &state,
+                result.league.clone(),
+                result.query_id.clone(),
+                requested.clone(),
+            ))?;
+            let mut seen = std::collections::HashSet::new();
+            if next.listings.is_empty()
+                || next.listings.iter().any(|row| {
+                    !requested.contains(&row.id)
+                        || !seen.insert(&row.id)
+                        || result.listings.iter().any(|old| old.id == row.id)
+                })
+            {
+                return Err("Additional listings missing or incorrect.".into());
+            }
+            println!(
+                "Next page returned {} distinct listings from requested IDs",
+                next.listings.len()
+            );
+            result.listings.extend(next.listings);
         }
-        let next = tauri::async_runtime::block_on(fetch_page(
-            &state,
-            result.league.clone(),
-            result.query_id.clone(),
-            requested.clone(),
-        ))?;
-        if next.listings.is_empty()
-            || next.listings.iter().any(|row| {
-                !requested.contains(&row.id) || result.listings.iter().any(|old| old.id == row.id)
-            })
-        {
-            return Err("Additional listings missing or incorrect.".into());
-        }
-        println!(
-            "Next page returned {} distinct listings from requested IDs",
-            next.listings.len()
-        );
-        result.listings.extend(next.listings);
         let speed_matches = result
             .listings
             .iter()
@@ -2329,5 +2344,35 @@ mod tests {
         long_headers.insert("retry-after", HeaderValue::from_static("900"));
         long_limiter.apply_headers(&long_headers, StatusCode::TOO_MANY_REQUESTS, now);
         assert!(long_limiter.summary(now).cooldown_secs >= 899);
+    }
+
+    #[test]
+    fn leagues_limiter_does_not_overwrite_search_limiter() {
+        let mut inner = TradeInner::default();
+        let search_before: Vec<(u32, u64)> = inner
+            .search_limiter
+            .buckets
+            .iter()
+            .map(|b| (b.max, b.window_secs))
+            .collect();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-rate-limit-rules", HeaderValue::from_static("ip"));
+        headers.insert("x-rate-limit-ip", HeaderValue::from_static("2:10:60"));
+        headers.insert("x-rate-limit-ip-state", HeaderValue::from_static("2:10:0"));
+        inner
+            .leagues_limiter
+            .apply_headers(&headers, StatusCode::OK, Instant::now());
+        let search_after: Vec<(u32, u64)> = inner
+            .search_limiter
+            .buckets
+            .iter()
+            .map(|b| (b.max, b.window_secs))
+            .collect();
+        assert_eq!(search_before, search_after);
+        assert!(inner
+            .search_limiter
+            .buckets
+            .iter()
+            .all(|b| b.server_used == 0));
     }
 }

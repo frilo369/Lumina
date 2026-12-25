@@ -1839,6 +1839,7 @@ export function applyPriceCheckDraftControl(
       return {
         draft: {
           ...draft, matchBase: true,
+          listingFilters: draft.listingFilters?.map(f => ({ ...f, enabled: false })),
           properties: draft.properties.map(row => ({
             ...row,
             enabled: row.key === 'map_tier' || row.key === 'gem_level' || row.label === 'Area Level',
@@ -2037,6 +2038,28 @@ export function applyPriceCheckDraftControl(
     }
     if (relKind === 'any-corrupted') {
       return { draft: { ...draft, corrupted: 'any', corruptionEdited: true }, shouldSearch: true }
+    }
+    if (relKind === 'clear-listed') {
+      const { listed: _removed, ...rest } = draft.tradeOptions ?? {}
+      return { draft: { ...draft, tradeOptions: rest }, shouldSearch: true }
+    }
+    if (relKind === 'smart-match') {
+      const switches = new Map<string, boolean>()
+      for (const [key, rows] of Object.entries(draft.expandedTotals ?? {})) {
+        if (!rows.every(id => draft.stats.some(s => s.key === id && s.enabled && !s.edited))) continue
+        switches.set(key, true)
+        for (const id of rows) switches.set(id, false)
+      }
+      const stats = draft.stats.map((row): PriceStatFilter => ({
+        ...row,
+        enabled: switches.get(row.key) ?? row.enabled,
+        ...(row.comparableSupported ? {
+          matchMode: 'effect',
+          keepAnyOrigin: undefined,
+          ids: row.comparableIds,
+        } : {}),
+      }))
+      return { draft: { ...draft, exactModifiers: false, expandedTotals: {}, stats }, shouldSearch: true }
     }
     if (relKind === 'status-any') {
       const nextStatus: TradeStatusOption = draft.status === 'securable' ? 'available' : 'any'

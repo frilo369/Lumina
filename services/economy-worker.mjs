@@ -134,7 +134,8 @@ export async function serveSnapshot(request, env, now = Date.now()) {
   const headers = {
     ...noCache,
     'Content-Type': 'application/json',
-    'Cache-Control': 'private, max-age=' + Math.max(0, Math.floor((metadata.expires - now) / 1000)) + ', must-revalidate',
+    'Cache-Control': 'private, max-age=' + Math.max(0, Math.floor((metadata.expires - now) / 1000))
+      + (stale || !metadata.policy.staleAllowed ? ', must-revalidate' : ''),
     'X-Lumina-Observed': String(metadata.observed),
     'X-Lumina-Checked': String(metadata.checked),
     'X-Lumina-Stale': stale ? '1' : '0',

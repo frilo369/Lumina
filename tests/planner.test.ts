@@ -1489,7 +1489,7 @@ test('economy lookup category groups lead with Currency and Conquerors and core 
   const groups = economyCategoryGroups()
   assert.equal(groups[0].name, 'Currency')
   assert.equal(groups[1].name, 'Conquerors')
-  assert.equal(groups[1].iconItem, 'Crimson Copper')
+  assert.equal(groups[1].iconItem, 'Sanguar Resin')
   assert.ok(groups[1].items.length > 0)
   assert.ok(groups.some(g => g.name === 'Ritual' && g.items.length > 0))
   assert.ok(groups.some(g => g.name === 'Breach' && g.items.length > 0))
@@ -2374,4 +2374,30 @@ test('Full audit planner regressions: buff keys, transient reset, compareConfig 
   let secondRan = false
   await runWorkbenchPreview('k2', async () => { secondRan = true }, () => {})
   assert.equal(secondRan, true)
+})
+
+test('sidebar movement speed preview delta scales properly and compareConfig preserves raw config-only diffs', () => {
+  const baseReport: PlannerReport = {
+    ...report,
+    stats: { ...report.stats, EffectiveMovementSpeedMod: 1.35 },
+    calculations: { ...report.calculations, EffectiveMovementSpeedMod: 1.35 },
+  }
+  const unchangedHtml = statsSidebar(baseReport, { EffectiveMovementSpeedMod: 1.35 }, false)
+  assert.doesNotMatch(unchangedHtml, /class="planner-delta/)
+  const fasterHtml = statsSidebar(baseReport, { EffectiveMovementSpeedMod: 1.45 }, false)
+  assert.match(fasterHtml, /class="planner-delta is-up">\+10</)
+
+  const left: PobReport = {
+    ...report,
+    settings: [{ section: 'General', key: 'enemyIsBoss', label: 'Is enemy a Boss?', kind: 'select', value: 'None', choices: [{ value: 'None', label: 'No' }, { value: 'Boss', label: 'Boss' }] }],
+    config: { enemyIsBoss: 'None', hiddenFlag: false },
+  }
+  const right: PobReport = {
+    ...report,
+    settings: [{ section: 'General', key: 'enemyIsBoss', label: 'Is enemy a Boss?', kind: 'select', value: 'Boss', choices: [{ value: 'None', label: 'No' }, { value: 'Boss', label: 'Boss' }] }],
+    config: { enemyIsBoss: 'Boss', hiddenFlag: true },
+  }
+  const diffs = compareConfig(left, right)
+  assert.ok(diffs.some(d => d.key === 'enemyIsBoss'))
+  assert.ok(diffs.some(d => d.key === 'hiddenFlag' && d.left === 'off' && d.right === 'on'))
 })

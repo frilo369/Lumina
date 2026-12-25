@@ -13,7 +13,7 @@ import { comparisonProblem, isComparableGear, isCorruptedItem, itemClassKey, ite
 import { isMapItem, summarizeMapRisks } from './map-risk'
 import { checkUpgrade } from './upgrade'
 import { effectiveEconomySource, isStale, itemQuantity, preferences, priceCategory, priceLookup, readPreferences, type Category, type EconomySnapshot, type ItemInsight } from './intelligence'
-import { ninjaReference, poe2dbItemReference, tradeSiteReference } from './references'
+import { ninjaReference, poe2dbItemReference, resolveNinjaCurrencyUrl, tradeSiteReference } from './references'
 import { currencyGroups, currencyKey, currencySprite } from './currency-catalog'
 import { currencyIconHtml, priceHtml, currencyMark } from './currency-view'
 import { lookupGemSprite, lookupItemSprite, spriteStyle } from './item-art'
@@ -183,7 +183,7 @@ const TRADE_META: Record<TradeCurrency, { label: string; unit: string }> = {
 const STACK_PRESETS = [1, 5, 10, 20, 50, 100] as const
 
 export const OVERLAY_QUICK_CATEGORIES = [
-  ['Conquerors', 'Conquerors', 'Crimson Copper'],
+  ['Conquerors', 'Conquerors', 'Sanguar Resin'],
   ['Omen', 'Omens', 'Omen of Whittling'],
   ['Essence', 'Essences', 'Greater Essence of Haste'],
   ['Fragment', 'Fragments', 'Ancient Crisis Fragment'],
@@ -314,7 +314,7 @@ function triRateCells(valuation: TriCurrencyValue, quantity: number, defaultCurr
     const available = formatted !== '—'
     const evidence = valuation.rateEvidence?.[tc]
     const rateStale = Boolean(available && !isSelf && evidence &&
-      rateObservationIsStale(evidence.observedAt, evidence.warning))
+      rateObservationIsStale(evidence.observedAt, evidence.stale ?? evidence.warning, evidence.source ?? valuation.source))
     const rateTag = rateStale ? '<small class="tri-rate-stale" title="This conversion uses a stale cached observation">Stale</small>' : ''
     const unitLine = qty > 1 && available
       ? '<small class="tri-unit">1× ' + e(formatRate(rate)) + '</small>'
@@ -520,7 +520,7 @@ function overlayRowQuote(valuation: TriCurrencyValue, defaultCurrency: TradeCurr
   const rateEvidence = valuation.rateEvidence?.[headline.currency]
   const observed = rateEvidence?.observedAt ?? valuation.observedAt
   const timed = typeof observed === 'number' && Number.isFinite(observed) && observed > 0
-  const stale = rateObservationIsStale(observed, rateEvidence?.warning ?? valuation.stale)
+  const stale = rateObservationIsStale(observed, rateEvidence?.stale ?? rateEvidence?.warning ?? valuation.stale, rateEvidence?.source ?? valuation.source)
   const rateSource = rateEvidence?.source ?? valuation.source
   const source = rateSource === 'exchange' ? 'GGG Exchange' : rateSource === 'mixed' ? 'Mixed-source estimate' : 'poe.ninja estimate'
   const badge = [source, timed ? formatRelativeAge(observed) : '', stale ? 'Stale' : ''].filter(Boolean).join(' · ')
@@ -929,7 +929,7 @@ export function overlayCurrencyCard(
   const qty = sanitizeOverlayQty(quantity)
   const league = activeLeague(bundle)
   const valuation = lookupCurrencyCardValuation(target, bundle?.market, bundle?.snapshots ?? [], league)
-  const stale = rateObservationIsStale(valuation.observedAt, valuation.stale)
+  const stale = rateObservationIsStale(valuation.observedAt, valuation.stale, valuation.source)
   const leagueMismatch = valuation.league && league && valuation.league.toLowerCase() !== league.toLowerCase()
   const sourceDetail = valuation.source === 'exchange' ? 'Completed exchange trades'
     : valuation.source === 'poe.ninja' ? 'Historical market estimate' : 'Bundled currency information'
@@ -953,6 +953,7 @@ export function overlayCurrencyCard(
   const bagItems = quickBag?.items ?? []
 
   const ninjaCat: Category = resolveNinjaCategory(valuation) ?? 'Currency'
+  const hasEmbeddedNinja = Boolean(resolveNinjaCurrencyUrl(valuation.name, valuation.league || league, bundle?.snapshots ?? []))
   const ninjaLink = ninjaReference(valuation.league || league, ninjaCat, valuation.detailsId ? { details_id: valuation.detailsId } : undefined)
   const dbUrl = poe2dbItemReference({ rarity: 'Currency', name: valuation.name, base: valuation.name, itemClass: valuation.category, flags: [] })
   const tradeUrl = tradeSiteReference(valuation.league || league)
@@ -1062,6 +1063,7 @@ export function overlayCurrencyCard(
     '</div>' +
     (showExternal
       ? hudDisclosure('currency-links', 'Market references', '<div class="hud-secondary-actions">' +
+        (hasEmbeddedNinja ? '<button type="button" class="button primary" data-action="overlay-ninja-open-selected">' + icon('market', 12) + 'View on PoE Ninja</button>' : '') +
         '<button type="button" class="button" data-action="reference:' + e(encodeURIComponent(tradeUrl)) + '">' + icon('external', 12) + 'Trade</button>' +
         '<button type="button" class="button" data-action="reference:' + e(encodeURIComponent(ninjaLink.url)) + '">' + icon('external', 12) + 'poe.ninja</button>' +
         '<button type="button" class="button" data-action="reference:' + e(encodeURIComponent(dbUrl)) + '">' + icon('external', 12) + 'PoE2DB</button></div>')
@@ -1194,7 +1196,7 @@ export function overlayVerdict(item: Item, saved: AppState, slot?: BaselineSlot,
       move && !item.uncertainStats.has('Movement Speed') ? (move > 0 ? '+' : '') + move + '% Move' : '',
       item.stats.Spirit && !item.uncertainStats.has('Spirit') ? (item.stats.Spirit > 0 ? '+' : '') + item.stats.Spirit + ' Spirit' : '',
     ].filter(Boolean)
-    const corrupted = item.flags.includes('Corrupted')
+    const corrupted = isCorruptedItem(item)
     const prefBuildId = readPreferences().character
     const compass = (prefBuildId ? getBuildCompass(prefBuildId) : undefined) ?? getBuildCompass()
     const fit = compass && evaluateItemBuildFit(item, compass)
@@ -1227,7 +1229,7 @@ export function overlayVerdict(item: Item, saved: AppState, slot?: BaselineSlot,
   if (item.rarity === 'Gem' || /gem/i.test(item.itemClass)) {
     const level = item.properties.Level
     const quality = item.properties.Quality
-    const corrupted = item.flags.includes('Corrupted')
+    const corrupted = isCorruptedItem(item)
     return verdictBanner(corrupted ? 'is-warn' : 'is-info',
       item.itemClass + (level ? ' · Lv ' + level : '') + (quality ? ' · Q' + quality : '') + (corrupted ? ' · Corrupted' : ''),
       item.name.toLowerCase().includes('uncut')
@@ -1235,7 +1237,7 @@ export function overlayVerdict(item: Item, saved: AppState, slot?: BaselineSlot,
         : 'Observed gem properties from clipboard.')
   }
 
-  const corrupted = item.flags.includes('Corrupted')
+  const corrupted = isCorruptedItem(item)
   return verdictBanner(corrupted ? 'is-warn' : 'is-info',
     item.rarity + ' ' + item.itemClass + (item.itemLevel ? ' · iLvl ' + item.itemLevel : '') + (corrupted ? ' · Corrupted' : ''),
     'Observed item properties and modifiers from clipboard.')
@@ -1474,6 +1476,9 @@ const GOAL_SLOTS_BY_CLASS: Record<string, readonly string[]> = {
   amulets: ['Amulet'],
   rings: ['Ring 1', 'Ring 2', 'Ring 3'],
   shields: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  'tower shields': ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  'crest shields': ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
+  targes: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
   bucklers: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
   foci: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
   quivers: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'],
@@ -1942,11 +1947,13 @@ export function overlayBody(
       const copiedKey = copiedCurrency ? currencyKey(copiedCurrency.name) : ''
       const copiedQty = copiedCurrency ? sanitizeOverlayQty(economy?.quantity ?? itemQuantity(copiedCurrency)) : 1
       const quickHasCopied = Boolean(copiedKey && OVERLAY_NINJA_QUICK.some(orb => currencyKey(orb) === copiedKey))
+      const selectedOrbKey = currencyKey(economy?.selected ?? '')
       const quickOrbButton = (orb: string, isCopied: boolean) => {
         const label = shortCurrencyName(orb) + (isCopied && copiedQty > 1 ? ' ×' + copiedQty : '')
         const tip = isCopied ? 'Jump to copied ' + orb + ' on PoE Ninja' : 'Open ' + orb + ' on PoE Ninja'
-        return '<button type="button" class="button overlay-mini-btn overlay-ninja-orb' + (isCopied ? ' is-copied' : '') +
-          '" data-action="overlay-ninja-pick:' + e(encodeURIComponent(orb)) + '" title="' + e(tip) + '">' +
+        const isActive = Boolean(selectedOrbKey && currencyKey(orb) === selectedOrbKey)
+        return '<button type="button" class="button overlay-mini-btn' + (isActive ? ' active' : '') + ' overlay-ninja-orb' + (isCopied ? ' is-copied' : '') +
+          '" data-action="overlay-ninja-pick:' + e(encodeURIComponent(orb)) + '" title="' + e(tip) + '" aria-pressed="' + isActive + '">' +
           orbBadge(orb) + '<span>' + e(label) + '</span></button>'
       }
       const quickJump = '<div class="overlay-ninja-quick" role="group" aria-label="Quick currency jump">' +

@@ -60,3 +60,12 @@ test('missing item targets use percentage points and uncertain rolls require rev
   assert.match(goalFit(boots, goal), /Cold Res short by 10 pp/)
   assert.match(goalFit(parseItem(SAMPLE_ITEM + '\n+15% to Cold Resistance while moving'), goal), /Review Cold Res/)
 })
+
+test('Runic Ward appears in core comparison rows', () => {
+  const a = parseItem('Item Class: Helmets\nRarity: Rare\nAlpha\nRunic Crown\n--------\nRunic Ward: 120')
+  const b = parseItem('Item Class: Helmets\nRarity: Rare\nBeta\nRunic Crown\n--------\nRunic Ward: 180')
+  const rows = compareRows([a, b], true)
+  const ward = rows.find(r => r.label === 'Runic Ward')
+  assert.ok(ward)
+  assert.equal(ward.cells[1].change, '+60')
+})

@@ -30,7 +30,7 @@ if (!args[0]) {
   if (draft.currency) {
     assert.ok(response.listings.every(row => row.price_currency === draft.currency &&
       row.price_amount !== null && row.price_amount >= draft.priceMin! && row.price_amount <= draft.priceMax!))
-    console.log('PASS', response.listings.length, 'listings within 2–5 Exalted Orbs')
+    console.log('PASS', response.listings.length, response.listings.length === 1 ? 'listing' : 'listings', 'within 2–5 Exalted Orbs')
   }
   const analysis = analyzeDesk(response, draft, null, 'Exalted Orb', newDesk())
   assert.ok(analysis.median && analysis.median > 0)

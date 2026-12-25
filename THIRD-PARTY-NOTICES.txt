@@ -220,7 +220,7 @@ See resources/pob2/LICENSE.md for the upstream MIT license and included notices.
 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
 
 ExileData game catalog
-PoE2 1.0.0.3.3 is derived from the publisher's versioned archive.
+PoE2 1.0.1.2.2 is derived from the publisher's versioned archive.
 Path of Exile game data, names and assets belong to Grinding Gear Games.
 https://docs.exiledata.dev/sources
 

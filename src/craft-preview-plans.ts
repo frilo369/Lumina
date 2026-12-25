@@ -80,14 +80,20 @@ function readPlan(input: unknown): SavedCraftPlan {
   return { id: row.id, base: row.base, itemLevel: row.itemLevel!, steps, ...(starting ? { starting } : {}), ...(row.whyValues?.length ? { whyValues: [...row.whyValues] } : {}) }
 }
 
-const planStore = localCollection(storage, 'craft plans', rows => {
+export function decodePlanRows(rows: unknown) {
   if (!Array.isArray(rows) || rows.length > limit) throw new Error()
   const parsed = rows.map(readPlan)
   if (new Set(parsed.map(row => row.id)).size !== parsed.length) throw new Error()
   return parsed
-})
+}
+let planStore = localCollection(storage, 'craft plans', decodePlanRows)
 let plans = planStore.rows
 let picked = plans[0]?.id
+export function reloadCraftPlans() {
+  planStore = localCollection(storage, 'craft plans', decodePlanRows)
+  plans = planStore.rows
+  picked = plans[0]?.id
+}
 
 function update(next: SavedCraftPlan[]) {
   if (next.length > limit) throw new Error('Save up to 20 plans. Export or remove an existing plan first.')

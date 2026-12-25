@@ -7,6 +7,44 @@ import { parseMarketWatch, type MarketPair } from './market'
 import { decodePlannerSettings, type PlannerSettings } from './planner/settings'
 import { decodeState, type AppState } from './state'
 import { decodeUpgradeGoals, type UpgradeGoal } from './upgrade-goal'
+import { decodeInventoryRows } from './craft-inventory'
+import { decodePlanRows } from './craft-preview-plans'
+import { readCraftBranchLibrary } from './craft-branch-library'
+import { readCraftArchive } from './craft-affix-archive'
+import { validRunePresets } from './rune-preview-presets'
+
+export const OPTIONAL_BACKUP_KEYS = {
+  craftInventory: 'lumina.craft-inventory.v1',
+  craftPreviewPlans: 'lumina.craft-preview-plans.v1',
+  craftBranchingRoutes: 'lumina.craft-branching-routes.v1',
+  craftAffixArchive: 'lumina.craft-affix-archive.v1',
+  pricePreviewRunes: 'lumina.price-preview-runes.v1',
+} as const
+
+export type OptionalBackupKey = keyof typeof OPTIONAL_BACKUP_KEYS
+
+function validateCollections(data: Partial<Record<OptionalBackupKey, unknown>>) {
+  for (const key of Object.keys(OPTIONAL_BACKUP_KEYS) as OptionalBackupKey[]) {
+    const value = data[key]
+    if (value === undefined) continue
+    const storage = { getItem: () => JSON.stringify(value), setItem: () => { throw new Error() } }
+    try {
+      switch (key) {
+        case 'craftInventory': decodeInventoryRows(value); break
+        case 'craftPreviewPlans': decodePlanRows(value); break
+        case 'craftBranchingRoutes': readCraftBranchLibrary(storage); break
+        case 'craftAffixArchive':
+          if (readCraftArchive(storage).error) throw new Error()
+          break
+        case 'pricePreviewRunes':
+          if (!validRunePresets(value)) throw new Error()
+          break
+      }
+    } catch {
+      throw new Error(`Backup ${key} section is corrupted.`)
+    }
+  }
+}
 
 export interface LuminaBackup {
   version: 2
@@ -19,10 +57,16 @@ export interface LuminaBackup {
   upgradeGoals: UpgradeGoal[]
   plannerSettings?: PlannerSettings
   ui?: { sidebarCollapsed: boolean }
+  craftInventory?: unknown
+  craftPreviewPlans?: unknown
+  craftBranchingRoutes?: unknown
+  craftAffixArchive?: unknown
+  pricePreviewRunes?: unknown
 }
 
 export interface DecodedBackup {
   version: 1 | 2
+  exportedAt?: string
   state: AppState
   intelligence: Preferences
   craftLibrary: CraftLibrary
@@ -31,6 +75,27 @@ export interface DecodedBackup {
   upgradeGoals: UpgradeGoal[]
   plannerSettings?: PlannerSettings
   ui?: { sidebarCollapsed: boolean }
+  craftInventory?: unknown
+  craftPreviewPlans?: unknown
+  craftBranchingRoutes?: unknown
+  craftAffixArchive?: unknown
+  pricePreviewRunes?: unknown
+}
+
+export function summarizeBackup(decoded: DecodedBackup): string {
+  const parts: string[] = []
+  if (decoded.exportedAt) {
+    const parsed = new Date(decoded.exportedAt)
+    if (!Number.isNaN(parsed.getTime())) parts.push('Exported ' + parsed.toLocaleString())
+  }
+  if (decoded.intelligence.league) parts.push('League: ' + decoded.intelligence.league)
+  parts.push(decoded.state.campaigns.length + ' ' + (decoded.state.campaigns.length === 1 ? 'checklist' : 'checklists'))
+  parts.push(decoded.state.gear.length + ' ' + (decoded.state.gear.length === 1 ? 'baseline' : 'baselines'))
+  parts.push(decoded.craftLibrary.budgets.length + ' Craft ' + (decoded.craftLibrary.budgets.length === 1 ? 'budget' : 'budgets'))
+  if (decoded.recentItems.length) parts.push(decoded.recentItems.length + ' recent ' + (decoded.recentItems.length === 1 ? 'item' : 'items'))
+  const collectionCount = (Object.keys(OPTIONAL_BACKUP_KEYS) as OptionalBackupKey[]).filter(key => decoded[key] !== undefined).length
+  if (collectionCount) parts.push(collectionCount + ' Craft/Rune ' + (collectionCount === 1 ? 'store' : 'stores'))
+  return parts.join(' · ')
 }
 
 export const MAX_BACKUP_BYTES = 3_000_000
@@ -56,6 +121,7 @@ export function encodeBackup(
     ...data,
     upgradeGoals: data.upgradeGoals ?? [],
   }
+  validateCollections(bundle)
   const pretty = JSON.stringify(bundle, null, 2)
   if (utf8ByteLength(pretty) <= MAX_BACKUP_BYTES) return pretty
   const compact = JSON.stringify(bundle)
@@ -104,6 +170,7 @@ export function decodeBackup(raw: string): DecodedBackup {
   if (obj.ui !== undefined && !isPlainObject(obj.ui)) {
     throw new Error('Backup layout settings section is corrupted.')
   }
+  validateCollections(obj)
   // Startup recovery can fall back to clean defaults. A restore would overwrite the
   // current workspace with those defaults, so validate the export envelope first.
   const state = obj.state
@@ -116,6 +183,7 @@ export function decodeBackup(raw: string): DecodedBackup {
   const json = (value: unknown) => value === undefined ? null : JSON.stringify(value)
   const decoded: DecodedBackup = {
     version: obj.version,
+    ...(typeof obj.exportedAt === 'string' && !Number.isNaN(Date.parse(obj.exportedAt)) ? { exportedAt: obj.exportedAt } : {}),
     state: decodeState(json(obj.state)),
     intelligence: decodePreferences(json(obj.intelligence)),
     craftLibrary: decodeCraftLibrary(json(obj.craftLibrary), json(obj.craftBudget)),
@@ -124,6 +192,11 @@ export function decodeBackup(raw: string): DecodedBackup {
     upgradeGoals: decodeUpgradeGoals(json(obj.upgradeGoals)),
     ...(obj.plannerSettings !== undefined ? { plannerSettings: decodePlannerSettings(json(obj.plannerSettings)) } : {}),
     ...(obj.ui !== undefined ? { ui: { sidebarCollapsed: obj.ui.sidebarCollapsed === true } } : {}),
+    ...(obj.craftInventory !== undefined ? { craftInventory: obj.craftInventory } : {}),
+    ...(obj.craftPreviewPlans !== undefined ? { craftPreviewPlans: obj.craftPreviewPlans } : {}),
+    ...(obj.craftBranchingRoutes !== undefined ? { craftBranchingRoutes: obj.craftBranchingRoutes } : {}),
+    ...(obj.craftAffixArchive !== undefined ? { craftAffixArchive: obj.craftAffixArchive } : {}),
+    ...(obj.pricePreviewRunes !== undefined ? { pricePreviewRunes: obj.pricePreviewRunes } : {}),
   }
   // Startup decoders recover valid rows from partial stores. During a restore,
   // losing a row would overwrite the user's good copy with incomplete data.
@@ -139,7 +212,11 @@ export function decodeBackup(raw: string): DecodedBackup {
         !sameCount(state.campaigns, campaigns) ||
         state.campaigns.some((row, i) => !isPlainObject(row) ||
           row.id !== campaigns[i].id || row.name !== campaigns[i].name ||
-          !sameCount(row.checked, campaigns[i].checked)) ||
+          !sameCount(row.checked, campaigns[i].checked) ||
+          (row.atlas !== undefined && !sameCount(row.atlas, campaigns[i].atlas ?? []))) ||
+        (state.ignoredMapRisks !== undefined && !sameCount(state.ignoredMapRisks, decoded.state.ignoredMapRisks)) ||
+        (state.build !== undefined && (!isPlainObject(state.build) || !decoded.state.build ||
+          (state.build.goals !== undefined && !sameCount(state.build.goals, decoded.state.build.goals)))) ||
         (state.session !== undefined && !intactSession(state.session, decoded.state.session)) ||
         (state.journalArchive !== undefined && (!sameCount(state.journalArchive, sessions) ||
           state.journalArchive.some((row, i) => !intactSession(row, sessions[i])))) ||
@@ -149,6 +226,13 @@ export function decodeBackup(raw: string): DecodedBackup {
         !sameCount(obj.recentItems, decoded.recentItems) ||
         !sameCount(obj.exchangeWatch, decoded.exchangeWatch) ||
         !sameCount(obj.upgradeGoals, decoded.upgradeGoals) ||
+        obj.upgradeGoals.some((goal, i) => {
+          const decodedGoal = decoded.upgradeGoals[i]
+          return !isPlainObject(goal) || !decodedGoal ||
+            (goal.requirements !== undefined && !sameCount(goal.requirements, decodedGoal.requirements ?? [])) ||
+            (goal.buildTargets !== undefined && !sameCount(goal.buildTargets, decodedGoal.buildTargets ?? [])) ||
+            (goal.savedCandidates !== undefined && !sameCount(goal.savedCandidates, decodedGoal.savedCandidates ?? []))
+        }) ||
         !sameCount(budgets, decoded.craftLibrary.budgets) ||
         budgets.some((row, i) => !isPlainObject(row) ||
           typeof row.name !== 'string' || !row.name.trim() ||
@@ -183,6 +267,11 @@ export function applyBackupToStorage(decoded: DecodedBackup, storage: StorageLik
   }
   if (decoded.ui !== undefined) {
     ops.push({ key: 'lumina.ui.v1', value: JSON.stringify({ sidebarCollapsed: decoded.ui.sidebarCollapsed }) })
+  }
+  for (const key of Object.keys(OPTIONAL_BACKUP_KEYS) as OptionalBackupKey[]) {
+    if (decoded[key] !== undefined) {
+      ops.push({ key: OPTIONAL_BACKUP_KEYS[key], value: JSON.stringify(decoded[key]) })
+    }
   }
 
   writeLocalStores(storage, ops, 'restore the backup')

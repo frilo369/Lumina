@@ -77,7 +77,7 @@ export function craftRerollRanges(session: CraftEmulatorSession, key: string) {
 }
 
 export function renderCraftRollPreview(session: CraftEmulatorSession | undefined) {
-  if (!session?.steps.length) return ''
+  if (!session || !currentCraftAffixes(session).length) return ''
   const picks = localPicks(session)
   const lines = editableLines(session)
   return '<details class="panel mt craft-value-preview" data-details-key="craft-value-preview"><summary>Preview modifier values</summary>' +

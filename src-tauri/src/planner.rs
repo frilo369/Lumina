@@ -25,7 +25,7 @@ use std::{
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{async_runtime::spawn_blocking, WebviewWindow};
+use tauri::{async_runtime::spawn_blocking, AppHandle, Manager, Webview};
 
 const MAX_BUILDS: usize = 500;
 const MAX_VERSIONS: usize = 60;
@@ -138,8 +138,8 @@ fn now() -> u64 {
         .unwrap_or_default()
 }
 
-fn root(window: &WebviewWindow) -> Result<PathBuf, String> {
-    crate::data_dir(window)
+fn root(app: &AppHandle) -> Result<PathBuf, String> {
+    crate::data_dir(app)
         .map(|dir| dir.join("pob-library-v2"))
         .map_err(|_| "Local build storage is unavailable.".into())
 }
@@ -444,8 +444,8 @@ fn create(root: &Path, name: &str, xml: &str, legacy: Option<String>) -> Result<
 }
 
 /// Saved XML for a v2 build, used by the older calculation commands (Workbench previews).
-pub fn current_xml(window: &WebviewWindow, id: &str) -> Result<String, String> {
-    let dir = folder(&root(window)?, id)?;
+pub fn current_xml(app: &AppHandle, id: &str) -> Result<String, String> {
+    let dir = folder(&root(app)?, id)?;
     read_text(&dir.join("current.xml"), MAX_XML)?
         .ok_or_else(|| "This saved build is unavailable.".into())
 }
@@ -457,8 +457,8 @@ fn strip_xml(mut value: Value) -> Value {
     value
 }
 
-fn main_window(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" {
+fn main_window(webview: &Webview) -> Result<(), String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Open the Build Planner in the dashboard.".into());
     }
     Ok(())
@@ -473,13 +473,11 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn planner_list(
-    window: WebviewWindow,
-    legacy: Vec<LegacyBuild>,
-) -> Result<Vec<Meta>, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
-    let old = pob::builds(&window)?;
+pub async fn planner_list(webview: Webview, legacy: Vec<LegacyBuild>) -> Result<Vec<Meta>, String> {
+    main_window(&webview)?;
+    let app = webview.app_handle();
+    let root = root(app)?;
+    let old = pob::builds(app)?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         let known: Vec<String> = list_metas(&root)?
@@ -563,9 +561,9 @@ fn open_build(root: &Path, id: &str) -> Result<Opened, String> {
 }
 
 #[tauri::command]
-pub async fn planner_open(window: WebviewWindow, id: String) -> Result<Opened, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+pub async fn planner_open(webview: Webview, id: String) -> Result<Opened, String> {
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         open_build(&root, &id)
@@ -575,17 +573,17 @@ pub async fn planner_open(window: WebviewWindow, id: String) -> Result<Opened, S
 
 #[tauri::command]
 pub async fn planner_new(
-    window: WebviewWindow,
+    webview: Webview,
     class: String,
     level: u8,
     name: String,
 ) -> Result<Opened, String> {
-    main_window(&window)?;
+    main_window(&webview)?;
     if !(1..=100).contains(&level) || class.is_empty() || class.len() > 40 {
         return Err("Choose a character class and a level between 1 and 100.".into());
     }
     let name = clean_name(&name)?;
-    let root = root(&window)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         if list_metas(&root)?.len() >= MAX_BUILDS {
@@ -719,9 +717,9 @@ fn apply_synced_xml(
     })
 }
 
-fn pob_build_roots(window: &WebviewWindow) -> Vec<(PathBuf, &'static str)> {
+fn pob_build_roots(app: &AppHandle) -> Vec<(PathBuf, &'static str)> {
     let mut candidates: Vec<(PathBuf, &'static str)> = Vec::new();
-    if let Ok(bundled) = pob_editor::builds_dir(window) {
+    if let Ok(bundled) = pob_editor::builds_dir(app) {
         candidates.push((bundled, "bundled"));
     }
     if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
@@ -935,14 +933,10 @@ pub(crate) fn validate_pob_file_in_roots(
 }
 
 #[tauri::command]
-pub async fn planner_import(
-    window: WebviewWindow,
-    text: String,
-    name: String,
-) -> Result<Meta, String> {
-    main_window(&window)?;
+pub async fn planner_import(webview: Webview, text: String, name: String) -> Result<Meta, String> {
+    main_window(&webview)?;
     let name = clean_name(&name)?;
-    let root = root(&window)?;
+    let root = root(webview.app_handle())?;
     let source = pob::normalized_pobb_in_url(&text).map(|url| BuildSource::PobbIn { url });
     let text = pob::import_text(text).await?;
     blocking(move || {
@@ -961,13 +955,13 @@ pub async fn planner_import(
 
 #[tauri::command]
 pub async fn planner_import_sync(
-    window: WebviewWindow,
+    webview: Webview,
     text: String,
     name: String,
     target_id: Option<String>,
 ) -> Result<SyncedBuild, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     let source = pob::normalized_pobb_in_url(&text).map(|url| BuildSource::PobbIn { url });
     let text = pob::import_text(text).await?;
     blocking(move || {
@@ -1003,15 +997,20 @@ pub async fn planner_import_sync(
 
 #[tauri::command]
 pub async fn planner_sync_account(
-    window: WebviewWindow,
+    webview: Webview,
     character: String,
     target_id: Option<String>,
     refresh: bool,
 ) -> Result<SyncedBuild, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
-    let snapshot =
-        account::account_read(window, Section::Character, Some(character.clone()), refresh).await?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
+    let snapshot = account::account_read(
+        webview,
+        Section::Character,
+        Some(character.clone()),
+        refresh,
+    )
+    .await?;
     blocking(move || {
         let char_obj = snapshot
             .data
@@ -1053,22 +1052,23 @@ pub async fn planner_sync_account(
 }
 
 #[tauri::command]
-pub async fn planner_scan_pob_builds(window: WebviewWindow) -> Result<Vec<PobLocalBuild>, String> {
-    main_window(&window)?;
-    let roots = pob_build_roots(&window);
+pub async fn planner_scan_pob_builds(webview: Webview) -> Result<Vec<PobLocalBuild>, String> {
+    main_window(&webview)?;
+    let roots = pob_build_roots(webview.app_handle());
     blocking(move || Ok(scan_pob_builds_in_roots(&roots))).await
 }
 
 #[tauri::command]
 pub async fn planner_import_pob_file(
-    window: WebviewWindow,
+    webview: Webview,
     path: String,
     target_id: Option<String>,
     name: Option<String>,
 ) -> Result<SyncedBuild, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
-    let roots = pob_build_roots(&window);
+    main_window(&webview)?;
+    let app = webview.app_handle();
+    let root = root(app)?;
+    let roots = pob_build_roots(app);
     blocking(move || {
         let (canon, origin) = validate_pob_file_in_roots(Path::new(&path), &roots)?;
         let raw = read_text(&canon, MAX_XML)?
@@ -1101,9 +1101,9 @@ pub async fn planner_import_pob_file(
 }
 
 #[tauri::command]
-pub async fn planner_sync_source(window: WebviewWindow, id: String) -> Result<SyncedBuild, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+pub async fn planner_sync_source(webview: Webview, id: String) -> Result<SyncedBuild, String> {
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     let dir = folder(&root, &id)?;
     let meta = read_meta(&dir).ok_or("This saved build is unavailable.")?;
     let source = meta
@@ -1111,10 +1111,10 @@ pub async fn planner_sync_source(window: WebviewWindow, id: String) -> Result<Sy
         .ok_or("This build is not linked to an account, PoB2 file, or pobb.in link yet.")?;
     match source {
         BuildSource::GggAccount { character, .. } => {
-            planner_sync_account(window, character, Some(id), true).await
+            planner_sync_account(webview, character, Some(id), true).await
         }
         BuildSource::PobFile { path, .. } => {
-            planner_import_pob_file(window, path, Some(id), None).await
+            planner_import_pob_file(webview, path, Some(id), None).await
         }
         BuildSource::PobbIn { url } => {
             let text = pob::import_text(url.clone()).await?;
@@ -1180,15 +1180,15 @@ fn checked_ops(ops: &[Value]) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn planner_apply(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     ops: Vec<Value>,
     label: String,
     full: Option<bool>,
 ) -> Result<Value, String> {
-    main_window(&window)?;
+    main_window(&webview)?;
     checked_ops(&ops)?;
-    let root = root(&window)?;
+    let root = root(webview.app_handle())?;
     let label: String = label.chars().filter(|c| !c.is_control()).take(80).collect();
     blocking(move || {
         edit_and_record(
@@ -1202,13 +1202,13 @@ pub async fn planner_apply(
 
 #[tauri::command]
 pub async fn planner_history(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     redo: bool,
     steps: Option<usize>,
 ) -> Result<Value, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         if !redo && steps.unwrap_or(1) > 1 {
             return edit_and_record(
@@ -1224,12 +1224,8 @@ pub async fn planner_history(
 }
 
 #[tauri::command]
-pub async fn planner_query(
-    window: WebviewWindow,
-    id: String,
-    query: Value,
-) -> Result<Value, String> {
-    main_window(&window)?;
+pub async fn planner_query(webview: Webview, id: String, query: Value) -> Result<Value, String> {
+    main_window(&webview)?;
     let cmd = query.get("cmd").and_then(Value::as_str).unwrap_or_default();
     if !matches!(
         cmd,
@@ -1287,9 +1283,9 @@ fn finalize_save_on_disk(
 }
 
 #[tauri::command]
-pub async fn planner_save(window: WebviewWindow, id: String) -> Result<Meta, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+pub async fn planner_save(webview: Webview, id: String) -> Result<Meta, String> {
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         let dir = folder(&root, &id)?;
@@ -1319,9 +1315,9 @@ fn discard_draft_on_disk(dir: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn planner_discard(window: WebviewWindow, id: String) -> Result<Opened, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+pub async fn planner_discard(webview: Webview, id: String) -> Result<Opened, String> {
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         let dir = folder(&root, &id)?;
@@ -1337,14 +1333,14 @@ pub async fn planner_discard(window: WebviewWindow, id: String) -> Result<Opened
 
 #[tauri::command]
 pub async fn planner_version(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     action: String,
     version: Option<String>,
     label: Option<String>,
 ) -> Result<Value, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         let dir = folder(&root, &id)?;
@@ -1433,13 +1429,13 @@ fn current_xml_at(dir: &Path) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn planner_manage(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     action: String,
     name: Option<String>,
 ) -> Result<Option<Meta>, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         let dir = folder(&root, &id)?;
@@ -1487,12 +1483,12 @@ pub async fn planner_manage(
 
 #[tauri::command]
 pub async fn planner_export(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     share_code: bool,
 ) -> Result<String, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let dir = folder(&root, &id)?;
         let xml = match pob_session::loaded().filter(|loaded| loaded.id == id) {
@@ -1613,9 +1609,9 @@ fn quarantine_draft_at(root: &Path, id: &str) -> Result<Option<Meta>, String> {
 }
 
 #[tauri::command]
-pub async fn planner_diagnose(window: WebviewWindow) -> Result<Vec<PlannerIssue>, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+pub async fn planner_diagnose(webview: Webview) -> Result<Vec<PlannerIssue>, String> {
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         diagnose_library(&root)
@@ -1625,12 +1621,12 @@ pub async fn planner_diagnose(window: WebviewWindow) -> Result<Vec<PlannerIssue>
 
 #[tauri::command]
 pub async fn planner_export_saved(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     share_code: bool,
 ) -> Result<String, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let dir = folder(&root, &id)?;
         let xml = current_xml_at(&dir)?;
@@ -1642,12 +1638,12 @@ pub async fn planner_export_saved(
 
 #[tauri::command]
 pub async fn planner_recover_meta(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     name: Option<String>,
 ) -> Result<Meta, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         recover_meta_at(&root, &id, name.as_deref())
@@ -1657,11 +1653,11 @@ pub async fn planner_recover_meta(
 
 #[tauri::command]
 pub async fn planner_quarantine_draft(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
 ) -> Result<Option<Meta>, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let _guard = LIBRARY.lock().map_err(|_| "The build library is busy.")?;
         quarantine_draft_at(&root, &id)
@@ -1727,13 +1723,13 @@ fn resolve_build_source(
 /// Never mutates the live planner session, draft file, or saved XML.
 #[tauri::command]
 pub async fn planner_gear_preview(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     source: String,
     item: Option<String>,
     slot: Option<String>,
 ) -> Result<GearPreviewResult, String> {
-    main_window(&window)?;
+    main_window(&webview)?;
     if item
         .as_ref()
         .is_some_and(|item| item.len() > crate::overlay::MAX_ITEM_BYTES)
@@ -1742,7 +1738,7 @@ pub async fn planner_gear_preview(
     {
         return Err("Invalid PoB2 equipment comparison.".into());
     }
-    let root = root(&window)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let (xml, source_used, has_draft) = resolve_build_source(&root, &id, &source)?;
         let revision = revision_hash(&xml);
@@ -1762,13 +1758,13 @@ pub async fn planner_gear_preview(
 /// Never touches the active planner session, draft, undo history, loadout, or version files.
 #[tauri::command]
 pub async fn planner_compare_snapshot(
-    window: WebviewWindow,
+    webview: Webview,
     id: String,
     target: String,
     version: Option<String>,
 ) -> Result<Value, String> {
-    main_window(&window)?;
-    let root = root(&window)?;
+    main_window(&webview)?;
+    let root = root(webview.app_handle())?;
     blocking(move || {
         let dir = folder(&root, &id)?;
         let xml = match target.as_str() {

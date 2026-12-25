@@ -92,10 +92,13 @@ function tone(row: Row) {
   return ''
 }
 
-function rowHtml(row: Row, preview?: Record<string, number>) {
-  const after = preview?.[row.key]
+function rowHtml(report: PlannerReport, row: Row, preview?: Record<string, number>) {
+  const previewKey = row.previewKey ?? row.key
+  const before = reportStat(report, previewKey)
+  const after = preview?.[previewKey]
+  const rawDelta = finite(before) && finite(after) ? (after! - before!) * (row.previewScale ?? 1) : undefined
   // Previews carry PoB2's headline stats; rows outside them show no change.
-  const delta = finite(after) && Math.abs(after! - row.value!) > 0.0001 ? after! - row.value! : undefined
+  const delta = rawDelta !== undefined && Math.abs(rawDelta) >= 0.005 ? rawDelta : undefined
   const shown = fmt(row.value, row.digits) + (row.suffix ?? '')
   const extra = finite(row.required) && row.required! > 0 ? '<small>/ ' + e(fmt(row.required, 0)) + '</small>' :
     finite(row.cap) ? '<small>/ ' + e(fmt(row.cap, 0)) + '%</small>' : ''
@@ -162,5 +165,5 @@ export function statsSidebar(report: PlannerReport, preview: Record<string, numb
     weaponSetToggle(report, busy) +
     (preview ? '<p class="planner-preview-note">' + icon('bolt', 13) + 'Showing the previewed change</p>' : '') +
     sidebarSections(report).map(section => '<section class="planner-stat-group" data-section="' + section.id + '"><h4>' + e(section.title) + '</h4>' +
-      section.rows.map(row => rowHtml(row, preview)).join('') + '</section>').join('') + '</aside>'
+      section.rows.map(row => rowHtml(report, row, preview)).join('') + '</section>').join('') + '</aside>'
 }

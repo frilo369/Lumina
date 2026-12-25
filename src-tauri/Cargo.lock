@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "lumina"
-version = "0.2.38"
+version = "0.2.44"
 dependencies = [
  "arboard",
  "base64 0.22.1",

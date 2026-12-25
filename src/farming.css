@@ -44,6 +44,8 @@
 .stone-batch { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-top: 12px; overflow-wrap: anywhere; }
 .batch-head { justify-content: space-between; }
 .shell .batch-head select { width: auto; max-width: 100%; font-size: 13px; min-height: 32px; }
+.stone-row-wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: start; }
+.stone-quick-copy { min-height: 36px; padding-inline: 10px; white-space: nowrap; }
 .stone-row > summary { grid-template-columns: minmax(0,1fr) auto; }
 .stone-heading b { flex: 1 1 95px; }
 .stone-heading small:last-child { flex-basis: 100%; }

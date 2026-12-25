@@ -423,14 +423,18 @@ fn run_uninstall(
         return Err(staging.rollback(error));
     }
     staging.commit();
+    let mut finish_message = "Lumina removed".to_owned();
     if options.remove_data {
-        win::remove_user_data()?;
+        if let Err(err) = win::remove_user_data() {
+            finish_message =
+                format!("Lumina removed. Saved user data could not be completely deleted: {err}");
+        }
     }
     drop(_lock);
     if !delete_self {
         let _ = fs::remove_dir(&dir);
     }
-    progress.update(1, 100, manifest.files.len() as u32, 0, "Lumina removed");
+    progress.update(1, 100, manifest.files.len() as u32, 0, &finish_message);
     Ok(Completed { dir, delete_self })
 }
 

@@ -91,6 +91,36 @@ public class SmokeHelper : Form {
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Device { public ushort page, usage; public uint flags; public IntPtr target; }
+    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(Device[] devices, uint count, int size);
+    [DllImport("user32.dll")] private static extern uint GetRawInputData(IntPtr input, uint command, byte[] data, ref uint size, uint header);
+    private int rawButtons, mouseMessages;
+    private POINT initialCursor;
+    private bool testingMouse;
+
+    protected override void WndProc(ref Message m) {
+        if (testingMouse) {
+            if (m.Msg >= 0x201 && m.Msg <= 0x20e) mouseMessages++;
+            if (m.Msg == 0xff) { // WM_INPUT, RAWMOUSE.usButtonFlags follows the header and 4 bytes of flags/padding
+                uint size = 64, header = (uint)(8 + 2 * IntPtr.Size);
+                var data = new byte[size];
+                uint read = GetRawInputData(m.LParam, 0x10000003, data, ref size, header);
+                if (read != uint.MaxValue && read >= header + 6 && BitConverter.ToInt32(data, 0) == 0)
+                    rawButtons |= BitConverter.ToUInt16(data, (int)header + 4);
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    private void Mouse(uint flags, uint data) {
+        var input = new INPUT { u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, mouseData = data } } };
+        if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1) throw new Exception("Mouse input failed");
+    }
 
     private Form otherWindow;
     private WinEventDelegate hookCb;
@@ -158,6 +188,7 @@ public class SmokeHelper : Form {
     }
 
     private void Cleanup() {
+        if (testingMouse) SetCursorPos(initialCursor.X, initialCursor.Y);
         if (testClipboardSequence == GetClipboardSequenceNumber()) {
             try {
                 if (savedClipboard == null) Clipboard.Clear();
@@ -234,6 +265,53 @@ public class SmokeHelper : Form {
             }
             testClipboardSequence = GetClipboardSequenceNumber();
             return "OK";
+        }
+        if (op == "WATCH_MOUSE") {
+            var device = new Device { page = 1, usage = 2, target = Handle };
+            if (!GetCursorPos(out initialCursor) || !RegisterRawInputDevices(new[] { device }, 1, Marshal.SizeOf(typeof(Device))))
+                return "ERR mouse registration failed";
+            testingMouse = true;
+            return "OK";
+        }
+        if (op == "MOUSE_STATS") {
+            string result = "OK raw=" + rawButtons + " legacy=" + mouseMessages;
+            rawButtons = mouseMessages = 0;
+            return result;
+        }
+        if (op == "TEST_MOUSE" && testingMouse) {
+            var args = arg.Split(' ');
+            IntPtr expected = args[0] == "hud" ? OwnedWindow("Lumina overlay") : Handle;
+            var p = new POINT { X = int.Parse(args[1]), Y = int.Parse(args[2]) };
+            if (GetForegroundWindow() != Handle || expected == IntPtr.Zero || GetAncestor(WindowFromPoint(p), 2) != expected)
+                return "ERR mouse target changed, foreground=" + GetForegroundWindow() + " expected=" + expected + " hit=" + GetAncestor(WindowFromPoint(p), 2);
+            if (!SetCursorPos(p.X, p.Y)) return "ERR cursor unavailable";
+            Thread.Sleep(45);
+            POINT actual;
+            if (!GetCursorPos(out actual) || actual.X != p.X || actual.Y != p.Y || GetForegroundWindow() != Handle ||
+                GetAncestor(WindowFromPoint(actual), 2) != expected) return "ERR cursor moved";
+            if (args[3] == "wheel") { Mouse(0x800, 120); return "OK"; }
+            int i = Array.IndexOf(new[] { "left", "right", "middle", "x1", "x2" }, args[3] == "drag" ? "left" : args[3]);
+            if (i < 0) return "ERR unknown button";
+            uint down = new uint[] { 2, 8, 32, 128, 128 }[i], data = (uint)Math.Max(0, i - 2);
+            int key = new[] { 1, 2, 4, 5, 6 }[i];
+            if (GetAsyncKeyState(key) < 0) return "ERR button already down";
+            Mouse(down, data);
+            try {
+                if (args[3] == "drag") {
+                    for (int step=1; step<=3; step++) {
+                        Thread.Sleep(30);
+                        SetCursorPos(p.X + step*6, p.Y);
+                    }
+                }
+                Thread.Sleep(65);
+                return "OK held=" + (GetAsyncKeyState(key) < 0 ? "1" : "0");
+            } finally { Mouse(down * 2, data); }
+        }
+        if (op == "HUD_ESCAPE") {
+            IntPtr hud = OwnedWindow("Lumina overlay");
+            if (hud == IntPtr.Zero || GetForegroundWindow() != hud) return "ERR HUD lost focus";
+            var inputs = new INPUT[] { Key(27, 0), Key(27, KEYEVENTF_KEYUP) };
+            return "OK sent=" + SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
         }
         if (op == "TEST_KEY") {
             if (GetForegroundWindow() != this.Handle) return "ERR test window lost focus";

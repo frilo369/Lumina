@@ -904,7 +904,7 @@ export const guides: Guide[] = [
     whatToDo: 'Clear castle defences, defeat Warlords (Eldra, Laukoto, Rithva) and The Bloated Miller, and claim treasury rewards.',
     rewardKind: 'none',
     tips: [
-      'Inspect Stronghold currencies and Bloodvials in Exchange → Currency directory under the Conquerors group.',
+      'Inspect Stronghold currencies and Bloodvials in PoE Ninja or the Game Database.',
     ],
     confirmInGame: 'Castle areas, Warlords, and Conquerors materials are verified in the 1.0 catalog; confirm faction unlock rules in game.',
     wiki: 'Conquerors_of_Wraeclast',

@@ -3,8 +3,8 @@ import { legacyWorkspaces } from './workspace-policy'
 import type { PairedResult } from './market-search'
 import { currencyMark, priceHtml } from './currency-view'
 import { additiveModifierStats } from './items'
-import { analyzeDesk, draftProblem, newDesk, type DeskState } from './price-desk'
-import { deskIntro, deskLayout, deskSummary, retainedSampleLabel, tradeFeedback, deskToolbar, listingComparison, priceInputs } from './price-desk-view'
+import { analyzeDesk, draftProblem, newDesk, sampleLabels, type DeskState } from './price-desk'
+import { deskIntro, deskLayout, deskSummary, retainedSampleLabel, tradeFeedback, deskToolbar, listingComparison, priceInputs, renderPriceBreakdown } from './price-desk-view'
 import { snapshotTime } from './item-insight-lines'
 import { itemArtwork } from './item-card'
 import type { TradeCurrency } from './market-valuation'
@@ -365,13 +365,15 @@ export function renderListingModsDrawer(it: TradeListing, p: string, draft?: Pri
 
   const listingFacts = [
     ['Item level', it.ilvl], ['Area level', it.area_level], ['Gem level', it.gem_level], ['Map tier', it.map_tier],
-    ['Quality', typeof it.quality === 'number' ? it.quality + '%' : undefined],
-    ['Sockets', it.sockets], ['Physical DPS', it.pdps], ['Elemental DPS', it.edps],
-    ['Block chance', typeof it.block === 'number' ? it.block + '%' : undefined],
+    ['Quality', typeof it.quality === 'number' && it.quality > 0 ? it.quality + '%' : undefined],
+    ['Sockets', it.sockets],
+    ['Physical DPS', typeof it.pdps === 'number' && it.pdps > 0 ? Math.round(it.pdps) : undefined],
+    ['Elemental DPS', typeof it.edps === 'number' && it.edps > 0 ? Math.round(it.edps) : undefined],
+    ['Block chance', typeof it.block === 'number' && it.block > 0 ? it.block + '%' : undefined],
   ].filter(([, value]) => value != null && value !== 0)
   if (typeof it.gem_sockets === 'number') listingFacts.push(['Support sockets', it.gem_sockets])
   return '<div class="pc-listing-detail" id="' + e(listingDetailsId(p, it.id)) + '">' +
-    '<div class="pc-detail-title">' + itemArtwork({ name: it.item_name, base: it.item_base, rarity: it.rarity, itemClass: draft?.itemClass ?? '' }, 'sm', it.corrupted) +
+    '<div class="pc-detail-title">' + itemArtwork({ name: it.item_name, base: it.item_base, rarity: it.rarity, itemClass: draft?.itemClass ?? '' }, 'sm', Boolean(it.corrupted || it.double_corrupted)) +
     '<strong>' + e(it.item_name) + '</strong>' +
     (it.item_base && it.item_base !== it.item_name ? '<span>' + e(it.item_base) + '</span>' : '') + '</div>' +
     (listingFacts.length ? '<dl class="pc-listing-facts">' + listingFacts.map(([label, value]) =>
@@ -675,11 +677,28 @@ export function renderFilterBuilder(vm: PriceCheckViewModel, compiled: Pick<Comp
         '</div></details>'
     : ''
 
+  const currencyOpt = CURRENCY_FILTER_OPTIONS.find(([id]) => id === draft.currency)
+  const currencyLabel = currencyOpt ? currencyOpt[1] : (draft.currency || 'Any Currency')
+  const priceBounds = draft.currency && (draft.priceMin !== undefined || draft.priceMax !== undefined)
+    ? ` (${draft.priceMin ?? '…'}–${draft.priceMax ?? '…'})`
+    : ''
+  const listedLabels: Record<string, string> = {
+    '1hour': '1h', '3hours': '3h', '12hours': '12h', '1day': '24h', '3days': '3d',
+    '1week': '1w', '2weeks': '2w', '1month': '1mo', '2months': '2mo',
+  }
+  const searchOptionParts = [
+    STATUS_OPTIONS.find(([id]) => id === draft.status)?.[1] ?? '',
+    currencyLabel + priceBounds,
+    draft.matchBase && draft.mode !== 'currency' && draft.mode !== 'gem' && draft.rarity !== 'Unique' ? 'Exact Base' : '',
+    draft.corrupted === 'yes' ? 'Corrupted' : draft.corrupted === 'no' ? 'Clean' : '',
+    draft.tolerance !== 'fair' && draft.tolerance !== 'tier' ? (TOLERANCE_OPTIONS.find(([id]) => id === draft.tolerance)?.[1] ?? '') : '',
+    draft.tradeOptions?.listed ? listedLabels[draft.tradeOptions.listed] ?? draft.tradeOptions.listed : '',
+  ].filter(Boolean)
+
   return '<div class="pc-filters-drawer' + (vm.onlyActive ? ' only-active' : '') + '">' +
     '<details class="pc-disclosure pc-search-options" data-details-key="' + p + '-search-options" data-no-poe-terms>' +
       '<summary><span>Search options</span><small>' +
-      e(STATUS_OPTIONS.find(([id]) => id === draft.status)?.[1] ?? '') + ' · ' +
-      e(draft.currency || 'Any currency') + '</small></summary><div class="pc-disclosure-body">' +
+      e(searchOptionParts.join(' · ')) + '</small></summary><div class="pc-disclosure-body">' +
       '<div class="pc-controls-bar" data-no-poe-terms>' + statusChips + currencyControl + '</div>' +
       '<div class="pc-controls-sub" data-no-poe-terms>' + tolChips + boundChips + '</div>' +
       '<div class="pc-controls-sub" data-no-poe-terms>' + corruptChips + '<div class="pc-opt-row">' + optionToggles + '</div></div>' +
@@ -760,7 +779,10 @@ function renderListingsTable(vm: PriceCheckViewModel, analysis: PriceCheckAnalys
       '-visit:' + e(encodeURIComponent(it.id)) + '" aria-label="Open Trade to visit ' + e(seller) +
       '’s hideout" title="Open ' + e(it.account) + ' on Trade · Check the item, then choose Secure Item to travel">' +
       '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M2 11 12 3l10 8M5 10v11h14V10M9 21v-6a3 3 0 0 1 6 0v6"/></svg></button>' : ''
+      '<path d="M2 11 12 3l10 8M5 10v11h14V10M9 21v-6a3 3 0 0 1 6 0v6"/></svg></button>'
+      : (it.whisper && it.gone !== true ? '<button type="button" class="pc-visit pc-whisper-btn" data-action="' + p +
+        '-whisper:' + e(encodeURIComponent(it.id)) + '" aria-label="Copy whisper message" title="Copy whisper message">' +
+        icon('copy', 15) + '</button>' : '')
     const orderKeys = vm.mode === 'compact'
       ? ' data-price="' + (row.displayValue ?? Infinity) + '" data-age="' + (row.ageLabel === '—' ? Infinity : row.ageMs) +
         '" data-trade="' + (tradeOrder?.get(it.id) ?? 0) + '"' : ''
@@ -938,7 +960,7 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
         ? `${analysis.fetchedCount} of ${fetchedTotal} fetched`
         : `${fetchedTotal} lowest fetched`
       const sampleMeta = `${fetchedLabel} · ${analysis.comparableCount} comparable` +
-        (analysis.sampleCount < analysis.comparableCount ? ` (${analysis.sampleCount} in median)` : '')
+        (analysis.sampleCount < analysis.comparableCount ? ` (${analysis.sampleCount} counted)` : '')
       const freshText = (result.cached ? 'Cached · ' : '') + snapshotTime(result.fetched_at)
       const { displayCurrency, displayUnit } = analysis
       const money = (label: string) => priceHtml(label, displayCurrency, displayUnit)
@@ -955,10 +977,13 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
         ? '<div class="pc-summary-hero">' +
             '<div class="pc-hero-main">' +
               (context ? '<small class="match-note">' + e(context) + '</small>' : '') +
-              '<span class="pc-hero-range">' + money(analysis.rangeLabel) + '</span>' +
+              '<span class="pc-hero-range">' + money(analysis.sampleCount === 1 ? formatCompactPrice(analysis.median) + ' ' + displayUnit : analysis.rangeLabel) + '</span>' +
               '<div class="pc-hero-sub">' +
-                '<b>' + money(analysis.medianLabel) + '</b>' + estimateDetails +
+                '<b>' + (analysis.sampleCount === 1 ? 'Single ask' : money(analysis.medianLabel)) + '</b>' +
+                (analysis.sampleCount === 1 ? (analysis.secondaryNote ? ' · ' + priceHtml(analysis.secondaryNote) : '') + (stackNote ? ' · ' + money(stackNote) : '') : estimateDetails) +
               '</div>' +
+              (analysis.sampleCount > 0 && analysis.sampleCount < 4 && analysis.tinySampleNote
+                ? '<small class="pc-breakdown-tiny">' + e(analysis.tinySampleNote) + '</small>' : '') +
             '</div>' +
             '<div class="pc-hero-meta">' +
               '<span class="pill is-accent is-compact">' + e(countText) + '</span>' +
@@ -969,6 +994,7 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
         : '<div class="pc-summary-hero">' +
             '<div class="pc-hero-main">' +
               '<span class="pc-hero-range">No comparable prices in sample</span>' +
+              (analysis.tinySampleNote ? '<small class="pc-breakdown-tiny">' + e(analysis.tinySampleNote) + '</small>' : '') +
             '</div>' +
             '<div class="pc-hero-meta">' +
               '<span class="pill is-muted is-compact">' + e(countText) + '</span>' +
@@ -976,6 +1002,14 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
               '<small>' + e(freshText) + (vm.loading ? ' · Updating…' : '') + '</small>' +
             '</div>' +
           '</div>'
+
+      const desktopDesk = vm.desk ?? newDesk()
+      const breakdownHtml = renderPriceBreakdown(analysis, result, {
+        detailsKey: vm.prefix + '-breakdown',
+        sampleLabel: desktopDesk.sample !== 'all' ? sampleLabels[desktopDesk.sample] : undefined,
+        onePerSeller: desktopDesk.onePerSeller ?? (vm.resultDraft ?? draft).collapseByAccount,
+        showWarnings: false,
+      })
 
       const notesHtml =
         (analysis.localNote ? '<p class="fine pc-scope-note">' + e(analysis.localNote) + '</p>' : '') +
@@ -993,6 +1027,7 @@ export function renderPriceCheckPanel(vm: PriceCheckViewModel): string {
       resultHtml = statsGrid + retainedSampleLabel(analysis) +
         deskToolbar(vm, analysis) +
         notesHtml +
+        breakdownHtml +
         renderActiveSummary(vm) +
         listingDistribution(analysis, vm.prefix) +
         renderListingsTable(vm, analysis, result) +

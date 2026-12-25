@@ -15,6 +15,7 @@ import {
 import { mapChecks } from './waystones'
 import { campaignRewardCompass, latestGuideReward } from './guide-progress'
 import { activeMapRiskIds, atlasView, stashRegexControls } from './atlas-view'
+import { atlasStashBuilder } from './atlas-stash-builder'
 import { buildStashRegex, isMapItem, mapRiskRules } from './map-risk'
 import { activeCampaign, state, view } from './state'
 import { icon, eyebrow, e, action, title, empty, panelTitle, referenceAction, safeItem } from './ui'
@@ -465,7 +466,7 @@ export function fieldGuide() {
       action('Add copy', 'batch-append', 'plus') +
       action('Recent maps', 'batch-recent', 'clock') +
       (lastInspectedMap ? action('Use last inspected (' + lastInspectedMap.name + ')', 'guide-risk-last', 'copy') : '') +
-      (hasRiskText ? action('Clear', 'risk-clear', 'close') : '') +
+      '<span id="risk-clear-wrap">' + (hasRiskText ? action('Clear', 'risk-clear', 'close') : '') + '</span>' +
     '</div><div id="risk-result" aria-live="polite">' + riskResult() + '</div></section>' +
     '<section class="panel waystone-profile" data-scroll-key="waystone-profile" tabindex="0" aria-label="Build risk profile and stash regex">' +
     panelTitle('build', 'Build Risk Profile & PoE2 Stash Regex') +
@@ -481,7 +482,7 @@ export function fieldGuide() {
         (state.ignoredMapRisks.length ? '<button type="button" class="chip" data-action="map-risk-reset">Reset all</button>' : '') +
       '</div>' +
       stashRegexControls('guide-stash-regex', buildStashRegex(activeRiskIds, atlasView.regexMode), atlasView.regexMode) +
-    '</details></section></div>'
+    '</details>' + atlasStashBuilder(view.riskChecked ? view.riskDraft : '') + '</section></div>'
 
   return '<div class="field-guide-header">' +
     title('Field Guide', 'Acts 1–6 and Waystones · Permanent reward tracking covers Acts 1–4.',

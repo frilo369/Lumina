@@ -148,7 +148,8 @@ h3 { font-family: var(--sans); font-size: 14px; }
 @media (forced-colors: active) {
   .poe-term { color: inherit !important; }
   .compass-rings g { color: CanvasText !important; }
-  :where(button, a, input, select, textarea, summary, main h1[tabindex="-1"], main#main):focus-visible {
+  :where(button, a, input, select, textarea, summary, main h1[tabindex="-1"], main#main):focus-visible,
+  :is(.shell,.overlay-panel,dialog) :is(button,a,input,select,textarea,summary,[tabindex="0"]):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
     box-shadow: none;

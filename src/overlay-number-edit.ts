@@ -3,7 +3,7 @@ import { notify } from './toast'
 
 // Keep the real number input mounted. A trailing decimal point or minus sign
 // is an intermediate edit that HTML number inputs cannot store as a value.
-export function numberEditor(root: HTMLElement, submit: () => void, _cancelSearch?: () => void) {
+export function numberEditor(root: HTMLElement, submit: () => void, cancelSearch?: () => void) {
   let sequence = 0
   let edit: { token: number; capture: number; selector: string; initial: string; text: string; replace: boolean } | undefined
   const field = () => edit && root.querySelector<HTMLInputElement>(edit.selector)
@@ -79,6 +79,7 @@ export function numberEditor(root: HTMLElement, submit: () => void, _cancelSearc
     }
     if (key === 'Escape') {
       finish(false)
+      cancelSearch?.()
       return
     }
     if (key === 'Enter' || key === 'end') {

@@ -59,3 +59,13 @@ test('bounded branch model enumerates all 64 terminal paths without double-count
   assert.equal(result.p90Spend, 6)
   assert.ok(result.reach.every(node => node.probability === 1))
 })
+
+test('percentile boundary tolerates IEEE-754 decimal sum roundoff (0.4 + 0.3 + 0.2 = 0.9)', () => {
+  const result = modelCraftBranches([
+    { id: 'A', probability: 0.5, cost: 10, hit: 'B', miss: 'C' },
+    { id: 'B', probability: 0.8, cost: 10, hit: 'goal', miss: 'D' },
+    { id: 'C', probability: 0.6, cost: 20, hit: 'goal', miss: 'stop' },
+    { id: 'D', probability: 1, cost: 100, hit: 'stop', miss: 'stop' },
+  ])
+  assert.equal(result.p90Spend, 30)
+})

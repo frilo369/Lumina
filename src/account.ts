@@ -15,6 +15,8 @@ interface AccountItem {
   inventoryId?: string; name?: string; typeLine?: string; baseType?: string; rarity?: string; ilvl?: number; corrupted?: boolean;
   properties?: Property[]; requirements?: Property[]; grantedSkills?: Property[];
   implicitMods?: ({ description: string } | string)[]; explicitMods?: ({ description: string } | string)[];
+  fracturedMods?: ({ description: string } | string)[]; desecratedMods?: ({ description: string } | string)[];
+  craftedMods?: ({ description: string } | string)[]; mutatedMods?: ({ description: string } | string)[];
   runeMods?: string[]; enchantMods?: string[]; bondedMods?: string[]; socketedItems?: AccountItem[]
 }
 interface CharacterDetail extends Character {
@@ -43,19 +45,26 @@ let revision = 0
 let statusRevision = 0
 let saving = false
 
-export async function readAccountStatus() {
-  if (account.busy || saving) return
-  await refreshStatus()
+export async function readAccountStatus(): Promise<boolean> {
+  if (account.busy || saving) return false
+  const applied = await refreshStatus()
+  if (applied) account.error = ''
+  return applied
 }
 
-async function refreshStatus() {
+async function refreshStatus(): Promise<boolean> {
   const token = revision
   const read = ++statusRevision
   try {
     const status = await invoke<Status>('account_status')
-    if (token === revision && read === statusRevision) applyStatus(status)
+    if (token === revision && read === statusRevision) {
+      applyStatus(status)
+      return true
+    }
+    return false
   } catch (error) {
     if (token === revision && read === statusRevision) throw error
+    return false
   }
 }
 

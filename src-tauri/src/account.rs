@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{
     async_runtime::{spawn_blocking, Mutex},
-    Manager, WebviewWindow,
+    Manager, Webview,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -116,8 +116,8 @@ impl Section {
     }
 }
 
-fn guard(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" {
+fn guard(webview: &Webview) -> Result<(), String> {
+    if webview.label() == "main" && webview.window().label() == "main" {
         Ok(())
     } else {
         Err("Open Account in the dashboard.".into())
@@ -132,15 +132,15 @@ fn valid_client_id(client: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-fn saved_config_path(window: &WebviewWindow) -> Option<std::path::PathBuf> {
-    crate::data_dir(window)
+fn saved_config_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    crate::data_dir_for_app(app)
         .ok()
         .map(|dir| dir.join("account-oauth.json"))
 }
 
-fn read_saved_config(window: &WebviewWindow) -> Option<(String, u16)> {
+fn read_saved_config(app: &tauri::AppHandle) -> Option<(String, u16)> {
     use std::io::Read;
-    let path = saved_config_path(window)?;
+    let path = saved_config_path(app)?;
     let file = std::fs::File::open(path).ok()?;
     let mut raw = String::new();
     file.take(64 * 1024 + 1).read_to_string(&mut raw).ok()?;
@@ -171,8 +171,8 @@ fn env_config() -> Option<(String, u16)> {
     Some((client, port))
 }
 
-fn config(window: &WebviewWindow) -> (Option<(String, u16)>, bool) {
-    if let Some(saved) = read_saved_config(window) {
+fn config(app: &tauri::AppHandle) -> (Option<(String, u16)>, bool) {
+    if let Some(saved) = read_saved_config(app) {
         return (Some(saved), false);
     }
     if let Some(env) = env_config() {
@@ -181,7 +181,7 @@ fn config(window: &WebviewWindow) -> (Option<(String, u16)>, bool) {
     (None, false)
 }
 
-fn connection_status(window: &WebviewWindow, state: &mut Connection) -> Status {
+fn connection_status(app: &tauri::AppHandle, state: &mut Connection) -> Status {
     if state
         .session
         .as_ref()
@@ -189,7 +189,7 @@ fn connection_status(window: &WebviewWindow, state: &mut Connection) -> Status {
     {
         state.session = None;
     }
-    let (cfg, from_env) = config(window);
+    let (cfg, from_env) = config(app);
     let callback_port = cfg.as_ref().map_or(17691, |(_, port)| *port);
     let client_id = cfg.as_ref().map(|(id, _)| id.clone());
     Status {
@@ -262,35 +262,33 @@ async fn read_json<T: DeserializeOwned>(mut response: Response, limit: usize) ->
 }
 
 #[tauri::command]
-pub async fn account_status(window: WebviewWindow) -> Result<Status, String> {
-    guard(&window)?;
-    let state = window.state::<AccountState>();
+pub async fn account_status(webview: Webview) -> Result<Status, String> {
+    guard(&webview)?;
+    let app = webview.app_handle();
+    let state = app.state::<AccountState>();
     let mut connection = state.connection.lock().await;
-    Ok(connection_status(&window, &mut connection))
+    Ok(connection_status(app, &mut connection))
 }
 
 #[tauri::command]
 pub async fn account_save_config(
-    window: WebviewWindow,
+    webview: Webview,
     client_id: String,
     port: Option<u16>,
 ) -> Result<Status, String> {
-    guard(&window)?;
+    guard(&webview)?;
+    let app = webview.app_handle();
     let clean_id = client_id.trim().to_owned();
     let port = port.unwrap_or(17691);
     if port < 1024 {
         return Err("Choose a callback port between 1024 and 65535 (default 17691).".into());
     }
-    let state = window.state::<AccountState>();
+    let state = app.state::<AccountState>();
     let mut connection = state.connection.lock().await;
-    if connection.pending
-        || !connection_status(&window, &mut connection)
-            .scopes
-            .is_empty()
-    {
+    if connection.pending || !connection_status(app, &mut connection).scopes.is_empty() {
         return Err("Disconnect or finish signing in before changing OAuth settings.".into());
     }
-    let path = saved_config_path(&window).ok_or("Lumina’s local data folder is unavailable.")?;
+    let path = saved_config_path(app).ok_or("Lumina’s local data folder is unavailable.")?;
     if clean_id.is_empty() {
         if let Err(error) = std::fs::remove_file(&path) {
             if error.kind() != std::io::ErrorKind::NotFound {
@@ -326,13 +324,13 @@ pub async fn account_save_config(
             return Err("Windows could not save Lumina’s OAuth settings.".into());
         }
     }
-    Ok(connection_status(&window, &mut connection))
+    Ok(connection_status(app, &mut connection))
 }
 
 #[tauri::command]
-pub async fn account_disconnect(window: WebviewWindow) -> Result<(), String> {
-    guard(&window)?;
-    let state = window.state::<AccountState>();
+pub async fn account_disconnect(webview: Webview) -> Result<(), String> {
+    guard(&webview)?;
+    let state = webview.app_handle().state::<AccountState>();
     state.generation.fetch_add(1, Ordering::AcqRel);
     let mut connection = state.connection.lock().await;
     connection.pending = false;
@@ -341,24 +339,40 @@ pub async fn account_disconnect(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Status, String> {
-    guard(&window)?;
-    let state = window.state::<AccountState>();
+pub async fn account_connect(webview: Webview, filters: bool) -> Result<Status, String> {
+    guard(&webview)?;
+    let app = webview.app_handle();
+    let state = app.state::<AccountState>();
     let mut connection = state.connection.lock().await;
-    let (id, port) = config(&window)
+    let (id, port) = config(app)
         .0
         .ok_or("Enter your registered GGG public OAuth Client ID first.")?;
     check_limits(&connection)?;
-    if connection.pending
-        || !connection_status(&window, &mut connection)
-            .scopes
-            .is_empty()
-    {
+    if connection.pending || !connection_status(app, &mut connection).scopes.is_empty() {
         return Err("Disconnect the current account or finish signing in first.".into());
     }
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|_| {
-        "The registered sign-in port is in use. Close the other application or try again."
-    })?;
+    let listener = spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_millis(250);
+        loop {
+            match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+                Ok(listener) => break Ok(listener),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AddrInUse
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => {
+                    break Err(
+                        "The registered sign-in port is in use. Close the other application or try again."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| "Could not start the sign-in listener.")??;
     let verifier = oauth::random_key()?;
     let challenge_state = oauth::random_key()?;
     let uri = oauth::redirect(port);
@@ -377,8 +391,7 @@ pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Sta
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(|_| "Could not start the GGG connection.")?;
-    window
-        .opener()
+    app.opener()
         .open_url(url.as_str(), None::<&str>)
         .map_err(|_| "Windows could not open the GGG sign-in page.")?;
     let ticket = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -441,7 +454,7 @@ pub async fn account_connect(window: WebviewWindow, filters: bool) -> Result<Sta
     }
     connection.pending = false;
     connection.session = Some(result?);
-    Ok(connection_status(&window, &mut connection))
+    Ok(connection_status(app, &mut connection))
 }
 
 pub fn stop(app: &tauri::AppHandle) {
@@ -493,18 +506,19 @@ fn account_payload(section: &Section, mut payload: Value) -> Result<Value, Strin
 
 #[tauri::command]
 pub async fn account_read(
-    window: WebviewWindow,
+    webview: Webview,
     section: Section,
     name: Option<String>,
     refresh: bool,
 ) -> Result<Snapshot, String> {
-    guard(&window)?;
+    guard(&webview)?;
+    let app = webview.app_handle();
     let (scope, url) = section.endpoint(name.as_deref())?;
-    let state = window.state::<AccountState>();
+    let state = app.state::<AccountState>();
     let ticket = state.generation.load(Ordering::Acquire);
     let (client, token) = {
         let mut connection = state.connection.lock().await;
-        connection_status(&window, &mut connection);
+        connection_status(app, &mut connection);
         let session = connection
             .session
             .as_ref()

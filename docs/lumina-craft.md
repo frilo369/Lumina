@@ -1,5 +1,7 @@
 # Lumina Craft scope and parity
 
+Archived with version 0.2.44. Lumina now opens [Craft of Exile for PoE2](https://www.craftofexile.com/?game=poe2). The following notes describe the retired local bench. Lumina backups still preserve its data.
+
 See the [PoE 2 parity implementation plan](lumina-craft-parity-plan.md) for sequencing and acceptance checks.
 
 Reference: [Craft of Exile PoE 2 beta overview](https://beta.craftofexile.com/?game=poe2), [feature tour](https://beta.craftofexile.com/whats-new?game=poe2), [help](https://beta.craftofexile.com/help?game=poe2). Lumina uses original UI, implementation and existing local data.

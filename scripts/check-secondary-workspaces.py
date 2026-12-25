@@ -1,4 +1,4 @@
-"""Offline live-render smoke for Lumina Craft and Game Database."""
+"""Offline live-render smoke for Craft of Exile shell and Game Database."""
 from pathlib import Path
 from urllib.parse import urlsplit
 import argparse
@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 OUT = Path(__file__).resolve().parents[1] / 'test-results' / 'secondary-workspaces'
 BRIDGE = r"""
 window.isTauri = true
+window.craftCalls = []
 const found = [
     {id:'bows:dualstring', name:'Dualstring Bow', kind:'base', category:'Bows',
      facts:['Drop level: 28','Requires level 28'], source:'Fixture'},
@@ -16,6 +17,7 @@ const found = [
 window.__TAURI_INTERNALS__ = {
   transformCallback: handler => 0,
   invoke: async (cmd,args) => {
+    if(cmd==='craft_panel' || cmd==='open_reference') window.craftCalls.push({cmd, ...args})
     if(cmd==='catalog_info') return {patch:'fixture',generated:'offline',records:2}
     if(cmd==='catalog_browse') {
       const rows = found.filter(r=>(!args.kind || r.kind===args.kind) &&
@@ -61,7 +63,7 @@ def run(page, port, axe):
     def nav(name):
         # Uses the actual app navigation (also when its narrow rail is closed).
         page.locator(f'.sidebar [data-nav="{name}"]').first.evaluate('el => el.click()')
-        page.locator('main h1').wait_for()
+        page.locator('#craft-web-slot' if name == 'craft' else 'main h1').wait_for()
 
     def capture(name):
         assert page.locator("main").evaluate("el => el.scrollWidth <= el.clientWidth + 4"), name
@@ -73,45 +75,24 @@ def run(page, port, axe):
         page.screenshot(path=OUT / (name + '.png'), animations='disabled')
 
     assert not page.locator('[data-nav="atlas"]').count()
+    assert page.locator('.sidebar [data-nav="craft"]').first.inner_text().strip() == 'Craft of Exile'
 
     nav('craft')
-    assert not page.get_by_text('Quick add currency', exact=True).is_visible()
-    assert page.locator('#craft-material-form').evaluate("""el => !!(
-      el.compareDocumentPosition(document.querySelector('[data-details-key="craft-shortcuts"]')) &
-      Node.DOCUMENT_POSITION_FOLLOWING)""")
-    page.get_by_text('Starter templates & quick currency', exact=True).press('Enter')
-    assert page.get_by_text('Quick add currency', exact=True).is_visible()
-    page.get_by_label('Add a material').fill('Exalted Orb')
-    page.locator('#craft-material-count').fill('2')
-    page.get_by_label('Manual unit price').fill('1')
-    page.get_by_role('button', name='Add material').click()
-    page.locator('.craft-materials article strong').get_by_text('Exalted Orb', exact=True).wait_for()
-    assert page.get_by_text('Quick add currency', exact=True).is_visible()
-    capture('craft-desktop')
-    # Fail only the second write. A later successful save must not resurrect the failed edit.
-    page.evaluate("""async () => {
-      const { activeCraft, addCraftMaterial, openQuickCraftBudget, craftLibrary } = await import('/src/craft-view.ts')
-      const keys = ['lumina.craft-library.v1', 'lumina.craft-budget.v1']
-      const snapshot = () => JSON.stringify([craftLibrary, ...keys.map(key => localStorage.getItem(key))])
-      const before = snapshot()
-      const original = Storage.prototype.setItem
-      Storage.prototype.setItem = function(key, value) {
-        if (key === keys[1]) throw new DOMException('Fixture quota', 'QuotaExceededError')
-        original.call(this, key, value)
-      }
-      let failed = false
-      try { addCraftMaterial('Chaos Orb', 4) } catch { failed = true }
-      finally { Storage.prototype.setItem = original }
-      if (!failed || snapshot() !== before) throw Error('Partial craft budget save')
-      let invalid = false
-      try { openQuickCraftBudget('Invalid craft', '101') } catch { invalid = true }
-      if (!invalid || snapshot() !== before) throw Error('Invalid quick craft changed the library')
-      addCraftMaterial('Divine Orb', 1)
-      if (activeCraft().materials.length !== 2 || activeCraft().materials[1].name !== 'Divine Orb')
-        throw Error('A failed edit was saved on retry')
+    assert page.get_by_role('region', name='Craft of Exile', exact=True).is_visible()
+    assert not page.locator('#craft-material-form, .lumina-craft-studio, .craft-materials, [data-details-key="craft-shortcuts"]').count()
+    page.wait_for_function("window.craftCalls.some(c => c.cmd === 'craft_panel' && c.mode === 'show' && c.bounds?.width > 300)")
+    assert page.locator('#craft-web-slot').evaluate("""el => {
+      const a = el.getBoundingClientRect(), b = el.closest('.surface').getBoundingClientRect()
+      return Math.abs(a.left - b.left) < 2 && Math.abs(a.right - b.right) < 2 &&
+        Math.abs(a.bottom - b.bottom) < 2 && a.height > 300
     }""")
+    for section in ('back', 'forward', 'reload', 'home'):
+        page.locator(f'.sidebar [data-craft-web="{section}"]').click()
+        page.wait_for_function("s => window.craftCalls.some(c => c.cmd === 'craft_panel' && c.mode === 'section' && c.section === s)", arg=section)
+    capture('craft-desktop')
 
     nav('database')
+    page.wait_for_function("window.craftCalls.some(c => c.cmd === 'craft_panel' && c.mode === 'park')")
     page.get_by_role('button', name='Dualstring Bow', exact=False).wait_for()
     page.locator('.catalog-categories summary').press('Enter')
     page.locator('.catalog-start [data-action="database-kind:gem"]').press('Enter')
@@ -154,7 +135,7 @@ def run(page, port, axe):
         capture(name + '-narrow')
     assert not errors, errors
     assert not external, external
-    print('PASS secondary workspaces: Atlas hidden, Craft materials/disclosures, Database search/filter, desktop and 428px widths')
+    print('PASS secondary workspaces: Atlas hidden, Craft of Exile shell/controls/park, Database search/filter, desktop and 428px widths')
 
 
 if __name__ == '__main__':

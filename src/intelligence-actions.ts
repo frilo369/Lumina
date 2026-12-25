@@ -9,7 +9,7 @@ import {
   setActiveBuildCompass,
   updateBuildCompassNotes,
 } from './build-compass'
-import { effectiveEconomySource, intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, savePreferences, type EconomySnapshot, type ItemMarket, type PobScenario, type PobSet, type PobValue } from './intelligence'
+import { effectiveEconomySource, intel, isStale, itemQuantity, preferences, priceCategory, priceLookup, quoteFor, readPreferences, replacePreferences, savePreferences, type EconomySnapshot, type ItemMarket, type PobScenario, type PobSet, type PobValue } from './intelligence'
 import { safeItem } from './ui'
 import { loadItem, readItemMarket } from './item-insight'
 import { plannerApi, type PlannerMeta, type PlannerOp, type PlannerOpened, type PlannerReport, type SyncedBuild } from './planner/api'
@@ -74,8 +74,10 @@ export async function refreshItemPrice(raw: string, refresh: () => void) {
       if (!currentScope()) return
       league = preferences.league || leagues[0]?.id || ''
       if (league && !preferences.league) {
-        preferences.league = league
-        savePreferences()
+        const fresh = readPreferences()
+        if (!fresh.league && effectiveEconomySource(fresh.proxy) === proxy) {
+          replacePreferences({ ...fresh, league })
+        }
       }
       intel.leagues = leagues
       inspectedKey = itemKey(raw)
@@ -114,9 +116,14 @@ export async function loadEconomy(online: boolean, refresh: () => void, select?:
     let fetchPrices = online
     if (online) {
       if (!preferences.league) {
-        preferences.league = leagues[0]?.id ?? ''
-        savePreferences()
-        invalidateItem()
+        const firstLeague = leagues[0]?.id ?? ''
+        if (firstLeague) {
+          const fresh = readPreferences()
+          if (!fresh.league && effectiveEconomySource(fresh.proxy) === config) {
+            replacePreferences({ ...fresh, league: firstLeague })
+          }
+          invalidateItem()
+        }
       } else if (!leagues.some(row => row.id === preferences.league)) {
         fetchPrices = false
         intel.economyError = 'This league is absent from the current feed. Saved estimates remain available.'
@@ -626,8 +633,8 @@ export function syncWorkbenchBuildPreview(
     let base = workbenchBuild.bases.get(baseScopeKey(buildId, source))
     if (!base || opts?.force) {
       const baseRes = await plannerApi.gearPreview(buildId, source)
-      base = storePreviewBase(buildId, source, baseRes)
       if (serial !== workbenchBuild.serial) return
+      base = storePreviewBase(buildId, source, baseRes)
     }
     if (!item || item.flags.includes('Unidentified')) return
     const slot = resolveWorkbenchSlot(item, base.report.slots, buildId, opts?.slot)
@@ -655,6 +662,7 @@ export function syncWorkbenchBuildPreview(
     }
 
     const previewRes = await plannerApi.gearPreview(buildId, base.sourceUsed, item.raw, slot)
+    if (serial !== workbenchBuild.serial) return
     // Cache under the exact revision & target it was calculated for, even if user moved on.
     const actualKey = comparisonTargetKey({
       itemRaw: item.raw,
@@ -681,7 +689,6 @@ export function syncWorkbenchBuildPreview(
       loadout: previewRes.report.loadout,
       report: previewRes.report,
     })
-    if (serial !== workbenchBuild.serial) return
     if (key !== actualKey) workbenchBuild.error = ''
   }, refresh)
 }
@@ -721,8 +728,8 @@ export function syncGoalCandidatesPreview(
     let base = workbenchBuild.bases.get(baseScopeKey(buildId, source))
     if (!base) {
       const baseRes = await plannerApi.gearPreview(buildId, source)
-      base = storePreviewBase(buildId, source, baseRes)
       if (serial !== workbenchBuild.serial) return
+      base = storePreviewBase(buildId, source, baseRes)
       refresh()
     }
     for (const raw of uniqueRaws) {
@@ -740,6 +747,7 @@ export function syncGoalCandidatesPreview(
         loadout: base.report.loadout,
       })) continue
       const previewRes = await plannerApi.gearPreview(buildId, base.sourceUsed, item.raw, slot)
+      if (serial !== workbenchBuild.serial) return
       const actualKey = comparisonTargetKey({
         itemRaw: item.raw,
         buildId,
@@ -765,7 +773,6 @@ export function syncGoalCandidatesPreview(
         loadout: previewRes.report.loadout,
         report: previewRes.report,
       })
-      if (serial !== workbenchBuild.serial) return
       refresh()
     }
   }, refresh)

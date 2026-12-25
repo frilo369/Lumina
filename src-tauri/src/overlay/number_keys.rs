@@ -199,6 +199,7 @@ mod tests {
     use super::*;
     #[test]
     fn numeric_shortcuts_are_unique_and_only_allow_explicit_edit_keys() {
+        assert!(!(ID_BASE..ID_BASE + 256 * STRIDE).contains(&super::super::FOCUS_ESCAPE_HOTKEY_ID));
         let mut seen = std::collections::HashSet::new();
         for (vk, mods, key) in bindings() {
             assert!(seen.insert((vk, mods)));

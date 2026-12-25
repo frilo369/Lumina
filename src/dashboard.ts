@@ -27,10 +27,11 @@ import { formatBudgetBadge } from './workbench-decision'
 export const pages = [
   { id: 'home', label: 'Overview', icon: 'home' },
   { id: 'database', label: 'Game Database', icon: 'search' },
-  { id: 'craft', label: 'Lumina Craft', icon: 'flask' },
+  { id: 'craft', label: 'Craft of Exile', icon: 'flask' },
   { id: 'guides', label: 'Field Guide', icon: 'map' },
   { id: 'atlas', label: 'Atlas Desk', icon: 'compass' },
   { id: 'builds', label: 'Build Planner', icon: 'build' },
+  { id: 'solved', label: 'SolvedExile', icon: 'sparkle' },
   { id: 'exchange', label: 'Exchange', icon: 'market' },
   { id: 'economy', label: 'PoE Ninja', icon: 'market' },
   { id: 'journal', label: 'Session Journal', icon: 'journal' },
@@ -44,7 +45,7 @@ export const visiblePages = pages.filter(entry =>
   (entry.id !== 'exchange' || legacyWorkspaces.exchange))
 
 const navGroups: readonly { label: string; ids: readonly Page[] }[] = [
-  { label: 'Workspace', ids: ['home', 'builds'] },
+  { label: 'Workspace', ids: ['home', 'builds', 'solved'] },
   { label: 'Economy & Craft', ids: ['exchange', 'economy', 'craft'] },
   { label: 'World', ids: [...(legacyWorkspaces.atlas ? ['atlas' as const] : []), 'guides', 'database'] },
   { label: 'Player', ids: [...(legacyWorkspaces.journal ? ['journal' as const] : []), 'account'] },
@@ -93,11 +94,33 @@ export function frame(page: Page, content: string) {
       .map(([id, label, symbol]) => '<button type="button" class="nav-button" data-poe-ninja="' + id +
         '" title="' + label + '" aria-label="' + label + '">' + icon(symbol, 14) + '<span>' + label + '</span></button>').join('') +
     '</div>'
+  const solvedNavigation = page !== 'solved' ? '' :
+    '<div class="solved-navigation" role="group" aria-label="SolvedExile controls">' +
+      '<span class="solved-host" data-no-poe-terms></span>' +
+      '<div class="ninja-tools">' +
+      ([['back','Back','arrow'],['forward','Forward','arrow'],['reload','Reload','refresh'],['home','PoE 2 home','home']] as const)
+        .map(([id, label, symbol]) => '<button type="button" class="button" data-solved="' + id +
+          '" title="' + label + ' on SolvedExile" aria-label="' + label + ' on SolvedExile">' + icon(symbol, 15) + '</button>').join('') +
+      '</div>' +
+      '<button type="button" class="nav-button" data-solved="manual" title="SolvedExile manual" aria-label="SolvedExile manual">' +
+        icon('book', 15) + '<span>Manual</span></button>' +
+      '<button type="button" class="nav-button" data-solved="account" title="Sign in &amp; import" aria-label="Sign in &amp; import" aria-haspopup="dialog">' +
+        icon('shield', 15) + '<span>Sign in &amp; import</span></button>' +
+    '</div>'
+  const craftNavigation = page !== 'craft' ? '' :
+    '<div class="craft-navigation" role="group" aria-label="Craft of Exile controls">' +
+      '<span class="craft-web-host" data-no-poe-terms></span>' +
+      '<div class="ninja-tools">' +
+      ([['back','Back','arrow'],['forward','Forward','arrow'],['reload','Reload','refresh'],['home','PoE 2 home','home']] as const)
+        .map(([id, label, symbol]) => '<button type="button" class="button" data-craft-web="' + id +
+          '" title="' + label + ' on Craft of Exile" aria-label="' + label + ' on Craft of Exile">' + icon(symbol, 15) + '</button>').join('') +
+      '</div>' +
+    '</div>'
   const groupedNav = navGroups.map(group =>
     '<div class="nav-group"><div class="nav-group-label">' + e(group.label) + '</div>' +
     group.ids.map(id => (id === 'exchange'
       ? '<button type="button" class="nav-button price-shortcut' + (checkingPrice ? ' active" aria-current="page' : '') + '" title="Item Price Check" aria-label="Item Price Check" data-action="open-item-price-check">' + icon('sword', 16) + '<span>Item Price Check</span></button>'
-      : '') + (id === 'exchange' && !legacyWorkspaces.exchange ? '' : navButton(pageById.get(id)!)) + (id === 'economy' ? ninjaNavigation : '')).join('') + '</div>').join('')
+      : '') + (id === 'exchange' && !legacyWorkspaces.exchange ? '' : navButton(pageById.get(id)!)) + (id === 'economy' ? ninjaNavigation : id === 'solved' ? solvedNavigation : id === 'craft' ? craftNavigation : '')).join('') + '</div>').join('')
 
   const collapsed = view.sidebarCollapsed
 
@@ -198,7 +221,7 @@ function marketReadiness(league: string) {
   if (observedAt === undefined) {
     return { label: view.marketBusy ? 'Loading rates…' : view.marketError ? 'Rates unavailable' : 'Not loaded yet', detail: league }
   }
-  const stale = rateObservationIsStale(observedAt, Boolean(useExchange ? official?.warning : ninja && isStale(ninja)))
+  const stale = rateObservationIsStale(observedAt, Boolean(useExchange ? official?.warning : ninja && isStale(ninja)), useExchange ? 'exchange' : 'poe.ninja')
   const offline = Boolean(useExchange ? view.marketError || (official?.saved && official.warning) : intel.economyError || ninja?.warning)
   const status = offline ? '' : stale ? ' (Stale)' : useExchange && !official?.saved ? ' (Live)' : ' (Cached)'
   return {
@@ -217,14 +240,14 @@ function companionReadiness(league: string, activeChar: { name: string } | undef
     '<span class="readiness-status">' + e(status) + (badge ? '<span class="pill is-warn is-compact">' + e(badge) + '</span>' : '') +
     '</span><small>' + e(detail) + '</small></button>'
   const keys = [view.bindingError ? 'Off' : state.shortcut || 'Off', view.economyBindingError ? 'Off' : state.economyShortcut || 'Off']
-  const log = !state.logPath ? 'Off (optional)' : view.logWatching ? 'Watching' : view.logStatus === 'error' ? 'Unavailable' : 'Waiting'
+  const log = !state.logPath ? 'Off (optional)' : view.logWatching ? 'Watching' : view.logStatus === 'retrying' ? 'Reconnecting…' : view.logStatus === 'error' ? 'Unavailable' : 'Waiting'
   const market = marketReadiness(league)
   return '<details class="overview-disclosure overview-readiness" data-details-key="overview-setup">' +
     '<summary><span>' + icon('shield', 15) + '<strong>Setup &amp; status</strong></span><small>Shortcuts, log and rates</small></summary>' +
     '<div class="overview-readiness-grid">' +
     tile('Overlay shortcuts', 'crosshair', keys.every(key => key === 'Off') ? 'Off' : keys.join(' / '), 'Inspect / Currency', 'data-action="settings-open-overlay"') +
     tile('Build', 'build', 'Path of Building 2', 'Open the bundled editor', 'data-nav="builds"') +
-    tile('Game log', 'map', log, 'Area hints and session events', 'data-action="settings-open-log"', log === 'Unavailable' ? 'is-warn' : '') +
+    tile('Game log', 'map', log, 'Area highlights and reward cues', 'data-action="settings-open-log"', log === 'Unavailable' ? 'is-warn' : '') +
     tile('Rates', 'market', market.label, market.detail, 'data-action="home-open-market-rates"', market.tone, market.badge) +
     '</div></details>'
 }
@@ -355,7 +378,7 @@ export function home() {
       '<div class="overview-hero-copy">' +
         '<div class="overview-hero-eyebrow">' + e(character.name + ' · ' + league) + '</div>' +
         '<h1>Lumina</h1>' +
-        '<p class="overview-hero-lead">' + (previous ? 'Last inspected ' + e(previous.name) + '. Import a PoB2 build to test upgrades against your character.' : 'Check a drop’s price, compare it with your gear, or plan your next upgrade.') + '</p>' +
+        '<p class="overview-hero-lead">' + (previous ? 'Last inspected ' + e(previous.name) + '. Check live Trade prices or preview swaps in Build Planner.' : 'Check a drop’s price, compare it with your gear, or plan your next upgrade.') + '</p>' +
         '<div class="overview-hero-actions">' +
           '<button type="button" class="button primary" data-action="open-item-price-check">' + icon('sword', 15) + (previous ? 'Open Item Price Check' : 'Price Check an item') + '</button>' +
         '</div>' +
@@ -386,7 +409,7 @@ export function home() {
       goal ? 'Next checkpoint: ' + goal.label : 'Create or import a PoB2 build.', 'build',
       activeChar ? 'data-action="home-resume-build:' + e(activeChar.id) + '"' : 'data-nav="builds"')) +
     tool('PoE Ninja', 'Explore prices and builds.', 'market', 'data-nav="economy"') +
-    tool('Lumina Craft', 'Plan a budget and simulate outcomes.', 'flask', 'data-nav="craft"') +
+    tool('Craft of Exile', 'Open PoE 2 crafting tools and emulator.', 'flask', 'data-nav="craft"') +
     tool('Field Guide', 'Track rewards and check Waystones.', 'map', 'data-nav="guides"') +
     tool('Game Database', 'Find gear, gems and modifiers offline.', 'search', 'data-nav="database"') +
     (legacyWorkspaces.atlas ? tool('Atlas Desk', 'Track maps and permanent milestones.', 'compass', 'data-nav="atlas"') : '') + '</div>'
@@ -781,7 +804,7 @@ export function settings() {
         (state.logPath ? action('Disconnect', 'disconnect-log', 'close') : '') + '</div></section>' +
       '<section class="panel">' + panelTitle('sword', 'Item Inspector') +
         '<label class="check-setting"><input type="checkbox" id="inspect-on-paste"' + (state.inspectOnPaste ? ' checked' : '') + '><span><b>Inspect on paste</b><small>Automatically inspect a complete item when pasted into Item Price Check.</small></span></label>' +
-        '<label class="check-setting"><input type="checkbox" id="keep-recent-items"' + (state.keepRecentItems ? ' checked' : '') + '><span><b>Save recent inspections</b><small>Keep up to 15 copied items on this PC for Exchange, Build Planner, and global search.</small></span></label>' +
+        '<label class="check-setting"><input type="checkbox" id="keep-recent-items"' + (state.keepRecentItems ? ' checked' : '') + '><span><b>Save recent inspections</b><small>Keep up to 15 copied items on this PC for Item Price Check and global search.</small></span></label>' +
         (recentItems().length ? '<div class="actions controls">' + action('Clear recent inspections', 'clear-recent', 'close') + '</div>' : '<p class="fine">No recent inspections saved yet.</p>') + '</section>' +
     '</div>'
   } else if (activeTab === 'market') {
@@ -790,7 +813,7 @@ export function settings() {
           '<section class="panel">' + panelTitle('market', 'Economy data source') +
             '<form id="proxy-form"><label class="field" for="ninja-proxy">Economy proxy URL (optional)</label>' +
             '<input id="ninja-proxy" name="proxy" type="url" maxlength="253" placeholder="https://your-proxy.example" value="' + e(preferences.proxy) + '">' +
-            '<p class="fine">Enter your HTTPS or local loopback proxy to refresh poe.ninja estimates. Without a proxy, completed GGG trades and compatible saved estimates still work.</p>' +
+            '<p class="fine">The PoE Ninja website works separately. For live converter estimates, save an HTTPS or local loopback proxy. Test connection loads currency prices from the saved source. Without a proxy, completed GGG trades and compatible saved estimates still work.</p>' +
             '<div class="actions controls"><button type="submit" class="button primary">' + icon('check', 15) + 'Save source</button>' +
             action('Test connection', 'test-price-proxy', 'refresh') + '</div>' +
             '<p class="fine" id="proxy-status" role="status">' + e(intel.proxyStatus) + '</p></form></section>' +
@@ -806,7 +829,7 @@ export function settings() {
         '<p class="muted">Export or restore your Lumina workspace as a local JSON file on this PC.</p>' +
         '<div class="actions controls">' + action('Export backup (.json)', 'backup-export', 'import', true) + '</div>' +
         '<label class="field" for="backup-import">Restore from backup</label><input id="backup-import" type="file" accept=".json">' +
-        '<p class="fine">Includes gear baselines, thresholds, upgrade goals, saved candidates, recorded asking prices, campaign and Atlas progress, craft budgets, watchlists, journal history and preferences. Restoring keeps this PC’s in-game copy settings. Export PoB2 builds separately from Build Planner.</p>' +
+        '<p class="fine">Includes gear baselines, thresholds, upgrade goals, saved candidates, asking prices, campaign progress, legacy Craft budgets and collections, Rune presets, watchlists, and preferences. Restoring keeps this PC’s in-game copy settings. Craft of Exile and SolvedExile store their own data separately. Export PoB2 builds from Build Planner.</p>' +
       '</section>' +
       '<section class="panel">' + panelTitle('bolt', 'Keyboard shortcuts') +
         '<div class="shortcut-grid">' +
@@ -816,11 +839,11 @@ export function settings() {
               '<li><span>Inspect / save baseline</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></li>' +
               '<li><span>Close dialog / overlay</span><span class="shortcut-keys"><kbd>Esc</kbd></span></li>' +
             '</ul></div>' +
-            '<div class="shortcut-group"><h3>Build Planner</h3><ul class="shortcut-list">' +
+            (legacyWorkspaces.planner ? '<div class="shortcut-group"><h3>Build Planner</h3><ul class="shortcut-list">' +
               '<li><span>Save draft build</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>S</kbd></span></li>' +
               '<li><span>Undo / Redo edit</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Z</kbd><kbd>Ctrl</kbd><kbd>Y</kbd></span></li>' +
               '<li><span>All Planner shortcuts</span><span class="shortcut-keys"><kbd>?</kbd></span></li>' +
-            '</ul></div>' +
+            '</ul></div>' : '') +
           '</div>' +
           '<div class="shortcut-col">' +
             '<div class="shortcut-group"><h3>In-game overlay</h3><ul class="shortcut-list">' +

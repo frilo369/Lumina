@@ -79,15 +79,66 @@ if (process.argv.includes('--matrix')) {
     matchers?: {string: string; value?: number}[]
     trade?: {ids?: Record<string,string[]>; option?: boolean}
   }
+  type ReviewedOptionChange = {
+    oldOption: string
+    newOption: string
+    text: string
+    mask: string
+  }
+  const reviewedOptionChanges: Record<string, ReviewedOptionChange> = {
+    "Allocates Prospero's Pact": {
+      oldOption: 'stat_2954116742|27417',
+      newOption: 'stat_2954116742|9609',
+      text: "Allocates Prospero's Pact",
+      mask: 'n',
+    },
+  }
+  for (const change of Object.values(reviewedOptionChanges)) {
+    const newRow = data.stats.find(([text, suffix, mask, local]) =>
+      suffix === change.newOption && text === change.text && mask === change.mask && local === 0)
+    assert.ok(newRow, `Expected current option ${change.newOption} (${change.text}) [${change.mask}]`)
+    const oldRows = data.stats.filter(([, suffix]) => suffix === change.oldOption)
+    assert.ok(oldRows.every(([text]) => text !== change.text),
+      `Old option ${change.oldOption} still carries ${change.text}`)
+  }
+  const reviewedLegacyPhrases: Record<string, { id: string; currentText: string; mask: string }> = {
+    'Freezes targets with Opening Blows': {
+      id: 'stat_4029077262',
+      currentText: 'Freezes targets with Opening Blows, no more than once per enemy',
+      mask: 'e',
+    },
+    'Requires no charge to use': {
+      id: 'stat_239702896',
+      currentText: 'Requires no charge to use\nCannot be used more than once per second',
+      mask: 'e',
+    },
+  }
+  for (const [legacyText, info] of Object.entries(reviewedLegacyPhrases)) {
+    const currentRow = data.stats.find(([text, suffix, mask, local]) =>
+      suffix === info.id && text === info.currentText && mask === info.mask && local === 0)
+    assert.ok(currentRow, `Expected current wording for ${info.id} [${info.mask}]`)
+    assert.ok(!data.stats.some(([text, suffix]) => suffix === info.id && text === legacyText),
+      `Legacy wording unexpectedly still exists for ${info.id}: ${legacyText}`)
+    const currentItem = parseItem([
+      'Item Class: ' + (info.id === 'stat_239702896' ? 'Life Flasks' : 'Two Hand Maces'),
+      'Rarity: Unique', 'Test', 'Base', '--------', info.currentText,
+    ].join('\n'))
+    assert.ok(matchItemModifiers(currentItem).some(s => s.exactIds.includes('explicit.' + info.id)),
+      `Current wording did not map to explicit.${info.id}`)
+  }
+
   const source = readFileSync(join(root, 'renderer/public/data/en/stats.ndjson'), 'utf8')
   const missing = new Set<string>()
-  let eligible = 0, matched = 0, presence = 0
+  const legacyMissing = new Set<string>()
+  const obsoleteOrigins: string[] = []
+  let eligible = 0, matched = 0, reconciled = 0, presence = 0
   for (const line of source.trim().split(/\r?\n/)) {
     const ref: Reference = JSON.parse(line)
     for (const m of ref.matchers ?? []) {
       for (const [pool, ids] of Object.entries(ref.trade?.ids ?? {})) {
         if (!Object.hasOwn(origins, pool)) continue
-        const expected = ids.map(id => ref.trade?.option ? id + '|' + m.value : id).filter(id => valid.has(id))
+        const rawExpected = ids.map(id => ref.trade?.option ? id + '|' + m.value : id)
+        const expected = rawExpected.filter(id => valid.has(id))
         if (!expected.length) continue
         eligible++
         const cls = pool === 'sanctum' ? 'Relics'
@@ -98,6 +149,39 @@ if (process.argv.includes('--matrix')) {
         const header = ['Item Class: ' + cls,'Rarity: Rare','Test','Base','--------']
         if (pool !== 'skill' && pool !== 'sanctum') header.push('{ ' + pool + ' Modifier }')
         const item = parseItem([...header,m.string.replaceAll('#','17')].join('\n'))
+        const optionChange = Object.hasOwn(reviewedOptionChanges, m.string)
+          ? reviewedOptionChanges[m.string] : undefined
+        const code = origins[pool as keyof typeof origins]
+        if (optionChange && expected.includes(pool + '.' + optionChange.oldOption)) {
+          const oldId = pool + '.' + optionChange.oldOption
+          const newId = pool + '.' + optionChange.newOption
+          const hits = matchItemModifiers(item)
+          if (optionChange.mask.includes(code)) {
+            assert.ok(hits.some(s => s.exactIds.includes(newId)),
+              `Reconciled option did not map ${pool} ${m.string} -> ${newId}`)
+            assert.ok(!hits.some(s => s.exactIds.includes(oldId)),
+              `Reconciled option unexpectedly mapped ${pool} ${m.string} -> ${oldId}`)
+            reconciled++
+            matched++
+          } else {
+            assert.ok(!hits.some(s => s.exactIds.includes(oldId) || s.exactIds.includes(newId)),
+              `Obsolete origin unexpectedly matched ${pool} ${m.string}`)
+            obsoleteOrigins.push(`${pool}.${optionChange.oldOption} "${m.string}"`)
+          }
+          continue
+        }
+        const legacy = Object.hasOwn(reviewedLegacyPhrases, m.string)
+          ? reviewedLegacyPhrases[m.string] : undefined
+        if (legacy && expected.includes(pool + '.' + legacy.id)) {
+          const hits = matchItemModifiers(item)
+          assert.ok(!hits.some(s => s.exactIds.includes(pool + '.' + legacy.id)),
+            `Legacy phrase must not map via shared ID: ${pool} ${m.string}`)
+          const local = buildPriceCheckDraft(item, 'Standard').listingFilters
+          assert.ok(local?.some(f => f.text === m.string && !f.enabled && f.exact),
+            `Legacy phrase missing exact opt-in local filter: ${pool} ${m.string}`)
+          legacyMissing.add(m.string)
+          continue
+        }
         const result = matchItemModifiers(item).find(s => s.exactIds.some(id => expected.includes(id)))
         if (result) {
           matched++
@@ -112,5 +196,8 @@ if (process.argv.includes('--matrix')) {
     }
   }
   assert.deepEqual(missing, new Set(listingPhrases))
-  console.log({eligible,matched,presence,unresolved:eligible-matched,distinctPhrases:missing.size})
+  assert.deepEqual(legacyMissing, new Set(Object.keys(reviewedLegacyPhrases)))
+  if (obsoleteOrigins.length) console.log('Obsolete origins:', obsoleteOrigins)
+  if (legacyMissing.size) console.log('Legacy opt-in local filters:', [...legacyMissing])
+  console.log({eligible,matched,reconciled,obsoleteOrigins:obsoleteOrigins.length,presence,legacyLocalFilters:legacyMissing.size,unresolved:eligible-matched-obsoleteOrigins.length-legacyMissing.size,distinctPhrases:missing.size})
 }

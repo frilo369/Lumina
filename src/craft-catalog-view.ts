@@ -4,6 +4,7 @@ import {
 } from './craft-catalog'
 import { desktop, native } from './native'
 import { compareCraftAffixSnapshots, craftSnapshotMaxBytes, exportCraftAffixSnapshot, parseCraftAffixSnapshot, type CraftAffixSnapshot, type CraftSnapshotChange } from './craft-affix-snapshots'
+import { isCraftEmulatorBase } from './craft-emulator'
 import { action, e, icon, panelTitle, title } from './ui'
 import { compatibleCraftBaselines, craftArchiveTransferMaxBytes, exportCraftArchive, mergeCraftArchive, readCraftArchive, removeCraftBaseline, saveCraftBaseline, type CraftArchivedPool } from './craft-affix-archive'
 
@@ -23,6 +24,15 @@ const archiveStorage = {
   setItem: (key: string, value: string) => window.localStorage.setItem(key, value),
 }
 const archiveUi = { selected: '', confirmRemove: '', message: '', error: '', transferText: '', transferNotice: '', transferError: '' }
+
+export function resetArchiveAfterRestore() {
+  archiveUi.selected = ''
+  archiveUi.confirmRemove = ''
+  archiveUi.message = ''
+  archiveUi.error = ''
+  archiveUi.transferNotice = ''
+  archiveUi.transferError = ''
+}
 const baselineOrigin = (entry: CraftArchivedPool) => entry.transferred
   ? entry.source === 'bundled' ? 'Transferred, reported bundled' : 'Transferred user import'
   : entry.source === 'bundled' ? 'Saved bundled pool' : 'Saved user import'
@@ -91,7 +101,8 @@ function comparisonChange(change: CraftSnapshotChange) {
 function snapshotPanel() {
   const current = snapshotForCurrentPool()
   const archive = readCraftArchive(archiveStorage)
-  const saved = archive.entries.find(entry => entry.id === archiveUi.selected)
+  const compatible = compatibleCraftBaselines(archive.entries, current?.snapshot)
+  const saved = compatible.find(entry => entry.id === archiveUi.selected)
   const imported = saved?.snapshot ?? snapshotView.imported
   const priorLabel = saved ? 'Saved ' + saved.name + ' (' + saved.snapshot.patch + ')' : 'Imported ' + (imported?.patch ?? '')
   const result = current?.snapshot && imported ? compareCraftAffixSnapshots(current.snapshot, imported) : undefined
@@ -131,9 +142,13 @@ export function handleCraftCatalogSubmit(formId: string, data: FormData, update:
   if (!desktop) return
   switch (formId) {
     case 'craft-catalog-search':
+      archiveUi.selected = ''
+      snapshotView.copyMessage = ''
       void browser.loadInfo(update)
       return void browser.browse(value(data, 'query'), 0, update)
     case 'craft-catalog-pool':
+      archiveUi.selected = ''
+      snapshotView.copyMessage = ''
       return void browser.loadPool(value(data, 'base'), Number(value(data, 'level')), value(data, 'side'), update)
     case 'craft-catalog-merge-archive': {
       const json = value(data, 'archive')
@@ -219,6 +234,22 @@ export function handleCraftCatalogAction(target: string | undefined, update: () 
       update()
     })
   }
+  if (target === 'copy-template') {
+    const { pool, filter, side } = browser.state
+    if (!pool?.length) return
+    const rows = filterCatalogPool(pool, filter)
+    if (!rows.length) return
+    // Weight column is intentionally left blank; never fill 1 from binary eligibility flags.
+    const lines = rows.map(row => `${row.name} | ${row.groups[0] ?? ''} |  | no | | ${side}`)
+    return navigator.clipboard.writeText(lines.join('\n')).then(() => {
+      snapshotView.copyMessage = 'Copied ' + rows.length + ' template ' + (rows.length === 1 ? 'row' : 'rows') +
+        ' with blank weight fields. Enter your own weights in the Calculator.'
+      update()
+    }, () => {
+      snapshotView.copyMessage = 'Clipboard unavailable. Check clipboard access and try again.'
+      update()
+    })
+  }
   if (target === 'copy-snapshot') {
     const exported = snapshotForCurrentPool()
     if (!exported?.json) return
@@ -277,6 +308,11 @@ function affixResults() {
   const rows = filterCatalogPool(pool, filter)
   const sideLabel = side === 'prefix' ? 'Prefixes' : 'Suffixes'
   return '<h3>' + e(selected.name) + ' <span class="fine">· Item level ' + level + ' · ' + sideLabel + '</span></h3>' +
+    '<div class="actions controls">' +
+    (isCraftEmulatorBase(selected) ? '<button type="button" class="button" data-action="craft-open-emulator-base:' + e(encodeURIComponent(selected.name)) + ':' + level + '">' + icon('flask', 15) + 'Open in Emulator</button>' : '') +
+    (rows.length ? '<button type="button" class="button" data-action="craft-catalog:copy-template">' + icon('copy', 15) + 'Copy filtered rows as Calculator template</button>' : '') +
+    '</div>' +
+    (snapshotView.copyMessage ? '<p class="fine" role="status">' + e(snapshotView.copyMessage) + '</p>' : '') +
     '<details class="craft-catalog-details" data-details-key="craft-catalog-base-details"><summary>Base details</summary><p class="fine">' + e(selected.category) + '</p>' +
     (selected.facts.length ? '<ul>' + selected.facts.map(fact => '<li>' + e(fact) + '</li>').join('') + '</ul>' : '<p class="fine">No other base details in this snapshot.</p>') + '</details>' +
     '<p class="fine">' + coverage.positive + ' positive weights · ' + coverage.zero + ' zero · ' + coverage.unknown + ' unknown' +

@@ -89,3 +89,21 @@ test('provider backoff stops scheduled calls; private, must-revalidate and very 
   assert.equal((await serveSnapshot(request('Current', 'Runes'), env, now)).status, 503)
   assert.equal((await serveSnapshot(request('Current', 'Currency'), env, now + 5 * 60 * minute)).status, 503)
 })
+
+test('fresh stale-allowed response omits must-revalidate while stale responses include it', async () => {
+  let now = start
+  const env = envFixture()
+  const fetcher = async url => {
+    if (url.endsWith('/leagues')) return Response.json([{ id: 'Current', name: 'Current' }])
+    return Response.json(market, { headers: { 'Cache-Control': 'public, max-age=300', ETag: '"s1"' } })
+  }
+  assert.equal(await refreshJob(env, now, fetcher, () => now), 'updated')
+  assert.equal(await refreshJob(env, now + minute, fetcher, () => now + minute), 'updated')
+  const fresh = await serveSnapshot(request('Current', 'Currency'), env, now + 2 * minute)
+  assert.equal(fresh.status, 200)
+  assert.doesNotMatch(fresh.headers.get('Cache-Control') ?? '', /must-revalidate/)
+  const stale = await serveSnapshot(request('Current', 'Currency'), env, now + 10 * minute)
+  assert.equal(stale.status, 200)
+  assert.equal(stale.headers.get('X-Lumina-Stale'), '1')
+  assert.match(stale.headers.get('Cache-Control') ?? '', /must-revalidate/)
+})

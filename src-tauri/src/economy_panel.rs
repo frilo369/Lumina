@@ -10,16 +10,19 @@ const OVERLAY_LABEL: &str = "economy-overlay";
 const PARKED: &str = "economy-parking";
 const START: &str = "https://poe.ninja/poe2/economy";
 
+pub(super) fn secure_url(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 fn portal_url(url: &Url) -> bool {
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return false;
-    }
+    secure_url(url) && (url.host_str() == Some("poe.ninja") || poe_login(url))
+}
+
+pub(super) fn poe_login(url: &Url) -> bool {
     match url.host_str() {
-        Some("poe.ninja") => true,
         // Only the game's first-party sign-in flow, never a general-purpose browser.
         Some("www.pathofexile.com" | "pathofexile.com") => {
             let path = url.path();
@@ -101,7 +104,12 @@ pub(crate) struct EconomyBounds {
 }
 
 impl EconomyBounds {
-    fn valid(&self) -> bool {
+    pub(super) fn place(&self, child: &Webview) -> tauri::Result<()> {
+        child.set_position(LogicalPosition::new(self.x, self.y))?;
+        child.set_size(LogicalSize::new(self.width, self.height))
+    }
+
+    pub(super) fn valid(&self) -> bool {
         [self.x, self.y, self.width, self.height]
             .into_iter()
             .all(|n| n.is_finite() && (0.0..=16384.0).contains(&n))
@@ -131,15 +139,23 @@ pub(crate) fn close_overlay_panel(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 pub(crate) fn park_panel(app: &tauri::AppHandle) -> tauri::Result<()> {
-    let Some(view) = app.get_webview(LABEL) else {
+    park_view(app, LABEL, PARKED)
+}
+
+pub(super) fn park_view(
+    app: &tauri::AppHandle,
+    label: &str,
+    parking_label: &str,
+) -> tauri::Result<()> {
+    let Some(view) = app.get_webview(label) else {
         return Ok(());
     };
-    if view.window().label() == PARKED {
+    if view.window().label() == parking_label {
         return Ok(());
     }
-    let parking = match app.get_window(PARKED) {
+    let parking = match app.get_window(parking_label) {
         Some(window) => window,
-        None => tauri::window::WindowBuilder::new(app, PARKED)
+        None => tauri::window::WindowBuilder::new(app, parking_label)
             .visible(false)
             .skip_taskbar(true)
             .build()?,
@@ -203,8 +219,6 @@ pub(crate) async fn economy_panel(
     let rect = bounds
         .filter(EconomyBounds::valid)
         .ok_or("Invalid Economy preview bounds.")?;
-    let position = LogicalPosition::new(rect.x, rect.y);
-    let size = LogicalSize::new(rect.width, rect.height);
     let mut direct = direct;
     let child = match child {
         Some(view) => view,
@@ -258,8 +272,7 @@ pub(crate) async fn economy_panel(
     if child.window().label() != window.label() {
         child.reparent(&window).map_err(explain)?;
     }
-    child.set_position(position).map_err(explain)?;
-    child.set_size(size).map_err(explain)?;
+    rect.place(&child).map_err(explain)?;
     if let Some(url) = direct {
         child.navigate(url).map_err(explain)?;
     }
@@ -324,6 +337,7 @@ pub(crate) async fn overlay_economy_panel(
             let view = window
                 .add_child(
                     WebviewBuilder::new(OVERLAY_LABEL, WebviewUrl::External(blank))
+                        .focused(false)
                         .data_directory(profile)
                         .initialization_script(include_str!("poe-ninja-navigation.js"))
                         .initialization_script(include_str!("economy-ad-cosmetics.js"))
@@ -495,12 +509,20 @@ mod tests {
         // into a multi-webview Window. Guard against reintroducing WebviewWindow extractors
         // or get_webview_window lookups in any overlay or shared command module.
         for (name, source) in [
+            ("main.rs", include_str!("main.rs")),
+            ("account.rs", include_str!("account.rs")),
+            ("logs.rs", include_str!("logs.rs")),
+            ("planner.rs", include_str!("planner.rs")),
+            ("pob.rs", include_str!("pob.rs")),
+            ("pob_editor.rs", include_str!("pob_editor.rs")),
             ("overlay.rs", include_str!("overlay.rs")),
             (
                 "overlay/number_keys.rs",
                 include_str!("overlay/number_keys.rs"),
             ),
             ("economy_panel.rs", include_str!("economy_panel.rs")),
+            ("solved_panel.rs", include_str!("solved_panel.rs")),
+            ("craft_panel.rs", include_str!("craft_panel.rs")),
             ("trade.rs", include_str!("trade.rs")),
             ("economy.rs", include_str!("economy.rs")),
             ("exchange.rs", include_str!("exchange.rs")),

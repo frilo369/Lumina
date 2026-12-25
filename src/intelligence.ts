@@ -5,7 +5,7 @@ import marketNames from './currency-markets.json'
 import { currencyKey } from './currency-catalog'
 import { isTradeCurrency, type TradeCurrency } from './market-valuation'
 
-export interface CatalogEntry { id: string; kind: string; name: string; category: string; facts: string[] }
+export interface CatalogEntry { id: string; kind: string; name: string; category: string; facts: string[]; has_pool?: boolean }
 export interface CatalogPage { rows: CatalogEntry[]; total: number }
 export interface CatalogPoolRow { name: string; groups: string[]; lines: string[]; level: number; weight?: number | null }
 export interface CatalogInspection { base?: string; level?: number; rarity: string; standard_equipment: boolean; modifiers: ModGroup[] }

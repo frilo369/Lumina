@@ -3,7 +3,7 @@
 This optional Cloudflare Workers and KV deployment serves the same read-only
 `/v1/leagues` and `/v1/prices?league=…&category=…` endpoints as Lumina's local
 Node proxy. The desktop does not need a rebuild: paste the verified HTTPS
-origin into **Settings → Data sources** and select **Test saved proxy**.
+origin into **Settings → Market & Data**, select **Save source**, then **Test connection**.
 
 - An hourly sweep checks the current league and its 24 documented categories;
   the second published league is checked every other hour. Other leagues

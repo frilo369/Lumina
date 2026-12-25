@@ -11,7 +11,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Webview};
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
 };
@@ -886,19 +886,19 @@ fn candidate_client_logs() -> Vec<(PathBuf, String)> {
 }
 
 #[tauri::command]
-pub async fn watch_log(window: WebviewWindow, path: Option<String>) -> Result<Option<u64>, String> {
-    if window.label() != "main" {
+pub async fn watch_log(webview: Webview, path: Option<String>) -> Result<Option<u64>, String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Configure the game log in the dashboard.".into());
     }
-    let app = window.app_handle().clone();
+    let app = webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || start(&app, path))
         .await
         .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub async fn detect_client_log(window: WebviewWindow) -> Result<Vec<DetectedLog>, String> {
-    if window.label() != "main" {
+pub async fn detect_client_log(webview: Webview) -> Result<Vec<DetectedLog>, String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err("Detect the game log in the dashboard.".into());
     }
     tauri::async_runtime::spawn_blocking(|| detect_logs_in_candidates(&candidate_client_logs()))

@@ -26,7 +26,7 @@ export const atlasRoutes: Route[] = [
       'Capture a castle and search its treasury for materials that reforge modifiers into fractured modifiers.',
       'Assign troops and Waystones to a commander to run maps.',
       'Complete the league storyline and join your faction in the castle campaign.',
-    ], items: ['Crimson Copper'] },
+    ], items: ['Sanguar Resin'] },
   { id: 'masters', name: 'Masters of the Atlas', glyph: 'shield', start: 'Three specialists unlock through early Atlas exploration.',
     steps: [
       'Clear a Corruption Nexus to begin Doryani’s Science.',

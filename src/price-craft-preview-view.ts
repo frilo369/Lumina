@@ -18,10 +18,21 @@ const catalystQualities = new Map<string, CatalystPreviewTarget>()
 const anointmentSelections = new Map<string, string>()
 const presetChoice = new Map<string, string>()
 const presetNotice = new Map<string, string>()
-const pending = new Set<string>()
+const pending = new Map<string, symbol>()
 
 type PreviewRun = { token: symbol; fingerprint: string; draft: PriceCheckDraft; result?: TradePriceCheckResult; error?: string }
 const previewRuns = new Map<string, PreviewRun>()
+
+export function resetCraftPreviewsAfterRestore() {
+  selections.clear()
+  catalystSelections.clear()
+  catalystQualities.clear()
+  anointmentSelections.clear()
+  presetChoice.clear()
+  presetNotice.clear()
+  pending.clear()
+  previewRuns.clear()
+}
 
 const keyFor = (draft: PriceCheckDraft, prefix: string) => prefix + ':' + draft.itemKey
 const requestFingerprint = (draft: PriceCheckDraft, payload = compilePriceCheckQuery(draft).payload) =>
@@ -31,8 +42,13 @@ const initialSelection = (item: NonNullable<ReturnType<typeof safeItem>>, socket
   selected: 0, slots: readRunePreviewPreset(item)?.slots ?? new Array<undefined>(socketCount).fill(undefined),
 })
 
-function setSelection(key: string, state: SocketSelection) {
+function clearPreviewRun(key: string) {
   previewRuns.delete(key)
+  pending.delete(key)
+}
+
+function setSelection(key: string, state: SocketSelection) {
+  clearPreviewRun(key)
   selections.delete(key)
   selections.set(key, state)
   if (selections.size > 8) {
@@ -59,12 +75,12 @@ export function applyPriceCraftPreviewControl(draft: PriceCheckDraft, prefix: st
   const item = safeItem(draft.itemKey)
   if (!item) return false
   const key = keyFor(draft, prefix)
-  if (action === 'preview-return') { pending.delete(key); return previewRuns.delete(key) }
+  if (action === 'preview-return') { const had = previewRuns.has(key); clearPreviewRun(key); return had }
   if (action === 'preview-anointment' || action === 'preview-clear-anointment') {
     if (!canPreviewAnointment(item)) return false
     if (action === 'preview-clear-anointment') {
       anointmentSelections.delete(key)
-      previewRuns.delete(key)
+      clearPreviewRun(key)
       return true
     }
     let name = ''
@@ -84,7 +100,7 @@ export function applyPriceCraftPreviewControl(draft: PriceCheckDraft, prefix: st
       }
       return false
     }
-    previewRuns.delete(key)
+    clearPreviewRun(key)
     catalystSelections.delete(key)
     catalystQualities.delete(key)
     anointmentSelections.delete(key)
@@ -96,17 +112,17 @@ export function applyPriceCraftPreviewControl(draft: PriceCheckDraft, prefix: st
     const quality = Number(target) as CatalystPreviewTarget
     if (String(quality) !== target || !CATALYST_PREVIEW_TARGETS.includes(quality) || !catalystSelections.has(key)) return false
     catalystQualities.set(key, quality)
-    previewRuns.delete(key)
+    clearPreviewRun(key)
     return true
   }
   if (action === 'preview-catalyst' || action === 'preview-clear-catalyst') {
     const choices = getResistanceCatalystPreviewOptions(item)
     if (!choices.length) return false
-    if (action === 'preview-clear-catalyst') { catalystSelections.delete(key); catalystQualities.delete(key); previewRuns.delete(key); return true }
+    if (action === 'preview-clear-catalyst') { catalystSelections.delete(key); catalystQualities.delete(key); clearPreviewRun(key); return true }
     let name: string
     try { name = decodeURIComponent(target) } catch { return false }
     if (!choices.some(choice => choice.name === name)) return false
-    previewRuns.delete(key)
+    clearPreviewRun(key)
     catalystSelections.delete(key)
     anointmentSelections.delete(key)
     catalystSelections.set(key, name)
@@ -196,7 +212,7 @@ export async function runPriceCraftPreviewSearch(
   const token = Symbol()
   const payload = compilePriceCheckQuery(candidate).payload
   const fingerprint = requestFingerprint(candidate, payload)
-  pending.add(key)
+  pending.set(key, token)
   previewRuns.set(key, { token, fingerprint, draft: candidate })
   if (previewRuns.size > 8) {
     const first = previewRuns.keys().next().value
@@ -215,8 +231,9 @@ export async function runPriceCraftPreviewSearch(
     previewRuns.set(key, { token, fingerprint, draft: candidate, error: err instanceof Error ? err.message : String(err) })
   } finally {
     const stillCurrent = previewRuns.get(key)?.token === token
-    pending.delete(key)
-    if (stillCurrent) refresh()
+    const owned = pending.get(key) === token
+    if (owned) pending.delete(key)
+    if (stillCurrent || owned) refresh()
   }
 }
 
@@ -258,7 +275,7 @@ export function syncCraftPreviewRequest(host: ParentNode, draft: PriceCheckDraft
   if (!previous) return
   const candidate = craftCandidate(draft, prefix)
   if (candidate && requestFingerprint(candidate) === previous.fingerprint) return
-  previewRuns.delete(key)
+  clearPreviewRun(key)
   const el = host.querySelector('.pc-preview-search')
   if (el) el.outerHTML = renderPreviewSearch(draft, prefix, bundle, currency, canSearch)
 }
@@ -359,7 +376,7 @@ export function renderRuneCraftPreview(draft: PriceCheckDraft, prefix: string, b
     '<p class="fine">' + (original ? 'Copied anointment: ' + e(original) + '. ' : '') +
     'Preview a different notable without changing the copied item.</p>' +
     '<div class="pc-bulk-fields"><label for="' + field + '">Notable <input id="' + field +
-    '" list="' + field + '-choices" autocomplete="off" placeholder="Search by name" value="' + e(selected ?? '') + '">' +
+    '" type="text" list="' + field + '-choices" autocomplete="off" placeholder="Search by name" value="' + e(selected ?? '') + '">' +
     '</label><datalist id="' + field + '-choices">' + options + '</datalist>' +
     renderCraftAction(prefix, 'preview-anointment', 'Preview') + '</div>' +
     (recipe?.sequence ? renderCraftAction(prefix, 'preview-clear-anointment', 'Reset preview') +

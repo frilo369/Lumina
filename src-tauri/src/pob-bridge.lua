@@ -861,7 +861,7 @@ local function skills()
             end
             local types = activeSkill.skillTypes or {}
             local data = activeSkill.skillData or {}
-            if (types[SkillType.HasReservation] or data.SupportedByAutoexertion or (types[SkillType.SummonsTotem] and modDB and modDB:Flag(nil, "AncestralBond"))) and not types[SkillType.ReservationBecomesCost] then
+            if ((types[SkillType.HasReservation] or data.SupportedByAutoexertion) and not types[SkillType.ReservationBecomesCost]) or (types[SkillType.SummonsTotem] and modDB and modDB:Flag(nil, "AncestralBond")) then
                 activeSpiritByGem[src] = (activeSpiritByGem[src] or 0) + (tonumber(data.SpiritReservedBase) or 0)
             end
         end

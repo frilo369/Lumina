@@ -22,5 +22,6 @@
 .pob-swap-table thead th { vertical-align: bottom; }
 .pob-swap-table small { display: block; margin-top: .14rem; font-variant-numeric: tabular-nums; }
 .pob-swap-value { font-variant-numeric: tabular-nums; }
-.pob-swap-gain { color: var(--good, #8cddac); }
-.pob-swap-loss { color: var(--bad, #ffad9d); }
+.pob-swap-gain { color: var(--green); }
+.pob-swap-loss { color: var(--red); }
+.pob-swap-warn { color: var(--amber, #f2be68); }

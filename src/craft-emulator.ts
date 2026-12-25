@@ -237,7 +237,7 @@ export function craftedCraftAffixId(session: CraftEmulatorSession) {
   for (const step of session.steps) {
     if (step.operation === 'alchemy' || (current && (step.removed?.id === current ||
       (step.operation === 'annul' && (step.affix.id === current || step.secondRemoval?.id === current))))) current = undefined
-    if (step.essenceId) current = step.affix.id
+    if (step.operation === 'essenceReplace') current = step.affix.id
   }
   return current
 }
@@ -291,9 +291,11 @@ export function eligibleChaosReplacements(session: CraftEmulatorSession, removeI
   if (!isCraftChaosOperation(operation) || session.steps.length >= 256 || emulatorRarity(session) !== 'Rare' || session.level < minimum) return []
   const active = currentCraftAffixes(session)
   const removed = active.find(affix => affix.id === removeId)
-  if (active.length < 2 || !removed || removeId === fracturedCraftAffixId(session) ||
+  const fractured = fracturedCraftAffixId(session)
+  const removable = active.filter(affix => affix.id !== fractured)
+  if (active.length < 2 || !removed || removeId === fractured ||
       (omen !== undefined && (!craftActionOmenName(operation, omen) ||
-        (omen === 'whittle' ? removed.level !== Math.min(...active.map(row => row.level)) : removed.side !== omen)))) return []
+        (omen === 'whittle' ? removed.level !== Math.min(...removable.map(row => row.level)) : removed.side !== omen)))) return []
   const removedGroups = new Set(removed.groups)
   return availableSlots(session.pool, active.filter(affix => affix.id !== removeId), 3)
     .filter(affix => affix.level >= minimum && !affix.groups.some(group => removedGroups.has(group)))

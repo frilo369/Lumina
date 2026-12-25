@@ -74,6 +74,14 @@ export function renderCraftDecisionPanel(plan: CraftBudget, history?: MarketHist
     (sessions.has(key(plan)) ? renderDecision(plan, fields, history) : '<p class="fine">Use Compare options to see the costs and risk for this budget.</p>') + '</div></section>'
 }
 
+export function markCraftDecisionStale(form: HTMLFormElement) {
+  const output = form.closest('.craft-decision')?.querySelector<HTMLElement>('#craft-decision-result')
+  if (!output) return
+  if (output.querySelector('table, .verdict-banner, dl, ul, strong')) {
+    output.innerHTML = '<p class="fine" role="status">Inputs changed — click Compare options to update the comparison.</p>'
+  }
+}
+
 export function updateCraftDecisionForm(form: HTMLFormElement, plan: CraftBudget, history?: MarketHistory) {
   const output = form.closest('.craft-decision')?.querySelector<HTMLElement>('#craft-decision-result')
   if (!output) return

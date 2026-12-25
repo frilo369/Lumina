@@ -20,7 +20,7 @@ def run(browser, port, axe):
         page.evaluate('document.fonts.ready')
         cards = page.locator('main .overview-tool')
         assert cards.count() == 6
-        assert [card.locator("strong").inner_text() for card in cards.all()] == ["Item Price Check", "Build Planner", "PoE Ninja", "Lumina Craft", "Field Guide", "Game Database"]
+        assert [card.locator("strong").inner_text() for card in cards.all()] == ["Item Price Check", "Build Planner", "PoE Ninja", "Craft of Exile", "Field Guide", "Game Database"]
         assert page.get_by_role('button', name='Preview overlay').count() == 1
         assert page.get_by_role('button', name='Search Lumina').is_visible()
         assert page.locator('main').evaluate('e=>e.scrollWidth <= e.clientWidth + 3')

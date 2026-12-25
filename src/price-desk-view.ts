@@ -179,6 +179,121 @@ export function retainedSampleLabel(a: PriceCheckAnalysis) {
     : ''
 }
 
+export function renderPriceBreakdown(
+  a: PriceCheckAnalysis,
+  result: { total: number },
+  opts: { detailsKey: string; compact?: boolean; sampleLabel?: string; onePerSeller?: boolean; showWarnings?: boolean; omitSurfaceWarnings?: boolean },
+): string {
+  const ex = a.exclusions
+  const totalExcluded = Math.max(0, ex.rawFetched - ex.included)
+  const summaryLabel = opts.compact ? 'Breakdown' : 'Price breakdown'
+  const summarySmall = !ex.rawFetched ? 'No listings' : opts.compact
+    ? (totalExcluded > 0 ? ex.included + '/' + ex.rawFetched + ' used' : 'All ' + ex.included)
+    : (totalExcluded > 0 ? ex.included + ' counted · ' + totalExcluded + ' excluded' : 'All ' + ex.included + ' counted')
+  const description = ex.included + ' of ' + ex.rawFetched + ' fetched asks counted' +
+    (totalExcluded > 0 ? ', ' + totalExcluded + ' excluded' : '')
+  const count = result.total >= 10000 ? '10,000+' : result.total.toLocaleString()
+  const money = (text: string) => priceHtml(text, a.displayCurrency, a.displayUnit)
+
+  const sellerText = a.sellerBreakdown.known + ' known' +
+    (a.sellerBreakdown.anonymous > 0 ? ' · ' + a.sellerBreakdown.anonymous + ' anonymous' : '') +
+    (!a.sellerPolicy?.onePerSeller && a.sellerBreakdown.known > 0 && a.sellerBreakdown.known + a.sellerBreakdown.anonymous < a.sampleCount
+      ? ' <small>(' + a.sampleCount + ' asks total)</small>'
+      : '')
+
+  const r = a.recent24h
+  let recentHtml = ''
+  if (a.sampleCount > 0) {
+    if (r.count === 0) {
+      const reasons = [
+        r.olderCount ? r.olderCount + ' older' : '',
+        r.unknownTimeCount ? r.unknownTimeCount + ' unknown time' : '',
+      ].filter(Boolean).join(', ')
+      recentHtml = 'No included asks' + (reasons ? ' <small>(' + e(reasons) + ')</small>' : '')
+    } else {
+      const val = money(formatCompactPrice(r.median!) + ' ' + a.displayUnit)
+      if (r.count === a.sampleCount) {
+        recentHtml = val + ' <small>(all ' + r.count + ' included)</small>'
+      } else {
+        const deltaBit = r.deltaPct !== undefined
+          ? ', <span class="pc-breakdown-delta ' + (r.deltaPct > 0 ? 'is-up' : r.deltaPct < 0 ? 'is-down' : '') + '">' +
+            (r.deltaPct > 0 ? '+' : '') + r.deltaPct + '% vs sample</span>'
+          : (r.count === 1 ? ', too thin to compare' : '')
+        const exclTime = [
+          r.olderCount ? r.olderCount + ' older' : '',
+          r.unknownTimeCount ? r.unknownTimeCount + ' unknown time' : '',
+        ].filter(Boolean).join(', ')
+        recentHtml = val + ' <small>(' + r.count + (r.count === 1 ? ' ask' : ' asks') + deltaBit +
+          (exclTime ? ' · ' + e(exclTime) : '') + ')</small>'
+      }
+    }
+  }
+
+  const rateSource = a.conversionSource === 'exchange' ? 'GGG Exchange'
+    : a.conversionSource === 'mixed' ? 'GGG Exchange + poe.ninja' : 'poe.ninja'
+  const rateHtml = a.conversionObservedAt
+    ? e(rateSource + ' · ' + snapshotTime(a.conversionObservedAt) + (a.conversionStale ? ' · stale' : ''))
+    : ''
+
+  const funnelRow = (cls: string, label: string, val: string) =>
+    '<div class="pc-breakdown-row ' + cls + '"><dt>' + label + '</dt><dd>' + val + '</dd></div>'
+  const exclSteps: [string, number][] = [
+    ['Manually excluded', ex.manuallyExcluded],
+    ['Outside ' + e(opts.sampleLabel || 'local filter'), ex.sampleFiltered],
+    ['Filtered by listing text', ex.textFiltered],
+    ['Unavailable (gone)', ex.unavailable],
+    ['Unpriced', ex.unpriced],
+    ['Unconverted' + (a.unconvertibleCurrencies.length ? ' (' + e(a.unconvertibleCurrencies.join(', ')) + ')' : ''), ex.unconvertible],
+    ['Stale currency rates', ex.staleRate],
+    ['Low outliers', ex.lowOutlier],
+    ['Repeat sellers', ex.repeatSeller],
+  ].filter(([, n]) => (n as number) > 0) as [string, number][]
+
+  const funnelHtml = totalExcluded > 0
+    ? '<div class="pc-breakdown-section"><span class="pc-breakdown-heading">How fetched asks were counted</span>' +
+      '<dl class="pc-breakdown-funnel" aria-label="Listing exclusion breakdown">' +
+      funnelRow('is-total', 'Listings fetched', String(ex.rawFetched)) +
+      exclSteps.map(([label, n]) => funnelRow('is-excluded', label, '−' + n)).join('') +
+      funnelRow('is-counted', 'Counted in estimate', String(ex.included)) +
+      '</dl></div>'
+    : ''
+
+  const onePerSeller = opts.onePerSeller ?? a.sellerPolicy?.onePerSeller ?? false
+  const notes = [
+    totalExcluded === 0 && ex.rawFetched > 0
+      ? 'All ' + ex.rawFetched + (ex.rawFetched === 1 ? ' fetched ask counted.' : ' fetched asks counted.')
+      : '',
+    a.sampleCount > 0
+      ? (onePerSeller
+          ? 'Cheapest remaining ask per known account counts. Unnamed accounts stay separate.'
+          : 'All remaining priced asks count (repeat sellers included).')
+      : '',
+    ...(opts.showWarnings ? [
+      a.highWarning,
+      a.outlierWarning,
+      a.staleWarning,
+      a.sellerWarning,
+      ...(opts.omitSurfaceWarnings ? [] : [a.unknownAgeWarning, a.staleRateExclusion]),
+      a.scopeNote,
+      a.rawFallback ? 'Using the currency with the most comparable asks. Mixed units need matching exchange rates.' : '',
+    ] : []),
+    'The middle 50% spans the 25th–75th percentiles. Trade lists asking prices cheapest first. Final sale prices may differ.',
+  ].filter(Boolean)
+
+  return '<details class="pc-disclosure desk-notes pc-breakdown" data-details-key="' + e(opts.detailsKey) + '" data-no-poe-terms>' +
+    '<summary aria-description="' + e(description) + '"><span>' + summaryLabel + '</span><small>' + e(summarySmall) + '</small></summary>' +
+    '<div class="pc-disclosure-body pc-breakdown-body">' +
+    '<dl class="pc-breakdown-facts">' +
+      funnelRow('', 'Counted', ex.included + (ex.included === 1 ? ' ask' : ' asks') + ' <small>of ' + e(count) + (a.localNote ? ' Trade candidates' : ' matching') + '</small>') +
+      (a.sampleCount > 0 ? funnelRow('', 'Sellers', sellerText) : '') +
+      (a.sampleCount > 0 ? funnelRow('', 'Last 24h', recentHtml) : '') +
+      (rateHtml ? funnelRow('', 'Rates', rateHtml) : '') +
+    '</dl>' +
+    funnelHtml +
+    '<div class="pc-breakdown-notes">' + notes.map(n => '<p>' + e(n!) + '</p>').join('') + '</div>' +
+    '</div></details>'
+}
+
 export function deskSummary(vm: PriceCheckViewModel, a: PriceCheckAnalysis) {
   const result = vm.result!
   const desk = vm.desk ?? newDesk()
@@ -189,15 +304,7 @@ export function deskSummary(vm: PriceCheckViewModel, a: PriceCheckAnalysis) {
   const count = result.total >= 10000 ? '10,000+' : result.total.toLocaleString()
   const warning = a.reliability
   const money = (text: string) => priceHtml(text, a.displayCurrency, a.displayUnit)
-  const notes = [
-    a.sellerPolicy?.onePerSeller ? 'Only the cheapest remaining ask from each known account counts. Unnamed accounts stay separate.' : '',
-    a.highWarning, a.sparseWarning, a.outlierWarning, a.exclusionNote, a.staleWarning, a.sellerWarning, a.scopeNote,
-    a.rawFallback ? 'Using the currency with the most comparable asks. Mixed units need matching exchange rates.' : '',
-    a.conversionObservedAt ? 'Rates from ' + (a.conversionSource === 'exchange' ? 'GGG Exchange' : a.conversionSource === 'mixed' ? 'GGG Exchange and poe.ninja' : 'poe.ninja') +
-      ' · ' + snapshotTime(a.conversionObservedAt) + (a.conversionStale ? ' · stale' : '') : '',
-    'Lowest ask is the cheapest listing included in the median. The middle half spans the 25th to 75th percentiles. Only the cheapest fetched listings are sampled. Asking prices can differ from completed sales.',
-  ].filter(Boolean)
-  const buyoutCount = desk.sample === 'all' && !a.localNote ? result.listings.filter(r => r.instant_buyout).length : 0
+  const buyoutCount = desk.sample === 'all' && !a.localNote ? result.listings.filter(r => r.instant_buyout && r.gone !== true).length : 0
   const buyoutMeta = desk.sample === 'all' && buyoutCount > 0 && buyoutCount < result.listings.length
     ? ' · ' + buyoutCount + ' buyout'
     : ''
@@ -206,27 +313,41 @@ export function deskSummary(vm: PriceCheckViewModel, a: PriceCheckAnalysis) {
     ? resultDraft.stackSize + '× stack ≈ ' + formatCompactPrice(a.median * resultDraft.stackSize) + ' ' + a.displayUnit
     : ''
   const quoteNotes = [priceHtml(a.secondaryNote ?? ''), money(stackNote)].filter(Boolean).join(' · ')
+  const statusBadge = warning || (
+    a.sellerBreakdown.anonymous > 0
+      ? a.sellerBreakdown.known + ' known · ' + a.sellerBreakdown.anonymous + ' anon'
+      : sellers ? sellers + (sellers === 1 ? ' seller' : ' sellers') : 'Asking prices'
+  )
+  const spreadHtml = a.sampleCount === 1
+    ? '—'
+    : money(a.low !== undefined && a.high !== undefined && formatCompactPrice(a.low) !== formatCompactPrice(a.high) ? formatCompactPrice(a.low) + '–' + value(a.high) : value(a.low))
   return '<div class="desk-summary" data-no-poe-terms>' +
     '<div class="desk-pending"' + (vm.dirty ? '' : ' hidden') + '>Results use the last submitted filters. Search again to apply edits.</div>' +
     (a.localNote ? '<div class="desk-alert">' + e(a.localNote) + '</div>' : '') +
     (resultDraft.broadened ? '<div class="match-note">' + e(resultDraft.broadened) + '</div>' : '') +
-    '<div class="desk-title"><span>Median asking price</span><small class="' + (warning ? 'desk-alert' : '') + '">' +
-    e(warning || (sellers ? sellers + ' sellers' : 'Asking prices')) + '</small></div>' +
+    '<div class="desk-title"><span>' + (a.sampleCount === 1 ? 'Single asking price' : 'Median asking price') + '</span><small class="' + (warning ? 'desk-alert' : '') + '">' +
+    e(statusBadge) + '</small></div>' +
     '<div class="desk-quote"><strong>' + money(median) + '</strong>' +
     (quoteNotes ? '<small>' + quoteNotes + '</small>' : '') +
     (!desk.pin && a.median !== undefined ? tool('pin', 'Pin estimate', 'Compare against the next check for this item', undefined, p) : '') + '</div>' +
+    (a.sampleCount < 4 && a.tinySampleNote ? '<p class="pc-breakdown-tiny">' + e(a.tinySampleNote) + '</p>' : '') +
     retainedSampleLabel(a) +
     '<div class="desk-metrics"><span>Lowest ask<b>' + money(value(a.floor)) + '</b></span><span>Middle 50%<b>' +
-    money(a.low !== undefined && a.high !== undefined && a.low !== a.high ? formatCompactPrice(a.low) + '–' + value(a.high) : value(a.low)) +
-    '</b></span><span>Asks used<b>' + a.sampleCount + ' / ' + (a.localNote ? a.fetchedCount : result.listings.length) + '</b></span></div>' +
+    spreadHtml +
+    '</b></span><span>Asks used<b>' + a.sampleCount + ' / ' + a.exclusions.rawFetched + '</b></span></div>' +
     '<div class="desk-meta">' + e(result.league) + ' · ' + count + (a.localNote ? ' Trade candidates · ' : ' matches · ') + (result.cached ? 'Cached ' : '') + e(snapshotTime(result.fetched_at)) + e(buyoutMeta) + '</div>' +
     compareSamples(vm, a) + sellerComparison(a, p) + pinStrip(vm.resultDraft ?? vm.draft, desk, a, p) +
     '<div class="desk-disclosures"><details class="pc-disclosure" data-details-key="' + p + '-result-options">' +
     '<summary><span>Result options</span></summary>' +
     '<div class="pc-disclosure-body desk-result-options">' + sampleSortControls(desk, p) + unitLowControls(desk, p) + '</div></details>' +
-    '<details class="pc-disclosure desk-notes" data-details-key="desk-notes"><summary><span>Calculation</span>' +
-    (a.sampleCount < a.fetchedCount ? '<small>' + (a.fetchedCount - a.sampleCount) + ' excluded</small>' : '') +
-    '</summary>' + notes.map(n => '<p>' + e(n!) + '</p>').join('') + '</details></div></div>' +
+    renderPriceBreakdown(a, result, {
+      detailsKey: 'desk-notes',
+      compact: true,
+      sampleLabel: desk.sample !== 'all' ? sampleLabels[desk.sample] : undefined,
+      onePerSeller: desk.onePerSeller ?? resultDraft.collapseByAccount,
+      showWarnings: true,
+      omitSurfaceWarnings: true,
+    }) + '</div></div>' +
     excludedStrip(desk, p)
 }
 

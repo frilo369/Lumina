@@ -1,7 +1,4 @@
 @import "./theme.css";
-@import "./shell.css";
-@import "./secondary-workspaces.css";
-@import "./support-controls.css";
 
 .eyebrow { color: var(--gold-light); font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 kbd { padding: 3px 6px; border: 1px solid var(--edge); border-radius: 4px; background: var(--ink); color: var(--gold-light); font: 600 11px/1.1 var(--sans); white-space: nowrap; }

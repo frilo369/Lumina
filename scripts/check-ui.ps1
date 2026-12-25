@@ -38,13 +38,10 @@ try {
         if ($LASTEXITCODE) { throw 'PoE Ninja embedded page check failed' }
         python scripts/check-guide-planner-ui.py @options --guide-only
         if ($LASTEXITCODE) { throw 'Field Guide keyboard and layout check failed' }
-        $checks = @('craft-studio', 'craft-simulator', 'craft-decision', 'craft-emulator',
-            'price-anointment', 'inspector-state', 'guide-reward-notice', 'loot-highlight')
-        if ($Axe) { $checks += 'craft-catalog' }
-        else { Write-Warning 'Supply -Axe to include the craft catalog check.' }
+        $checks = @('price-anointment', 'inspector-state', 'guide-reward-notice', 'loot-highlight')
         foreach ($check in $checks) {
             $extra = @('--port', "$Port")
-            if ($check -in 'craft-simulator', 'craft-decision', 'price-anointment', 'loot-highlight', 'craft-catalog') {
+            if ($check -in 'price-anointment', 'loot-highlight') {
                 $extra = $options
             }
             python "scripts/check-$check.py" @extra

@@ -3,6 +3,7 @@ import { desktop } from './native'
 import { formatSyncTime, planner } from './planner/store'
 import { action, e, icon, panelTitle, referenceAction, title } from './ui'
 import { currencyLabel } from './currency-view'
+import { legacyWorkspaces } from './workspace-policy'
 
 const docs = 'https://www.pathofexile.com/developer/docs/authorization'
 const manage = 'https://www.pathofexile.com/my-account/applications'
@@ -22,7 +23,11 @@ function itemList(items: NonNullable<NonNullable<typeof account.data.character>[
       const parts = row.displayMode === 1 ? [...values, row.name] : [row.name, ...values]
       return [parts.filter(Boolean).join(' · ')]
     })
-    const mods = [...(item.implicitMods ?? []), ...(item.explicitMods ?? []), ...(item.runeMods ?? []), ...(item.enchantMods ?? []), ...(item.bondedMods ?? [])]
+    const mods = [
+      ...(item.implicitMods ?? []), ...(item.fracturedMods ?? []), ...(item.desecratedMods ?? []),
+      ...(item.mutatedMods ?? []), ...(item.craftedMods ?? []), ...(item.explicitMods ?? []),
+      ...(item.runeMods ?? []), ...(item.enchantMods ?? []), ...(item.bondedMods ?? []),
+    ]
       .slice(0, 55).map(mod => typeof mod === 'string' ? mod : mod?.description)
     const lines = [...properties, ...mods].filter(Boolean)
     const sockets = !nested && item.socketedItems?.length ? itemList(item.socketedItems, true) : ''
@@ -61,9 +66,9 @@ export function accountPanel() {
     '<details class="tool-divider"><summary>Privacy and access</summary>' +
     '<p class="fine mt">Lumina uses GGG’s official OAuth sign-in. Tokens stay in memory until you disconnect or quit. No client secret is needed.</p>' +
     '<div class="actions controls">' + referenceAction(connected ? 'Manage GGG access' : 'GGG authorization docs', connected ? manage : docs) + '</div></details>' +
-    (desktop && !connected ? '<details class="tool-divider"><summary>Advanced setup · Configure GGG OAuth public client</summary>' +
+    (desktop && !connected ? '<details class="tool-divider" data-details-key="account-oauth-setup"' + (status && !status.configured ? ' open' : '') + '><summary>Advanced setup · Configure GGG OAuth public client</summary>' +
       '<p class="muted mt">Register a Public OAuth client with Grinding Gear Games using the exact redirect URI below, then enter your approved Client ID here.</p>' +
-      '<div class="callout oauth-uri-row"><span>Redirect URI: <code>' + e(redirectUri) + '</code></span>' +
+      '<div class="callout oauth-uri-row"><span>Redirect URI: <code id="oauth-redirect-uri">' + e(redirectUri) + '</code></span>' +
       '<button type="button" class="button" data-action="copy-oauth-redirect">' + icon('copy', 14) + 'Copy URI</button></div>' +
       '<p class="fine">Scopes requested: <code>account:profile</code> · <code>account:characters</code> · <code>account:leagues</code> (optional: <code>account:item_filter</code>)</p>' +
       '<form id="account-oauth-form" class="mt">' +
@@ -82,11 +87,13 @@ export function accountPanel() {
         e([row.name, row.class, 'Level ' + row.level, row.league, row.current ? 'Current in GGG' : '', row.expired ? 'Expired' : '', row.deleted ? 'Deleted' : ''].filter(Boolean).join(' · ')) + '</option>').join('') + '</select>' :
       '<p class="muted">' + (data.characters ? 'GGG returned no PoE2 characters.' : 'Refresh account to load your characters.') + '</p>') +
     (detail && data.character ? (() => {
-      const linked = planner.metas.find(row => row.source?.kind === 'ggg_account' && row.source.character.toLowerCase() === detail.name.toLowerCase())
+      const linked = legacyWorkspaces.planner ? planner.metas.find(row => row.source?.kind === 'ggg_account' && row.source.character.toLowerCase() === detail.name.toLowerCase()) : undefined
       const syncTime = linked?.synced_at ? formatSyncTime(linked.synced_at) : ''
       return '<div class="mt"><h3>' + e(detail.name) + '</h3><p class="muted">' + e([detail.class, 'Level ' + detail.level, detail.league, detail.metadata?.version ? 'Patch ' + detail.metadata.version : ''].filter(Boolean).join(' · ')) + '</p>' +
         checked(data.character.checked_at) + '<div class="actions controls">' +
-        action(linked ? 'Re-sync in Build Planner' : 'Sync to Build Planner', 'account-sync-build', 'refresh', true) +
+        (legacyWorkspaces.planner
+          ? action(linked ? 'Re-sync in Build Planner' : 'Sync to Build Planner', 'account-sync-build', 'refresh', true)
+          : action('Import in Build Planner', 'account-import-pob', 'build', true)) +
         action('Open campaign checklist', 'account-checklist', 'journal') +
         (linked ? '<span class="fine">Linked to ' + e(linked.name) + (syncTime ? ' · Last synced ' + e(syncTime) : '') + '</span>' : '') + '</div>'
     })() +
@@ -107,7 +114,7 @@ export function accountPanel() {
       (data.filters ? checked(data.filters.checked_at) : '') + (filters?.length ? '<label class="field" for="account-filter">Inspect a filter</label><select id="account-filter"' + wait + '><option value="">Choose filter</option>' +
         filters.map(row => '<option value="' + e(row.id) + '"' + (row.id === account.filter ? ' selected' : '') + '>' + e(row.filter_name) + '</option>').join('') + '</select>' : filters ? '<p class="muted">No online PoE2 filters on this account.</p>' : '') +
       (filter && account.filter ? '<h3 class="mt">' + e(filter.filter_name) + '</h3><p class="muted">' + e([filter.version, filter.public ? 'Public' : 'Private', filter.validation ? filter.validation.valid ? 'Valid for ' + (filter.validation.version || 'reported patch') : 'GGG reports validation issues' : '', filter.description].filter(Boolean).join(' · ')) + '</p>' +
-       (filter.filter ? '<details class="mt"><summary>Filter text</summary><textarea readonly aria-label="Filter text" rows="8">' + e(filter.filter) + '</textarea></details>' : '') : '') + '</section>' : '') + '</div>'
+       (filter.filter ? '<div class="actions controls"><button type="button" class="button" data-action="copy-account-filter">' + icon('copy', 14) + 'Copy filter</button></div><details class="mt"><summary>Filter text</summary><textarea readonly aria-label="Filter text" rows="8">' + e(filter.filter) + '</textarea></details>' : '') : '') + '</section>' : '') + '</div>'
 }
 
 export function accountPage() {

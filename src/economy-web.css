@@ -1,19 +1,19 @@
-.shell:has(.poe-ninja-workspace) {
+.shell:has(.web-workspace) {
   grid-template-rows: minmax(0, 1fr);
 }
-.shell:has(.poe-ninja-workspace) > .shell-footer {
+.shell:has(.web-workspace) > .shell-footer {
   display: none;
 }
-.shell:has(.poe-ninja-workspace) .surface {
+.shell:has(.web-workspace) .surface {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.shell:has(.poe-ninja-workspace) .topbar {
+.shell:has(.web-workspace) .topbar {
   display: none;
 }
-.shell main#main:has(> .poe-ninja-workspace),
-.shell main#main:has(> .poe-ninja-workspace) .economy-web-slot {
+.shell main#main:has(> .web-workspace),
+.shell main#main:has(> .web-workspace) .economy-web-slot {
   flex: 1;
   display: flex;
   min-width: 0;
@@ -26,23 +26,38 @@
   scrollbar-gutter: auto;
   overflow: hidden;
 }
-.poe-ninja-workspace { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.web-workspace { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .economy-web-slot { align-items: center; justify-content: center; }
-.poe-ninja-navigation { display: grid; padding-inline-start: 12px; gap: 2px; }
-.shell.is-rail-collapsed .poe-ninja-navigation { padding-inline-start: 0; }
-.poe-ninja-navigation .nav-button { min-height: 30px; }
-#economy-web-fallback { margin: 8px; }
+:is(.poe-ninja-navigation,.solved-navigation,.craft-navigation) { display: grid; padding-inline-start: 12px; gap: 2px; }
+.shell.is-rail-collapsed :is(.poe-ninja-navigation,.solved-navigation,.craft-navigation) { padding-inline-start: 0; }
+:is(.poe-ninja-navigation,.solved-navigation,.craft-navigation) .nav-button { min-height: 30px; }
+:is(.solved-host,.craft-web-host) { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; padding: 4px 0 5px; }
+:is(.solved-host,.craft-web-host):empty, .is-rail-collapsed .sidebar :is(.solved-host,.craft-web-host) { display: none; }
+.web-panel-fallback { margin: 8px; }
+#solved-account { width: min(460px, 94vw); max-height: 92vh; overflow: auto; padding: 22px; }
+#solved-account form { display: grid; gap: 14px; }
+#solved-account :is(h2,p) { margin: 0; }
+#solved-account p { font-size: 14px; line-height: 1.5; color: var(--muted); }
+#solved-account strong { color: var(--text); }
+#solved-account .button { min-height: 38px; white-space: normal; }
 @media (max-width: 700px) {
-  .shell:has(.poe-ninja-workspace) .topbar:has(.shell-mobile-menu) {
+  .shell:has(.web-workspace) .topbar:has(.shell-mobile-menu) {
     display: grid;
     grid-template-columns: 36px minmax(0,1fr);
   }
-  .shell:has(.poe-ninja-workspace) .topbar-right { display: none; }
+  .shell:has(.web-workspace) .topbar-right { display: none; }
 }
-.poe-ninja-navigation .ninja-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+:is(.poe-ninja-navigation,.solved-navigation,.craft-navigation) .ninja-tools { display: flex; flex-wrap: wrap; gap: 4px; }
 .ninja-tools .button { flex: 1; min-width: 28px; min-height: 28px; padding: 4px; }
-.ninja-tools [data-poe-ninja="back"] svg { transform: rotate(180deg); }
+.ninja-tools :is([data-poe-ninja="back"],[data-solved="back"],[data-craft-web="back"]) svg { transform: rotate(180deg); }
 .is-rail-collapsed .sidebar .ninja-tools { flex-direction: column; }
+@media (max-width: 820px) {
+  .sidebar :is(.poe-ninja-navigation,.solved-navigation,.craft-navigation) { padding-inline-start: 0; }
+  .sidebar .ninja-tools { flex-direction: column; }
+  .sidebar :is(.solved-host,.craft-web-host) { display: none; }
+}
 .economy-web-slot { flex-wrap: wrap; align-content: center; }
-#economy-web-status { flex-basis: 100%; text-align: center; }
-#economy-web-slot button[hidden] { display: none; }
+.web-panel-status { flex-basis: 100%; max-width: min(420px, 90%); text-align: center; text-wrap: balance; }
+.economy-web-slot:has(button:not([hidden])) { flex-direction: column; flex-wrap: nowrap; }
+.economy-web-slot:has(button:not([hidden])) .web-panel-status { flex: 0 1 auto; }
+.shell .economy-web-slot button[hidden] { display: none; }

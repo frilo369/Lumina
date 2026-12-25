@@ -1,5 +1,5 @@
 // Node test hooks: Vite asset imports (SVG, WebP, raw icons) resolve to placeholder strings.
-const asset = /\.(svg|webp|png|jpe?g)(\?raw)?$/i
+const asset = /\.(svg|webp|png|jpe?g|css)(\?raw)?$/i
 
 export async function resolve(specifier, context, next) {
   if (asset.test(specifier)) return { url: 'lumina-asset:' + encodeURIComponent(specifier), shortCircuit: true }

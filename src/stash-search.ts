@@ -59,14 +59,20 @@ export function previewStashSearch(text: string, rules: StashSearchRules, built 
       results.push({ name, verdict: 'Not checked', reason: unchecked })
       continue
     }
-    const tiers = raw.split(/\r?\n/).filter(line => /^Waystone Tier:\s*\d+\s*$/i.test(line))
+    const tiers = raw.split(/\r?\n/).filter(line => /^Waystone Tier:\s*\d+(?:\s*\(augmented\))?\s*$/i.test(line))
     if (built.clauses.some(c => c.tier) && !tiers.length) {
       results.push({ name, verdict: 'Not checked', reason: 'No readable Waystone Tier field.' })
       continue
     }
+    const normalizedMods = item.modifiers.map(line =>
+      line
+        .replace(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g, '')
+        .replace(/\s*\((?:explicit|implicit|fractured|desecrated|crafted|enchant|mutated)\)\s*$/i, '')
+        .trim(),
+    )
     const failed = built.clauses.find(clause => {
       const pattern = new RegExp(clause.pattern, 'i')
-      const found = (clause.tier ? tiers : item.modifiers).some(line => pattern.test(line))
+      const found = (clause.tier ? tiers : normalizedMods).some(line => pattern.test(line))
       return clause.negative ? found : !found
     })
     results.push({ name, verdict: failed ? 'Does not match' : 'Matches',

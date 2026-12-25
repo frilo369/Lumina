@@ -1,5 +1,5 @@
 import { itemClassKey, type Item } from './items'
-import { getResistanceRunePreviewOptions } from './price-craft-preview'
+import { getResistanceRunePreviewOptions, RESISTANCE_RUNES } from './price-craft-preview'
 
 type PresetStorage = Pick<Storage, 'getItem' | 'setItem'>
 type SavedSlots = Array<string | null>
@@ -31,7 +31,13 @@ function isAllowedScope(scope: string): boolean {
     (scope.startsWith('class:') && ARMOUR_CLASS_KEYS.has(scope.slice(6)))
 }
 
-function decodeStorage(storage: PresetStorage, allowedRunes: Set<string>): PresetValues | undefined {
+export function validRunePresets(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const presets = decodeStorage({ getItem: () => JSON.stringify(value) }, new Set(RESISTANCE_RUNES.map(r => r.name)))
+  return !!presets && Object.keys(presets).length === Object.keys(value).length
+}
+
+function decodeStorage(storage: Pick<PresetStorage, 'getItem'>, allowedRunes: Set<string>): PresetValues | undefined {
   try {
     const text = storage.getItem(STORAGE_KEY)
     const presets: PresetValues = Object.create(null) as PresetValues

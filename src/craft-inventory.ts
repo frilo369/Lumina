@@ -39,7 +39,7 @@ export function decodeCraftInventoryImport(text: string): Imported[] {
   }
   return [...items.values()]
 }
-const inventory = localCollection(key, 'craft inventory', stored => {
+export function decodeInventoryRows(stored: unknown) {
     if (!Array.isArray(stored) || stored.length > CRAFT_INVENTORY_MAX) throw new Error()
     const ids = new Set<string>()
     return stored.map((row): InventoryEntry => {
@@ -48,10 +48,17 @@ const inventory = localCollection(key, 'craft inventory', stored => {
       ids.add(row.id)
       return { id: row.id, raw: exactCopy(row.raw).raw, note: exactNote(row.note), savedAt: row.savedAt }
     })
-})
+}
+let inventory = localCollection(key, 'craft inventory', decodeInventoryRows)
 let entries = inventory.rows
 let selected = entries[0]?.id
 let inventoryQuery = ''
+export function reloadCraftInventory() {
+  inventory = localCollection(key, 'craft inventory', decodeInventoryRows)
+  entries = inventory.rows
+  selected = entries[0]?.id
+  inventoryQuery = ''
+}
 function save(next: InventoryEntry[]) {
   if (next.length > CRAFT_INVENTORY_MAX) throw new Error('Keep up to 30 snapshots. Export or remove an older item first.')
   inventory.write(JSON.stringify(next))

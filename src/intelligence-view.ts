@@ -6,6 +6,7 @@ import { desktop } from './native'
 import { marketMessage, quoteLine, snapshotTime } from './item-insight-lines'
 import { ninjaReference, poe2dbItemReference } from './references'
 import { currencyLabel, currencyOption, selectedCurrencyContent } from './currency-view'
+import { legacyWorkspaces } from './workspace-policy'
 import { directoryName } from './currency-directory'
 import { view } from './state'
 import { TRADE_CURRENCIES, formatTriRate, lookupCurrencyValuation, sparklineSvg, type TradeCurrency } from './market-valuation'
@@ -29,22 +30,24 @@ const triShort: Record<TradeCurrency, string> = {
 }
 
 function triBreakdownMarkup(quote: Quote, snapshot: EconomySnapshot, quantity = 1) {
+  const sanitizedQuote = (quote.corrupted || quote.variant)
+    ? { ...quote, corrupted: undefined, variant: undefined }
+    : quote
   const focusedSnapshot: EconomySnapshot = snapshot.category === 'Currency'
     ? {
         ...snapshot,
         quotes: [
-          quote,
+          sanitizedQuote,
           ...snapshot.quotes.filter(q => q.id !== quote.id && TRADE_CURRENCIES.includes(q.name as TradeCurrency)),
         ],
       }
-    : { ...snapshot, quotes: [quote] }
+    : { ...snapshot, quotes: [sanitizedQuote] }
   const snapshots: EconomySnapshot[] = [
     focusedSnapshot,
     ...intel.overlaySnapshots.filter(s => !(s.league === snapshot.league && s.category === snapshot.category)),
     ...(intel.economy && !(intel.economy.league === snapshot.league && intel.economy.category === snapshot.category) ? [intel.economy] : []),
-    snapshot,
   ]
-  const valuation = lookupCurrencyValuation(quote.name, view.market, snapshots, snapshot.league)
+  const valuation = lookupCurrencyValuation(quote.name, (quote.corrupted || quote.variant) ? null : view.market, snapshots, snapshot.league)
   if (valuation.source === 'none') return ''
   const pills = TRADE_CURRENCIES.map(tc => {
     const rate = valuation.rates[tc]
@@ -225,9 +228,9 @@ export function itemIntelligence(item: Item, mode: 'all' | 'market' | 'build' = 
     (checkPrice ? '<button class="button primary" type="button" data-action="item-price"' + (intel.itemPriceBusy ? ' aria-disabled="true"' : '') + '>' + icon('refresh', 15) +
       (intel.itemPriceBusy ? 'Checking price…' : estimate ? 'Refresh price' : 'Check price') + '</button>' : '') +
     (lookup.category ? referenceAction(link.label, link.url) : '') +
-    (lookup.name && directoryName(lookup.name) ? action('Value this stack', 'directory-copy', 'coins') : '') +
-    (market?.status === 'setup' ? '<button class="button" data-nav="settings">Open Settings</button>' : '') +
-    (estimate && !isStale(estimate.snapshot) ? action('Record loot estimate', 'record-quote', 'plus') : '') + '</div>' +
+    (legacyWorkspaces.exchange && lookup.name && directoryName(lookup.name) ? action('Value this stack', 'directory-copy', 'coins') : '') +
+    (market?.status === 'setup' ? '<button class="button" data-action="economy-proxy-settings">Open Settings</button>' : '') +
+    (legacyWorkspaces.journal && estimate && !isStale(estimate.snapshot) ? action('Record loot estimate', 'record-quote', 'plus') : '') + '</div>' +
     '<div class="tool-divider">' + panelTitle('journal', 'Game catalog') +
     (result ? '<p class="muted">ExileData · PoE2 ' + e(result.patch) + '</p>' +
       (result.base ? '<h3 class="mt">' + currencyLabel(result.base.name) + '</h3><ul class="mod-list">' +

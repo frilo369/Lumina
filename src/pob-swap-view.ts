@@ -43,6 +43,19 @@ function scalarRow(name: string, before: number | null | undefined, after: (numb
   }
 }
 
+function formatResistanceCell(text: string): string {
+  const escaped = e(text)
+  return escaped.replace(/\(([^)]*)\)/, (_, inner: string) => {
+    const styled = inner.split('; ').map(part => {
+      if (part.includes('below cap')) return '<span class="pob-swap-warn">' + part + '</span>'
+      if (/^\+\d/.test(part)) return '<span class="pob-swap-gain">' + part + '</span>'
+      if (/^-\d/.test(part)) return '<span class="pob-swap-loss">' + part + '</span>'
+      return part
+    }).join('; ')
+    return '(' + styled + ')'
+  })
+}
+
 export function renderPobSwapSnapshot(swap: PobSwapRows): string {
   const focused = focusedSlots.get(swap)
   const slots = focused ? swap.slots.filter(row => row.slot === focused) : swap.slots
@@ -60,8 +73,8 @@ export function renderPobSwapSnapshot(swap: PobSwapRows): string {
           const after = row.resistances?.[element]
           return after?.effective === before.effective && after.cap === before.cap && after.overcap === before.overcap
         }),
-        baseline: e(describePobResistance(before, before, element)),
-        cells: slots.map(row => row.resistances ? e(describePobResistance(before, row.resistances[element], element)) : 'Unavailable'),
+        baseline: formatResistanceCell(describePobResistance(before, before, element)),
+        cells: slots.map(row => row.resistances ? formatResistanceCell(describePobResistance(before, row.resistances[element], element)) : 'Unavailable'),
       })
     }
   }

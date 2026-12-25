@@ -9,6 +9,7 @@ import { state, view } from './state'
 import { writeLocalStores } from './storage'
 import { action, amount, dateHour, e, icon, panelTitle, referenceAction } from './ui'
 import { shortCurrencyName, upgradeGoalsStore } from './upgrade-goal'
+import { legacyWorkspaces } from './workspace-policy'
 
 const budgetKey = 'lumina.craft-budget.v1'
 const libraryKey = 'lumina.craft-library.v1'
@@ -205,8 +206,15 @@ export function addCraftMaterial(name: string, count: number, price?: number) {
   const current = activeCraft()
   if (!label || label.length > 100 || !Number.isInteger(count) || count < 1 || count > 100000 ||
     (price !== undefined && (!Number.isFinite(price) || price < 0 || price > 1e9))) throw new Error('Enter a material, its quantity, and an optional unit price.')
-  if (current.materials.length >= 32) throw new Error('A budget can contain up to 32 material lines.')
-  current.materials.push({ name: label, count, ...(price === undefined ? {} : { price: { amount: price, currency: current.currency } }) })
+  const existing = current.materials.find(material => material.name.trim().toLowerCase() === label.toLowerCase())
+  if (existing) {
+    if (existing.count + count > 100000) throw new Error('Material quantity cannot exceed 100,000.')
+    existing.count += count
+    if (price !== undefined) existing.price = { amount: price, currency: current.currency }
+  } else {
+    if (current.materials.length >= 32) throw new Error('A budget can contain up to 32 material lines.')
+    current.materials.push({ name: label, count, ...(price === undefined ? {} : { price: { amount: price, currency: current.currency } }) })
+  }
   saveCraft()
   craftView.material = ''
   craftView.count = '1'
@@ -287,7 +295,7 @@ export const craftTemplates: readonly CraftTemplate[] = [
     name: 'Omen + Annul finish',
     attempts: 3,
     materials: [
-      { name: 'Omen of Whittling', count: 1 },
+      { name: 'Omen of Dextral Annulment', count: 1 },
       { name: 'Orb of Annulment', count: 1 },
       { name: 'Exalted Orb', count: 1 },
     ],
@@ -375,7 +383,7 @@ export function craftSummary() {
   const { baseKnown, baseMissingConversion, perAttempt: subtotal, total: grandTotal, unpricedMaterials, incomplete, allUnavailable } = craftTotals()
   const total = (value: number, partial = false) => allUnavailable ? '<strong class="craft-cost-status">Price unavailable</strong>' :
     '<strong>' + (partial ? '≥ ' : '') + amount(value) + '</strong> ' + currencyLabel(current.currency, true)
-  const canLog = Boolean(state.session && !state.session.finishedAt && !incomplete && grandTotal > 0 && grandTotal <= 1e9)
+  const canLog = legacyWorkspaces.journal && Boolean(state.session && !state.session.finishedAt && !incomplete && grandTotal > 0 && grandTotal <= 1e9)
   const odds = current.hitChance ? craftOddsEstimate(current.hitChance) : undefined
   const oddsPrefix = incomplete > 0 ? '≥ ' : '≈ '
   const oddsPanel = odds && !allUnavailable && subtotal > 0
@@ -403,10 +411,21 @@ export function craftSummary() {
     (unpricedReasons.length ? '<p class="callout">Still unpriced (' + unpricedReasons.length + '): <b>' + e(unpricedReasons.join(', ')) +
       '</b>. Enter a manual unit price or load a league with a direct Exchange pair.</p>' : '') +
     (!view.market && view.marketError ? '<p class="callout error" role="alert">' + e(view.marketError) + '</p>' : '') +
-    (current.materials.length || current.baseCost ? '<div class="actions controls">' + action('Copy budget summary', 'craft-copy', 'copy') +
-      (craftBudgetSimulatorSeed(current, craftTotals()) ? action('Prepare Simulator', 'craft-budget-sim', 'pulse') : '') +
-      (canLog ? action('Record cost in journal', 'craft-log', 'plus') : '') +
-      (current.materials.length ? action('Clear materials', 'craft-clear', 'close') : '') + '</div>' : '') +
+    (current.materials.length || current.baseCost ? (() => {
+      const simSeed = craftBudgetSimulatorSeed(current, craftTotals())
+      const simReason = !simSeed
+        ? (current.attempts > 10_000
+          ? 'Limit planned attempts to 10,000 or fewer to prepare the Simulator.'
+          : unpricedReasons.length
+            ? 'Price all materials first to prepare the Simulator.'
+            : 'Enter valid attempt costs and materials to prepare the Simulator.')
+        : ''
+      return '<div class="actions controls">' + action('Copy budget summary', 'craft-copy', 'copy') +
+        (simSeed ? action('Prepare Simulator', 'craft-budget-sim', 'pulse')
+          : '<button type="button" class="button" disabled title="' + e(simReason) + '">' + icon('pulse', 15) + 'Prepare Simulator</button>') +
+        (canLog ? action('Record cost in journal', 'craft-log', 'plus') : '') +
+        (current.materials.length ? action('Clear materials', 'craft-clear', 'close') : '') + '</div>'
+    })() : '') +
     '<p class="fine">Assumes ' + (current.baseCost ? '1× starting base cost + ' : '') + current.attempts.toLocaleString() +
     (current.attempts === 1 ? ' attempt' : ' attempts') + ' of the listed materials. Saved manual prices keep their denomination and convert via direct completed-hour league rates.</p>'
 }

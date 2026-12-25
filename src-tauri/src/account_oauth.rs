@@ -140,7 +140,7 @@ pub fn wait(
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(100))
+                thread::sleep(Duration::from_millis(20))
             }
             Err(_) => return Err("Windows could not receive the sign-in response.".into()),
         }
@@ -223,5 +223,19 @@ mod tests {
         assert!(response.contains("200 OK"));
         assert!(!response.contains("fixture-code"));
         assert_eq!(worker.join().unwrap().unwrap(), "fixture-code");
+    }
+
+    #[test]
+    fn cancelling_wait_releases_loopback_listener_quickly() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let generation = std::sync::Arc::new(AtomicU64::new(1));
+        let worker_gen = generation.clone();
+        let worker = thread::spawn(move || wait(listener, "expected", &worker_gen, 1));
+        let started = Instant::now();
+        generation.store(2, Ordering::Release);
+        assert_eq!(worker.join().unwrap().unwrap_err(), "Sign-in cancelled.");
+        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(TcpListener::bind(addr).is_ok());
     }
 }

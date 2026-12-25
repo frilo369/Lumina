@@ -901,6 +901,10 @@ def check(dist):
             page.set_default_timeout(6000)
             page.route("**/*", serve)
             page.add_init_script(bridge + """
+              if (location.search.includes('withProxy')) {
+                const saved = JSON.parse(localStorage.getItem('lumina.intelligence.v1'))
+                localStorage.setItem('lumina.intelligence.v1', JSON.stringify({...saved, proxy:'https://fixture.invalid'}))
+              }
               const originalCurrencyInvoke = window.__TAURI_INTERNALS__.invoke;
               const snapshots = [{league:'Standard',category:'Currency',primary:'chaos',primary_name:'Chaos Orb',
                 observed_at:Date.now(),valid_until:Date.now()+3600000,quotes:[
@@ -936,7 +940,7 @@ def check(dist):
             page.goto("http://127.0.0.1:1420/?page=settings")
             page.locator("#settings-tab-overlay").click()
             watch = page.locator("#ninja-on-currency-copy")
-            page.wait_for_function("window.gameCurrencyCopy && window.currencySnapshotsRead")
+            page.wait_for_function("typeof window.gameCurrencyCopy === 'function'")
             raw_currency = "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 2/10"
             assert watch.is_checked()
             item_watch = page.locator("#price-check-on-game-copy")
@@ -978,6 +982,12 @@ def check(dist):
             page.wait_for_function("url => window.ninjaCommands.some(call => call.mode === 'show' && call.currencyUrl === url)", arg=expected)
             assert not page.evaluate("window.ninjaCommands.some(call => call.mode === 'activate-currency')")
             print("Currency search opens the selected league and currency without a game copy", flush=True)
+            page.goto("http://127.0.0.1:1420/?page=settings&withProxy")
+            page.wait_for_function("window.gameCurrencyCopy && window.currencySnapshotsRead && window.watchGameCurrency")
+            page.evaluate("raw => window.gameCurrencyCopy(raw, 17)", raw_currency)
+            page.wait_for_function("url => window.overlayCurrencyCalls.some(call => call.sequence === 17 && call.currencyUrl === url)", arg=expected)
+            assert not page.evaluate("window.ninjaCommands.length || window.checks.length")
+            print("Currency copy respects the switch with a saved converter proxy", flush=True)
             page.close()
         finally:
             browser.close()

@@ -223,6 +223,7 @@ const exchangeMatrixCache = new WeakMap<MarketHistory, {
 function buildExchangeTradeMatrix(
   market: MarketHistory | null | undefined,
   league: string,
+  now = Date.now(),
 ): ExchangeTradeMatrix {
   if (!market || !league) {
     return {
@@ -231,6 +232,7 @@ function buildExchangeTradeMatrix(
       'Divine Orb': { 'Divine Orb': { rate: 1, evidence: {} } },
     }
   }
+  const staleWindowMs = 4 * 60 * 60 * 1000
   let cache = exchangeMatrixCache.get(market)
   if (!cache || cache.rows !== market.markets || cache.names !== market.names ||
       cache.count !== market.markets.length || cache.observed !== market.observed_at) {
@@ -244,7 +246,10 @@ function buildExchangeTradeMatrix(
     exchangeMatrixCache.set(market, cache)
   }
   const hit = cache.byLeague.get(league)
-  if (hit) return hit
+  if (hit && Object.values(hit).every(row => Object.values(row).every(entry =>
+    !entry?.evidence.observedAt || (now - entry.evidence.observedAt > staleWindowMs) === Boolean(entry.evidence.stale)))) {
+    return hit
+  }
 
   const matrix: ExchangeTradeMatrix = {
     'Exalted Orb': { 'Exalted Orb': { rate: 1, evidence: {} } },
@@ -256,8 +261,11 @@ function buildExchangeTradeMatrix(
     for (const to of TRADE_CURRENCIES) {
       if (from === to) continue
       const direct = latestDirectExchangeRate(market, league, from, to)
-      if (direct) matrix[from][to] = { rate: direct.rate, evidence: {
-        observedAt: direct.hour * 1000, warning: Boolean(market.warning), source: 'exchange',
+      if (direct && direct.hour * 1000 <= now + 300_000) matrix[from][to] = { rate: direct.rate, evidence: {
+        observedAt: direct.hour * 1000,
+        warning: Boolean(market.warning),
+        source: 'exchange',
+        stale: Boolean(market.warning) || now - direct.hour * 1000 > staleWindowMs,
       } }
     }
   }
@@ -285,6 +293,8 @@ function buildExchangeTradeMatrix(
 function currencySnapshotValueInPrimary(snapshot: EconomySnapshot, currency: TradeCurrency): number | undefined {
   const primary = asTradeCurrency(snapshot.primary_name)
   if (primary === currency) return 1
+  const units = overviewUnits(snapshot, currency)
+  if (units && validPositive(1 / units)) return 1 / units
   const quote = pickQuote(snapshot.quotes, currencyKey(currency))
   return quote && validPositive(quote.price) ? quote.price : undefined
 }
@@ -347,7 +357,12 @@ function evaluateNinjaCandidate(
   const rates: Partial<Record<TradeCurrency, number>> = {}
   if (selfCurrency) rates[selfCurrency] = 1
   if (primaryCurrency) {
-    rates[primaryCurrency] = selfCurrency === primaryCurrency ? 1 : matchedQuote.price
+    // Currency lines are independently rounded. Use the same denominator in
+    // both directions so swapping a pair cannot change the implied price.
+    const units = selfCurrency && matchedSnapshot.category === 'Currency'
+      ? overviewUnits(matchedSnapshot, selfCurrency) : undefined
+    rates[primaryCurrency] = selfCurrency === primaryCurrency ? 1
+      : units && validPositive(1 / units) ? 1 / units : matchedQuote.price
     rateEvidence[primaryCurrency] = selfCurrency === primaryCurrency ? {} : baseEvidence
   }
 
@@ -367,7 +382,7 @@ function evaluateNinjaCandidate(
 
   // Derive cross-rates using same-league Currency snapshots, preferring fresh snapshots over stale ones.
   const currencySnaps = sorted.filter(s => s.category === 'Currency')
-  const exchangeMatrixForCross = market && league ? buildExchangeTradeMatrix(market, league) : undefined
+  const exchangeMatrixForCross = market && league ? buildExchangeTradeMatrix(market, league, now) : undefined
   if (primaryCurrency && rates[primaryCurrency] !== undefined) {
     const baseValue = rates[primaryCurrency]!
     for (const currencySnap of currencySnaps) {
@@ -406,7 +421,7 @@ function evaluateNinjaCandidate(
     }
   }
 
-  // Last resort: stale same-league Currency snapshots, then any remaining GGG Exchange pairs.
+  // Last resort: stale same-league Currency snapshots, own core.rates, then any remaining GGG Exchange pairs.
   if (primaryCurrency && rates[primaryCurrency] !== undefined) {
     const baseValue = rates[primaryCurrency]!
     for (const currencySnap of currencySnaps) {
@@ -426,6 +441,17 @@ function evaluateNinjaCandidate(
         }
       }
       if (TRADE_CURRENCIES.every(tc => rates[tc] !== undefined)) break
+    }
+    if (baseEvidence.stale) {
+      for (const currency of TRADE_CURRENCIES) {
+        if (rates[currency] !== undefined) continue
+        const units = overviewUnits(matchedSnapshot, currency)
+        const derived = units && rates[primaryCurrency]! * units
+        if (validPositive(derived)) {
+          rates[currency] = derived
+          rateEvidence[currency] = baseEvidence
+        }
+      }
     }
     const missing = TRADE_CURRENCIES.some(tc => rates[tc] === undefined)
     if (missing && exchangeMatrixForCross) {
@@ -521,7 +547,7 @@ function evaluateExchangeCandidate(
 
   // Second pass: derive missing trade currency rates strictly via observed same-league trade-currency pairs.
   if (directCurrencies.length > 0 || selfCurrency) {
-    const matrix = buildExchangeTradeMatrix(market, league)
+    const matrix = buildExchangeTradeMatrix(market, league, now)
     const pivots: TradeCurrency[] = selfCurrency ? [selfCurrency, ...directCurrencies] : directCurrencies
     for (const targetTc of TRADE_CURRENCIES) {
       if (rates[targetTc] !== undefined) continue
@@ -539,7 +565,7 @@ function evaluateExchangeCandidate(
 
   // If the item appeared in this league's exchange only against non-trade items, do not pretend it has a price.
   const hasAnyNonSelfRate = TRADE_CURRENCIES.some(tc => tc !== selfCurrency && rates[tc] !== undefined)
-  if (!hasAnyNonSelfRate && !selfCurrency) return undefined
+  if (!hasAnyNonSelfRate) return undefined
 
   const observedSec = latestHour || market.observed_at
   const observedAt = observedSec > 0 ? observedSec * 1000 : undefined

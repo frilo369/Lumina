@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
 const [exePath, scratchRoot, mode = 'all'] = process.argv.slice(2)
 if (!exePath || !scratchRoot) {
-  throw new Error('Usage: node scripts/smoke-windows.mjs <lumina.exe> <scratch-dir> [all|clean|upgrade|editor|numbers]')
+  throw new Error('Usage: node scripts/smoke-windows.mjs <lumina.exe> <scratch-dir> [all|clean|upgrade|editor|numbers|economy-live|solved-live|solved-auth|solved-restart|craft-live]')
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -1039,7 +1039,6 @@ async function checkQuickSearch(cdp) {
   await waitFor(() => cdp.eval('!!document.querySelector("#guide-list") && !document.querySelector("#search-dialog").open'), 'search to guide')
   for (const [name, expected] of [
     ['Ash Walk', `document.querySelector('#baseline-input')?.value.includes('Ash Walk')`],
-    ['Boots Craft', `document.querySelector('#craft-name')?.value === 'Boots Craft'`],
     ['Saved Variant', `document.querySelector('#pob-character')?.selectedOptions[0]?.textContent.includes('Saved Variant') && !!document.querySelector('#pob-panel')`],
   ]) {
     await cdp.eval(`(() => {
@@ -1052,7 +1051,17 @@ async function checkQuickSearch(cdp) {
     await press('Enter')
     await waitFor(() => cdp.eval(expected), 'saved search for ' + name, 20000)
   }
-  console.log('PASS: Keyboard search, offline record preview, guides, saved baselines, budgets and builds')
+  // Confirm quick search lists Craft of Exile without opening the live webview during offline tests.
+  await cdp.eval(`(() => {
+    document.querySelector('.quick-search').click()
+    const input = document.querySelector('#global-search')
+    input.value = 'Craft of Exile'
+    input.dispatchEvent(new Event('input', {bubbles: true}))
+  })()`)
+  await waitFor(() => cdp.eval(`document.querySelector('#search-results')?.textContent?.includes('Craft of Exile')`), 'quick search lists Craft of Exile', 10000)
+  await press('Escape')
+  await waitFor(() => cdp.eval(`!document.querySelector('#search-dialog')?.open`), 'quick search closed')
+  console.log('PASS: Keyboard search, offline record preview, guides, saved baselines, builds and Craft of Exile entry')
 }
 
 // The retired tabs have no controls to click. Exercise the active price desk
@@ -1062,6 +1071,8 @@ async function checkCurrentUpgrade(cdp, pass, legacy) {
   await click('.sidebar [data-action="open-item-price-check"]')
   await waitFor(() => cdp.eval('document.querySelector("main h1")?.textContent.trim() === "Item Price Check"'), 'open Item Price Check')
   assert.equal(await cdp.eval('document.querySelectorAll(".sidebar [data-nav=atlas],.sidebar [data-nav=journal],.sidebar [data-nav=exchange]").length'), 0)
+  assert.equal(await cdp.eval('document.querySelector(".sidebar [data-nav=craft]")?.textContent?.trim()'), 'Craft of Exile')
+  assert.equal(await cdp.eval('document.querySelectorAll("#craft-material-form, .lumina-craft-studio").length'), 0)
   await click('[data-nav=settings]')
   await click('[data-action="settings-tab:backup"]')
   const saved = await cdp.eval(`(async () => {
@@ -1078,7 +1089,7 @@ async function checkCurrentUpgrade(cdp, pass, legacy) {
       HTMLAnchorElement.prototype.click = original
     }
   })()`)
-  const {state, craftLibrary, intelligence, exchangeWatch} = saved
+  const {state, craftLibrary, craftInventory, intelligence, exchangeWatch} = saved
   assert.equal(state.gear.length, 2)
   assert.match(state.gear[0].text, /Ash Walk/)
   assert.equal(state.gear[1].slot, 2)
@@ -1091,6 +1102,8 @@ async function checkCurrentUpgrade(cdp, pass, legacy) {
   assert.equal(state.session.dropped, 4)
   assert.equal(state.journalArchive[0].name, 'Old Archived Run')
   assert.equal(craftLibrary.budgets.find(b => b.name === 'Boots Craft')?.materials[0].name, 'Divine Orb')
+  assert.equal(craftInventory?.[0]?.note, 'Legacy ring snapshot')
+  assert.match(craftInventory?.[0]?.raw || '', /Ruby Ring/)
   assert.equal(exchangeWatch.length, 1)
   assert.equal(intelligence.watch[0].name, 'Divine Orb')
   assert.equal(state.inspectOnPaste, false)
@@ -1177,6 +1190,9 @@ async function runUpgradeAndCorruptWalkthrough() {
         name: 'Boots Craft', league: 'Standard', currency: 'Exalted Orb', attempts: 4,
         materials: [{ name: 'Divine Orb', count: 2, price: { amount: 2, currency: 'Divine Orb' } }, { name: '', count: -5 }]
       }));
+      localStorage.setItem('lumina.craft-inventory.v1', JSON.stringify([
+        { id: '11111111-1111-4111-8111-111111111111', savedAt: 1000, note: 'Legacy ring snapshot', raw: 'Item Class: Rings\\nRarity: Normal\\nRuby Ring\\n--------\\nItem Level: 75' }
+      ]));
       localStorage.setItem('lumina.filter-workshop.v1', JSON.stringify({
         preset: 'strict', palette: 'ice', font: 40, sound: 3, priority: ['Divine Orb', 'Chaos Orb', 'Invalid"\\nInject']
       }));
@@ -1440,17 +1456,34 @@ async function checkNumberEditing() {
     await helper.cmd('WATCH_PID ' + app.proc.pid)
     const free = async () => parseKv(await helper.cmd('PROBE_DIGIT')).free === '1'
     assert.ok(await free(), 'Digit 2 is already reserved')
-    await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('set_economy_shortcut',{shortcut:'Ctrl+Shift+E'})")
+    await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('set_economy_shortcut',{shortcut:'Ctrl+E'})")
+    await helper.cmd('WATCH_MOUSE')
     assert.equal(parseKv(await helper.cmd('FOCUS_TEST')).fg, helper.testHwnd, 'Unlocked desktop required')
-    await helper.cmd('SEND_HOTKEY 17,16 69')
+    const gameClick = async () => {
+      const [x, y] = parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).client.split(',').map(Number)
+      assert.equal(parseKv(await helper.cmd(`TEST_MOUSE game ${x+30} ${y+30} left`)).held, '1')
+      await sleep(100)
+      const stats = parseKv(await helper.cmd('MOUSE_STATS'))
+      assert.equal(stats.raw, '3', 'Owner must detect raw press and release')
+      assert.ok(+stats.legacy >= 2, 'Owner must detect normal clicks')
+    }
+    await gameClick()
+    assert.equal(parseKv(await helper.cmd('SEND_HOTKEY 17 69')).sent, '4')
     const target = await waitForTarget(app.cdpPort, t => t.type === 'page' && t.url.includes('view=overlay'))
     hud = await CdpClient.connect(target.webSocketDebuggerUrl)
     await hud.send('Runtime.enable')
-    const click = async selector => {
+    let rawMask = 0
+    const click = async (selector, button = 'left') => {
       const sel = JSON.stringify(selector)
       await waitFor(() => hud.eval('!!document.querySelector(' + sel + ')'), selector)
-      const pt = await hud.eval('(() => {const el=document.querySelector(' + sel + '); el.scrollIntoView({block:"center"}); const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
-      for (const type of ['mousePressed','mouseReleased']) await hud.send('Input.dispatchMouseEvent', {type, ...pt, button:'left', clickCount:1})
+      const pt = await hud.eval('(() => {const el=document.querySelector(' + sel + '); el.scrollIntoView({block:"center",behavior:"instant"}); const r=el.getBoundingClientRect(); return {x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio}})()')
+      const [x, y] = parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).rect.split(',').map(Number)
+      const result = parseKv(await helper.cmd(`TEST_MOUSE hud ${x+Math.round(pt.x)} ${y+Math.round(pt.y)} ${button}`))
+      await sleep(100)
+      const stats = parseKv(await helper.cmd('MOUSE_STATS'))
+      rawMask |= Number(stats.raw)
+      assert.equal(stats.legacy, '0', button + ' leaked while pressing ' + selector)
+      if (button !== 'wheel') assert.equal(result.held, '0', 'Polled mouse button leaked')
     }
     const key = async code => assert.equal(parseKv(await helper.cmd('TEST_KEY ' + code)).sent, '2')
     const editing = async () => {
@@ -1462,6 +1495,18 @@ async function checkNumberEditing() {
     }
     const released = () => waitFor(free, 'digit released after editing')
     await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '1', 'visible HUD')
+    await hud.eval(`window.dragMoves = 0; window.addEventListener('pointermove', () => {
+      if (document.querySelector('[data-overlay-drag].is-dragging')) dragMoves++
+    })`)
+    await click('[data-overlay-drag]', 'drag')
+    assert.ok(await hud.eval("dragMoves >= 2 && !document.querySelector('.is-dragging')"), 'Drag continued through moves and ended on release')
+    await click('#overlay-pin-btn')
+    assert.equal(await hud.eval("document.querySelector('#overlay-pin-btn').getAttribute('aria-pressed')"), 'true')
+    for (const button of ['right','middle','x1','x2']) await click('#overlay-pin-btn', button)
+    await click('[data-action="overlay-currency-mode:offline"]')
+    const before = await hud.eval("document.querySelector('#overlay-stack-qty').valueAsNumber")
+    await click('#overlay-stack-qty', 'wheel')
+    assert.equal(await hud.eval("document.querySelector('#overlay-stack-qty').valueAsNumber"), before + 1)
     await click('#overlay-stack-qty')
     await editing()
     await key(97)
@@ -1469,7 +1514,8 @@ async function checkNumberEditing() {
     await key(13)
     await released()
     await waitFor(() => hud.eval("document.querySelector('#overlay-stack-qty').value === '14'"), 'typed amount')
-    await hud.eval(`document.querySelector('[data-action="overlay-tab:item"]').click(); document.querySelector('[data-action="overlay-try-sample"]').click()`)
+    await click('[data-action="overlay-tab:item"]')
+    await click('[data-action="overlay-try-sample"]')
     const selector = 'input[data-pc-bound=min][data-pc-kind=stat]'
     await click(selector)
     await editing()
@@ -1489,11 +1535,29 @@ async function checkNumberEditing() {
     await released()
     assert.equal(await hud.eval(`document.querySelector('${selector}').value`), '22')
     assert.equal(parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).fg, helper.testHwnd)
-    assert.equal(parseKv(await helper.cmd('HOOK_STATS')).activations, '0')
+    const beforeSearch = parseKv(await helper.cmd('HOOK_STATS'))
     await click(selector)
     await editing()
-    await hud.eval("window.__TAURI_INTERNALS__.invoke('dismiss_overlay')")
+    await click('[data-action="close-overlay"]')
     await released()
+    await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '0', 'closed HUD')
+    await gameClick()
+    console.log('PASS Windows HUD clicks, drag, wheel, release and game input after close. Foreground raw input mask (independent of polling):', rawMask)
+    assert.equal(parseKv(await helper.cmd('SEND_HOTKEY 17 69')).sent, '4')
+    await waitFor(async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay')).visible === '1', 'reopened HUD')
+    await click('[data-action="overlay-tab:field"]')
+    await click('#overlay-field-query')
+    const hudState = async () => parseKv(await helper.cmd('WINDOW_STATE Lumina overlay'))
+    const focused = await hudState()
+    assert.equal(focused.fg, focused.hwnd, 'Text search has keyboard focus')
+    assert.equal(parseKv(await helper.cmd('HUD_ESCAPE')).sent, '2')
+    await waitFor(async () => (await hudState()).fg === helper.testHwnd, 'Escape returned focus after text input')
+    assert.equal((await hudState()).visible, '1', 'Escape left the HUD open after search')
+    await click('#overlay-pin-btn')
+    await helper.cmd('FOCUS_OTHER')
+    await waitFor(async () => (await hudState()).visible === '0', 'pinned HUD dismissed on app switch')
+    assert.equal((await hudState()).fg, helper.otherHwnd)
+    assert.equal(beforeSearch.activations, '0', 'HUD activated without an explicit text edit')
     console.log('PASS Windows number editing, foreground unchanged, Enter, Escape and dismiss release keys')
   } finally {
     hud?.close()
@@ -1506,7 +1570,442 @@ async function checkNumberEditing() {
   }
 }
 
+// Opt-in only. Compare the native cache and the actual HUD to the very
+// response served by our loopback proxy. No second sample or user profile.
+async function checkLiveEconomy() {
+  const { economyProxy } = await import('../services/economy-proxy.mjs')
+  let raw
+  const server = economyProxy({
+    contact: 'https://github.com/frilo369/Lumina',
+    async fetcher(url, options) {
+      const response = await fetch(url, options)
+      if (response.ok && new URL(url).searchParams.get('type') === 'Currency') raw = await response.clone().json()
+      return response
+    },
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const proxy = 'http://127.0.0.1:' + server.address().port
+  let app, hud
+  try {
+    app = await launchLumina({ webviewDir: path.join(scratchRoot, 'web'), dataDir: path.join(scratchRoot, 'data') })
+    const click = (client, selector) => client.eval(`document.querySelector(${JSON.stringify(selector)}).click()`)
+    const invoke = (cmd, args) => app.cdp.eval(`window.__TAURI_INTERNALS__.invoke('${cmd}', ${JSON.stringify(args)})`)
+    await click(app.cdp, '[data-nav=settings]')
+    await click(app.cdp, '[data-action="settings-tab:market"]')
+    await app.cdp.eval(`document.querySelector('#ninja-proxy').value = '${proxy}'; document.querySelector('#proxy-form').requestSubmit()`)
+    await click(app.cdp, '[data-action=test-price-proxy]')
+    const status = await waitFor(() => app.cdp.eval(`document.querySelector('#proxy-status')?.innerText.replace('Checking connection…','')`), 'proxy test', 30000)
+    console.log(status)
+    assert.match(status, /Proxy ready .*currency prices/)
+    const [{ id: league }] = await invoke('market_leagues', { proxy, online: false })
+    const snapshot = await invoke('market_snapshot', { proxy, league, category: 'Currency', online: false })
+    assert.equal(snapshot.league, league)
+    assert.ok(snapshot.valid_until > Date.now() && !snapshot.warning && !snapshot.needs_refresh)
+    assert.deepEqual(snapshot.rates, raw.core.rates)
+    assert.equal(snapshot.quotes.filter(q => q.price_basis === 'overview-line').length, raw.lines.length)
+    for (const line of raw.lines) assert.equal(snapshot.quotes.find(q => q.id === line.id)?.price, line.primaryValue, line.id)
+    console.log('Verified', snapshot.quotes.length, 'prices in', league, raw.core.primary, raw.core.rates)
+    await invoke('open_overlay_tab', { tab: 'currency' })
+    const target = await waitForTarget(app.cdpPort, t => t.url.includes('view=overlay'))
+    hud = await CdpClient.connect(target.webSocketDebuggerUrl)
+    await waitFor(() => hud.eval("document.querySelector('#overlay-conv-readout')?.innerText.includes('poe.ninja')"), 'live HUD rates')
+    const units = { ...raw.core.rates, [raw.core.primary]: 1 }
+    const names = ['Divine Orb', 'Chaos Orb', 'Exalted Orb']
+    const rate = name => units[raw.core.items.find(item => item.name === name).id]
+    const locale = await hud.eval('Intl.NumberFormat().resolvedOptions().locale')
+    for (const from of names) for (const to of names) {
+      if (from === to) continue
+      for (const [side, name] of [['from', from], ['to', to]]) {
+        await click(hud, '#overlay-conv-' + side + '-btn')
+        await click(hud, '[data-action="overlay-conv-pick:' + side + ':' + encodeURIComponent(name) + '"]')
+      }
+      for (const qty of [1, 100]) {
+        await click(hud, '[data-action="overlay-stack:' + qty + '"]')
+        const result = await hud.eval(`document.querySelector('#overlay-conv-readout').innerText`)
+        assert.ok(result.includes(league) && result.includes('poe.ninja') && !result.includes('Stale'))
+        const actual = await hud.eval(`document.querySelector('#overlay-conv-readout .conv-total').innerText`)
+        const value = qty * rate(to) / rate(from)
+        const digits = value >= 1000 ? 0 : value >= 100 ? 1 : value >= 1 ? 2 : value >= .01 ? 3 : 2 - Math.floor(Math.log10(value))
+        const expected = value < .0001 ? value.toExponential(1) : value.toLocaleString(locale, { maximumFractionDigits: digits })
+        assert.equal(actual, expected + ' ' + to)
+        console.log(qty, from, '→', actual)
+      }
+    }
+    await invoke('dismiss_overlay', {})
+    await click(app.cdp, '[data-nav=economy]')
+    const page = await waitForTarget(app.cdpPort, t => t.url.startsWith('https://poe.ninja/poe2/economy/') &&
+      /\/currency\/?$/.test(new URL(t.url).pathname) && t.title.includes(league), 30000)
+    console.log('WebView2', new URL(page.url).pathname, page.title)
+  } finally {
+    hud?.close()
+    app?.cdp.close()
+    if (app && app.proc.exitCode === null) app.proc.kill()
+    server.close()
+  }
+}
+
+// Opt-in only. Never sign in, send a build, or touch the user's site profile.
+async function checkLiveSolved(pass = 0) {
+  const app = await launchLumina({ webviewDir: path.join(scratchRoot, 'web'), dataDir: path.join(scratchRoot, 'data') })
+  let site
+  const nav = id => app.cdp.eval(`document.querySelector('.sidebar [data-nav="${id}"]').click()`)
+  const control = id => app.cdp.eval(`document.querySelector('.sidebar [data-solved="${id}"]').click()`)
+  const visible = query => site.eval(`Boolean(${query})`)
+  const button = name => `Array.from(document.querySelectorAll('button')).find(b=>b.offsetWidth && (b.title===${JSON.stringify(name)} || b.ariaLabel===${JSON.stringify(name)} || b.innerText.trim().toLowerCase()===${JSON.stringify(name.toLowerCase())}))`
+  const press = async name => {
+    await waitFor(() => visible(button(name)), name, 30000)
+    await site.eval(`(${button(name)}).click()`)
+  }
+  try {
+    await nav('solved')
+    const target = await waitForTarget(app.cdpPort, t => t.type === 'page' && t.url.startsWith('https://app.solvedexile.com/poe2'), 35000)
+    site = await CdpClient.connect(target.webSocketDebuggerUrl)
+    await site.send('Runtime.enable')
+    if (mode === 'solved-restart') {
+      // Only use a synthetic marker in the disposable profile. Never inspect site credentials.
+      const marker = 'lumina_restart_test=retained'
+      const character = name => 'document.title.includes("' + name + '") && document.querySelector("canvas")'
+      const light = 'document.documentElement.dataset.theme === "daybreak"'
+      if (!pass) {
+        await press('Start an empty build')
+        await press('Witch')
+        await press('Start')
+        await waitFor(() => visible(character('Witch')), 'non-default character', 30000)
+        const downloads = path.join(scratchRoot, 'downloads')
+        await fs.mkdir(downloads)
+        await site.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+        await press('Share')
+        await press('Download .build')
+        await waitFor(async () => (await fs.readdir(downloads)).some(name => name.endsWith('.build')), 'test build download')
+        for (const type of ['keyDown', 'keyUp']) {
+          await site.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        }
+        await press('Settings')
+        await press('Light')
+        await waitFor(() => visible(light), 'light theme')
+        await site.eval(`document.cookie = "${marker}; Secure; SameSite=Strict; Max-Age=600; Path=/poe2"`)
+        await waitFor(() => visible(`document.cookie.includes("${marker}")`), 'test marker written')
+      } else {
+        const expected = pass === 1 ? 'Witch' : 'Monk'
+        await waitFor(() => visible(character(expected)), expected + ' after process restart', 30000)
+        assert.ok(await visible(light), 'theme survived')
+        assert.ok(await visible(`document.cookie.includes("${marker}")`), 'persistent test cookie survived')
+        console.log('PASS:', expected, 'build, theme and persistent cookie after full restart', pass)
+        if (pass === 1) {
+          await press('Library')
+          await press('Import')
+          await waitFor(() => visible('(' + button('Upload file') + ') || document.querySelector(\'input[accept*=".build"]\')'), 'import options')
+          if (await visible(button('Upload file'))) await press('Upload file')
+          const downloads = path.join(scratchRoot, 'downloads')
+          const file = (await fs.readdir(downloads)).find(name => name.endsWith('.build'))
+          await waitFor(() => visible('document.querySelector(\'input[accept*=".build"]\')'), 'file input')
+          const { root } = await site.send('DOM.getDocument')
+          const { nodeId } = await site.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[accept*=".build"]' })
+          await site.send('DOM.setFileInputFiles', { nodeId, files: [path.join(downloads, file)] })
+          await waitFor(() => visible(button('Open guide build')), 'guide import')
+          await site.eval(`(() => {
+            const select = Array.from(document.querySelectorAll('select')).find(s => s.offsetWidth && Array.from(s.options).some(o => o.text === 'Monk'))
+            select.value = Array.from(select.options).find(o => o.text === 'Monk').value
+            select.dispatchEvent(new Event('input', { bubbles: true }))
+            select.dispatchEvent(new Event('change', { bubbles: true }))
+          })()`)
+          await waitFor(() => visible('(' + button('Open guide build') + ')?.disabled === false'), 'guide ready')
+          await press('Open guide build')
+          // Only the newly created disposable Witch is being replaced here.
+          await waitFor(() => visible('(' + button('Discard') + ') || (' + character('Monk') + ')'), 'guide or discard prompt')
+          if (await visible(button('Discard'))) await press('Discard')
+          await waitFor(() => visible(character('Monk')), 'imported Monk build', 30000)
+          await nav('guides')
+          await waitFor(() => app.cdp.eval('!!document.querySelector("#guide-list")'), 'parked SolvedExile')
+        }
+      }
+      await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('quit_lumina')")
+      assert.equal(await waitExit(app.proc, 15000), 0)
+      return
+    }
+    if (mode === 'solved-auth') {
+      console.log('Disposable sign-in checks. Do not enter credentials.')
+      for (const action of ['signin', 'characters']) {
+        await waitFor(() => visible('document.querySelector("canvas") || (' + button('Import my character') + ')').catch(() => false), 'PoE 2 planner', 30000)
+        await control('account')
+        await waitFor(() => visible('document.hidden'), 'account dialog covers native site')
+        await app.cdp.eval(`document.querySelector('#solved-account [value="${action}"]').click()`)
+        const official = 'location.origin === "https://www.pathofexile.com"'
+        await waitFor(() => visible(official + ' && document.querySelector("a[href*=\'/login/email\']")').catch(() => false), 'official email option', 35000)
+        await site.eval(official + ' && document.querySelector("a[href*=\'/login/email\']").click()')
+        await waitFor(() => visible(official + ' && location.pathname === "/login/email" && document.querySelector("form input[type=password]")').catch(() => false), 'official email form', 20000)
+        await waitFor(() => app.cdp.eval('document.querySelector(".sidebar .solved-host")?.textContent === "www.pathofexile.com"'), 'identity host')
+        console.log('PASS: ' + action + ' reached the official email form inside SolvedExile')
+        await control('home')
+        await waitFor(() => visible('location.origin === "https://app.solvedexile.com" && location.pathname === "/poe2"').catch(() => false), 'PoE 2 return', 20000)
+      }
+      await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('quit_lumina')")
+      assert.equal(await waitExit(app.proc, 15000), 0)
+      return
+    }
+    await press('Start an empty build')
+    await waitFor(() => app.cdp.eval('document.querySelector(".sidebar .solved-host")?.textContent === "app.solvedexile.com"'), 'verified website host')
+    await press('Start')
+    await waitFor(() => visible('Array.from(document.querySelectorAll("canvas")).some(c => c.width > 200 && c.height > 200 && c.offsetWidth > 0)'), 'tree canvas', 30000)
+    const size = await site.eval('[innerWidth, innerHeight]')
+    const slot = await app.cdp.eval('document.querySelector("#solved-web-slot").getBoundingClientRect().toJSON()')
+    assert.ok(Math.abs(size[0]-slot.width)<3 && Math.abs(size[1]-slot.height)<3, 'native pane fills slot: '+JSON.stringify({size,slot}))
+    console.log('PASS: native SolvedExile PoE 2 tree', size)
+    await sleep(900)
+    const saveHit = await site.eval(`(() => {
+      const b = ${button('Save')}
+      const r = b.getBoundingClientRect()
+      return {x: r.x+r.width/2, y: r.y+r.height/2}
+    })()`)
+    for (const type of ['mousePressed','mouseReleased']) {
+      await site.send('Input.dispatchMouseEvent', { type, ...saveHit, button:'left', clickCount:1 })
+    }
+    const device = "Array.from(document.querySelectorAll('span')).find(el => el.offsetWidth && el.innerText==='This device')"
+    const escape = async () => {
+      for (const type of ['keyDown', 'keyUp']) {
+        await site.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+      }
+    }
+    const signIn = 'document.body.innerText.includes("Sign in to save")'
+    await waitFor(() => visible(`(${device}) || ${signIn}`), 'local save or account prompt')
+    const local = await visible(device)
+    if (local) {
+      await site.eval(`(${device}).click()`)
+      await site.eval(`(() => {
+        const name = Array.from(document.querySelectorAll('input[type=text],input:not([type])')).find(el => el.offsetWidth && el.placeholder && !/search/i.test(el.placeholder))
+        if (!name) throw Error('No build name input')
+        name.focus()
+        name.select()
+      })()`)
+      await site.send('Input.insertText', { text: 'Lumina Local Test' })
+      await site.eval(`Array.from(document.querySelectorAll('button')).filter(b=>b.offsetWidth && b.innerText.trim()==='Save').at(-1).click()`)
+      await waitFor(() => visible('document.body.innerText.includes("Saved on this device")'), 'saved locally')
+    } else {
+      console.log('SKIP: site requires sign-in for named builds on this visit')
+      await escape()
+      await waitFor(async () => !await visible(signIn), 'account prompt closed')
+    }
+    const sections = ['Items', 'Skills', 'Config', 'Calcs', 'Trade', 'Lab', 'Compare', 'Tree']
+    for (const section of sections) {
+      const before = await site.eval('document.body.innerText')
+      await press(section)
+      await waitFor(() => site.eval('document.body.innerText').then(text => text !== before), section + ' content')
+      await sleep(280)
+    }
+    console.log('PASS: SolvedExile sections', sections.join(', '))
+    const downloads = path.join(scratchRoot, 'downloads')
+    await fs.mkdir(downloads)
+    await site.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+    await press('Share')
+    await press('Download .build')
+    const file = await waitFor(async () => (await fs.readdir(downloads)).find(name => name.endsWith('.build')), 'local build download')
+    assert.ok((await fs.stat(path.join(downloads, file))).size > 10, 'non-empty local build export')
+    console.log('PASS: exported a .build file to the disposable test folder')
+    await escape()
+    await waitFor(async () => !await visible(button('Download .build')), 'Share closed')
+    await press('Settings')
+    await press('Light')
+    const theme = await waitFor(() => site.eval('document.documentElement.dataset.theme'), 'site theme')
+    await escape()
+    const epoch = await site.eval('performance.timeOrigin')
+    await nav('guides')
+    await waitFor(() => app.cdp.eval('!!document.querySelector("#guide-list")'), 'guide after SolvedExile')
+    await nav('economy')
+    await waitForTarget(app.cdpPort, t => t.url.startsWith('https://poe.ninja/'), 30000)
+    await nav('solved')
+    await waitFor(() => visible('document.visibilityState==="visible" && innerWidth>400'), 'SolvedExile returned')
+    assert.equal(await site.eval('performance.timeOrigin'), epoch, 'same document after parking')
+    await control('reload')
+    await waitFor(() => visible(`performance.timeOrigin !== ${epoch} && document.documentElement.dataset.theme === ${JSON.stringify(theme)} && document.querySelector('canvas')`).catch(() => false), 'site theme restored', 30000)
+    console.log('PASS: site theme restored after reload')
+    if (local) {
+      await waitFor(() => visible('document.body.innerText.includes("Lumina Local Test")'), 'device build after reload', 30000)
+      console.log('PASS: saved locally and restored the named build after reload')
+    }
+    await control('manual')
+    await waitFor(() => visible('location.pathname.startsWith("/manual") && !!document.querySelector("h1")'), 'manual', 30000)
+    await control('back')
+    await waitFor(() => visible('location.pathname.startsWith("/poe2")'), 'back to PoE 2', 30000)
+    await control('forward')
+    await waitFor(() => visible('location.pathname.startsWith("/manual")'), 'forward to manual', 30000)
+    await control('home')
+    await waitFor(() => visible('location.pathname.startsWith("/poe2") && !!document.querySelector("canvas")'), 'PoE 2 home', 30000)
+    console.log('PASS: SolvedExile preserved across Guide and Ninja, manual, back, forward and home')
+    await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('quit_lumina')")
+    assert.equal(await waitExit(app.proc, 15000), 0)
+  } catch (error) {
+    if (app.proc.exitCode === null) {
+      console.error('Dashboard status', await app.cdp.eval('document.querySelector("#solved-web-status")?.innerText').catch(() => 'unavailable'))
+      if (site) console.error('Disposable host', await site.eval('location.hostname').catch(() => 'unavailable'))
+    }
+    throw error
+  } finally {
+    site?.close()
+    app.cdp.close()
+    if (app.proc.exitCode === null) app.proc.kill()
+  }
+}
+
+// Opt-in only. Signed-out Craft of Exile interaction in a disposable WebView2 profile.
+async function checkLiveCraft() {
+  const app = await launchLumina({ webviewDir: path.join(scratchRoot, 'web'), dataDir: path.join(scratchRoot, 'data') })
+  let site
+  const nav = id => app.cdp.eval(`document.querySelector('.sidebar [data-nav="${id}"]').click()`)
+  const control = id => app.cdp.eval(`document.querySelector('.sidebar [data-craft-web="${id}"]').click()`)
+  const visible = query => site.eval(`Boolean(${query})`)
+  const assertSlotSize = async label => {
+    const size = await site.eval('[innerWidth, innerHeight]')
+    const slot = await app.cdp.eval('document.querySelector("#craft-web-slot").getBoundingClientRect().toJSON()')
+    assert.ok(slot.width > 300 && slot.height > 300, `${label} slot collapsed: ${JSON.stringify(slot)}`)
+    assert.ok(Math.abs(size[0] - slot.width) <= 4 && Math.abs(size[1] - slot.height) <= 4,
+      `${label} native pane size mismatch: ${JSON.stringify({ size, slot })}`)
+    return size
+  }
+  try {
+    assert.equal(await app.cdp.eval('document.querySelector(".sidebar [data-nav=craft]")?.textContent?.trim()'), 'Craft of Exile')
+    await nav('craft')
+    await waitFor(() => app.cdp.eval('!!document.querySelector("#craft-web-slot") && !document.querySelector("#craft-material-form, .lumina-craft-studio")'), 'Craft of Exile slot')
+    for (const id of ['back', 'forward', 'reload', 'home']) {
+      assert.equal(await app.cdp.eval(`!!document.querySelector('.sidebar [data-craft-web="${id}"]')`), true, `missing sidebar data-craft-web=${id}`)
+    }
+    const target = await waitForTarget(app.cdpPort, t => t.type === 'page' && t.url.startsWith('https://www.craftofexile.com/'), 35000)
+    site = await CdpClient.connect(target.webSocketDebuggerUrl)
+    await site.send('Runtime.enable')
+    await waitFor(() => visible(`
+      location.hostname === "www.craftofexile.com" &&
+      document.body?.classList.contains("game_poe2") &&
+      document.querySelector("#calculatorTab") &&
+      document.querySelector("#simulatorTab") &&
+      document.querySelector("#emulatorTab") &&
+      document.querySelector("#poecBase1Selector .choices .base")
+    `).catch(() => false), 'Craft of Exile PoE2 loaded', 35000)
+    await waitFor(() => app.cdp.eval('document.querySelector(".sidebar .craft-web-host")?.textContent === "www.craftofexile.com"'), 'verified Craft of Exile host', 15000)
+
+    const meta = await site.eval(`({
+      href: location.href,
+      game: (() => { try { return JSON.parse(document.querySelector("#appConstants")?.textContent || "{}").game } catch { return null } })(),
+      switchLink: document.querySelector("#gameVersion a")?.textContent?.trim() || "",
+      signedOut: Boolean(document.querySelector("#poecUserState")?.textContent?.match(/log in|patreon/i))
+    })`)
+    assert.ok(meta.game === 'poe2' && meta.href.includes('game=poe2'), 'Expected PoE2 mode: ' + JSON.stringify(meta))
+    assert.equal(meta.switchLink.toLowerCase(), 'poe1', 'Expected PoE1 switch link while in PoE2: ' + JSON.stringify(meta))
+    assert.equal(meta.signedOut, true, 'Disposable Craft of Exile profile should be signed out')
+
+    await sleep(500)
+    const size = await assertSlotSize('initial')
+    console.log('PASS: native Craft of Exile PoE2 loaded (signed out)', size)
+
+    // Select a base in Calculator (open group selector if collapsed, prefer Rings/Jewellery/Boots or first visible).
+    await site.eval(`(() => {
+      const hasVisible = sel => Array.from(document.querySelectorAll(sel)).some(el => el.offsetWidth > 0)
+      if (!hasVisible('#poecBase1Selector .choices .base')) {
+        document.querySelector('#poecBase1Selector .choice')?.click()
+      }
+      const options = Array.from(document.querySelectorAll('#poecBase1Selector .choices .base')).filter(el => el.offsetWidth > 0)
+      const pick = options.find(el => /ring|jewel|boots/i.test(el.textContent || '')) || options[0]
+      if (!pick) throw Error('No visible base group options')
+      pick.click()
+      return pick.textContent?.trim()
+    })()`)
+    const chosenBase = await waitFor(() => site.eval(`(() => {
+      const options = Array.from(document.querySelectorAll('#poecBase2Selector .choices .base')).filter(el => el.offsetWidth > 0)
+      if (!options.length) return false
+      options[0].click()
+      return options[0].textContent?.trim() || true
+    })()`), 'select Craft of Exile base', 15000)
+    const hasChild = await site.eval(`Array.from(document.querySelectorAll('#poecBaseCSelector .choices .base')).some(el => el.offsetWidth > 0)`)
+    if (hasChild) {
+      await site.eval(`Array.from(document.querySelectorAll('#poecBaseCSelector .choices .base')).find(el => el.offsetWidth > 0)?.click()`)
+    }
+    await waitFor(() => visible(`
+      document.querySelector("#poecBase2Selector .choice")?.textContent?.trim() ||
+      document.querySelector("#poecMethodSelector")?.offsetWidth > 0 ||
+      document.querySelector("#poecAffixes")?.textContent?.trim()
+    `), 'base selection applied', 15000)
+    console.log('PASS: Craft of Exile base selected:', chosenBase)
+
+    // Switch sections inside Craft of Exile.
+    for (const [tabId, zoneId] of [['simulatorTab', 'poecSimulatorZone'], ['emulatorTab', 'poecEmulatorZone'], ['calculatorTab', 'poecCalculatorZone']]) {
+      await site.eval(`document.querySelector('#${tabId}')?.click()`)
+      await waitFor(() => visible(`
+        document.querySelector('#${tabId}')?.classList.contains('selected') &&
+        getComputedStyle(document.querySelector('#${zoneId}')).display !== 'none'
+      `), tabId + ' active', 15000)
+    }
+    console.log('PASS: Craft of Exile sections (Simulator, Emulator, Calculator)')
+
+    // Park to Field Guide and return without reloading the live document.
+    const epoch = await site.eval('performance.timeOrigin')
+    await nav('guides')
+    await waitFor(() => app.cdp.eval('!!document.querySelector("#guide-list")'), 'Field Guide after Craft of Exile')
+    await waitFor(() => visible('document.visibilityState !== "visible"').catch(() => true), 'Craft of Exile parked', 10000)
+    await nav('craft')
+    await waitFor(() => visible('document.visibilityState === "visible" && innerWidth > 300'), 'Craft of Exile returned', 15000)
+    assert.equal(await site.eval('performance.timeOrigin'), epoch, 'same document after parking')
+    await assertSlotSize('after park')
+    console.log('PASS: Craft of Exile preserved across park and return')
+
+    // Sidebar reload must reload into PoE2.
+    await control('reload')
+    await waitFor(() => visible(`
+      performance.timeOrigin !== ${epoch} &&
+      document.body?.classList.contains("game_poe2") &&
+      !!document.querySelector("#poecBase1Selector .choices .base")
+    `).catch(() => false), 'Craft of Exile reloaded', 35000)
+    const reloadEpoch = await site.eval('performance.timeOrigin')
+    console.log('PASS: Craft of Exile sidebar reload')
+
+    // Navigate to an internal same-site page to test back, forward, and home.
+    const navigated = await site.eval(`(() => {
+      const link = document.querySelector('a[href="weightings"], a[href="/weightings"]')
+      if (!link) return false
+      link.click()
+      return true
+    })()`)
+    if (navigated) {
+      await waitFor(() => visible('location.pathname.includes("weightings")').catch(() => false), 'Weightings page', 20000)
+      await control('back')
+      await waitFor(() => visible('location.search.includes("game=poe2") && document.body?.classList.contains("game_poe2")').catch(() => false), 'back to PoE2 calculator', 20000)
+      await control('forward')
+      await waitFor(() => visible('location.pathname.includes("weightings")').catch(() => false), 'forward to Weightings', 20000)
+    }
+    await control('home')
+    await waitFor(() => visible(`
+      location.origin === "https://www.craftofexile.com" &&
+      location.search.includes("game=poe2") &&
+      document.body?.classList.contains("game_poe2") &&
+      !!document.querySelector("#calculatorTab") &&
+      (!${JSON.stringify(navigated)} || !location.pathname.includes("weightings")) &&
+      (${JSON.stringify(navigated)} || performance.timeOrigin !== ${reloadEpoch})
+    `).catch(() => false), 'Craft of Exile PoE2 home', 35000)
+    await assertSlotSize('after home')
+    console.log('PASS: Craft of Exile home' + (navigated ? ', back, and forward' : ''))
+
+    await app.cdp.eval("window.__TAURI_INTERNALS__.invoke('quit_lumina')")
+    assert.equal(await waitExit(app.proc, 15000), 0)
+  } catch (error) {
+    if (app.proc.exitCode === null) {
+      console.error('Dashboard status', await app.cdp.eval('document.querySelector("#craft-web-status")?.innerText').catch(() => 'unavailable'))
+      if (site) console.error('Disposable host', await site.eval('location.hostname').catch(() => 'unavailable'))
+    }
+    throw error
+  } finally {
+    site?.close()
+    app.cdp.close()
+    if (app.proc.exitCode === null) app.proc.kill()
+  }
+}
+
 async function main() {
+  if (mode === 'solved-restart') {
+    assert.deepEqual(await fs.readdir(scratchRoot), [], 'Restart test requires a new, empty scratch directory')
+    for (let pass = 0; pass < 3; pass++) await checkLiveSolved(pass)
+    return
+  }
+  if (mode === 'craft-live') return checkLiveCraft()
+  if (mode === 'solved-live' || mode === 'solved-auth') return checkLiveSolved()
+  if (mode === 'economy-live') return checkLiveEconomy()
   if (mode === 'numbers') return checkNumberEditing()
   if (mode === 'editor') return runEditorWalkthrough()
   const helper = (mode === 'all' || mode === 'clean') ? await WinHelper.start() : null

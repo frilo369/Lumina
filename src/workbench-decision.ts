@@ -649,7 +649,6 @@ export function buyVsCraftPanel(ctx: WorkbenchDecisionContext, activeItemRaw: st
           '<div class="wb-dec-actions">' +
             '<button type="button" class="button primary" data-action="wb-apply-candidate:' + e(cand.id) + '">' + icon('check', 13) + 'Try in Planner draft</button>' +
             '<button type="button" class="button" data-action="wb-candidate-inspect:' + e(cand.id) + '">' + icon('search', 13) + 'Inspect</button>' +
-            '<button type="button" class="button" data-action="wb-plan-craft:' + e(cand.id) + '">' + icon('flask', 13) + 'Plan craft</button>' +
             saveBtn +
           '</div>' +
         '</article>'
@@ -687,17 +686,12 @@ export function buyVsCraftPanel(ctx: WorkbenchDecisionContext, activeItemRaw: st
           ].join(', ')) + ' — true craft cost will be higher.</p>'
         : '') +
       '<p class="fine">Assumes 1× starting base + ' + e(craft.attempts) + (craft.attempts === 1 ? ' attempt' : ' attempts') + ' of your listed materials. Outcome is probabilistic, not guaranteed.</p>' +
-      '<div class="wb-dec-actions">' +
-        '<button type="button" class="button primary" data-action="wb-open-linked-craft:' + e(craft.id) + '">' + icon('flask', 13) + 'Edit craft budget</button>' +
-      '</div>' +
     '</article>'
   } else {
     craftHtml = '<article class="wb-dec-card is-craft is-empty">' +
       '<div class="wb-dec-head"><div><span class="eyebrow">Craft option</span><strong>No linked craft budget yet</strong>' +
-        '<small>Carry over the item base, iLvl, target modifiers, and upgrade goal into Lumina Craft to compare crafting vs buying.</small></div></div>' +
-      '<div class="wb-dec-actions">' +
-        '<button type="button" class="button accent" data-action="wb-plan-craft">' + icon('flask', 15) + 'Plan linked craft budget</button>' +
-      '</div></article>'
+        '<small>Use Craft of Exile from the sidebar to explore crafting paths for this base.</small></div></div>' +
+      '</article>'
   }
 
   const savedCount = evaluated.filter(r => r.cand.savedToGoal).length

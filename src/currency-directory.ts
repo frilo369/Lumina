@@ -74,7 +74,7 @@ function details() {
     '<label>Item count<input id="directory-quantity" type="number" min="1" step="1" value="' + e(directory.quantity) + '"></label></div>' +
     '<div id="directory-value" aria-live="polite">' + stackValue() + '</div><div class="actions controls">' +
     action('Tri-currency lookup', 'economy-lookup-open:' + encodeURIComponent(name), 'market') +
-    action('Use in Lumina Craft', 'directory-craft', 'flask') + action('Find in Game Database', 'database-find:' + encodeURIComponent(name), 'search') + '</div>'
+    action('Find in Game Database', 'database-find:' + encodeURIComponent(name), 'search') + '</div>'
 }
 
 const facts = new Map<string, string[]>()

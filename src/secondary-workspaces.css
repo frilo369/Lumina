@@ -58,6 +58,7 @@
   }
   .shell .craft-workspace .craft-materials .icon-button { min-inline-size: 40px; }
 }
+.shell .atlas-stash-builder { container-type: inline-size; }
 .shell .atlas-stash-builder > p { margin-block: 0 8px; }
 .shell .atlas-stash-builder form, .shell .atlas-stash-fields { display: grid; gap: 10px; }
 .shell .atlas-stash-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }

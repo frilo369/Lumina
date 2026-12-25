@@ -1259,7 +1259,7 @@ async function refreshEconomyOnline(force = false) {
       }
     }
     if (!prefs.league) applyMarketLeagueToDraft()
-    if (bundle?.warning) notify(bundle.warning)
+    if (bundle?.warning && (force || Boolean(prefs.proxy))) notify(bundle.warning)
     else if (force && marketBundle.snapshots.some(s => s.league === marketBundle?.league &&
       s.quotes.length && !isStale(s))) notify('poe.ninja prices available.', true)
     else if (force) notify('No fresh poe.ninja prices for this league. Showing available history.')
@@ -1307,7 +1307,7 @@ async function loadMarketBundle(force = false) {
       loading: false,
     }
     if (!prefs.league) applyMarketLeagueToDraft()
-    if (!snaps.length && !prefs.proxy) void refreshEconomyOnline(false)
+    if (!snaps.length && Boolean(prefs.proxy)) void refreshEconomyOnline(false)
   } catch {
     if (serial !== marketSerial) return
     marketBundle = marketBundle && bundleKey === key
@@ -1464,6 +1464,7 @@ async function pull() {
   if (serial !== pullSerial) return
   if (desktop && tab === 'currency' && currencyViewMode === 'ninja') refreshOverlayEconomyBounds()
   void loadMarketBundle(true)
+  if (tab === 'currency') ensureTradeLeagues()
   if (tab === 'item' && parsed && canOpenItemPriceCheck(parsed)) {
     ensureTradeLeagues()
     if (desktop && latestPrefs.autoPriceCheck && isAutoCheckableItem(parsed)) {
@@ -2112,7 +2113,7 @@ function act(name: string) {
     }
     if (sub === 'restore' && desk.pin && priceCheckDraft) {
       const pin = desk.pin
-      if (priceCheckResult) desk = reusePinnedDeskSettings(priceCheckResult, desk)
+      desk = reusePinnedDeskSettings(priceCheckResult, desk)
       priceCheckDraft = pin.draft
       priceCheckDirty = Boolean(priceCheckResult && priceCheckDraft !== priceCheckResult.draft)
       priceCheckFiltersOpen = true
@@ -2236,7 +2237,11 @@ function act(name: string) {
     if (!picked) return
     selectedCurrency = picked
     const resolved = resolveNinjaCurrencyUrl(picked, resolveTradeLeague(), marketBundle?.snapshots ?? [])
+    if (!resolved) {
+      notify('No exact PoE Ninja page found for ' + picked + ' in ' + resolveTradeLeague() + ' — opening Economy.', { durationMs: 3200 })
+    }
     queueOverlayNinjaCurrency(resolved)
+    render()
     return
   }
   switch (name) {
@@ -2299,15 +2304,37 @@ function act(name: string) {
       sendOverlayNinjaSection('menu')
       return
     case 'overlay-ninja-focus':
-      if (desktop) {
-        void native.focusOverlayInput()
-          .then(() => {
-            ninjaInputFocused = true
-            sendOverlayNinjaAction('focus-search')
-          })
-          .catch(() => { ninjaInputFocused = false })
+      if (desktop && currencyViewMode === 'ninja') {
+        void sendOverlayNinjaAction('focus-search').then(ok => {
+          if (!ok) {
+            ninjaInputFocused = false
+            return
+          }
+          return native.focusOverlayInput()
+            .then(() => { ninjaInputFocused = true })
+            .catch(() => { ninjaInputFocused = false })
+        })
       }
       return
+    case 'overlay-ninja-open-selected': {
+      releaseNinjaInputFocus()
+      const picked = selectedCurrency || lastVisibleCurrency
+      if (!picked) return
+      const resolved = resolveNinjaCurrencyUrl(picked, resolveTradeLeague(), marketBundle?.snapshots ?? [])
+      if (!resolved) {
+        notify('No exact PoE Ninja page found for ' + picked + ' in ' + resolveTradeLeague() + '.', { durationMs: 3000 })
+        return
+      }
+      currencyViewMode = 'ninja'
+      tab = 'currency'
+      selectedCurrency = picked
+      pendingOverlayNinjaUrl = resolved
+      queueOverlayNinjaCurrency(resolved)
+      syncNativeTab()
+      render()
+      if (desktop) return loadMarketBundle()
+      return
+    }
     case 'overlay-open-copied-ninja': {
       releaseNinjaInputFocus()
       const item = inspection?.text ? safeItem(inspection.text) : undefined
@@ -2347,6 +2374,7 @@ function act(name: string) {
           queueOverlayNinjaCurrency(resolved)
         }
       }
+      if (tab === 'currency') ensureTradeLeagues()
       syncNativeTab()
       render()
       if (tab === 'currency' && currencyViewMode === 'offline' && !desktop) {
@@ -2378,7 +2406,7 @@ function act(name: string) {
   }
 }
 
-const editableSelector = 'input[type="text"], input[type="search"], input[type="number"], textarea'
+const editableSelector = 'input[type="text"], input[type="search"], input[type="number"], input:not([type]), textarea'
 
 function isEditableTarget(target: EventTarget | null): target is HTMLElement {
   return target instanceof HTMLElement && target.matches(editableSelector)
@@ -2468,10 +2496,8 @@ root.addEventListener('pointerdown', event => {
 
 root.addEventListener('pointermove', event => {
   if (!dragState || event.pointerId !== dragState.pointerId) return
-  if ((event.buttons & 1) === 0) {
-    endOverlayDrag(event)
-    return
-  }
+  // Windows reports no polled buttons on moves during a filtered HUD press.
+  // The matching release is routed to this WebView even outside its bounds.
   dragState.dx += event.screenX - dragState.lastX
   dragState.dy += event.screenY - dragState.lastY
   dragState.lastX = event.screenX
@@ -2489,6 +2515,7 @@ function endOverlayDrag(event: PointerEvent) {
 
 window.addEventListener('pointerup', endOverlayDrag)
 window.addEventListener('pointercancel', endOverlayDrag)
+window.addEventListener('lostpointercapture', endOverlayDrag)
 window.addEventListener('blur', cancelOverlayDrag)
 
 root.addEventListener('dblclick', event => {
@@ -2767,10 +2794,12 @@ window.addEventListener('keydown', event => {
   }
   if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.id === 'ov-pc-anointment-name' && priceCheckDraft) {
     event.preventDefault()
-    if (!event.repeat && applyPriceCraftPreviewControl(priceCheckDraft, 'ov-pc', 'preview-anointment', event.target.value)) {
-      refreshResultsBoard()
+    if (!event.repeat) {
+      if (applyPriceCraftPreviewControl(priceCheckDraft, 'ov-pc', 'preview-anointment', '')) {
+        refreshResultsBoard()
+        releaseInputFocus(event.target)
+      }
     }
-    releaseInputFocus(event.target)
     return
   }
   if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'number' && event.target.dataset.pcPrefix === 'ov-pc') {
@@ -2950,34 +2979,41 @@ if (desktop) {
   void Promise.all([
     listenNative<void>('inspection-changed', safePull),
     listenNative<void>('overlay-focus-escaped', () => {
+      const releaseFocus = () => {
+        const active = document.activeElement
+        if (isEditableTarget(active)) {
+          releaseInputFocus(active)
+          return
+        }
+        if (ninjaInputFocused) {
+          releaseNinjaInputFocus()
+          return
+        }
+        void native.releaseOverlayInput().catch(() => undefined)
+      }
       if (priceCheckLoading || priceCheckLoadingMore) {
         cancelOverlayPriceCheck()
+        releaseFocus()
         return
       }
       if (convMenuOpen) {
-        closeConverterMenu(converterFocusWasInside(convMenuOpen))
+        closeConverterMenu(false)
+        releaseFocus()
         return
       }
       if (historyOpen) {
         historyOpen = false
         refreshHistoryMenuDom()
         refreshOverlayEconomyBounds()
+        releaseFocus()
         return
       }
       if (priceCheckLeagueMenuOpen) {
         closeLeagueMenu(false)
+        releaseFocus()
         return
       }
-      const active = document.activeElement
-      if (isEditableTarget(active)) {
-        releaseInputFocus(active)
-        return
-      }
-      if (ninjaInputFocused) {
-        releaseNinjaInputFocus()
-        return
-      }
-      void native.releaseOverlayInput().catch(() => undefined)
+      releaseFocus()
     }),
     listenNative<[number, string]>('overlay-number-key', ([token, key]) => numbers.receive(token, key)),
     listenNative<string>('overlay-open-tab', next => {

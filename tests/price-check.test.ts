@@ -1657,6 +1657,9 @@ test('future or missing dates cannot make a sample look fresh', () => {
   assert.match(later.unknownAgeWarning!, /4 of 5/)
 
   assert.match(all.copyText!, /unknown listing age/)
+  const single = analyzeDesk({ ...result, total: 1, listings: [result.listings[1]] }, draft, null, 'Exalted Orb', newDesk(), NOW)
+  assert.match(single.copyText!, /1 matching Trade asking price in /)
+  assert.match(single.unknownAgeWarning!, /only ask in the estimate has/)
   const recent = analyzeDesk(result, draft, null, 'Exalted Orb', { ...newDesk(), sample: 'day' }, NOW)
   assert.deepEqual(recent.listings.map(row => row.raw.id), [result.listings[0].id])
 })
@@ -4692,4 +4695,234 @@ test('indexed shared Trade IDs require their own wording before pricing', () => 
     assert.equal(broadenComparison(draft), undefined)
     assert.equal(listingTextRule(undefined, [{ ...stat, enabled: false }]), undefined)
   }
+})
+
+test('Base only preset clears enabled listingFilters', () => {
+  const initial = buildPriceCheckDraft(rare('Rings', 'Gold Ring', 'Chance to Block Damage is Lucky'), 'Standard')
+  const stat = initial.stats[0]
+  assert.ok(stat)
+  const enabled = updatePriceCheckCheckbox(initial, 'stat', stat.key, true)
+  assert.ok(enabled.stats.some(s => s.enabled && s.key === stat.key))
+  const withListingFilter = { ...enabled, listingFilters: [{ text: 'Chance to Block Damage is Lucky', enabled: true, exact: true }] }
+  const baseOnly = applyPriceCheckDraftControl(withListingFilter, undefined, 'bulk', 'base')
+  assert.ok(baseOnly)
+  assert.ok((baseOnly.draft.listingFilters ?? []).every(f => !f.enabled))
+})
+
+test('relaxations suggest clearing listing age and switching to Smart match; reusePinnedDeskSettings works after Clear results', async () => {
+  const { buildRelaxationSuggestions } = await import('../src/price-check')
+  const draft = buildPriceCheckDraft(rare('Rings', 'Ruby Ring', '+75 to maximum Life'), 'Standard')
+  const exact = applyPriceCheckDraftControl(draft, undefined, 'bulk', 'exact-modifiers')!.draft
+  const withAge = { ...exact, boundMode: 'min-only' as const, tradeOptions: { ...exact.tradeOptions, listed: '1day' as const }, currency: '' as const, corrupted: 'any' as const, status: 'any' as const, matchBase: false }
+  const rels = buildRelaxationSuggestions(withAge, 0)
+  assert.ok(rels.some(r => r.kind === 'clear-listed'))
+  assert.ok(rels.some(r => r.kind === 'smart-match'))
+
+  const result = sampleResult([
+    makeListing('a', 10, 'divine', new Date(NOW).toISOString()),
+    makeListing('b', 12, 'divine', new Date(NOW).toISOString()),
+  ])
+  const desk = { ...newDesk(), sample: 'day' as const, unit: 'Divine Orb' as const, includeLow: true, onePerSeller: false, excluded: ['a'] }
+  const analysis = analyzeDesk(result, draft, null, 'Exalted Orb', desk, NOW)
+  const pinned = pinDeskEstimate(result, draft, desk, analysis)
+  const cleared = { ...newDesk(), pin: pinned.pin }
+  const restored = reusePinnedDeskSettings(undefined, cleared)
+  assert.equal(restored.sample, 'day')
+  assert.equal(restored.unit, 'Divine Orb')
+  assert.equal(restored.includeLow, true)
+  assert.equal(restored.onePerSeller, false)
+  assert.deepEqual(restored.excluded, [])
+})
+
+test('price breakdown conserves every fetched listing with zero double counting across all exclusion stages', () => {
+  const draft0 = buildPriceCheckDraft(rare('Rings', 'Gold Ring', '16% more Immobilisation buildup'), 'Forbidden Rites')
+  const draft = updatePriceCheckCheckbox(draft0, 'stat', 'local:0', true)
+  const freshIso = new Date(NOW - 2 * 3_600_000).toISOString()
+  const oldIso = new Date(NOW - 96 * 3_600_000).toISOString()
+  const staleBundle = {
+    league: 'Forbidden Rites',
+    market: null,
+    snapshots: [{
+      league: 'Forbidden Rites', category: 'Currency', primary: 'exalted', primary_name: 'Exalted Orb',
+      observed_at: NOW - 3 * 3_600_000, valid_until: NOW - 3 * 3_600_000,
+      quotes: [{ id: 'divine', name: 'Divine Orb', price: 150, trend: [] }],
+    }],
+  }
+  const mod = ['16% more Immobilisation buildup']
+  const rows: TradeListing[] = [
+    // Manually excluded AND old (must count ONLY as manuallyExcluded)
+    { ...makeListing('man-old', 50, 'exalted', oldIso), account: 'A', explicit_mods: mod },
+    // Filtered out by Last 24h sample filter
+    { ...makeListing('old-out', 55, 'exalted', oldIso), account: 'B', explicit_mods: mod },
+    // Filtered out by local listing text
+    { ...makeListing('txt-out', 60, 'exalted', freshIso), account: 'C', explicit_mods: ['+10 to Strength'] },
+    // Both gone AND unpriced (must count ONLY as unavailable)
+    { ...makeListing('gone-unpriced', 1, 'exalted', freshIso), price_amount: null, price_currency: null, account: 'D', gone: true, explicit_mods: mod },
+    // Unpriced
+    { ...makeListing('unpriced', 1, 'exalted', freshIso), price_amount: null, price_currency: null, account: 'E', explicit_mods: mod },
+    // Unconvertible currency
+    { ...makeListing('unconv', 5, 'mirror-shard', freshIso), account: 'F', explicit_mods: mod },
+    // Stale rate conversion (excluded because 4+ independent fresh sellers exist)
+    { ...makeListing('stale-rate', 1, 'divine', freshIso), account: 'G', explicit_mods: mod },
+    // Low outlier (< 55% of next seller)
+    { ...makeListing('low-out', 10, 'exalted', freshIso), account: 'H', explicit_mods: mod },
+    // Repeat seller (higher ask from Seller 'I')
+    { ...makeListing('rep-hi', 120, 'exalted', freshIso), account: 'I', explicit_mods: mod },
+    // Included known sellers (4) + anonymous (1)
+    { ...makeListing('ok-1', 100, 'exalted', freshIso), account: 'I', explicit_mods: mod },
+    { ...makeListing('ok-2', 105, 'exalted', freshIso), account: 'J', explicit_mods: mod },
+    { ...makeListing('ok-3', 110, 'exalted', freshIso), account: 'K', explicit_mods: mod },
+    { ...makeListing('ok-4', 115, 'exalted', freshIso), account: 'L', explicit_mods: mod },
+    { ...makeListing('ok-anon', 112, 'exalted', freshIso), account: '   ', explicit_mods: mod },
+  ]
+  const result = {
+    ...sampleResult(rows),
+    league: 'Forbidden Rites',
+    trade_url: 'https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/sample',
+  }
+  const desk = { ...newDesk(), sample: 'day' as const, excluded: ['man-old', 'non-existent-stale-id'] }
+  const a = analyzeDesk(result, draft, staleBundle, 'Exalted Orb', desk, NOW)
+  const ex = a.exclusions
+  assert.deepEqual(ex, {
+    rawFetched: 14,
+    manuallyExcluded: 1,
+    sampleFiltered: 1,
+    textFiltered: 1,
+    unavailable: 1,
+    unpriced: 1,
+    unconvertible: 1,
+    staleRate: 1,
+    lowOutlier: 1,
+    repeatSeller: 1,
+    included: 5,
+  })
+  const sum = ex.manuallyExcluded + ex.sampleFiltered + ex.textFiltered + ex.unavailable +
+    ex.unpriced + ex.unconvertible + ex.staleRate + ex.lowOutlier + ex.repeatSeller + ex.included
+  assert.equal(sum, ex.rawFetched)
+  assert.deepEqual(a.sellerBreakdown, { known: 4, anonymous: 1 })
+  assert.equal(a.copyText?.includes('1 hidden'), true)
+  assert.equal(a.copyText?.includes('2 hidden'), false)
+  assert.match(a.copyText!, /4 known sellers, 1 anonymous/)
+  assert.match(a.copyText!, /Submitted Trade search: https:\/\/www\.pathofexile\.com\/trade2\/search\/poe2\/Forbidden%20Rites\/sample$/)
+  assert.doesNotMatch(a.copyText!, /Last 24h median:/)
+
+  // Both desktop and HUD render the accessible breakdown with exact counts
+  const hud = renderDeskBoardContent({
+    prefix: 'ov-pc', mode: 'compact', draft, resultDraft: draft, result, desk,
+    leagues: [], loading: false, dirty: false, filtersOpen: false, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: staleBundle, defaultCurrency: 'Exalted Orb',
+  })
+  const full = renderPriceCheckPanel({
+    prefix: 'wb-pc', mode: 'full', draft, resultDraft: draft, result, desk,
+    leagues: [], loading: false, dirty: false, filtersOpen: false, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: staleBundle, defaultCurrency: 'Exalted Orb',
+  })
+  for (const html of [hud, full]) {
+    assert.match(html, /class="pc-disclosure desk-notes pc-breakdown"/)
+    assert.match(html, /aria-description="5 of 14 fetched asks counted, 9 excluded"/)
+    assert.match(html, /aria-label="Listing exclusion breakdown"/)
+    assert.match(html, /Manually excluded<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Outside Last 24h<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Filtered by listing text<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Unavailable \(gone\)<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Unpriced<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Unconverted \(Mirror Shard\)<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Stale currency rates<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Low outliers<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /Repeat sellers<\/dt><dd>−1<\/dd>/)
+    assert.match(html, /4 known · 1 anonymous/)
+    assert.match(html, /Counted in estimate<\/dt><dd>5<\/dd>/)
+  }
+})
+
+test('recent 24h comparison uses the same unit, excludes unknown times, and handles invalid fetch time', () => {
+  const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM), 'Standard')
+  const recentIso = new Date(NOW - 4 * 3_600_000).toISOString()
+  const boundaryIso = new Date(NOW - 86_400_000).toISOString()
+  const oldIso = new Date(NOW - 80 * 3_600_000).toISOString()
+  const futureIso = new Date(NOW + 3_600_000).toISOString()
+  const rows: TradeListing[] = [
+    { ...makeListing('r1', 100, 'exalted', recentIso), account: 'S1' },
+    { ...makeListing('r2', 120, 'exalted', recentIso), account: 'S2' },
+    { ...makeListing('r3', 140, 'exalted', recentIso), account: '   ' },
+    { ...makeListing('b1', 80, 'exalted', boundaryIso), account: 'S3' },
+    { ...makeListing('o1', 90, 'exalted', oldIso), account: 'S4' },
+    { ...makeListing('u1', 150, 'exalted', 'not-a-date'), account: 'S5' },
+    { ...makeListing('u2', 160, 'exalted', futureIso), account: 'S6' },
+  ]
+  const result = sampleResult(rows)
+  const a = analyzeDesk(result, draft, null, 'Exalted Orb', newDesk(), NOW)
+  assert.equal(a.median, 120)
+  assert.deepEqual(a.recent24h, {
+    windowHours: 24,
+    count: 3,
+    olderCount: 2,
+    unknownTimeCount: 2,
+    knownSellers: 2,
+    anonymous: 1,
+    median: 120,
+    deltaPct: 0,
+  })
+  assert.match(a.copyText!, /Last 24h median: 120 Ex \(3 asks, 2 unknown age excluded\)/)
+
+  // Invalid fetch_at excludes all timestamps rather than inventing freshness
+  const invalidFetch = analyzePriceCheck({ ...result, fetched_at: 0 }, draft, null, 'Exalted Orb', NOW)
+  assert.equal(invalidFetch.recent24h.count, 0)
+  assert.equal(invalidFetch.recent24h.unknownTimeCount, 7)
+  assert.equal(invalidFetch.recent24h.median, undefined)
+})
+
+test('tiny and all-anonymous samples stay honest in UI and copyText without misleading labels', () => {
+  const draft = buildPriceCheckDraft(parseItem(SAMPLE_ITEM), 'Standard')
+  const freshIso = new Date(NOW - 3_600_000).toISOString()
+
+  // 0 counted asks explains blocker
+  const emptyRes = sampleResult([
+    { ...makeListing('x1', 1, 'exalted', freshIso), price_amount: null, price_currency: null },
+    makeListing('x2', 5, 'mirror-shard', freshIso),
+  ])
+  const empty = analyzeDesk(emptyRes, draft, null, 'Exalted Orb', { ...newDesk(), unit: 'Exalted Orb' }, NOW)
+  assert.match(empty.tinySampleNote ?? '', /1 unpriced, 1 unconverted/)
+  assert.equal(empty.copyText, undefined)
+
+  // 1 ask avoids "range" and "Sample median"
+  const oneRes = sampleResult([{ ...makeListing('one', 25, 'exalted', freshIso), account: 'Solo' }])
+  const one = analyzeDesk(oneRes, draft, null, 'Exalted Orb', newDesk(), NOW)
+  assert.match(one.copyText!, /25 Ex \(single ask/)
+  assert.doesNotMatch(one.copyText!, /Sample median/)
+  const oneHud = renderDeskBoardContent({
+    prefix: 'ov-pc', mode: 'compact', draft, resultDraft: draft, result: oneRes, desk: newDesk(),
+    leagues: [], loading: false, dirty: false, filtersOpen: false, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: null, defaultCurrency: 'Exalted Orb',
+  })
+  assert.match(oneHud, /Single asking price/)
+  assert.match(oneHud, /Single ask only \(25 Ex\)/)
+  assert.match(oneHud, /Cheapest remaining ask per known account counts/)
+  const oneFull = renderPriceCheckPanel({
+    prefix: 'wb-pc', mode: 'full', draft, resultDraft: draft, result: oneRes, desk: newDesk(),
+    leagues: [], loading: false, dirty: false, filtersOpen: false, cooldownRemainingSecs: 0,
+    desktop: true, hasActiveSession: false, bundle: null, defaultCurrency: 'Exalted Orb',
+  })
+  assert.match(oneFull, /<b>Single ask<\/b>/)
+
+  // 4+ anonymous asks say "Seller accounts unlisted" instead of "Few distinct sellers"
+  const anonRows = [10, 12, 14, 16].map((v, i) => ({
+    ...makeListing('an' + i, v, 'exalted', freshIso), account: '',
+  }))
+  const anon = analyzeDesk(sampleResult(anonRows), draft, null, 'Exalted Orb', newDesk(), NOW)
+  assert.equal(anon.reliability, 'Seller accounts unlisted')
+  assert.deepEqual(anon.sellerBreakdown, { known: 0, anonymous: 4 })
+  assert.match(anon.copyText!, /0 known sellers, 4 anonymous/)
+
+  // Secondary warning (seller concentration / recent 24h / distinct sellers) still reaches copyText when priority reliability is Older asks
+  const skewedRows = [
+    ...Array.from({ length: 3 }, (_, i) => ({ ...makeListing('w' + i, 10, 'exalted', new Date(NOW - 96 * 3_600_000).toISOString()), account: 'Dominant' })),
+    { ...makeListing('w3', 50, 'exalted', new Date(NOW - 96 * 3_600_000).toISOString()), account: 'Other1' },
+    { ...makeListing('w4', 60, 'exalted', freshIso), account: 'Other2' },
+  ]
+  const skewed = analyzeDesk(sampleResult(skewedRows), draft, null, 'Exalted Orb', { ...newDesk(), onePerSeller: false }, NOW)
+  assert.match(skewed.copyText!, /Older asks/)
+  assert.match(skewed.copyText!, /One seller accounts for 3 of 5 comparable listings/)
+  assert.match(skewed.copyText!, /3 distinct known sellers/)
+  assert.match(skewed.copyText!, /Last 24h: 60 Ex \(1 ask\)/)
 })

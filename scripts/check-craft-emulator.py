@@ -53,6 +53,11 @@ def run(port: int):
                 if (cmd === 'planner_list') return {builds:[],issues:[]};
                 if (cmd === 'planner_diagnose') return [];
                 if (cmd === 'refresh_overlay_economy') return {market:null,snapshots:[],league:''};
+                if (cmd === 'catalog_search' && args.query === 'Delayed') {
+                  return new Promise(resolve => {
+                    window.finishSuggestions = () => resolve([window.__emulatorFixture['Sapphire Ring'].base]);
+                  });
+                }
                 window.__emulatorCalls.push({cmd,args});
                 if (cmd === 'catalog_inspect') {
                   const fixture = window.__emulatorFixture[args.input.base];
@@ -78,7 +83,15 @@ def run(port: int):
         page.locator('.sidebar [data-nav="craft"]').click()
         page.get_by_role("tab", name="Emulator").click()
         craft = page.get_by_role("region", name="Craft Emulator")
+        field = craft.get_by_label("Exact base name")
+        field.fill("Delayed")
+        page.wait_for_function("typeof window.finishSuggestions === 'function'")
+        field.fill("")
+        page.evaluate("window.finishSuggestions()")
+        suggestions = page.locator("#craft-emulator-base-suggestions button")
+        expect(suggestions).to_have_count(0)
         craft.get_by_label("Exact base name").fill("Sapphire Ring")
+        expect(suggestions).to_have_count(1)
         craft.get_by_label("Item level").fill("35")
         craft.get_by_role("button", name="Load base").click()
         expect(craft.get_by_role("heading", name="Normal Sapphire Ring · Item level 35")).to_be_visible()
@@ -86,6 +99,8 @@ def run(port: int):
         craft.get_by_role("button", name="Orb of Transmutation").press("Enter")
         picker = craft.get_by_label("Eligible affix")
         expect(picker).to_be_focused()
+        craft.get_by_label("Filter affixes").fill("Frosted")
+        craft.get_by_role("button", name="Prefixes", exact=True).click()
         value = picker.locator("option").filter(has_text="Frosted").first.get_attribute("value")
         picker.select_option(value=value)
         craft.get_by_role("button", name="Add to preview").click()
@@ -98,6 +113,7 @@ def run(port: int):
         expect(rolls.get_by_text("Hypothetical: Adds 1 to 3 Cold damage to Attacks", exact=True)).to_be_visible()
         expect(craft.get_by_text("Adds 1 to (2-3) Cold damage to Attacks", exact=True)).to_be_visible()
         craft.get_by_role("button", name="Orb of Augmentation").click()
+        assert picker.locator("option[data-side=suffix]:not([hidden])").count() > 0
         assert not any("prefix ·" in text for text in picker.locator("option").all_text_contents())
         craft.get_by_role("button", name="Undo last step").click()
         expect(craft.get_by_role("heading", name="Normal Sapphire Ring · Item level 35")).to_be_visible()

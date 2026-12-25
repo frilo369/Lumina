@@ -8,7 +8,8 @@ export const legacyWorkspaces = {
 }
 
 const journalActions = new Set([
-  'track-stone',
+  'track-stone', 'craft-log', 'record-quote', 'end-session', 'delete-archive',
+  'economy-lookup-log', 'bulk-bag-log', 'atlas-quick-run', 'death-event', 'map-event',
   'overlay-start-session', 'overlay-track-stone', 'overlay-stop-map', 'overlay-log-map',
   'overlay-log-drop', 'overlay-log-item-drop', 'overlay-bag-log', 'ov-pc-log', 'wb-pc-log',
 ])

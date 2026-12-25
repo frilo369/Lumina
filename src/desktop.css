@@ -23,6 +23,9 @@
 :is(.shell[data-workspace="builds"], .shell [data-nav="builds"], .shell [data-action^="home-resume-build"]) {
   --accent: #c2b1ff; --art: url('./assets/planner.webp');
 }
+:is(.shell[data-workspace="solved"], .shell [data-nav="solved"]) {
+  --accent: #f6c487; --art: url('./assets/planner.webp');
+}
 :is(.shell[data-workspace="economy"], .shell [data-nav="economy"]) {
   --accent: #88d8ff; --art: url('./assets/exchange.webp');
 }
@@ -393,7 +396,7 @@
 .shell .pob-native-workspace, .shell .economy-web-slot {
   background: linear-gradient(#0d1524a6,#10192ada),var(--art) center/cover;
 }
-.shell .pob-native-message, .shell #economy-web-status:not(:empty) {
+.shell .pob-native-message, .shell .web-panel-status:not(:empty) {
   background: #101b2bf2; border: 1px solid #3b4a63; border-radius: 12px; padding: 22px 30px; color: #dfebff;
 }
 @media (max-width: 1100px) {

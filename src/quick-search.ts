@@ -39,14 +39,29 @@ const tools = [
   ['Waystone risk', 'search-risk', 'shield', 'Compare up to 24 copied Waystones or Tablets before opening a portal.', 'maps checker batch sort risk'],
   ['Conquerors', 'directory-feature:conquerors', 'compass', 'Browse the Conquerors currency group in the Exchange directory.', 'league'],
   ['Preview overlay', 'preview', 'monitor', 'Try the in-game panels and shortcuts here in Lumina.', 'hud inspector'],
+  ['Overlay & Hotkeys', 'settings-open-overlay', 'settings', 'Configure global shortcuts, overlay behavior and automatic copy actions.', 'shortcut hotkey keybind ctrl q e'],
+  ['Client.txt Log', 'settings-open-log', 'map', 'Connect or detect your Path of Exile 2 Client.txt log for area highlights.', 'log file watching detect'],
+  ['Market & Proxy', 'economy-proxy-settings', 'market', 'Configure your league, default currency, and optional economy proxy.', 'proxy source ninja rates'],
+  ['Backup & Restore', 'settings-open-backup', 'journal', 'Export or restore your local Lumina workspace backup JSON.', 'backup export import restore json'],
 ]
+const workspaceAliases: Record<string, string> = {
+  builds: 'pob path of building tree skills import character',
+  solved: 'solved exile poe2 online build planner passive tree import share',
+  economy: 'poe ninja currency divine exalted',
+  craft: 'craft of exile crafting emulator simulator modifiers',
+  guides: 'waystone tablet stash regex campaign acts',
+  database: 'catalog affix unique gem',
+  account: 'ggg oauth filter',
+  settings: 'hotkey shortcut backup log client.txt proxy',
+}
 const descriptions: Record<string, string> = {
   home: 'Review recent inspections and open your tools.',
   database: 'Look up gems, equipment, modifiers and passive skills in the bundled game catalog.',
-  craft: 'Plan a craft, estimate costs and check modifier odds.',
+  craft: 'Plan and simulate PoE 2 crafts on the Craft of Exile website.',
   guides: 'Find a route, track permanent rewards and review boss mechanics.',
   atlas: 'Review Atlas milestones and plan your next Waystone.',
   builds: 'Open the bundled Path of Building 2 editor.',
+  solved: 'Plan, import and share builds on the SolvedExile website.',
   economy: 'Open poe.ninja economy, builds, and passive tree.',
   exchange: 'Explore exchange rates, currency pairs and market history.',
   journal: 'Review drops, costs and results from your sessions.',
@@ -70,7 +85,7 @@ export function searchMatches(query: string, scope: Scope, ctx: Context, records
       group: 'Build Planner', name: cmd.label, hint: 'Build Planner', facts: ['Run this command on the open build.'],
       target: 'action', value: 'planner-command:' + encodeURIComponent(cmd.action), glyph: cmd.icon, keys: cmd.keys,
     })
-    for (const page of ctx.pages) if (matches(currencyKey(page.label))) rows.push({
+    for (const page of ctx.pages) if (matches(currencyKey(page.label + ' ' + (workspaceAliases[page.id] ?? '')))) rows.push({
       group: 'Workspace', name: page.label, hint: 'Page', facts: [descriptions[page.id]],
       target: 'nav', value: page.id, glyph: page.icon,
     })
@@ -125,7 +140,7 @@ export function quotePreview(quote: TriCurrencyValue) {
   const rates = TRADE_CURRENCIES.filter(c => c !== quote.name && (quote.rates[c] ?? 0) > 0)
   if (!rates.length) return ''
   const label = [quote.league, quote.source === 'exchange' ? 'Exchange' : quote.source,
-    (rateObservationIsStale(quote.observedAt, quote.stale) ? 'Stale · ' : '') + formatRelativeAge(quote.observedAt)]
+    (rateObservationIsStale(quote.observedAt, quote.stale, quote.source) ? 'Stale · ' : '') + formatRelativeAge(quote.observedAt)]
   return '<div class="qs-rates">' + rates.map(c => '<span>' + currencyIconHtml(c) + e(c) +
     '<b>≈ ' + e(formatTriRate(quote.rates[c])) + '</b></span>').join('') + '<div>' + e(label.join(' · ')) + '</div></div>'
 }
@@ -205,11 +220,15 @@ export function openQuickSearch(dialog: HTMLDialogElement, options: Options) {
       const current = () => request === revision && dialog.open && input.isConnected && input.value.trim() === query
       let records: CatalogEntry[] = []
       let note = ''
-      try { records = await lookup(query) } catch { note = 'Local catalog unavailable' }
+      try {
+        const result = await lookup(query)
+        if (Array.isArray(result)) records = result
+        else note = 'Local catalog unavailable'
+      } catch { note = 'Local catalog unavailable' }
       if (!current()) return
       pending = false
       paint(records, note)
-      if (enterWhenReady && !moved && !note && cursor >= 0) (list.children[cursor] as HTMLButtonElement).click()
+      if (enterWhenReady && !moved && cursor >= 0 && (!note || rows[cursor].target === 'nav')) (list.children[cursor] as HTMLButtonElement).click()
     }, 95)
   }
   const filters = dialog.querySelectorAll<HTMLButtonElement>('.qs-scopes button')
@@ -254,7 +273,15 @@ export function openQuickSearch(dialog: HTMLDialogElement, options: Options) {
       options.openRecord(record)
     }
   }
-  dialog.addEventListener('close', () => { ++revision; window.clearTimeout(timer) }, {once:true})
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  dialog.onclick = event => {
+    if (event.target === dialog) dialog.close()
+  }
+  dialog.addEventListener('close', () => {
+    ++revision
+    window.clearTimeout(timer)
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true })
+  }, { once: true })
   dialog.showModal()
   input.focus()
   refresh()
